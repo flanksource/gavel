@@ -24,11 +24,10 @@ import (
 	"github.com/flanksource/captain/pkg/ai/provider/bash"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
-	// The substrate sandbox a job's run executes in.
-	_ "github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/sandbox/runclient"
+	"github.com/google/uuid"
 )
 
 // DefaultSubstrateEgress are the hosts a job or agent run reaches besides its model APIs: the Go,
@@ -144,6 +143,7 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 		Repo:               job.Source.GitDir,
 		EnvironmentOutput:  handle.log,
 		OnEnvironmentEvent: job.OnEnvironmentEvent,
+		BeforeEnvironment:  job.BeforeEnvironment,
 		OnEvent: func(_ int, event ai.Event) {
 			if event.Kind == ai.EventText {
 				_, _ = handle.log.Write([]byte(event.Text))
@@ -293,6 +293,12 @@ func shellCommand(command []string) string {
 // jobs and agent runs left behind when serve died before their end.
 func (e *substrateExecutor) Sweep(ctx context.Context, lifetime time.Duration) ([]string, error) {
 	return e.client.Sweep(ctx, jobPrefix, time.Now().Add(-lifetime))
+}
+
+// Delete deletes run's environment, when it still has one.
+func (e *substrateExecutor) Delete(ctx context.Context, run uuid.UUID) error {
+	_, err := e.client.Sweep(ctx, JobName(run), time.Now())
+	return err
 }
 
 // ListWorkers lists substrate's workers over the executor's connection, so serve reads substrate's

@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	commonssecret "github.com/flanksource/commons-db/secret"
@@ -244,6 +245,18 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	if dispatcher != nil {
 		startSandboxWorkers(ctx, dispatcher)
 	}
+	captain, err := captaindb.Use(db)
+	if err != nil {
+		stop()
+		return hostedStack{}, fmt.Errorf("open Captain's prompt runs: %w", err)
+	}
+	// A deploy replaces serve's pod; the runs the old one drove are reclaimed once it stops
+	// reporting, and their sandboxes deleted.
+	var release func(context.Context) (int, error)
+	if dispatcher != nil {
+		release = dispatcher.ReleaseReclaimedRuns
+	}
+	go reclaimOrphanedRunsEvery(ctx, captain, release)
 	handler, err := host.handler(ctx, auth, backend, app, secret, orgs, shell)
 	if err != nil {
 		stop()
@@ -314,6 +327,21 @@ func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher) {
 		logger.Warnf("%v", err)
 	} else if failed > 0 {
 		logger.Infof("failed %d sandbox runs left waiting for room when serve stopped", failed)
+	}
+	// A run serve was following when it stopped can't report how it ended; it is failed before
+	// serve takes a request that could start another, and its environment deleted meanwhile.
+	failed, environments, err := dispatcher.FailInterruptedRuns(ctx)
+	if err != nil {
+		logger.Warnf("%v", err)
+	} else if failed > 0 {
+		logger.Infof("failed %d sandbox runs serve was following when it stopped", failed)
+	}
+	if len(environments) > 0 {
+		go func() {
+			if err := dispatcher.DeleteEnvironments(ctx, environments); err != nil && ctx.Err() == nil {
+				logger.Warnf("%v", err)
+			}
+		}()
 	}
 	sweeper, _ := dispatcher.Executor.(sandbox.Sweeper)
 	var templates templateSweeper
@@ -457,17 +485,25 @@ func (h *hostedDashboards) handler(ctx context.Context, auth *ui.Authenticator, 
 		Cache:         h.cache,
 	}
 	root := http.NewServeMux()
-	if opts.WorkspaceSSH {
-		access := &workspaceauth.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: h.authConfig.Issuer, Sources: h.sources}
+	if opts.WorkspaceSSH || opts.SubstrateCacheProxyURL != "" {
+		access := &workspaceauth.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: h.authConfig.Issuer, Sources: h.sources, CachesOnly: !opts.WorkspaceSSH}
 		if dispatcher != nil && dispatcher.Admission != nil {
 			access.Plans = dispatcher.Admission.Budgets.Plans
 			access.RunLifetime = dispatcher.RunLifetime()
 		}
-		if err := serveWorkspaceAccess(ctx, opts, root, access, runTokenKey(secret)); err != nil {
+		if err := serveWorkspaceSource(opts, root, access, runTokenKey(secret)); err != nil {
 			return nil, err
 		}
-		if dispatcher != nil && dispatcher.Sticky != nil {
-			dispatcher.Sticky.Proxy = access
+		if opts.WorkspaceSSH {
+			if err := serveWorkspaceAccess(ctx, opts, root, access); err != nil {
+				return nil, err
+			}
+			if dispatcher != nil && dispatcher.Sticky != nil {
+				dispatcher.Sticky.Proxy = access
+			}
+		}
+		if dispatcher != nil && opts.SubstrateCacheProxyURL != "" {
+			dispatcher.Cache = access
 		}
 	}
 	root.Handle("/api/ci/", ciResults.Handler())

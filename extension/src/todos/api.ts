@@ -1,5 +1,6 @@
 import type { CacheResourceParams } from "@flanksource/clicky-ui/hooks";
 import { CACHE_HEADERS, readCacheRows } from "../cache-data";
+import { serverOrigin } from "../settings";
 import { capturePR,type Capture, type Labels, type Project, type Todo } from "./model";
 import type { RunContext, RunResult, RunStep, TodoRun } from "./runtime";
 
@@ -11,7 +12,7 @@ export class TodoApi {
   constructor(private readonly fetcher: typeof fetch = (input, init) => fetch(input, init)) {}
 
   private async send(server: string, path: string, init: RequestInit = {}): Promise<Response> {
-    const response = await this.fetcher(new URL(path, server).href, { ...init, signal: AbortSignal.timeout(15_000) });
+    const response = await this.fetcher(new URL(path, serverOrigin(server)).href, { ...init, signal: AbortSignal.timeout(15_000), redirect: "error" });
     if (!response.ok) throw new TodoHttpError(response.status, `${init.method ?? "GET"} ${path}: HTTP ${response.status}: ${await response.text()}`);
     return response;
   }

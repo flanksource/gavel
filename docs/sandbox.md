@@ -74,7 +74,7 @@ Sandbox jobs start from the runner image: the one `--sandbox-image` names for do
 kubernetes, and for substrate the one `--substrate-template`'s image template runs. `make runner-image` builds it from
 `remote/runner.Dockerfile` (set `RUNNER_IMAGE` to tag it): this tree's linux gavel on
 `flanksource/base-image-gavel-runner`, which holds Go, Node with pnpm, Python with uv, git, gh, yq,
-gavel's linters and the Claude Code and Codex CLIs, all at pinned versions, and runs as uid 1000 in
+gavel's linters and the Claude Code, Codex and Gemini CLIs, all at pinned versions, and runs as uid 1000 in
 `/workspace` with `GAVEL_DB=off`. `remote/runner-checks.yaml` lists the binaries each release checks
 in it. Each release publishes it as `ghcr.io/flanksource/gavel-runner:<tag>`; on substrate, register it
 by digest as an image template (`ate-env manifest template --rootfs-image
@@ -115,11 +115,29 @@ created from the runner image. The environment is deleted once the job exits or 
   todo's commit (or its PR's head) out of serve's copy of the repository, and runs
   `gavel runner run-task`, which rebuilds the step's hooks there and runs it. Its events, tool
   calls and approvals come back to serve over the environment's stdout and stdin; its log is the
-  run's log, its transcripts are ingested as it works, and its commits come back on its own
-  branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A step on a linked
+  run's log, its transcripts are ingested as it works (an API-mode step's from the transcript
+  captain writes on serve's host of the turns its environment relays, kept at each turn; an agent
+  step's API-mode fallback's and an API-mode model's verification judgements from the transcripts
+  its environment ships as `api`), and its commits come back on its own
+  branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A plan-mode step
+  (plan, triage, verify) proposes rather than edits, so whatever its run commits (an agent with no
+  read-only sandbox in the environment can still edit) is discarded: it comes back on a branch of
+  its own, never the one it continues on, which is deleted and never published. A step on a linked
   PR reads, pushes to and resolves threads on it by asking serve over that same channel, which
   serve answers with its run API as the run, for its PR's endpoints only; the environment holds
   no run token and can't reach serve, as a job's can't.
+- **Presets.** A hosted repository's steps resolve captain runtime presets and profiles from its
+  organization's (captain's database, in the organization's namespace), the repository's own under
+  `.captain/presets` and `.captain/profiles`, and captain's built-ins; never from serve's own
+  configuration or directories. Every member sees the organization's presets on its settings'
+  **Runtime presets** page (`GET /api/settings/runtime-presets`, whose `canEdit` says whether the
+  caller is an admin: an admin gets the presets editor, a member a list) and picks them for a run from the
+  **Presets** menu beside a todo's Run and Plan buttons, its "Approve & Run" and "Run
+  verification", and a new todo's "Run after creation", or under each step of its lifecycle
+  button's menu, which remembers them per action; only an
+  admin creates, edits or deletes them, and names under the selected preset the LLM token it uses
+  for each provider. A run may pick presets but not a model, mode or fallbacks of its own; a
+  preset overrides a step prompt's model only when its scope is `user`.
 - **Cleanup.** A run works at most its timeout, an hour, whatever its step's own budget. Every
   ten minutes serve deletes `gavel-run-` environments older than a run can live (its timeout
   plus 15 minutes), left behind when serve stopped mid-run, and the organizations' templates
@@ -211,6 +229,28 @@ created from the runner image. The environment is deleted once the job exits or 
   makes it; reading it makes nothing), the base template and size it was copied at, the runner
   image, and the hosts runs reach besides their model APIs (`DefaultSubstrateEgress` and
   `--substrate-egress`). A sticky sandbox still on an older template says so until it is rebuilt.
+- **Shared caches.** With `--substrate-cache-proxy-url` (chart `sandbox.substrate.cache`), each run
+  mounts a copy of its organization's caches at `/cache`, with `GOMODCACHE`, `GOCACHE`,
+  `GOLANGCI_LINT_CACHE` and pnpm's store pointing there. [gavel-proxy](https://flanksource.github.io/gavel-proxy/)'s
+  CSI driver serves them from the node, so its chart must be installed in Substrate's cluster, with
+  Substrate's external volumes enabled.
+  - Only `test`, `lint` and `push-check` runs of a repository's default branch add to the caches, as
+    whatever is in them other runs execute. Agent runs and runs of other branches read them, and
+    what they write goes with them. gavel-proxy's `csi.publish.stores` says which caches may be
+    added to at all.
+  - A run goes without the cache, and its events say why, when gavel-proxy can't be reached before
+    the run starts or doesn't take the run's actor, or when its repository isn't named
+    `<owner>/<repo>`, as in a nested GitLab group.
+  - To empty one organization's caches, run `gavel-proxy org clear-cache <organization ID>` in the
+    `gavel-proxy-csi` pod of each node, as each node holds its own. Runs already going keep their
+    copy, but add nothing.
+  - Sticky sandboxes keep their own caches and don't mount these. The organization has a second
+    template for runs with the cache.
+  - The caches don't count towards the organization's storage budget, unless
+    [SSH workspaces](workspace-ssh.md) are on: gavel-proxy then holds both to it together.
+  - gavel signs each run's grant with `--proxy-grant-private-key` and calls gavel-proxy with
+    `GAVEL_PROXY_SERVICE_TOKEN`; the Secret needs `signing.pem` and `service-token`. gavel-proxy
+    downloads the run's source from `/api/workspace/source` to check what a run adds.
 - **Usage.** Every member sees what the organization used on the Usage and budgets page of its
   profile. A card per resource (CPU, memory, storage, tokens, model cost) sets its use against the
   budget that caps it (its budget over a window before one at once, never one for some models
@@ -229,7 +269,7 @@ created from the runner image. The environment is deleted once the job exits or 
   it stopped counts only as long as a run can live. Its model calls count their tokens by kind
   and their cost in USD: what the provider reported for each call, else its list price, each kind
   of token at the model's price for it; a call priced in another currency counts its tokens but
-  not its cost. Counted tokens are input, cache writes, output and reasoning; cache reads are
+  not its cost. A call on a member's own key counts too, though the member pays for it. Counted tokens are input, cache writes, output and reasoning; cache reads are
   shown but not counted, as the providers leave them out of their input limits.
   Its admins also see its measured CPU and memory there, sampled from substrate's Prometheus
   through Mission Control (`--mission-control-org-view`, see
@@ -243,7 +283,7 @@ created from the runner image. The environment is deleted once the job exits or 
   tokens or USD. A window reaches back at most 31 days on any day: `now/M`, `now-30d`, `now/w`
   and `now/d` do, while `now/y` or `now-90d` are refused. A concurrent one caps the cores or GiB its runs hold at once. CPU and memory
   budgets hold back every run; token and model cost budgets hold back agent runs only, as only
-  they call models. Storage has only a concurrent budget, in GiB, of the disk the organization's
+  they call models, whoever's keys they are on. Storage has only a concurrent budget, in GiB, of the disk the organization's
   sticky sandboxes hold as last measured: once they hold it all, creating another sticky sandbox
   is refused (429), while the ones it has go on serving runs and none is deleted. A token or
   model cost budget can also count the calls of some models only, beside the one for every model:
@@ -267,7 +307,8 @@ created from the runner image. The environment is deleted once the job exits or 
     of its transcripts is ingested. An agent run's spend is also capped at what the model cost
     budgets for its step's model leave, and the credential provider is refused the organization's
     model keys once its token or model cost budget for every model is used up: a key serves every
-    model, so a budget for some models never refuses it.
+    model, so a budget for some models never refuses it. A member's own key is held to them as
+    the organization's are.
   - A budget for some models refuses a hosted step up front when the step's model, as its spec
     names it (an alias such as `opus`) or as captain resolves it, matches it. Otherwise it stops
     the runs that called a model it matches, as their ingested transcripts show, and no other.
@@ -295,21 +336,93 @@ created from the runner image. The environment is deleted once the job exits or 
   sum.golang.org, storage.googleapis.com, registry.npmjs.org, pypi.org, files.pythonhosted.org,
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
-- **Model keys.** Organization admins can add Anthropic API keys (any Console key starting
-  `sk-ant-`, scoped to one workspace) and OpenRouter API keys. The first key for each provider becomes active. **Use for runs**
-  changes the default for new runs only. Admins can check a key before saving it
-  (`POST /api/model-keys/check`). The page shows each key's
+- **LLM tokens.** Organization admins add Anthropic API keys (any Console key starting `sk-ant-`,
+  scoped to one workspace), OpenAI API keys, OpenRouter API keys, Gemini API keys (Google AI
+  Studio's, starting `AIza`), DeepSeek API keys and TypeSafe (Jev) API keys under LLM tokens, in
+  the organization settings' Connections, where each provider shows its logo. DeepSeek's and
+  TypeSafe's models run API-mode steps only; Google's run API-mode steps, and CLI-mode steps (a
+  preset or `.gavel.yaml` naming, say, `cli:gemini-3.8-flash`) on the Gemini CLI, whose reported
+  token counts count towards the organization's usage under its model. Each key is named, several per
+  provider. The first key for each provider becomes active. **Use for runs** changes the default
+  for new runs only. A key keeps its provider: an OpenAI API key, whose `sk-` also starts
+  Anthropic's and OpenRouter's keys and a Claude subscription, is refused when it starts as one of
+  theirs, as is a DeepSeek or TypeSafe key. `sk-` starts OpenAI's and DeepSeek's keys alike, so it
+  names neither, and TypeSafe's keys start with nothing gavel knows of; the check with the
+  provider tells them. Admins can check a key with its provider before saving it (`POST
+  /api/model-keys/check`, which lists models with it). The page shows each key's
   last four characters, who set it and when, and how many runs started with it this month and
   when the last did; platform admins see the same, read-only, on the organization's platform
-  page. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  page. An admin narrows what a key's runs may call, under its card's **Models**
+  (`PUT /api/model-keys/{id}/models`, the catalog's models and their efforts from `/api/models`): the
+  models of its provider it enables, as captain's catalog knows them (an OpenRouter key's are
+  `vendor/model`), each with the efforts it enables among those the model takes, and a default
+  model and effort; a key enabling models names a default model, and one enabling none enables
+  every model. A hosted repository's step runs on the default model of the key its model's
+  provider uses in place of the model gavel's own step prompt names (`claude`, or triage.new's
+  `api:luna:high`), keeping the mode and effort that prompt names. An organization with no key of
+  that provider runs the step on the default model of the earliest-added key its runs use of
+  another provider that runs the step's mode, OpenRouter's aside (so Google's, DeepSeek's and
+  TypeSafe's keys stand in for API-mode steps alone), or else on that provider's default model in
+  the step's mode as captain's catalog knows it: an organization with only an OpenAI key runs `claude` steps on
+  Codex as an agent. Codex has no read-only sandbox in the environment, so its plan-mode steps
+  (plan, triage, verify) are bounded by the environment alone, unenforced, and their commits are
+  discarded. A model the repository's
+  `.gavel.yaml`, its own prompt file or a preset names wins, and the run dialog and previews show
+  the model the step runs on. A step asking for a model the key its run uses doesn't enable runs on the key's
+  default model; one asking for no effort, or one the model doesn't enable there, runs at the
+  key's default effort when the model takes it, else the first the key enables for the model. The run's record, and its **Model** on the
+  Runs page, say what the step asked for then. A step's fallback models run the same way on the key
+  their own provider's runs use, a fallback naming no effort taking the step's when it is of the
+  same provider; a fallback that key doesn't enable, or whose provider the organization has no key
+  of, is dropped, and the run's record (`droppedFallbacks`) and its **Fallbacks dropped** on the
+  Runs page name it. A run's spend stops at what the model cost budgets of its model and its
+  fallbacks leave. A token can have its own budget (its card's **Budget**, which says how much of
+  it is used and when it is used up, or `PUT`/`DELETE /api/model-keys/{id}/budget`, `{"resource": "usd" or "tokens", "amount", "window"}`, the windows
+  organization budgets take), which counts the calls of the runs that started with it to its
+  provider's models, Claude's through OpenRouter included, from when it was set up: once it is
+  used up, an agent run that would use the token, for its model or a fallback's, is refused
+  saying so, the runs that started with it stop as a used-up organization budget stops them, and
+  the credential provider is refused it. A token's session limits (its card's **Limits**, or `PUT
+  /api/model-keys/{id}/session-limits`, `{"cost", "maxTurns", "maxTokens", "requestTimeout"}`, zero
+  or empty leaving one to the step) hold each agent run that started with it: the most it spends in
+  USD, its agent's turns (at most 100), the output tokens of each model call, and how long one
+  request to the provider may take before the run gives it up and retries it (a duration such as
+  `2m`, captain's `budget.requestTimeout`; Claude and API-mode runs apply it, Codex runs don't and
+  captain warns). They lower the caps a step names and never raise them, the lowest of each key a
+  run uses winning. A member's own key of a provider (a Claude subscription or Anthropic API key,
+  under their profile's Model keys) takes the place of the organization's for the agent runs they
+  start: those runs call any model, at any effort the model takes, gavel's own steps keep their
+  prompt's model on it, and a step whose prompt's provider neither has a key of runs on the
+  member's own key before another of the organization's. Their calls on it count towards the
+  organization's usage and budgets as any run's do; each session of a run's transcript records the
+  run (`session_owners.run_id`), whose keys tell its calls apart for a token's budget. An admin
+  names, for each of the organization's runtime presets, a token per provider (`PUT
+  /api/preset-model-keys/{preset id or name}`, `{"<provider>": "<token id>"}`; members read every
+  preset's with `GET /api/preset-model-keys`): a run whose presets name one uses it for that
+  provider, the last of its presets naming one winning, in place of the member's own key and the
+  one the organization's runs use, and on what that token enables. A provider its presets name
+  none for uses what it would without them. Deleting a token a preset names, while its provider
+  has others, names the one the preset uses instead, as deleting the in-use one does; deleting a
+  preset forgets its tokens. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a
   placeholder in the variable the agent reads. Substrate's credential provider resolves the URI
   by asking this gavel's `/api/credentials/fetch` with `GAVEL_CREDENTIAL_PROVIDER_TOKEN`; gavel
   answers only for an active run, asked for by that run's own environment, with the key the run
-  started with or, once that key is removed, the one runs use then. An agent run whose
-  organization has no key is refused. gavel serve logs what each run's policy injects
+  started with or, once that key is removed, the one runs use then. An agent run names the
+  provider of its step's model (`provider` in its spec, as captain resolves the model: `anthropic`
+  for Claude Code, `openai` for Codex) and is refused, saying which, when its organization has no
+  key of that provider. It is given that provider's key, and the key of each other provider its
+  fallbacks call (`fallbackProviders` in its spec), alone, so it reaches no other provider's API
+  with the organization's keys and counts only as a run of those keys; a test, lint or push-check
+  run, which names no model, is given Anthropic's key runs use. An OpenRouter step runs on
+  Claude's transport with `ANTHROPIC_BASE_URL` pointing at OpenRouter, so a run never holds
+  Anthropic's key and OpenRouter's token at once: an OpenRouter step names no fallbacks, OpenRouter
+  is never a fallback, and a run calling both is refused; saving a preset whose model chain breaks
+  either rule is refused too, and so are presets that each pass alone but together give an
+  OpenRouter model fallbacks: the step's preview and run refuse them, naming the presets. gavel
+  serve logs what each run's policy injects
   (`sandbox run <id> in substrate environment …: the egress gateway injects <host> <header> from
   <URI>`, or `no credentials`) and each key it hands out (`credential fetch for run <id>`), so a
   run that reaches the model API without its key shows whether gavel asked for the key and
@@ -395,6 +508,19 @@ own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, do
 `TestAnIdleStickySandboxIsSuspendedOnSubstrate` (`sandbox`) suspends a sticky sandbox no run used for
 `IdleSuspend`: it leaves its worker, whose allocated actors, CPU and memory drop, and the next run
 resumes it with what it wrote to its home still there. With `-v` it logs how long resuming took.
+
+`TestRunsShareTheirOrganizationsCachesOnSubstrate` (`pr/ui`) runs push checks that download a Go module
+and an npm package and lint, until a check of another repository of the organization finds all three in
+its caches. It also checks that another branch's downloads aren't shared, that another organization's
+caches start empty, and that a run goes without them when gavel-proxy is down or refuses its actor.
+It needs gavel-proxy and its CSI node plugin installed, with Substrate's external volumes enabled and
+`csi.publish.stores` holding `go-mod`, `go-build`, `pnpm` and `golangci-lint`, and is skipped unless
+`GAVEL_PROXY_URL` is gavel-proxy's address from the host. `GAVEL_PROXY_SECRETS` is a directory with
+gavel-proxy's `ca.crt`, its `service-token` and the grant key `grant.key`. gavel-proxy's
+`auth.issuer` must be `GAVEL_PROXY_SOURCE_URL`, an https address of the host in the cluster, which the
+test serves at `GAVEL_PROXY_SOURCE_LISTEN` with `source.crt` and `source.key` from the same directory.
+`GAVEL_SUBSTRATE_IMAGE`, when set, is the runner image, by digest, its runs use in place of the
+template's, such as one holding this tree's gavel.
 
 `TestOrgBudgetsHoldOnSubstrate` (`pr/ui`) holds an organization's push checks to its budgets: they
 run from its own copy of the runner template at its size (1 core, 1 GiB, read from

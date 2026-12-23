@@ -249,9 +249,6 @@ var _ = Describe("Supervisor", func() {
 	})
 
 	It("detects the TCP port a supervised process listens on", func() {
-		if _, err := exec.LookPath("lsof"); err != nil {
-			Skip("lsof not installed")
-		}
 		py, err := exec.LookPath("python3")
 		if err != nil {
 			Skip("python3 not installed")
@@ -268,9 +265,6 @@ var _ = Describe("Supervisor", func() {
 	})
 
 	It("detects every port a single process listens on", func() {
-		if _, err := exec.LookPath("lsof"); err != nil {
-			Skip("lsof not installed")
-		}
 		py, err := exec.LookPath("python3")
 		if err != nil {
 			Skip("python3 not installed")
@@ -292,9 +286,6 @@ var _ = Describe("Supervisor", func() {
 	})
 
 	It("stays 'starting' until the port is re-detected on restart", func() {
-		if _, err := exec.LookPath("lsof"); err != nil {
-			Skip("lsof not installed")
-		}
 		py, err := exec.LookPath("python3")
 		if err != nil {
 			Skip("python3 not installed")

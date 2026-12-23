@@ -1,5 +1,6 @@
 import { pngBlob } from "../comments/png-blob";
 import type { UploadedAttachment } from "../comments/gavel-todo";
+import { serverOrigin } from "./settings";
 
 /** The server may answer with a path relative to itself; the todo body needs a URL that works anywhere. */
 export function absoluteAttachmentUrl(pathOrUrl: string, server: string): string {
@@ -15,7 +16,7 @@ export function absoluteAttachmentUrl(pathOrUrl: string, server: string): string
 export async function uploadAttachment(options: { server: string; dataUrl: string; name: string; fetcher?: typeof fetch }): Promise<UploadedAttachment> {
   const form = new FormData();
   form.append("attachment", pngBlob(options.dataUrl), options.name);
-  const response = await (options.fetcher ?? fetch)(`${options.server}/api/todos/attachments`, { method: "POST", body: form });
+  const response = await (options.fetcher ?? fetch)(`${serverOrigin(options.server)}/api/todos/attachments`, { method: "POST", body: form, redirect: "error" });
   const data = (await response.json().catch(() => ({}))) as { error?: string; attachments?: { url?: string; filename?: string }[] };
   if (!response.ok) throw new Error(data.error || `screenshot upload failed (HTTP ${response.status})`);
   const attachment = data.attachments?.[0];

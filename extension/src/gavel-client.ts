@@ -4,6 +4,7 @@ import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/age
 import type { StoredComment } from "../contracts/comments-store";
 import type { CacheResourceParams } from "@flanksource/clicky-ui/hooks";
 import { externalUrl, type Selection } from "../host/model";
+import { serverOrigin } from "./settings";
 import { CACHE_DATA_PATH, CACHE_HEADERS, readCacheRows, type CacheRows } from "./cache-data";
 import {
   bodyFor,
@@ -116,7 +117,8 @@ async function request(options: { url: URL; init?: RequestInit; fetch: typeof fe
   const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
   const signal = init.signal ? AbortSignal.any([init.signal, timeout.signal]) : timeout.signal;
   try {
-    const response = await options.fetch(url, { ...init, signal });
+    serverOrigin(url.href);
+    const response = await options.fetch(url, { ...init, signal, redirect: "error" });
     if (!response.ok) throw await failure(response, url, method);
     return { status: response.status, text: await response.text(), headers: response.headers };
   } catch (cause) {
@@ -236,6 +238,11 @@ export class GavelClient {
     };
   }
 
+  /** AI delivery; a session it has to start runs on `runtime` (gavel's default without one). */
+  aiTarget(runtime: AgentSessionRuntime | undefined): DeliverTarget {
+    return { kind: "ai", ...(runtime ? { runOptions: { spec: runtime.spec, ...(runtime.presets ? { presets: runtime.presets } : {}) } } : {}) };
+  }
+
   /**
    * Every comment on `page`, oldest first, from the cached comments listing, with the cursor of
    * the comment change feed as it stood before they were read: a feed opened after it misses none.
@@ -280,7 +287,9 @@ export class GavelClient {
   /** One lifecycle action (`resolve`, `reopen`, `close`, `acknowledge`, `assign`, `delete`, ...) on a thread root. */
   async act(options: { id: string; version: number; action: string } & Partial<Omit<Action, "id" | "expectedVersion" | "action">>): Promise<StoredComment> {
     const { id, version, action, ...extra } = options;
-    const updated = await this.post<NativeComment>(`/${encodeURIComponent(id)}/${action}`, { expectedVersion: version, ...extra });
+    // Clicky registers delete as POST /comments/{id}, without an action suffix.
+    const path = `/${encodeURIComponent(id)}` + (action === "delete" ? "" : `/${action}`);
+    const updated = await this.post<NativeComment>(path, { expectedVersion: version, ...extra });
     return project(updated, { attachmentUrl: this.attachmentUrl })[0]!;
   }
 
@@ -289,10 +298,6 @@ export class GavelClient {
     const diff = await this.json<GitDiffPayload>(this.url(`/${encodeURIComponent(rootId)}/proposals/${encodeURIComponent(replyId)}/diff`));
     if (typeof diff?.diff !== "string") throw new Error(`Gavel returned an invalid proposal diff for reply ${replyId}`);
     return diff;
-  }
-
-  async batch(actions: Action[]): Promise<NativeComment[]> {
-    return this.post<NativeComment[]>("/batch", actions);
   }
 
   /** Replies on thread `root`; returns the thread, root first. */

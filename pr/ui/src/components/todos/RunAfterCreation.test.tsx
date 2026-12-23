@@ -9,13 +9,14 @@ import { Button } from '@flanksource/clicky-ui/components';
 import { rememberTodoRunOptions } from './run';
 import { setAuthMode } from '../../query';
 import { CREATE_MODEL as MODEL, CREATE_RUNTIME_CONTEXT as context } from './createRuntimeTestHelpers';
-const runtime = vi.hoisted(() => ({ loading: false, error: '', dirs: [] as string[] }));
+const runtime = vi.hoisted(() => ({ loading: false, error: '', dirs: [] as string[], defaultModel: '' }));
 
 vi.mock('./run', async importOriginal => ({
   ...await importOriginal<typeof import('./run')>(),
   useTodoRunContext: ({ dir }: { dir: string }) => {
     runtime.dirs.push(dir);
-    return { context: runtime.loading ? null : runtime.error ? { ...context, modes: [] } : context, loading: runtime.loading, error: runtime.error };
+    const ready = runtime.defaultModel ? { ...context, promptDefaults: { plan: { model: runtime.defaultModel } } } : context;
+    return { context: runtime.loading ? null : runtime.error ? { ...context, modes: [] } : ready, loading: runtime.loading, error: runtime.error };
   },
 }));
 
@@ -33,9 +34,10 @@ const STEPS_BY_STATUS: Record<string, { name: string; label: string; prompt: str
   ],
 };
 
-function stubSteps() {
+function stubSteps(menu: unknown[] = []) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://gavel.test');
+    if (url.pathname === '/api/chat/models') return Response.json(menu);
     expect(url.pathname).toBe('/api/todos/new/steps');
     expect(url.searchParams.get('dir')).toMatch(/^\/work\//);
     return { ok: true, status: 200, json: async () => ({ steps: STEPS_BY_STATUS[url.searchParams.get('status') ?? ''] ?? [] }) };
@@ -74,6 +76,7 @@ beforeEach(() => {
   runtime.loading = false;
   runtime.error = '';
   runtime.dirs = [];
+  runtime.defaultModel = '';
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -168,21 +171,70 @@ describe('RunAfterCreation', () => {
     expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high', budget: { timeout: '3m' } } });
   });
 
-  it('offers a hosted org no runtime choice and sends none of a remembered one: its runs use the repository\'s runtime', async () => {
+  it('keeps remembered effort and presets but drops the local model when switching to hosted mode', async () => {
+    rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high' } });
     setAuthMode('clerk', vi.fn());
     try {
-      rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high' } });
       stubSteps();
       renderHarness();
       await waitFor(() => expect(options()).toContain('Plan'));
       fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
       expect(screen.queryByRole('button', { name: 'plan runtime' })).toBeNull();
-      expect(payload()).toEqual({ title: 't', step: 'plan', spec: { effort: 'high' } });
+      expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer'], spec: { effort: 'high' } });
       fireEvent.click(screen.getByRole('button', { name: 'Capture run' }));
-      expect(JSON.parse(screen.getByLabelText('submitted').textContent ?? '')).toEqual({ dir: DIR, step: 'plan', spec: { effort: 'high' } });
+      expect(JSON.parse(screen.getByLabelText('submitted').textContent ?? '')).toEqual({ dir: DIR, step: 'plan', presets: ['reviewer'], spec: { effort: 'high' } });
     } finally {
       setAuthMode('none', vi.fn());
     }
+  });
+
+  it('keeps a hosted todo with a run from saving while no key runs its default model\'s provider, leaving the model menu open', async () => {
+    setAuthMode('clerk', vi.fn());
+    runtime.defaultModel = 'claude-opus-5-5';
+    try {
+      stubSteps([{ id: 'qwen', label: 'Qwen3 Coder', provider: 'openrouter', runtime: { model: 'openrouter/qwen/qwen3-coder' } }]);
+      renderHarness();
+      await waitFor(() => expect(options()).toContain('Plan'));
+      fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
+      const reason = 'Pick a model: this organization has no Anthropic key for the default model, claude-opus-5-5.';
+      expect(await screen.findByText(reason)).toBeTruthy();
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+      expect(screen.getByPlaceholderText<HTMLInputElement>('Pick a model').disabled).toBe(false);
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('shows a hosted org the presets its run after creation applies, in a Presets menu that changes and remembers them per step', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'] });
+      stubSteps();
+      const { unmount } = renderHarness();
+      await waitFor(() => expect(options()).toContain('Plan'));
+      fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
+      const menu = screen.getByRole('button', { name: 'Plan presets' });
+      expect(menu.textContent).toContain('Reviewer');
+      fireEvent.click(menu);
+      fireEvent.click(await screen.findByText('Tester'));
+      expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer', 'tester'], spec: {} });
+      unmount();
+
+      renderHarness();
+      await waitFor(() => expect(options()).toContain('Plan'));
+      expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer', 'tester'], spec: {} });
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('offers a local dashboard its runtime choice, not a Presets menu', async () => {
+    stubSteps();
+    renderHarness();
+    await waitFor(() => expect(options()).toContain('Plan'));
+    fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
+    expect(screen.getByRole('button', { name: 'plan runtime' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Plan presets' })).toBeNull();
   });
 
   it.each(['loading', 'error'] as const)('blocks a selected run when runtime context is %s but allows None', async state => {

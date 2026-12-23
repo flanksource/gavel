@@ -256,6 +256,7 @@ export function reconcileTodoRunOptions(action: string, options: TodoRunOptions,
 export function loadLastTodoRunOptions(action: string, context?: RunContext | null): TodoRunOptions {
 	const state = readRunChoiceState();
 	const options = normalizeRunOptions(action, state.last[action] ?? defaultRunOptionsForAction(action, context));
+	if (!runtimeChoiceVisible(currentAuthMode())) return { step: action, presets: options.presets, spec: { effort: options.spec?.effort } };
 	return context ? reconcileTodoRunOptions(action, options, context) : options;
 }
 
@@ -273,8 +274,8 @@ export function loadRecentAdvancedTodoRunOptions(action: string, context?: RunCo
 }
 
 export function rememberTodoRunOptions(action: string, options: TodoRunOptions, advanced = false): TodoRunOptions {
-  // reuseBranch names one todo's branch choice, so it is never replayed onto the next todo.
-  const { reuseBranch: _reuseBranch, ...remembered } = options;
+  // Remember presets, but keep branch and hosted model choices scoped to this run.
+  const { reuseBranch: _reuseBranch, hostedModel, ...remembered } = options;
   const nextOptions = withoutPromptContent(normalizeRunOptions(action, remembered));
   const state = readRunChoiceState();
   state.last[action] = nextOptions;
@@ -284,7 +285,7 @@ export function rememberTodoRunOptions(action: string, options: TodoRunOptions, 
     state.recentAdvanced[action] = [nextOptions, ...recent].slice(0, 3);
   }
   writeRunChoiceState(state);
-  return nextOptions;
+  return hostedModel ? { ...nextOptions, hostedModel } : nextOptions;
 }
 
 export function rememberTodoRunOptionsForMode(options: TodoRunOptions, advanced = false): TodoRunOptions {
@@ -294,13 +295,14 @@ export function rememberTodoRunOptionsForMode(options: TodoRunOptions, advanced 
 // runtimeChoiceKeys are the spec fields that choose a run's runtime.
 const runtimeChoiceKeys = ["model", "id", "provider", "mode", "fallbacks"];
 
-// runRequestRuntime is a run request as mode lets it choose its runtime: a hosted org's runs use
-// the repository's runtime for each step, so they send no model, mode or presets.
-export function runRequestRuntime<T extends { presets?: string[]; spec?: object }>(body: T, mode: AuthMode): T {
+// Hosted runs inherit the repository runtime unless the user explicitly picked
+// a model. Keep organization presets, but never replay a local spec.model.
+export function runRequestRuntime<T extends { presets?: string[]; runtimeProfile?: string; spec?: object }>(body: T, mode: AuthMode, hostedModel?: string): T {
   if (runtimeChoiceVisible(mode)) return body;
-  const { presets: _presets, ...rest } = body;
-  if (!body.spec) return rest as T;
-  const spec = Object.fromEntries(Object.entries(body.spec).filter(([key]) => !runtimeChoiceKeys.includes(key)));
+  const { runtimeProfile: _profile, ...rest } = body;
+  if (!body.spec && !hostedModel) return rest as T;
+  const spec = Object.fromEntries(Object.entries(body.spec ?? {}).filter(([key]) => !runtimeChoiceKeys.includes(key)));
+  if (hostedModel) spec.model = hostedModel;
   return { ...rest, spec } as T;
 }
 
@@ -330,7 +332,7 @@ export function useTodoRun(dir: string) {
             resume: options.resume,
             force: options.force,
             reuseBranch: options.reuseBranch,
-          }, currentAuthMode())),
+          }, currentAuthMode(), options.hostedModel)),
         },
         `Failed to run todo ${ref}`,
         resolved => updateTodoLaunchProgress(client, dir, ref, previous => ({ ...previous, status: 'resolved', step: resolved.step, spec: resolved.spec, specYaml: resolved.specYaml })),
@@ -385,12 +387,12 @@ export function useTodoRun(dir: string) {
 export function useTodoRunPreview(dir: string) {
   return useMutation({
     mutationKey: ["todos", "run", "preview", { dir: dir.trim() }],
-    mutationFn: ({ body, signal }: { body: TodoRunRequestPayload; signal?: AbortSignal }) => todoMutationJSON<TodoRunPreviewResponse>(
+    mutationFn: ({ body, signal, hostedModel }: { body: TodoRunRequestPayload; signal?: AbortSignal; hostedModel?: string }) => todoMutationJSON<TodoRunPreviewResponse>(
       `/api/todos/run/preview?${todoQuery(dir)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(runRequestRuntime(body, currentAuthMode())),
+        body: JSON.stringify(runRequestRuntime(body, currentAuthMode(), hostedModel)),
         signal,
       },
       "Failed to preview todo run",

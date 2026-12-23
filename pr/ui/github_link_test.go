@@ -72,6 +72,12 @@ func TestGitHubLink(t *testing.T) {
 		assert.Equal(t, ada, got.User)
 	})
 
+	t.Run("app says the organization has no installation linked", func(t *testing.T) {
+		rec := serve(http.MethodGet, "/api/github/app", "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.JSONEq(t, `{"configured": true, "connected": false}`, rec.Body.String())
+	})
+
 	t.Run("setup refuses what it can't trust", func(t *testing.T) {
 		for name, test := range map[string]struct {
 			rec    *httptest.ResponseRecorder
@@ -111,21 +117,21 @@ func TestGitHubLink(t *testing.T) {
 	})
 
 	t.Run("installations lists what the user's GitHub account can reach, and who has each", func(t *testing.T) {
-		gh.Install(44, github.InstallationAccount{Login: "ada", Type: "User"}, github.InstallationRepo{ID: 3, FullName: "ada/tools", DefaultBranch: "main"})
+		gh.Install(44, github.InstallationAccount{Login: "ada", Type: "User", AvatarURL: "https://avatars.githubusercontent.com/u/44"}, github.InstallationRepo{ID: 3, FullName: "ada/tools", DefaultBranch: "main"})
 		gh.GrantUser("ghu_ada", 42, 43, 44)
 		rec := serve(http.MethodGet, "/api/github/installations", "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.JSONEq(t, `[
 			{"id": 42, "account": "acme", "accountType": "Organization", "status": "linked"},
 			{"id": 43, "account": "acme", "accountType": "Organization", "status": "linked_elsewhere"},
-			{"id": 44, "account": "ada", "accountType": "User", "status": "available"}
+			{"id": 44, "account": "ada", "accountType": "User", "avatarUrl": "https://avatars.githubusercontent.com/u/44", "status": "available"}
 		]`, rec.Body.String())
 	})
 
-	t.Run("app says this gavel has a GitHub App", func(t *testing.T) {
+	t.Run("app says this gavel has a GitHub App, and the organization an installation linked", func(t *testing.T) {
 		rec := serve(http.MethodGet, "/api/github/app", "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		assert.JSONEq(t, `{"configured": true}`, rec.Body.String())
+		assert.JSONEq(t, `{"configured": true, "connected": true}`, rec.Body.String())
 	})
 
 	t.Run("installations tells a user whose account isn't connected to GitHub how to connect it", func(t *testing.T) {
@@ -182,7 +188,7 @@ func TestGitHubWithoutAnApp(t *testing.T) {
 
 	rec := serve(http.MethodGet, "/api/github/app")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.JSONEq(t, `{"configured": false}`, rec.Body.String())
+	assert.JSONEq(t, `{"configured": false, "connected": false}`, rec.Body.String())
 
 	for _, route := range []struct{ method, target string }{
 		{http.MethodGet, "/api/github/installations"},

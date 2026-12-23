@@ -68,6 +68,9 @@ type Request struct {
 	Remote lifecycle.RemoteRunner
 	// PRs, with Remote, is the client a linked PR is read through: the organization's.
 	PRs func(ctx context.Context, url string) (provider.Client, int, error)
+	// ModelDefault, with Remote, is the model the organization's LLM tokens give in place of one
+	// gavel's own prompt names (see lifecycle.Host.ModelDefault).
+	ModelDefault func(ctx context.Context, provider string, mode api.RuntimeMode) (string, error)
 	// Scope is who the run acts for. Its tools and writes see and change only what Scope's
 	// user may, such as none of another member's private todos. The zero Scope acts for the
 	// local organization with no user.

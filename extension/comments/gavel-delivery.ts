@@ -35,6 +35,14 @@ export type DeliverTarget =
       edits?: CommentEdits;
       /** Skips the group's recorded session, launches a new one and records it for the group. */
       fresh?: boolean;
+    }
+  | {
+      /** An AI delivers to the live or recent session of the project the thread belongs to, or starts `prompt` when none fits. */
+      kind: "ai";
+      /** Unset takes the page's comment agent rule, as `runOptions` does. */
+      prompt?: string;
+      runOptions?: RunOptions;
+      edits?: CommentEdits;
     };
 
 /**
@@ -77,7 +85,8 @@ export type CommentAgentSettings = {
 
 export type CommentAgentPatch = { [Field in keyof CommentAgent]?: CommentAgent[Field] | null };
 
-export type CreateDeliveryChoice = { defaultSessionId?: string; mentionId?: string };
+/** Where a draft goes: a picked mention, one written in the body, then `defaultSessionId` or `defaultTarget` (one of them at most). */
+export type CreateDeliveryChoice = { defaultSessionId?: string; defaultTarget?: DeliverTarget; mentionId?: string };
 
 export type CreateDeliveryPreview = {
   route?: { source: string; target: DeliverTarget; assign?: boolean };

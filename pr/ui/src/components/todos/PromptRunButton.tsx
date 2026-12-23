@@ -4,7 +4,9 @@ import { Button, DropdownMenu, Modal } from '@flanksource/clicky-ui/components';
 import { UiChevronDown, UiCog, UiHistory, UiPlay, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoRunOptions } from '../../types';
 import { Spinner } from '../../icons/Spinner';
+import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
+import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 import {
   TodoRunContextError,
   defaultRunOptionsForAction,
@@ -176,8 +178,12 @@ export function PromptRunButton({
 }) {
   const { context, loading: contextLoading, error: contextError } = useTodoRunContext({ dir, enabled: !disabled });
   const [revision, setRevision] = useState(0);
-  const options = context ? loadPromptRunOptions(scope, context) : defaultRunOptionsForAction(scope === 'verification' ? 'verify' : 'run');
-  const recent = context ? loadRecentPromptRunOptions(scope, context) : [];
+  const hosted = !runtimeChoiceVisible(currentAuthMode());
+  const [model, setModel] = useState<string>();
+  const step = scope === 'verification' ? 'verify' : 'run';
+  const toPick = useHostedModelCheck(hosted)(context?.promptDefaults?.[step]?.model, model);
+  const options = context ? loadPromptRunOptions(scope, context) : defaultRunOptionsForAction(step);
+  const recent = !hosted && context ? loadRecentPromptRunOptions(scope, context) : [];
   const unavailable = contextLoading || !context || !!contextError;
   const PrimaryIcon = loading ? Spinner : icon;
 
@@ -190,7 +196,9 @@ export function PromptRunButton({
 
   function run() {
     if (!context) return;
-    onRun(rememberPromptRunOptions(scope, options, context));
+    onRun(hosted
+      ? { step, presets: options.presets, spec: { effort: options.spec?.effort }, hostedModel: model }
+      : rememberPromptRunOptions(scope, options, context));
   }
 
   return (
@@ -199,15 +207,17 @@ export function PromptRunButton({
         <Button
           variant="ghost"
           type="button"
-          disabled={disabled || unavailable}
+          disabled={disabled || unavailable || !!toPick}
           onClick={run}
           className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
-          title={title}
+          title={toPick ?? title}
         >
           <PrimaryIcon className="text-xs" />
           <span>{label}</span>
         </Button>
-        {context && !contextError ? (
+        {hosted && <HostedModelPicker label={`${label} model`} value={model} onChange={setModel}
+          placeholder={context?.promptDefaults?.[step]?.model} disabled={disabled || unavailable} />}
+        {context && !contextError ? (!hosted ? (
           <TodoRunRuntimeBar
             action="run"
             context={context}
@@ -216,11 +226,13 @@ export function PromptRunButton({
             onChange={selected => select(selected)}
           />
         ) : (
+          <TodoRunPresetsMenu label={label} context={context} options={options} disabled={disabled || unavailable} onChange={selected => select(selected)} />
+        )) : (
           <Button variant="outline" size="sm" type="button" disabled title={`${label} runtime unavailable`} aria-label={`${label} runtime unavailable`} className="h-8 px-2 text-xs">
             Runtime
           </Button>
         )}
-        {context && !contextError ? (
+        {!hosted && (context && !contextError ? (
           <DropdownMenu
             align="right"
             menuLabel={`${label} history and advanced options`}
@@ -288,7 +300,7 @@ export function PromptRunButton({
           <Button variant="ghost" size="icon" type="button" disabled title={`${label} history and advanced options`} aria-label={`${label} history and advanced options`} className="h-8 w-8 rounded-md">
             <UiChevronDown className="text-xs" />
           </Button>
-        )}
+        ))}
       </div>
       <TodoRunContextError error={contextError} />
     </div>

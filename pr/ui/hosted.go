@@ -18,7 +18,7 @@ import (
 // ("GET /api/x" for an any-method "/api/x"). Any other route is 404 in hosted mode,
 // so a route added later stays off until it is known to be org-scoped. Projects are
 // the organization's repositories and todos live in them (see hosted_workspaces.go);
-// runtime presets still resolve from the host's directories, so they stay off.
+// runtime presets are the organization's (see runtime_presets.go).
 var hostedPassThrough = []string{
 	"/_assets/", "/favicon.svg", "/manifest.webmanifest", "/brand/gavel-logo.svg", "/brand/menubar.png",
 	"/brand/menubar-unread.png", "/brand/apple-touch-icon.png", "/brand/icon-192.png", "/brand/icon-512.png",
@@ -27,8 +27,11 @@ var hostedPassThrough = []string{
 	"GET /api/ssh-keys", "POST /api/ssh-keys", "DELETE /api/ssh-keys/{id}",
 	"GET /api/filters", "GET /api/filters/{name}", "POST /api/filters/{name}/values", "DELETE /api/filters/{name}/values",
 	"GET /api/commit-identity", "PUT /api/commit-identity",
-	"GET /api/model-keys", "POST /api/model-keys", "POST /api/model-keys/check", "PATCH /api/model-keys/{id}", "POST /api/model-keys/{id}/use",
-	"DELETE /api/model-keys/{id}",
+	"GET /api/model-keys", "POST /api/model-keys", "POST /api/model-keys/check", "PATCH /api/model-keys/{id}", "PUT /api/model-keys/{id}/models", "POST /api/model-keys/{id}/use",
+	"DELETE /api/model-keys/{id}", "PUT /api/model-keys/{id}/budget", "DELETE /api/model-keys/{id}/budget",
+	"PUT /api/model-keys/{id}/session-limits", "GET /api/preset-model-keys", "PUT /api/preset-model-keys/{id}",
+	"GET /api/settings/runtime-presets", "POST /api/settings/runtime-presets", "PUT /api/settings/runtime-presets/{id}",
+	"DELETE /api/settings/runtime-presets/{id}", "POST /api/settings/runtime-presets/resolve",
 	"GET /api/personal-model-keys", "PUT /api/personal-model-keys", "DELETE /api/personal-model-keys/{id}",
 	// The organization's git connections (see connections.go). Validating one dials it, which
 	// stays off until hosted dials are limited to public addresses.
@@ -79,13 +82,15 @@ var hostedPassThrough = []string{
 	"GET /api/v1/comments/events", "GET /api/v1/comments/{id}/capabilities", "POST /api/v1/comments/{id}/read", "POST /api/v1/comments/read",
 	"POST /api/v1/comments/{id}/reply", "POST /api/v1/comments/{id}/assign", "POST /api/v1/comments/{id}/acknowledge",
 	"POST /api/v1/comments/{id}/edit", "POST /api/v1/comments/{id}/resolve", "POST /api/v1/comments/{id}/close", "POST /api/v1/comments/{id}/reopen",
-	"POST /api/v1/comments/{id}/edit-reply",
+	// Clicky registers the delete action on the thread itself.
+	"POST /api/v1/comments/{id}", "POST /api/v1/comments/{id}/edit-reply", "POST /api/v1/comments/{id}/delete-reply",
 	"POST /api/v1/comments/sync", "POST /api/v1/comments/{id}/publish", "POST /api/v1/comments/{id}/publish-reply",
 	"POST /api/v1/comments/{id}/resolve-native", "POST /api/v1/comments/{id}/reopen-native", "GET /api/v1/comments/{id}/operation",
 	"POST /api/v1/comments/{id}/attachments", "GET /api/v1/comments/{id}/attachments/{attachment}",
-	// A hosted organization's comments have no agent routes, so the preview finds none.
+	// Only fresh sandbox runs. No session launch, settings writes or local proposals.
+	"POST /api/v1/sessions/{id}/stop-comment",
+	"POST /api/v1/comments/{id}/deliver", "POST /api/v1/comments/{id}/deliver/preview",
 	"POST /api/v1/comments/delivery/preview",
-	// Hosted comments have no agent delivery, so these answer 501, which clients read as agents off.
 	"GET /api/v1/comments/agent-sessions", "GET /api/v1/comments/mentionables", "GET /api/v1/comments/agent",
 	"POST /api/v1/todo/steps", "DELETE /api/v1/todo/{id}/delete", "PUT /api/v1/todo/{id}/edit",
 	"POST /api/v1/todo/{id}/comment", "POST /api/v1/todo/{id}/labels", "POST /api/v1/todo/{id}/priority",

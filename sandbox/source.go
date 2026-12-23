@@ -43,6 +43,9 @@ const RepoColumns = `id, org_id AS org, source, name, COALESCE(github_repo_id, 0
 	COALESCE(installation_id, 0) AS installation_id, connection_id, COALESCE(remote_url, '') AS remote_url,
 	COALESCE(default_branch, '') AS default_branch`
 
+// GrantRepoName is the name of repository r of organization o in workspace grants.
+const GrantRepoName = `lower(CASE WHEN r.source = 'push' THEN o.slug || '/' || r.name ELSE r.name END)`
+
 // ErrRepoNotFound is a repository the organization doesn't have.
 var ErrRepoNotFound = errors.New("repository not found")
 

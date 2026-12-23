@@ -128,6 +128,7 @@ func proposalDiffPath(id map[string]any) map[string]any {
 func draftDeliverySchema() map[string]any {
 	return map[string]any{"type": "object", "description": "Draft delivery choices, exclusive with deliver", "properties": map[string]any{
 		"defaultSessionId": map[string]string{"type": "string", "description": "Use this session when the draft does not address an agent"},
+		"defaultTarget":    map[string]string{"type": "object", "description": "Use this delivery target, as deliver takes, when the draft does not address an agent; exclusive with defaultSessionId"},
 		"mentionId":        map[string]string{"type": "string", "description": "A selected ID from the target's mentionables"},
 	}}
 }
@@ -135,10 +136,11 @@ func draftDeliverySchema() map[string]any {
 // deliveryPaths are the agent delivery operations RegisterDeliveryRoutes mounts.
 func deliveryPaths(id map[string]any, parameter func(name, kind string, required bool) map[string]any) map[string]any {
 	str := map[string]string{"type": "string"}
-	target := map[string]any{"type": "object", "required": []string{"kind"}, "description": "Deliver to a Captain session or a managed run.", "properties": map[string]any{
-		"kind":       map[string]any{"type": "string", "enum": []string{"session", "run"}},
+	target := map[string]any{"type": "object", "required": []string{"kind"}, "description": "Deliver to a Captain session, a managed run, or (kind ai) wherever an AI finds the thread belongs: a live or recent session of the project and its worktrees, or a new run of prompt when none fits.", "properties": map[string]any{
+		"kind":       map[string]any{"type": "string", "enum": []string{"session", "run", "ai"}},
 		"sessionId":  map[string]string{"type": "string", "description": "Captain session ID"},
 		"prompt":     str,
+		"specHash":   map[string]string{"type": "string", "description": "For explicit hosted sends, the specHash returned by the thread's delivery preview."},
 		"runOptions": map[string]string{"type": "object"},
 		"groupKey":   str,
 		"fresh":      map[string]string{"type": "boolean", "description": "Run targets only. Start a new session and make it the group's current session."},
@@ -189,7 +191,7 @@ func deliveryPaths(id map[string]any, parameter func(name, kind string, required
 			"get":  map[string]any{"operationId": "comments-agent-sessions", "summary": "List deliverable sessions; group narrows to the current session of that group and requires scope", "parameters": []any{parameter("scope", "string", false), parameter("group", "string", false), parameter("all", "string", false)}, "responses": sessionsResponses(ok)},
 			"post": startSessionOperation(body, ok),
 		},
-		"/comments/mentionables": map[string]any{"get": map[string]any{"operationId": "comments-mentionables", "summary": "List the agents a comment on a target addresses with an @name token: @agent (its comment agent rule), @<runtime family> (a fresh run of its default agent model) and @<session slug>", "parameters": []any{parameter("scope", "string", true), parameter("target", "string", true)}, "responses": mentionablesResponses(ok)}},
+		"/comments/mentionables": map[string]any{"get": map[string]any{"operationId": "comments-mentionables", "summary": "List the agents a comment on a target addresses with an @name token: @agent (its comment agent rule), @ai (AI delivery), @<runtime family> (a fresh run of its default agent model) and @<session slug>", "parameters": []any{parameter("scope", "string", true), parameter("target", "string", true)}, "responses": mentionablesResponses(ok)}},
 		"/comments/deliver":      map[string]any{"post": map[string]any{"operationId": "comments-deliver-batch", "summary": "Deliver several threads of one scope to one target in a single message", "requestBody": body(batchBody), "responses": batchResponses}},
 		"/comments/delivery/preview": map[string]any{"post": map[string]any{
 			"operationId": "comments-create-delivery-preview", "summary": "Resolve delivery for a new human-review comment without posting it",
@@ -204,7 +206,7 @@ func deliveryPaths(id map[string]any, parameter func(name, kind string, required
 // mentionablesResponses describe GET /comments/mentionables: comments.Mentionable items.
 func mentionablesResponses(ok func(string) map[string]any) map[string]any {
 	mentionable := map[string]any{"type": "object", "required": []string{"id", "name", "kind"}, "properties": map[string]any{
-		"id":   map[string]string{"type": "string", "description": `"agent", "runtime:<family>" or "session:<id>"`},
+		"id":   map[string]string{"type": "string", "description": `"agent", "ai", "runtime:<family>" or "session:<id>"`},
 		"name": map[string]string{"type": "string", "description": "The @name: agent, a runtime family, or a session's captain slug (a managed session without one: its label as a slug; else its id). A session whose name agent or a runtime holds is not listed; sessions sharing a name are listed as <name>-<first 8 of id>"},
 		"kind": map[string]any{"type": "string", "enum": []string{"agent"}},
 	}}

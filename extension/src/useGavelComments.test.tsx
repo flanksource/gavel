@@ -56,7 +56,6 @@ function fakeClient(overrides: Record<string, unknown> = {}) {
     eventsUrl,
     list: vi.fn(async () => listing([root, reply])),
     act: vi.fn(async () => root),
-    batch: vi.fn(async () => []),
     reply: vi.fn(async () => [root, reply]),
     create: vi.fn(async () => root),
     deliver: vi.fn(async () => root),
@@ -100,7 +99,7 @@ it("replies on the thread root and deletes a reply through its root", async () =
   await act(() => result.current.reply({ parentId: "m-1", body: "Thanks" }));
   expect(calls.reply).toHaveBeenCalledWith({ page, root: "c-1", version: 4, body: "Thanks" });
   await act(() => result.current.remove("m-1"));
-  expect(calls.batch).toHaveBeenCalledWith([{ id: "c-1", expectedVersion: 4, action: "delete-reply", messageId: "m-1" }]);
+  expect(calls.act).toHaveBeenLastCalledWith({ id: "c-1", version: 4, action: "delete-reply", messageId: "m-1" });
   await act(() => result.current.remove("c-1"));
   expect(calls.act).toHaveBeenLastCalledWith({ id: "c-1", version: 4, action: "delete" });
 });

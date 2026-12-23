@@ -182,6 +182,7 @@ func (s *Server) registerTodoRoutes(mux *http.ServeMux) {
 	captainSessions := http.StripPrefix("/api/v1/sessions", captaincli.SessionHandler())
 	mux.Handle("/api/v1/sessions/", captainSessions)
 	mux.Handle("GET /api/v1/sessions/{id}", s.captainSessionRead(captainSessions))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/stop-comment", s.stopCommentRun)
 	// Prompt runs started through POST /api/v1/prompt/run are followed, stopped
 	// and messaged here; their transcript is the session above.
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
@@ -226,8 +227,14 @@ func (s *Server) registerAccountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/model-keys", s.handleModelKeyAdd)
 	mux.HandleFunc("POST /api/model-keys/check", s.handleModelKeyCheck)
 	mux.HandleFunc("PATCH /api/model-keys/{id}", s.handleModelKeyEdit)
+	mux.HandleFunc("PUT /api/model-keys/{id}/models", s.handleModelKeyModels)
+	mux.HandleFunc("PUT /api/model-keys/{id}/budget", s.handleModelKeyBudget)
+	mux.HandleFunc("DELETE /api/model-keys/{id}/budget", s.handleModelKeyBudget)
+	mux.HandleFunc("PUT /api/model-keys/{id}/session-limits", s.handleModelKeySessionLimits)
 	mux.HandleFunc("POST /api/model-keys/{id}/use", s.handleModelKeyUse)
 	mux.HandleFunc("DELETE /api/model-keys/{id}", s.handleModelKeyDelete)
+	mux.HandleFunc("GET /api/preset-model-keys", s.handleModelKeyPresetList)
+	mux.HandleFunc("PUT /api/preset-model-keys/{id}", s.handleModelKeyPresetSet)
 	mux.HandleFunc("GET /api/personal-model-keys", s.handlePersonalModelKeyList)
 	mux.HandleFunc("PUT /api/personal-model-keys", s.handlePersonalModelKeySet)
 	mux.HandleFunc("DELETE /api/personal-model-keys/{id}", s.handlePersonalModelKeyDelete)

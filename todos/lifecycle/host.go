@@ -30,6 +30,9 @@ type Host struct {
 	Catalog  runtimeprofiles.CatalogFactory
 	Saved    *captainconfig.Config
 	hosted   bool
+	// namespace is, for a hosted repository, its organization's namespace of captain's runtime
+	// presets and profiles.
+	namespace string
 	// Preview holds back a triage verdict that would close a TODO — merge-into or
 	// duplicate-of — and reports what it would have done instead.
 	//
@@ -43,6 +46,10 @@ type Host struct {
 	// PRs, when set, is the client a linked PR is read through, and its number: a
 	// hosted organization's GitHub App. Nil resolves it with this host's credentials.
 	PRs func(ctx context.Context, url string) (provider.Client, int, error)
+	// ModelDefault, for a hosted repository, is the model one of the organization's LLM tokens
+	// gives in place of a model of provider, in mode, that gavel's own prompt names, empty for
+	// none: a step runs on it in mode. Nil leaves gavel's model.
+	ModelDefault func(ctx context.Context, provider string, mode api.RuntimeMode) (string, error)
 }
 
 // NewHost loads the project's configuration and lifecycle for a work dir.
@@ -64,8 +71,9 @@ func NewHost(provider todos.Provider, workDir string, kind HostKind) (*Host, err
 
 // NewRepositoryHost is NewHost for a hosted repository checked out at workDir: its
 // configuration is the repository's own .gavel.yaml alone, and none of this host's
-// configuration or Captain defaults apply.
-func NewRepositoryHost(provider todos.Provider, workDir string, kind HostKind) (*Host, error) {
+// configuration or Captain defaults apply. Its runtime presets and profiles are the
+// organization's, in captain's namespace, the repository's own and captain's built-ins.
+func NewRepositoryHost(provider todos.Provider, workDir string, kind HostKind, namespace string) (*Host, error) {
 	cfg, err := verify.LoadRepositoryGavelConfig(workDir)
 	if err != nil {
 		return nil, &ConfigurationError{Err: fmt.Errorf("load .gavel.yaml: %w", err)}
@@ -78,7 +86,7 @@ func NewRepositoryHost(provider todos.Provider, workDir string, kind HostKind) (
 	if err != nil {
 		return nil, err
 	}
-	host.hosted = true
+	host.hosted, host.namespace = true, namespace
 	return host, nil
 }
 

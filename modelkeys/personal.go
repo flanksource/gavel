@@ -14,10 +14,10 @@ import (
 // organization: a plan that belongs to one person, which no organization may share, or their own
 // API key. A user has at most one per provider.
 var PersonalKinds = []Kind{
-	{Name: "claude-code-oauth-token", Provider: "anthropic", Label: "Claude subscription",
+	{Name: "claude-code-oauth-token", Provider: "anthropic", ProviderLabel: "Anthropic", Label: "Claude subscription",
 		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN", KeyPrefix: "sk-ant-oat"},
 	// Any Console key, as for an organization.
-	{Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
+	{Name: "anthropic-api-key", Provider: "anthropic", ProviderLabel: "Anthropic", Label: "Anthropic API key",
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-"},
 }
 

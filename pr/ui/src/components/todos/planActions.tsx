@@ -5,7 +5,8 @@ import { UiCancel, UiCheck, UiEdit, UiEye, UiQuestion } from '@flanksource/click
 import type { TodoItem, TodoQuestion, TodoRunOptions } from '../../types';
 import { Spinner } from '../../icons/Spinner';
 import { inputClass, todoQuery } from './format';
-import { defaultRunOptions, loadLastTodoRunOptions, normalizeRunOptions, requestStepFor, type TodoRunAction } from './run';
+import { defaultRunOptions, loadLastTodoRunOptions, normalizeRunOptions, requestStepFor, runRequestRuntime, type TodoRunAction } from './run';
+import { currentAuthMode } from '../../query';
 import { PromptRunAdvancedDialog, PromptRunButton } from './PromptRunButton';
 import { ReviseRuntimePicker } from './ReviseRuntimePicker';
 import { invalidateTodoCaches, invalidateTodoWorkflowCaches, todoMutationJSON } from './todoMutations';
@@ -66,10 +67,10 @@ export function buildTodoAnswerInput(questions: TodoQuestion[], selections: Todo
 // whatever step the turn was already on), the fields are stripped without
 // asserting a step of its own — the server's own resolution decides, and a
 // mismatched guess here would otherwise make the continuation reject the
-// request outright.
+// request outright. Hosted runs only send an explicitly picked model.
 function runRequestOptions(options: TodoRunOptions, action?: TodoRunAction): TodoRunOptions {
   const normalized = action ? normalizeRunOptions(action, options) : options;
-  return {
+  return runRequestRuntime({
     step: action ? requestStepFor(normalized) : undefined,
     presets: normalized.presets,
     runtimeProfile: normalized.runtimeProfile,
@@ -77,7 +78,7 @@ function runRequestOptions(options: TodoRunOptions, action?: TodoRunAction): Tod
     resume: normalized.resume,
     reuseBranch: normalized.reuseBranch,
     force: normalized.force,
-  };
+  }, currentAuthMode(), normalized.hostedModel);
 }
 
 function usePlanActionMutation<TResult extends { todo: TodoItem; run?: { promptRunId?: string; sessionId?: string }; promptRunId?: string; sessionId?: string }, TVariables>(
@@ -431,6 +432,7 @@ export function TodoReviewBanner({
             Plan ready for review
           </span>
           <PlanApproveButtons
+            key={`${dir}:${todo.ref}`}
             dir={dir}
             busy={busy}
             onApprove={(run, options) => void onApprove(run, options)}

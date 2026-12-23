@@ -254,7 +254,8 @@ func WebTarget(ctx context.Context, catalog projects.Service, scope, uri string)
 	return settings.Target{Key: key, Project: &settings.Project{ID: project.ID}}, nil
 }
 
-// AgentTarget is the captain run a configured comment agent starts.
+// AgentTarget is where a configured comment agent sends threads: the captain
+// run it starts, or AI delivery, which starts that run when no session fits.
 func AgentTarget(agent verify.CommentAgent) (comments.DeliverTarget, error) {
 	target := comments.DeliverTarget{Kind: "run", Prompt: agent.PromptOrDefault(), GroupKey: agent.Group, Edits: agent.Edits}
 	options, err := json.Marshal(RunOptions{Presets: agent.Presets, Spec: agent.Spec, Variables: agent.Variables, Instructions: agent.Instructions})
@@ -263,6 +264,10 @@ func AgentTarget(agent verify.CommentAgent) (comments.DeliverTarget, error) {
 	}
 	if string(options) != "{}" {
 		target.RunOptions = options
+	}
+	if agent.Delivery == verify.CommentDeliveryAI {
+		// AI delivery chooses among sessions itself, so the agent's group does not apply.
+		target.Kind, target.GroupKey = comments.DeliverAI, ""
 	}
 	return target, nil
 }

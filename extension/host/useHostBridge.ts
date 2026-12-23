@@ -5,6 +5,7 @@ import { matchesBookmarkletParent } from "./origin";
 import { parseAnchors, parseDraftBox, parseFabPosition, parseHostState, parsePresentation, validateParentOrigin, type DraftBox } from "./bridge-parse";
 import { hoverSize, type HoverSize } from "./host-hover-resize";
 import type { SessionTarget } from "./site-settings";
+import { requestBackground } from "../src/messages";
 import { bridgeMessage, envelope, panelMode, type AnchorState, type HostState, type PanelMessage, type PanelMode, type Presentation } from "./model";
 
 export type HostConnection = { parentOrigin: string; session: string };
@@ -42,41 +43,14 @@ export function sendToHost(message: PanelMessage) {
   window.parent.postMessage(envelope(session, message), peer === "null" ? "*" : peer);
 }
 
-/** Stores the site's page agent session in the page's grabber settings; `undefined` clears it. */
+/** Keep session choices off the page's postMessage channel. */
 export function saveHostSession(session: string | undefined): Promise<void> {
-  return saveHostSettings({ session: session ?? null });
+  return requestBackground({ type: "site-session", session: session ?? null });
 }
 
 /** Stores where this site's comments go by default: its own page agent's session, the global one, or wherever Gavel routes them (`auto`). */
 export function saveHostTarget(target: SessionTarget): Promise<void> {
-  return saveHostSettings({ target });
-}
-
-async function saveHostSettings(change: { session: string | null } | { target: SessionTarget }): Promise<void> {
-  const host = connection;
-  if (!host) throw new Error("Bookmarklet bridge is not attached to a parent document");
-  const requestId = crypto.randomUUID();
-  return new Promise((resolve, reject) => {
-    const finish = (error?: string) => {
-      window.clearTimeout(timer);
-      window.removeEventListener("message", receive);
-      if (error !== undefined) reject(new Error(error));
-      else resolve();
-    };
-    const receive = (event: MessageEvent) => {
-      if (event.source !== window.parent || !matchesBookmarkletParent({ expected: host.parentOrigin, received: event.origin })) return;
-      const result = bridgeMessage(event.data, host.session);
-      if (result?.["type"] !== "settings-result" || result["requestId"] !== requestId) return;
-      finish(typeof result["error"] === "string" ? result["error"] : undefined);
-    };
-    const timer = window.setTimeout(() => finish("The page did not confirm the session change"), 5000);
-    window.addEventListener("message", receive);
-    try {
-      sendToHost({ type: "settings", requestId, ...change });
-    } catch (cause) {
-      finish(cause instanceof Error ? cause.message : String(cause));
-    }
-  });
+  return requestBackground({ type: "site-target", target });
 }
 
 export function useHostBridge() {

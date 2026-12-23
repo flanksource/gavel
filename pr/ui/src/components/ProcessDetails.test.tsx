@@ -73,6 +73,34 @@ describe('ProcessDetails queries', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('says when the usage of a process could not be read, and why', async () => {
+    const reason = 'read usage of process 11: operation not permitted';
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
+      String(input).startsWith('/api/proc/status')
+        ? new Response(JSON.stringify({
+            hasProcfile: true,
+            running: true,
+            processes: [{
+              name: 'api',
+              tree: [
+                { pid: 10, ppid: 1, command: 'api --serve', cpuPercent: 5 },
+                { pid: 11, ppid: 10, command: 'sudo helper', usageError: reason },
+              ],
+            }],
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        : new Response('ready', { status: 200 })
+    )));
+
+    render(
+      <QueryClientProvider client={createClient()}>
+        <ProcExpanded project="gavel" proc={process('api')} />
+      </QueryClientProvider>,
+    );
+    const label = await screen.findByText('usage unavailable');
+    expect(label.getAttribute('title')).toBe(reason);
+    expect(label.closest('tr')?.textContent).toContain('sudo helper');
+  });
+
   it('does not overlap slow status or log polls', async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(() => new Promise<Response>(() => undefined));

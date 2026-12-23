@@ -58,6 +58,13 @@ var _ = Describe("comments CLI registration", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(target).To(Equal(comments.DeliverTarget{Kind: "session", SessionID: "live-1", Edits: comments.EditsPropose}))
 		})
+		It("has an AI choose the session, starting --prompt when none fits", func() {
+			target, err := targetOf("--ai", "--prompt", "slides-review", "--edits", comments.EditsPropose)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(target).To(Equal(comments.DeliverTarget{Kind: comments.DeliverAI, Prompt: "slides-review", Edits: comments.EditsPropose}))
+			_, err = targetOf("--ai", "--group", "page:home")
+			Expect(err).To(MatchError(ContainSubstring("do not apply to --ai")))
+		})
 		It("rejects an --edits policy other than direct or propose", func() {
 			_, err := targetOf("--prompt", "editor-comments", "--edits", "rewrite")
 			Expect(err).To(MatchError(ContainSubstring("edits must be")))

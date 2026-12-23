@@ -44,6 +44,9 @@ type Job struct {
 	// OnEnvironmentEvent receives what happens to the job's substrate environment, from its
 	// creation to its deletion, as captain reports it. Other executors don't call it.
 	OnEnvironmentEvent func(promptrun.EnvironmentEvent)
+	// BeforeEnvironment, when set, is called with the UID of the actor created for the job, before
+	// it first resumes. An error ends the job. Other executors don't call it.
+	BeforeEnvironment func(ctx context.Context, actorUID string) error
 }
 
 // JobSource is the repository on serve a job's commit is in.

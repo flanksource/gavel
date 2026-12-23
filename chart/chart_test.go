@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -485,6 +486,42 @@ func substrateSandbox() []string {
 		"sandbox.substrate.gavelName=beta",
 		"sandbox.substrate.credentialProviderToken.secretName=gavel-credential-provider",
 	}
+}
+
+func TestChartGivesRunsTheirCachesWithoutSSHWorkspaces(t *testing.T) {
+	requireHelm(t)
+	m := render(t, append(substrateSandbox(), "sandbox.substrate.cache.enabled=true",
+		"sandbox.substrate.cache.proxyURL=https://gavel-proxy.gavel.svc", "sandbox.substrate.cache.secretName=proxy-credentials")...)
+	container := serveContainer(t, m)
+	args := strings.Join(container.Args, " ")
+	assert.Contains(t, args, "--substrate-cache-proxy-url https://gavel-proxy.gavel.svc")
+	assert.Contains(t, args, "--proxy-grant-private-key /etc/gavel/workspace/signing.pem --proxy-grant-audience gavel-proxy")
+	assert.NotContains(t, args, "--workspace-ssh")
+	names := env(container)
+	assert.Contains(t, names, "GAVEL_PROXY_SERVICE_TOKEN")
+	assert.NotContains(t, names, "GAVEL_PROXY_REDIS_URL", "only SSH workspaces' usage is read from Redis")
+	assert.Equal(t, "proxy-credentials", volume(t, m, "workspace-signing").Secret.SecretName)
+	_, mounted := mountAt(container, "/etc/gavel/workspace")
+	assert.True(t, mounted)
+}
+
+func TestChartSharesTheProxySettingsOfSSHWorkspacesWithTheCache(t *testing.T) {
+	requireHelm(t)
+	m := render(t, append(substrateSandbox(), "sandbox.substrate.cache.enabled=true",
+		"workspace.substrate.enabled=true", "workspace.substrate.proxyURL=https://control.example.com", "workspace.substrate.secretName=workspace-credentials")...)
+	container := serveContainer(t, m)
+	args := strings.Join(container.Args, " ")
+	assert.Contains(t, args, "--workspace-ssh --workspace-proxy-url https://control.example.com")
+	assert.Contains(t, args, "--substrate-cache-proxy-url https://control.example.com")
+	assert.Equal(t, 1, strings.Count(args, "--proxy-grant-private-key"))
+	assert.Contains(t, env(container), "GAVEL_PROXY_REDIS_URL")
+	assert.Equal(t, "workspace-credentials", volume(t, m, "workspace-signing").Secret.SecretName)
+}
+
+func TestChartRefusesTheCacheWithoutItsProxy(t *testing.T) {
+	requireHelm(t)
+	_, err := helmTemplate(t, append(append(slices.Clone(clerkValues), substrateSandbox()...), "sandbox.substrate.cache.enabled=true")...)
+	require.ErrorContains(t, err, "sandbox.substrate.cache.proxyURL is required with sandbox.substrate.cache.enabled")
 }
 
 func TestChartRefusesASandboxWithoutItsCredentialProvider(t *testing.T) {

@@ -32,6 +32,8 @@ Each access JWT includes `remainingBudget` with the ledger epoch, sequence, poli
 
 Enable this configuration only after draining old sessions and migrating any existing actor, volume and sticky records. The new proxy uses its own database. Do not start it against an empty registry on nodes containing retained volumes.
 
+The same proxy can give runs their organization's caches: set `sandbox.substrate.cache.enabled` too. See [shared caches](sandbox.md#agent-substrate).
+
 ## Grant access
 
 An organization administrator signed into the hosted CLI can grant access to a member's registered SSH key or issue a token. Use repository, user and key UUIDs. Omitting `--key` returns a token once. Store it securely. Grants expire after one hour by default.

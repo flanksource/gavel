@@ -1,9 +1,12 @@
+// A todo's Run or Plan button with its runtime choice: the runtime bar and advanced options for a
+// local dashboard, the presets menu for a hosted organization, whose runs use its presets only.
 import { useEffect, useState, type ComponentType } from "react";
 import { Button, Select } from "@flanksource/clicky-ui/components";
 import { RuntimeBar, runtimeSpecFields, workspacesFromSandboxCatalog, type AISpecRuntimeValue } from "@flanksource/clicky-ui/ai";
 import { UiCog, type IconProps } from "@flanksource/clicky-ui/icons";
 import type { TodoRunOptions } from "../../types";
 import { Spinner } from "../../icons/Spinner";
+import { HostedModelPicker, useHostedModelCheck } from "../HostedModelPicker";
 import {
   loadLastTodoRunOptions,
   reconcileTodoRunOptions,
@@ -20,6 +23,7 @@ import { effectiveTodoRuntime, unresolvedTodoRuntimePreset } from './runtimePres
 import { continueBranchLabel, NEW_BRANCH_LABEL, type RunBranchChoice } from './runBranchChoice';
 import { currentAuthMode } from '../../query';
 import { runtimeChoiceVisible } from '../../hostedUI';
+import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 
 const CONTINUE = "continue";
 const NEW = "new";
@@ -117,8 +121,8 @@ export function TodoRunActionButton({
   const primaryTone = tone === "danger" ? "text-red-600 hover:bg-red-500/10 hover:text-red-700" : "text-foreground hover:bg-muted";
   const PrimaryIcon = loading ? Spinner : icon ?? config.icon;
 
-  // A hosted org's runs use the repository's runtime for each step.
   const runtimeChoice = runtimeChoiceVisible(currentAuthMode());
+  const toPick = useHostedModelCheck(!runtimeChoice)(context?.promptDefaults?.[action]?.model, currentOptions.hostedModel);
 
   function selectOptions(options: TodoRunOptions) {
     const remembered = rememberTodoRunOptions(action, options);
@@ -134,15 +138,21 @@ export function TodoRunActionButton({
   return (
     <div className="flex flex-col items-start gap-1">
       <div className="inline-flex min-h-8 shrink-0 items-stretch gap-1">
-        <Button variant="ghost" type="button" onClick={() => runWith(currentOptions)} disabled={disabled || unavailable} title={title ?? config.title} className={`inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium disabled:opacity-50 ${primaryTone}`}>
+        <Button variant="ghost" type="button" onClick={() => runWith(currentOptions)} disabled={disabled || unavailable || !!toPick} title={toPick ?? title ?? config.title} className={`inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium disabled:opacity-50 ${primaryTone}`}>
           <PrimaryIcon className="text-xs" />
           <span>{label ?? config.label}</span>
         </Button>
+        {!runtimeChoice && <HostedModelPicker label={`${config.label} model`} value={currentOptions.hostedModel}
+          placeholder={context?.promptDefaults?.[action]?.model} disabled={disabled || unavailable}
+          onChange={hostedModel => selectOptions({ ...currentOptions, hostedModel })} />}
         {runtimeChoice && (context && !contextError ? (
           <TodoRunRuntimeBar action={action} context={context} options={currentOptions} disabled={disabled || unavailable} onChange={selectOptions} />
         ) : (
           <Button variant="outline" size="sm" type="button" disabled title={`${config.label} runtime unavailable`} aria-label={`${config.label} runtime unavailable`} className="h-8 px-2 text-xs">Runtime</Button>
         ))}
+        {!runtimeChoice && context && !contextError && (
+          <TodoRunPresetsMenu label={config.label} context={context} options={currentOptions} disabled={disabled || unavailable} onChange={selectOptions} />
+        )}
         {runtimeChoice && (
           <Button variant="outline" size="icon" type="button" disabled={disabled || unavailable} title={`Advanced ${config.label.toLowerCase()} options`} aria-label={`Advanced ${config.label.toLowerCase()} options`} onClick={() => onAdvanced(action)} className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
             <UiCog className="text-sm" />

@@ -6,7 +6,7 @@ import { FixtureEditor } from '@flanksource/clicky-ui/data';
 import type { FixtureFenceOption, FixtureFenceSchemas } from '@flanksource/clicky-ui/data';
 import { UiBeaker, UiCopy } from '@flanksource/clicky-ui/icons';
 import type { TodoItem, TodoRunOptions, TodoSessionDetailResponse, TodoVerificationFormat } from '../../types';
-import { fetchJSON } from '../../query';
+import { currentAuthMode, fetchJSON } from '../../query';
 import { todoQuery } from './format';
 import { AcceptanceCriteria } from './AcceptanceCriteria';
 import { TodoVerificationAttempts } from './TodoVerificationAttempts';
@@ -16,7 +16,7 @@ import {
   PromptRunButton,
   verificationSpec,
 } from './PromptRunButton';
-import { runSpec } from './run';
+import { runRequestRuntime, runSpec } from './run';
 import { setTodoCaches, todoMutationJSON, useTodoVerificationRun } from './todoMutations';
 import { todoQueryKeys } from './todoQueries';
 import './TodoVerification.css';
@@ -147,14 +147,14 @@ export function TodoVerification({
     try {
       const current = dirty ? await save() : todo;
       if (!current) return;
-      await runMutation.mutateAsync({
+      await runMutation.mutateAsync(runRequestRuntime({
         ref: current.ref,
         presets: options.presets,
         runtimeProfile: options.runtimeProfile,
         spec: verificationSpec(runSpec(options)),
         resume: options.resume,
         force: options.force,
-      });
+      }, currentAuthMode(), options.hostedModel));
     } catch {
       // The owning mutation exposes its contextual error below.
     }
@@ -208,6 +208,7 @@ export function TodoVerification({
             Save
           </Button>
           <PromptRunButton
+            key={`${dir}:${todo.ref}`}
             dir={dir}
             scope="verification"
             label="Run verification"

@@ -1,4 +1,4 @@
-FROM docker.io/flanksource/base-image-gavel-runner:0.11.1@sha256:32adf631ed686031ae1a7a638cfa68fbf96bec77fb22c7d4ae5cbde092781b1d
+FROM docker.io/flanksource/base-image-gavel-runner:0.12.0@sha256:8a0399831ab65460f3e8d1e2dc25e3d906b0f00992e208185ef57fb18050102a
 
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends bash zsh && rm -rf /var/lib/apt/lists/*

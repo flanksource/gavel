@@ -8,12 +8,48 @@ import (
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/native"
+	"github.com/flanksource/gavel/todos/run"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("todo session detail attempts", func() {
+	Describe("stopping the active run", func() {
+		now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		// otherPod is a run's owner on another host, judged by its heartbeat alone.
+		otherPod := func(heartbeat time.Duration) *native.RunOwner {
+			at := now.Add(-heartbeat)
+			return &native.RunOwner{HostID: "gavel-7c9bc5bdd5-pdxxv", PID: 1, StartedAt: now.Add(-time.Hour), Token: uuid.New(), HeartbeatAt: &at}
+		}
+
+		It("is offered for a run nobody drives any more, which the stop reclaims", func() {
+			Expect(activeRunStop(run.ControlStatus{}, captaindb.PromptRunStateRunning, otherPod(5*time.Minute), now)).
+				To(Equal(run.ControlStatus{CanStop: true}))
+			Expect(activeRunStop(run.ControlStatus{}, captaindb.PromptRunStatePending, nil, now)).
+				To(Equal(run.ControlStatus{CanStop: true}))
+			Expect(activeRunStop(run.ControlStatus{}, captaindb.PromptRunStateWaiting, nil, now)).
+				To(Equal(run.ControlStatus{CanStop: true}))
+		})
+
+		It("is not offered for a run another live process drives", func() {
+			Expect(activeRunStop(run.ControlStatus{}, captaindb.PromptRunStateRunning, otherPod(10*time.Second), now)).
+				To(Equal(run.ControlStatus{}))
+		})
+
+		It("is not offered for a run that has finished", func() {
+			Expect(activeRunStop(run.ControlStatus{}, captaindb.PromptRunStateSucceeded, nil, now)).
+				To(Equal(run.ControlStatus{}))
+		})
+
+		It("is as this process says for a run it drives", func() {
+			Expect(activeRunStop(run.ControlStatus{CanStop: true}, captaindb.PromptRunStateRunning, nil, now)).
+				To(Equal(run.ControlStatus{CanStop: true}))
+			Expect(activeRunStop(run.ControlStatus{Stopping: true}, captaindb.PromptRunStateRunning, nil, now)).
+				To(Equal(run.ControlStatus{Stopping: true}))
+		})
+	})
+
 	It("returns the recorded workspace per attempt", func() {
 		issueID, runID, verifyID := uuid.New(), uuid.New(), uuid.New()
 		created := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)

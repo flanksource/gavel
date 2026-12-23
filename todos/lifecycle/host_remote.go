@@ -35,14 +35,16 @@ func (h *Host) remoteRuntime(step lifecycle.Step, spec api.Spec) error {
 	return nil
 }
 
-// remoteSandbox turns off a remote run's native sandbox. The run executes in a sandbox job,
-// which isolates it, and where a native sandbox, such as Claude's bubblewrap, can't create the
-// namespaces it needs.
+// remoteSandbox turns off a remote run's native sandbox, and marks an unsandboxed remote run as
+// within substrate. The run executes in a substrate environment, which isolates it, and where a
+// native sandbox, such as Claude's bubblewrap, can't create the namespaces it needs; captain lets
+// an agent with no other sandbox there, such as Codex, plan within it.
 func (h *Host) remoteSandbox(resolved *api.ResolvedSpec) {
-	if h.Remote == nil || resolved.Spec.Sandbox == nil || resolved.Spec.Sandbox.Mode != api.SandboxNative {
+	sandbox := resolved.Spec.Sandbox
+	if h.Remote == nil || sandbox == nil || (sandbox.Mode != api.SandboxNative && sandbox.Mode != api.SandboxOff) {
 		return
 	}
-	resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff}
+	resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff, Within: api.SandboxSubstrate}
 	resolved.Provenance = recordRuntimeFields(resolved.Provenance, runtimeFields{
 		Name: "run executing in a sandbox job", Paths: []string{"/sandbox"}, Replace: true,
 	})

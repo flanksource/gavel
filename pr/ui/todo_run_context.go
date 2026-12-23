@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/gavel/lifecycle"
 	"github.com/flanksource/gavel/modelkeys"
+	"github.com/flanksource/gavel/tenant"
 	lifecycle1 "github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/run"
 	"github.com/flanksource/gavel/todos/types"
@@ -123,6 +124,15 @@ func (s *Server) handleTodoRunContext(w http.ResponseWriter, r *http.Request) {
 	// looking at rather than the process's own directory. An unknown dir resolves
 	// against the cwd, matching how the CLI reads configuration.
 	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	if s.hosted && dir == "" {
+		context, err := s.organizationRunContext(r.Context())
+		if err != nil {
+			writeTodoError(w, http.StatusServiceUnavailable, fmt.Errorf("load the organization's run context: %w", err))
+			return
+		}
+		json.NewEncoder(w).Encode(context) //nolint:errcheck
+		return
+	}
 	if s.hosted {
 		context, err := s.hostedRunContext(r.Context(), dir)
 		if err != nil {
@@ -209,17 +219,54 @@ func todoRunContext(ctx context.Context, workDir string) (todoRunContextResponse
 // hostedRunContext is a hosted repository's run context: its own lifecycle, and for each step
 // the runtime the repository's configuration resolves it to. Those are the only runtimes its
 // runs use; serve's own agents and credentials aren't what a sandbox offers.
+// organizationRunContext is what a hosted organization's runtime presets are written with, apart
+// from any repository: its presets, the tools, and captain's runtimes of the providers it has LLM
+// tokens of, as a sandbox runs them.
+func (s *Server) organizationRunContext(ctx context.Context) (todoRunContextResponse, error) {
+	scope := tenant.FromContext(ctx)
+	catalog, err := s.organizationPresets(scope)
+	if err != nil {
+		return todoRunContextResponse{}, err
+	}
+	presets, err := catalog.ListPresets(ctx)
+	if err != nil {
+		return todoRunContextResponse{}, fmt.Errorf("list runtime presets: %w", err)
+	}
+	keys, err := modelkeys.Store{DB: s.orgDB}.List(ctx, scope.OrgID)
+	if err != nil {
+		return todoRunContextResponse{}, err
+	}
+	providers := map[string]bool{}
+	for _, key := range keys {
+		providers[key.Provider] = true
+	}
+	return todoRunContextResponse{
+		RuntimePresets:  presets,
+		RuntimeProfiles: []todoRunRuntimeProfileOption{},
+		Modes:           []todoRunModeOption{},
+		Runtimes:        sandboxRuntimeFamilies(providers),
+		Models:          []todoRunModelOption{},
+		Efforts:         todoRunEfforts(),
+		Tools:           todoRunToolCatalog(),
+	}, nil
+}
+
 func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunContextResponse, error) {
 	// Checks the repository out, as a run would, since its .gavel.yaml is read from the checkout.
 	provider, source, err := s.todoProviderContext(ctx, todoSource{Dir: dir})
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
-	host, err := lifecycle1.NewRepositoryHost(provider, source.Dir, lifecycle1.HostDashboard)
+	host, err := lifecycle1.NewRepositoryHost(provider, source.Dir, lifecycle1.HostDashboard, tenant.FromContext(ctx).OrgID.String())
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
+	host.ModelDefault = s.tokenStepModel(tenant.FromContext(ctx))
 	definition := host.Def.Definition()
+	presets, err := todoRunPresetOptions(ctx, host)
+	if err != nil {
+		return todoRunContextResponse{}, err
+	}
 	promptDefaults, err := todoRunPromptDefaults(ctx, host)
 	if err != nil {
 		return todoRunContextResponse{}, err
@@ -232,8 +279,8 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 			return todoRunContextResponse{}, fmt.Errorf("resolve the %s step's model %q: %w", step, resolved.Spec.Name, err)
 		}
 		if model.Name != "" {
-			resolved.Model, resolved.Mode = displayModelName(model.Name), string(model.Mode)
-			resolved.Spec.Name = displayModelName(resolved.Spec.Name)
+			resolved.Model, resolved.Mode = modelkeys.DisplayName(model.Name), string(model.Mode)
+			resolved.Spec.Name = modelkeys.DisplayName(resolved.Spec.Name)
 			resolved.Spec.Provider = model.Provider
 			promptDefaults[step] = resolved
 		}
@@ -244,7 +291,7 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 	}
 	modes, models := stepDefaultRuntimes(promptDefaults)
 	return todoRunContextResponse{
-		RuntimePresets:  []runtimeprofiles.Preset{},
+		RuntimePresets:  presets,
 		RuntimeProfiles: []todoRunRuntimeProfileOption{},
 		Modes:           modes,
 		Runtimes:        runtimeFamiliesOf(modes),
@@ -257,14 +304,6 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 		InputSchemas:    inputSchemas,
 		PromptDefaults:  promptDefaults,
 	}, nil
-}
-
-// The Claude transport prefix is for Captain, not part of the repository's model selector.
-func displayModelName(name string) string {
-	if slug, ok := strings.CutPrefix(name, modelkeys.OpenRouterModelPrefix); ok {
-		return modelkeys.OpenRouterSelector + slug
-	}
-	return name
 }
 
 // stepDefaultRuntimes lists each (provider, mode) the steps default to, each offering only the
@@ -313,12 +352,22 @@ func stepDefaultRuntimes(defaults map[string]todoRunPromptDefault) ([]todoRunMod
 	return modes, models
 }
 
-// runtimeFamiliesOf is Captain's runtime catalog narrowed to the providers modes run on, without
-// cmux: it runs the agent in a terminal on serve, which a sandbox doesn't have.
+// runtimeFamiliesOf is Captain's runtime catalog narrowed to the providers modes run on, as a
+// sandbox runs them.
 func runtimeFamiliesOf(modes []todoRunModeOption) []api.RuntimeFamily {
+	providers := map[string]bool{}
+	for _, mode := range modes {
+		providers[mode.Provider] = true
+	}
+	return sandboxRuntimeFamilies(providers)
+}
+
+// sandboxRuntimeFamilies are captain's runtime families of providers, without cmux, which runs in
+// a terminal on serve that a sandbox doesn't have.
+func sandboxRuntimeFamilies(providers map[string]bool) []api.RuntimeFamily {
 	families := []api.RuntimeFamily{}
 	for _, family := range api.RuntimeCatalog() {
-		if slices.ContainsFunc(modes, func(mode todoRunModeOption) bool { return mode.Provider == family.Provider }) {
+		if providers[family.Provider] {
 			family.Modes = slices.DeleteFunc(family.Modes, func(mode api.RuntimeModeEntry) bool { return mode.Mode == string(api.ModeCmux) })
 			families = append(families, family)
 		}

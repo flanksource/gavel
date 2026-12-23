@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
@@ -162,7 +163,7 @@ func (s *Server) commentRows(ctx context.Context, threads []comments.Comment) ([
 	return rows, nil
 }
 
-// commentReadView sets each row's read state to the caller's own, read in one query.
+// commentReadView adds the caller's read state and current organization member names.
 func (s *Server) commentReadView(ctx context.Context) (func(CommentRow) CommentRow, error) {
 	p, err := CommentAccess{}.Principal(ctx)
 	if errors.Is(err, comments.ErrForbidden) {
@@ -179,7 +180,44 @@ func (s *Server) commentReadView(ctx context.Context) (func(CommentRow) CommentR
 	if err != nil {
 		return nil, err
 	}
+	var names map[string]string
+	if s.hosted && s.orgDB != nil {
+		var members []struct{ ID, Name string }
+		err := s.orgDB.WithContext(ctx).Raw(`SELECT u.id, COALESCE(NULLIF(trim(u.name), ''), u.github_login, '') AS name
+			FROM org_memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = ?`, s.orgID()).Scan(&members).Error
+		if err != nil {
+			return nil, err
+		}
+		names = make(map[string]string, len(members))
+		for _, member := range members {
+			names[member.ID] = member.Name
+		}
+	}
+	label := func(author *comments.Actor) {
+		// Provider authors also have kind user, but carry their own labels.
+		if name := names[author.ID]; author.Kind == "user" && author.Label == "" && name != "" {
+			author.Label = name
+		}
+	}
 	return func(row CommentRow) CommentRow {
+		if len(names) > 0 {
+			label(&row.Author)
+			// The pointers and message backing array belong to the shared listing.
+			if row.Assignee != nil {
+				assignee := *row.Assignee
+				label(&assignee)
+				row.Assignee = &assignee
+			}
+			if row.Outcome != nil {
+				outcome := *row.Outcome
+				label(&outcome.Actor)
+				row.Outcome = &outcome
+			}
+			row.Messages = slices.Clone(row.Messages)
+			for i := range row.Messages {
+				label(&row.Messages[i].Author)
+			}
+		}
 		row.ReadVersion = reads[row.ID]
 		row.Unread = row.ReadVersion < row.Version
 		return row

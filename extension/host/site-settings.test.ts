@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseGrouping, parseRuntime, parseSiteSettings, parseSessionTarget, serializeSiteSettings, withSiteEnabled, withSiteSession, withSiteTarget } from "./site-settings";
+import { followDefaultTarget, parseGrouping, parseRuntime, parseSiteSettings, parseSessionTarget, serializeSiteSettings, siteTarget, withSiteEnabled, withSiteSession, withSiteTarget } from "./site-settings";
 
 const runtime = { spec: { model: "example-model", effort: "high" }, presets: ["fast"] };
 
@@ -26,8 +26,8 @@ it.each([
   { name: "enabled: false, which is stored as no key", raw: JSON.stringify({ enabled: false }), error: /enabled must be true/ },
   { name: "a non-boolean enabled", raw: JSON.stringify({ enabled: "yes" }), error: /enabled must be true/ },
   { name: "an unknown grouping", raw: JSON.stringify({ grouping: "global" }), error: /grouping must be shared or page/ },
-  { name: "an unknown target", raw: JSON.stringify({ target: "everywhere" }), error: /target must be global, page or auto, got "everywhere"/ },
-  { name: "a non-string target", raw: JSON.stringify({ target: true }), error: /target must be global, page or auto, got true/ },
+  { name: "an unknown target", raw: JSON.stringify({ target: "everywhere" }), error: /target must be ai, global, page or auto, got "everywhere"/ },
+  { name: "a non-string target", raw: JSON.stringify({ target: true }), error: /target must be ai, global, page or auto, got true/ },
   { name: "a runtime that is a string", raw: JSON.stringify({ runtime: "codex" }), error: /runtime must be an object/ },
   { name: "a runtime without a model", raw: JSON.stringify({ runtime: { spec: {} } }), error: /runtime spec.model must be a non-empty string/ },
   { name: "a runtime with an unknown field", raw: JSON.stringify({ runtime: { spec: { model: "m" }, model: "m" } }), error: /runtime has unknown field "model"/ },
@@ -43,7 +43,7 @@ it("validates a runtime and a grouping wherever they are stored, naming where", 
   expect(() => parseGrouping(1, "Global default")).toThrow(/Global default grouping must be shared or page, got 1/);
   expect(parseSessionTarget("global", "Grabber settings")).toBe("global");
   expect(parseSessionTarget("auto", "Grabber settings")).toBe("auto");
-  expect(() => parseSessionTarget("site", "Grabber settings")).toThrow(/Grabber settings target must be global, page or auto, got "site"/);
+  expect(() => parseSessionTarget("site", "Grabber settings")).toThrow(/Grabber settings target must be ai, global, page or auto, got "site"/);
 });
 
 it("removes the entry when nothing overrides the defaults", () => {
@@ -61,16 +61,15 @@ it("changes only enabled in the stored entry and removes the entry once empty", 
   expect(withSiteEnabled(null, false)).toBeNull();
 });
 
-it("changes only the target of the stored entry: global and auto are stored, page (the default) removes the key and the entry once empty", () => {
+it("changes only the target of the stored entry: every target is stored, page included", () => {
   const stored = JSON.stringify({ project: "site", session: "s-2" });
   expect(JSON.parse(withSiteTarget(stored, "global") ?? "")).toEqual({ project: "site", session: "s-2", target: "global" });
   expect(JSON.parse(withSiteTarget(stored, "auto") ?? "")).toEqual({ project: "site", session: "s-2", target: "auto" });
   expect(JSON.parse(withSiteTarget(null, "global") ?? "")).toEqual({ target: "global" });
   expect(JSON.parse(withSiteTarget(JSON.stringify({ target: "global" }), "auto") ?? "")).toEqual({ target: "auto" });
-  expect(withSiteTarget(JSON.stringify({ project: "site", target: "global" }), "page")).toBe('{"project":"site"}');
-  expect(withSiteTarget(JSON.stringify({ project: "site", target: "auto" }), "page")).toBe('{"project":"site"}');
-  expect(withSiteTarget(JSON.stringify({ target: "global" }), "page")).toBeNull();
-  expect(() => withSiteTarget(null, "nowhere" as never)).toThrow(/target must be global, page or auto/);
+  expect(withSiteTarget(JSON.stringify({ project: "site", target: "global" }), "page")).toBe('{"project":"site","target":"page"}');
+  expect(withSiteTarget(null, "ai")).toBe('{"target":"ai"}');
+  expect(() => withSiteTarget(null, "nowhere" as never)).toThrow(/target must be ai, global, page or auto/);
 });
 
 it("changes only the session of the stored entry and removes the entry once empty", () => {
@@ -80,4 +79,14 @@ it("changes only the session of the stored entry and removes the entry once empt
   expect(withSiteSession(JSON.stringify({ project: "site", session: "s-2" }), null)).toBe('{"project":"site"}');
   expect(withSiteSession(JSON.stringify({ session: "s-2" }), null)).toBeNull();
   expect(() => withSiteSession(null, "")).toThrow(/session/);
+});
+
+it("sends a site with its own session to that session until it follows the default target", () => {
+  expect(siteTarget({})).toBeUndefined();
+  expect(siteTarget({ session: "s-1" })).toBe("page");
+  expect(siteTarget({ session: "s-1", target: "ai" })).toBe("ai");
+  const following = followDefaultTarget({ session: "s-1", target: "global" });
+  expect(following).toEqual({ session: "s-1", target: "default" });
+  expect(siteTarget(parseSiteSettings(serializeSiteSettings(following)))).toBeUndefined();
+  expect(followDefaultTarget({ project: "docs", target: "global" })).toEqual({ project: "docs" });
 });

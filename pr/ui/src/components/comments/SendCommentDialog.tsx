@@ -5,12 +5,66 @@ import { Button, Combobox, Modal } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { CommentAgentSessions, DEFAULT_RUN_PROMPT, type CommentEdits, type DeliverTarget, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
 import { randomUUID } from '@flanksource/clicky-ui/utils';
+import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
 import { chatModelsQuery, chatRuntimesQuery } from '../oneShotQueries';
 import { promptCatalogQuery, runnablePromptOptions, scopeQueryFor } from '../prompts/promptCatalog';
 import { commentClient, commentSessionsQuery } from './queries';
 
 type Destination = 'session' | 'run';
 export type SendCommentChoice = { kind: 'session'; sessionId: string } | { kind: 'run'; fresh: boolean; advanced?: boolean };
+
+export function SendHostedCommentDialog({ item, onClose, refresh }: { item: InboxItem; onClose: () => void; refresh: () => Promise<unknown> }) {
+  const { id, version } = item.thread;
+  const client = commentClient(item.scope);
+  const [model, setModel] = useState<string>();
+  const target = { kind: 'run', prompt: DEFAULT_RUN_PROMPT, fresh: true,
+    ...(model ? { runOptions: { spec: { model } } } : {}) } as const;
+  const request = useRef<{ key: string; id: string } | undefined>(undefined);
+  const preview = useQuery({
+    queryKey: ['comments', 'sandbox-preview', item.scope, id, version, model],
+    gcTime: 0,
+    queryFn: async () => {
+      const data = await client.previewDelivery({ id, target });
+      if (!('specHash' in data) || typeof data.specHash !== 'string' || !data.specHash) {
+        throw new Error('Could not confirm the sandbox settings. Reopen the preview and try again.');
+      }
+      return { ...data, specHash: data.specHash };
+    }, retry: false,
+  });
+  const send = useMutation({
+    mutationFn: (specHash: string) => {
+      const confirmed = { ...target, specHash };
+      const key = JSON.stringify([id, version, model, specHash]);
+      if (request.current?.key !== key) request.current = { key, id: randomUUID() };
+      return client.deliver({ id, version, requestId: request.current.id, target: confirmed });
+    },
+    onSuccess: onClose, onSettled: async () => { await refresh(); },
+  });
+  const error = send.error ?? preview.error ?? preview.data?.validationError;
+  const toPick = useHostedModelCheck(true)(preview.data?.model, model);
+  const conflict = send.error && 'status' in send.error && send.error.status === 409;
+  return <Modal open title="Send comment to agent" onClose={() => { if (!send.isPending) onClose(); }}
+    footer={<div className="flex justify-end gap-2">
+      <Button variant="outline" disabled={send.isPending} onClick={onClose}>Cancel</Button>
+      {(conflict || preview.error || preview.data?.validationError) && <Button variant="outline" disabled={preview.isFetching || send.isPending} onClick={() => {
+        if (conflict) request.current = undefined;
+        send.reset();
+        void preview.refetch();
+      }}>Refresh preview</Button>}
+      <Button disabled={preview.isFetching || !preview.data || !!error || !!toPick || send.isPending || item.thread.phase !== 'active'} loading={send.isPending} onClick={() => preview.data && send.mutate(preview.data.specHash)}>Start run</Button>
+    </div>}>
+    <div className="space-y-3 text-sm">
+      <p>The agent can read the default branch, reply to this thread and mark it resolved for your review. It cannot change files or publish code.</p>
+      <HostedModelPicker label="Comment model" className="w-full" placeholder={preview.data?.model} value={model} disabled={send.isPending} onChange={next => {
+        send.reset();
+        setModel(next);
+      }} />
+      {preview.isFetching ? <p role="status">Checking sandbox availability…</p> : preview.data && <p className="font-medium">{preview.data.model} · Read-only sandbox</p>}
+      {toPick && <p className="text-amber-700 dark:text-amber-400">{toPick}</p>}
+      {error && <ActionError error={error} />}
+    </div>
+  </Modal>;
+}
 
 export function SendCommentDialog({ item, choice, onClose, refresh }: { item: InboxItem; choice: SendCommentChoice; onClose: () => void; refresh: () => Promise<unknown> }) {
   const [destination, setDestination] = useState<Destination>(choice.kind);

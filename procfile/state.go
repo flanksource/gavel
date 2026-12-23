@@ -66,7 +66,8 @@ type ProcState struct {
 }
 
 // ProcNode is one process within a supervised process group's tree, with its
-// own resource sample. OpenFiles is -1 where the platform cannot report it.
+// own resource sample. OpenFiles is -1 where the platform, or this
+// user, cannot read it.
 type ProcNode struct {
 	PID        int     `json:"pid"`
 	PPID       int     `json:"ppid"`
@@ -77,6 +78,9 @@ type ProcNode struct {
 	MemoryRSS  uint64  `json:"memoryRss,omitempty"`
 	MemoryVMS  uint64  `json:"memoryVms,omitempty"`
 	OpenFiles  int     `json:"openFiles,omitempty"`
+	// UsageError is why its CPU and memory could not be read, such as it
+	// belonging to another user: they are then unknown, not zero.
+	UsageError string `json:"usageError,omitempty"`
 }
 
 // State is the supervisor-owned snapshot persisted to .gavel/proc/state.json.

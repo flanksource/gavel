@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"time"
 
+	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/gavel/comments"
 )
 
-// toSession delivers threads into session id: live, or an ended managed
-// session of their scope, which is resumed. Any other session is an error.
-func (d delivery) toSession(ctx context.Context, threads []comments.Comment, id, edits string) (AgentRun, error) {
+// toSession delivers threads into target's session: live, or an ended one of
+// their scope that is resumed, managed or recently used in its project. Any
+// other session is an error.
+func (d delivery) toSession(ctx context.Context, threads []comments.Comment, target comments.DeliverTarget) (AgentRun, error) {
+	id, edits := target.SessionID, target.Edits
 	run := AgentRun{SessionID: id, RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: id}, Edits: edits}
 	live, err := d.live(ctx, id)
 	if err != nil {
@@ -22,6 +25,11 @@ func (d delivery) toSession(ctx context.Context, threads []comments.Comment, id,
 	managed, err := d.managed(ctx, threads[0], id)
 	if err != nil {
 		return run, err
+	}
+	if managed == nil {
+		if managed, err = d.recentSession(ctx, threads[0], target); err != nil {
+			return run, err
+		}
 	}
 	if managed == nil {
 		return run, fmt.Errorf("agent session %s is no longer live; choose another", id)
@@ -63,20 +71,29 @@ func (d delivery) toLive(ctx context.Context, threads []comments.Comment, sessio
 	run.State, run.Target.Channel = string(result.Status), string(result.Channel)
 	lead := threads[0]
 	if err = d.Groups.TouchSession(ctx, lead.TenantID, lead.Target.ScopeURI, session.ID, time.Now().UTC()); err != nil {
-		return run, fmt.Errorf("recording the delivery into session %s: %w", session.ID, err)
+		return run, fmt.Errorf("%w: recording the delivery into session %s: %w", captaincli.ErrDeliveryUnconfirmed, session.ID, err)
 	}
-	return run, d.setRuns(ctx, threads, run)
+	if err = d.setRuns(ctx, threads, run); err != nil {
+		return run, fmt.Errorf("%w: %w", captaincli.ErrDeliveryUnconfirmed, err)
+	}
+	return run, nil
 }
 
 // claim assigns every thread to agent and records run as its agentRun,
-// answering the threads as they now are.
+// answering the threads as they now are. A delivery that expects a hand-off
+// records run first, so a thread someone else handed on keeps their agent.
 func (d delivery) claim(ctx context.Context, threads []comments.Comment, agent comments.Actor, run AgentRun) ([]comments.Comment, error) {
 	claimed := make([]comments.Comment, 0, len(threads))
 	for _, thread := range threads {
+		if d.expected != nil {
+			if _, err := d.setAgentRun(ctx, thread.ID, run); err != nil {
+				return nil, err
+			}
+		}
 		if _, err := claimForAgent(ctx, d.service, thread.ID, agent); err != nil {
 			return nil, err
 		}
-		updated, err := setAgentRun(ctx, d.service, thread.ID, run)
+		updated, err := d.setAgentRun(ctx, thread.ID, run)
 		if err != nil {
 			return nil, err
 		}
@@ -88,7 +105,7 @@ func (d delivery) claim(ctx context.Context, threads []comments.Comment, agent c
 // setRuns records run as every thread's agentRun.
 func (d delivery) setRuns(ctx context.Context, threads []comments.Comment, run AgentRun) error {
 	for _, thread := range threads {
-		if _, err := setAgentRun(ctx, d.service, thread.ID, run); err != nil {
+		if _, err := d.setAgentRun(ctx, thread.ID, run); err != nil {
 			return err
 		}
 	}

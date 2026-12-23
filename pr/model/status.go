@@ -50,6 +50,13 @@ type StatusSnapshot struct {
 	Runs map[int64]*WorkflowRun
 }
 
+// RerunInput names what to run again of a finished workflow run: the job JobID names, every job
+// when All, else the failed ones.
+type RerunInput struct {
+	RunID, JobID int64
+	All          bool
+}
+
 type StatusOptions struct {
 	Threads  bool
 	Logs     bool

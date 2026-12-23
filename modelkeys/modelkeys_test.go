@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flanksource/captain/pkg/api"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
 	"github.com/flanksource/gavel/internal/database"
@@ -21,9 +22,14 @@ import (
 )
 
 const (
-	apiKey     = "sk-ant-api03-abcdefghijklmnop-WXYZ"
-	oauthToken = "sk-ant-oat01-qrstuvwxyz012345-9876"
-	serviceKey = "sk-ant-svc01-qrstuvwxyz012345-9876"
+	apiKey           = "sk-ant-api03-abcdefghijklmnop-WXYZ"
+	oauthToken       = "sk-ant-oat01-qrstuvwxyz012345-9876"
+	serviceKey       = "sk-ant-svc01-qrstuvwxyz012345-9876"
+	openAIAPIKey     = "sk-proj-abcdefghijklmnop-LMNO"
+	openRouterAPIKey = "sk-or-v1-abcdefghijklmnop-QRST"
+	geminiAPIKey     = "AIzaSyAbcdefghijklmnopqrstuvwxyz012345"
+	deepSeekAPIKey   = "sk-abcdefghijklmnopqrstuvwxyz012345"
+	typeSafeAPIKey   = "ts-abcdefghijklmnop-UVWX"
 )
 
 type fixture struct {
@@ -141,6 +147,92 @@ func TestAProviderHasSeveralKeysAndRunsUseOne(t *testing.T) {
 	}
 	assert.Equal(t, []string{"Ops", "Console fallback", "Team service"}, names, "the key in use first, then the spares by name")
 	assert.ErrorIs(t, f.store.Use(t.Context(), f.other, team.ID), modelkeys.ErrNotFound, "another organization's key")
+
+	ops, ok, err := f.store.InUseOf(t.Context(), f.acme, "anthropic")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "Ops", ops.Name, "the key Anthropic's runs use")
+	_, ok, err = f.store.InUseOf(t.Context(), f.acme, "openai")
+	require.NoError(t, err)
+	assert.False(t, ok, "no OpenAI key")
+	_, ok, err = f.store.InUseOf(t.Context(), f.other, "anthropic")
+	require.NoError(t, err)
+	assert.False(t, ok, "another organization's")
+}
+
+func TestAStepOfGavelsOwnPromptRunsOnTheDefaultOfAKeyTheOrganizationHas(t *testing.T) {
+	f := newFixture(t)
+	stepModel := func(provider string, mode api.RuntimeMode) string {
+		t.Helper()
+		model, err := f.store.StepModel(t.Context(), f.acme, &f.ada, provider, mode)
+		require.NoError(t, err)
+		return model
+	}
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "an organization without keys keeps the prompt's model")
+
+	f.add(t, f.acme, "Router", "openrouter-api-key", openRouterAPIKey, true)
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "OpenRouter's token never stands in for another provider's")
+
+	openAI := f.add(t, f.acme, "Codex", "openai-api-key", openAIAPIKey, true)
+	provider, ok := api.ProviderByName("openai")
+	require.True(t, ok)
+	require.NotEmpty(t, api.DefaultModelFor(provider, api.ModeAgent))
+	assert.Equal(t, api.DefaultModelFor(provider, api.ModeAgent), stepModel("anthropic", api.ModeAgent),
+		"without an Anthropic key, OpenAI's default model in the prompt's mode, as captain knows it")
+	_, err := f.store.SetModels(t.Context(), f.acme, openAI.ID, modelkeys.ModelSettings{DefaultModel: "gpt-5.5"})
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-5.5", stepModel("anthropic", api.ModeAgent), "the OpenAI key's own default")
+	assert.Equal(t, "gpt-5.5", stepModel("openai", api.ModeAPI))
+
+	anthropic := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, true)
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "the Anthropic key names no default, so the prompt's model stays")
+	_, err = f.store.SetModels(t.Context(), f.acme, anthropic.ID, modelkeys.ModelSettings{DefaultModel: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	assert.Equal(t, "claude-haiku-5-5", stepModel("anthropic", api.ModeAgent))
+}
+
+func TestAStepOfGavelsOwnPromptRunsOnTheEarliestAddedKeyWhoseProviderRunsItsMode(t *testing.T) {
+	f := newFixture(t)
+	stepModel := func(provider string, mode api.RuntimeMode) string {
+		t.Helper()
+		model, err := f.store.StepModel(t.Context(), f.acme, nil, provider, mode)
+		require.NoError(t, err)
+		return model
+	}
+	google := f.add(t, f.acme, "Gemini", "google-api-key", geminiAPIKey, true)
+	_, err := f.store.SetModels(t.Context(), f.acme, google.ID, modelkeys.ModelSettings{DefaultModel: "gemini-3.5-flash"})
+	require.NoError(t, err)
+	deepSeek := f.add(t, f.acme, "DeepSeek", "deepseek-api-key", deepSeekAPIKey, true)
+	_, err = f.store.SetModels(t.Context(), f.acme, deepSeek.ID, modelkeys.ModelSettings{DefaultModel: "deepseek-v4-flash"})
+	require.NoError(t, err)
+
+	assert.Equal(t, "gemini-3.5-flash", stepModel("anthropic", api.ModeAPI), "Google's key was added first")
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "neither Google nor DeepSeek runs agent steps, so the prompt's model stays")
+	assert.Equal(t, "deepseek-v4-flash", stepModel("deepseek", api.ModeAPI))
+}
+
+func TestAStepOfGavelsOwnPromptKeepsItsModelOnTheUsersOwnKey(t *testing.T) {
+	f := newFixture(t)
+	stepModel := func(user *uuid.UUID, provider string, mode api.RuntimeMode) string {
+		t.Helper()
+		model, err := f.store.StepModel(t.Context(), f.acme, user, provider, mode)
+		require.NoError(t, err)
+		return model
+	}
+	anthropic := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, true)
+	_, err := f.store.SetModels(t.Context(), f.acme, anthropic.ID, modelkeys.ModelSettings{DefaultModel: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	_, err = f.store.SetPersonal(t.Context(), f.ada, "claude-code-oauth-token", oauthToken)
+	require.NoError(t, err)
+
+	assert.Empty(t, stepModel(&f.ada, "anthropic", api.ModeAgent), "her runs use her own key, which the organization's default doesn't govern")
+	assert.Equal(t, "claude-haiku-5-5", stepModel(nil, "anthropic", api.ModeAgent), "a run without a user uses the organization's")
+
+	f.add(t, f.acme, "Codex", "openai-api-key", openAIAPIKey, true)
+	provider, ok := api.ProviderByName("anthropic")
+	require.True(t, ok)
+	assert.Equal(t, api.DefaultModelFor(provider, api.ModeAPI), stepModel(&f.ada, "jev", api.ModeAPI),
+		"without a key of the prompt's provider, her own key stands in first, on captain's default model")
 }
 
 func TestNoTwoKeysOfAnOrganizationShareAName(t *testing.T) {
@@ -190,6 +282,8 @@ func TestEditRenamesAKeyAndReplacesItsValueOnlyWhenGivenOne(t *testing.T) {
 	assert.EqualError(t, err, `invalid model key: the organization has a key named "Spare"`)
 	_, err = f.store.Edit(t.Context(), f.acme, nil, key.ID, modelkeys.KeyEdit{Name: "Team", Kind: "anthropic-api-key", Value: oauthToken})
 	assert.EqualError(t, err, `invalid model key: a Claude subscription token isn't an Anthropic API key`)
+	_, err = f.store.Edit(t.Context(), f.acme, nil, key.ID, modelkeys.KeyEdit{Name: "Team", Kind: "openai-api-key", Value: openAIAPIKey})
+	assert.EqualError(t, err, "invalid model key: an OpenAI API key isn't an Anthropic key; add it as a key of its own", "a key keeps its provider")
 	_, err = f.store.Edit(t.Context(), f.other, nil, key.ID, modelkeys.KeyEdit{Name: "Mine"})
 	assert.ErrorIs(t, err, modelkeys.ErrNotFound)
 }
@@ -220,13 +314,22 @@ func TestValueAfterTheKeeperChangedSaysSo(t *testing.T) {
 func TestAddRejectsKeysTheGatewayCantInject(t *testing.T) {
 	f := newFixture(t)
 	for name, test := range map[string]struct{ kind, value, want string }{
-		"unknown kind":      {"openai-api-key", "sk-proj-1", `invalid model key: unknown kind "openai-api-key"; kinds are anthropic-api-key, openrouter-api-key`},
+		"unknown kind":      {"gemini-api-key", "AIza1", `invalid model key: unknown kind "gemini-api-key"; kinds are anthropic-api-key, openai-api-key, openrouter-api-key, google-api-key, deepseek-api-key, typesafe-api-key`},
 		"empty":             {"anthropic-api-key", "", "invalid model key: the key is empty"},
 		"too long":          {"anthropic-api-key", "sk-ant-api" + strings.Repeat("a", 4096), "invalid model key: the key is longer than 4096 bytes"},
 		"inner whitespace":  {"anthropic-api-key", "sk-ant-api03 abc", "invalid model key: the key contains whitespace or a control character"},
 		"control":           {"anthropic-api-key", "sk-ant-api03\x00abc", "invalid model key: the key contains whitespace or a control character"},
 		"wrong kind":        {"anthropic-api-key", oauthToken, `invalid model key: a Claude subscription token isn't an Anthropic API key`},
-		"unsupported oauth": {"claude-code-oauth-token", oauthToken, `invalid model key: unknown kind "claude-code-oauth-token"; kinds are anthropic-api-key, openrouter-api-key`},
+		"unsupported oauth": {"claude-code-oauth-token", oauthToken, `invalid model key: unknown kind "claude-code-oauth-token"; kinds are anthropic-api-key, openai-api-key, openrouter-api-key, google-api-key, deepseek-api-key, typesafe-api-key`},
+		"not openai":        {"openai-api-key", "pk-abc", `invalid model key: an OpenAI API key starts with "sk-"`},
+		"anthropic's":       {"openai-api-key", apiKey, "invalid model key: it is an Anthropic API key, not an OpenAI API key"},
+		"a subscription":    {"openai-api-key", oauthToken, "invalid model key: it is a Claude subscription, not an OpenAI API key"},
+		"openrouter's":      {"openai-api-key", openRouterAPIKey, "invalid model key: it is an OpenRouter API key, not an OpenAI API key"},
+		"not gemini":        {"google-api-key", openAIAPIKey, `invalid model key: a Gemini API key starts with "AIza"`},
+		"not deepseek":      {"deepseek-api-key", typeSafeAPIKey, `invalid model key: a DeepSeek API key starts with "sk-"`},
+		"deepseek's":        {"deepseek-api-key", apiKey, "invalid model key: it is an Anthropic API key, not a DeepSeek API key"},
+		"gemini's":          {"typesafe-api-key", geminiAPIKey, "invalid model key: it is a Gemini API key, not a TypeSafe API key"},
+		"subscription":      {"typesafe-api-key", oauthToken, "invalid model key: it is a Claude subscription, not a TypeSafe API key"},
 	} {
 		_, err := f.store.Add(t.Context(), f.acme, nil, modelkeys.NewKey{Name: name, Kind: test.kind, Value: test.value})
 		require.ErrorIs(t, err, modelkeys.ErrInvalidKey, name)
@@ -238,6 +341,18 @@ func TestAddRejectsKeysTheGatewayCantInject(t *testing.T) {
 	keys, err := f.store.List(t.Context(), f.acme)
 	require.NoError(t, err)
 	assert.Empty(t, keys)
+}
+
+func TestAddTakesAKeyStartingWithAPrefixMoreThanOneProvidersKeysShare(t *testing.T) {
+	f := newFixture(t)
+	for kind, value := range map[string]string{
+		"openai-api-key":   deepSeekAPIKey,
+		"deepseek-api-key": openAIAPIKey,
+		"typesafe-api-key": "sk-" + typeSafeAPIKey,
+	} {
+		key := f.add(t, f.acme, kind, kind, value, false)
+		assert.Equal(t, kind, key.Kind, "sk- starts OpenAI's and DeepSeek's keys alike, so it names neither")
+	}
 }
 
 func TestAddTrimsSurroundingWhitespace(t *testing.T) {
@@ -296,15 +411,58 @@ func TestKindsDescribeHowTheGatewayInjectsEachKey(t *testing.T) {
 	apiKind, ok := modelkeys.KindNamed("anthropic-api-key")
 	require.True(t, ok)
 	assert.Equal(t, modelkeys.Kind{
-		Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
+		Name: "anthropic-api-key", Provider: "anthropic", ProviderLabel: "Anthropic", Label: "Anthropic API key",
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-",
 	}, apiKind)
 	_, ok = modelkeys.KindNamed("claude-code-oauth-token")
 	assert.False(t, ok)
 	_, ok = modelkeys.KindNamed("anthropic-personal-key")
 	assert.False(t, ok)
-	_, ok = modelkeys.KindNamed("openai-api-key")
+	openAIKind, ok := modelkeys.KindNamed("openai-api-key")
+	require.True(t, ok)
+	assert.Equal(t, modelkeys.Kind{
+		Name: "openai-api-key", Provider: "openai", ProviderLabel: "OpenAI", Label: "OpenAI API key",
+		Host: "api.openai.com", Header: "Authorization", Prefix: "Bearer ", Env: "OPENAI_API_KEY", KeyPrefix: "sk-",
+	}, openAIKind)
+	openRouterKind, ok := modelkeys.KindNamed("openrouter-api-key")
+	require.True(t, ok)
+	assert.Equal(t, modelkeys.Kind{
+		Name: "openrouter-api-key", Provider: "openrouter", ProviderLabel: "OpenRouter", Label: "OpenRouter API key",
+		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-",
+	}, openRouterKind)
+	for name, want := range map[string]modelkeys.Kind{
+		"google-api-key": {Name: "google-api-key", Provider: "google", ProviderLabel: "Google", Label: "Gemini API key",
+			Host: "generativelanguage.googleapis.com", Header: "x-goog-api-key", Env: "GEMINI_API_KEY", KeyPrefix: "AIza"},
+		"deepseek-api-key": {Name: "deepseek-api-key", Provider: "deepseek", ProviderLabel: "DeepSeek", Label: "DeepSeek API key",
+			Host: "api.deepseek.com", Header: "Authorization", Prefix: "Bearer ", Env: "DEEPSEEK_API_KEY", KeyPrefix: "sk-"},
+		"typesafe-api-key": {Name: "typesafe-api-key", Provider: "jev", ProviderLabel: "TypeSafe (Jev)", Label: "TypeSafe API key",
+			Host: "api.typesafe.ai", Header: "Authorization", Prefix: "Bearer ", Env: "TYPESAFE_API_KEY"},
+	} {
+		kind, ok := modelkeys.KindNamed(name)
+		require.True(t, ok, name)
+		assert.Equal(t, want, kind)
+		provider, ok := api.ProviderByName(kind.Provider)
+		require.True(t, ok, "captain runs %s", kind.Provider)
+		assert.Contains(t, provider.EnvVars, kind.Env, "captain reads %s's key from it", kind.Provider)
+	}
+	_, ok = modelkeys.KindNamed("gemini-api-key")
 	assert.False(t, ok)
+}
+
+func TestEachProviderHasItsOwnKeyRunsUse(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, f.acme, "Team", "anthropic-api-key", serviceKey, false)
+	platform := f.add(t, f.acme, "Platform", "openai-api-key", openAIAPIKey, false)
+	assert.Equal(t, map[string]string{"anthropic": "Team", "openai": "Platform"}, f.inUse(t, f.acme),
+		"an OpenAI key is the first of its provider, whatever Anthropic's")
+	assert.Equal(t, "openai", platform.Provider)
+
+	value, err := f.store.ValueInUse(t.Context(), f.acme, "openai")
+	require.NoError(t, err)
+	assert.Equal(t, openAIAPIKey, value)
+	_, err = f.store.ValueInUse(t.Context(), f.other, "openai")
+	require.ErrorIs(t, err, modelkeys.ErrNotFound)
+	assert.EqualError(t, err, "model key not found: organization "+f.other.String()+" has no openai key")
 }
 
 func TestValueInUseIsTheValueOfTheKeyRunsUse(t *testing.T) {

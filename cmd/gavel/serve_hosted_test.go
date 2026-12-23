@@ -159,7 +159,7 @@ func TestHostedDashboard(t *testing.T) {
 
 	status, body = do(http.MethodGet, "/api/github/app", "", cookie)
 	require.Equal(t, http.StatusOK, status, body)
-	assert.JSONEq(t, `{"configured": false}`, body, "without a GitHub App, the dashboard can say so")
+	assert.JSONEq(t, `{"configured": false, "connected": false}`, body, "without a GitHub App, the dashboard can say so")
 	status, body = do(http.MethodGet, "/api/github/installations", "", cookie)
 	assert.Equal(t, http.StatusServiceUnavailable, status)
 	assert.Contains(t, body, "no GitHub App configured")

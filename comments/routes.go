@@ -26,8 +26,11 @@ type Route struct {
 // delivery has not yet reached a session.
 func RouteAgent(r Route) Actor {
 	label := r.Target.Prompt
-	if r.Target.Kind == "session" {
+	switch r.Target.Kind {
+	case "session":
 		label = r.Target.SessionID
+	case DeliverAI:
+		label = "AI delivery"
 	}
 	return Actor{Kind: "agent", ID: "route:" + r.Source, Label: label}
 }
@@ -134,7 +137,7 @@ func (s *Service) deliverInBackground(ctx context.Context, c Comment, deliver fu
 			return
 		}
 		// An executed delivery records its own failure; one that never ran is recorded here.
-		if !errors.Is(err, ErrDelivery) {
+		if !errors.Is(err, ErrDelivery) && !errors.Is(err, ErrConflict) {
 			err = errors.Join(err, s.recordFailure(ctx, c, target, err))
 		}
 		// No request is left to answer: it has already responded.
@@ -194,12 +197,8 @@ func (s *Service) deliverThrough(ctx context.Context, id, requestID string, r Ro
 			return fmt.Errorf("assigning comment %s to route %s: %w", id, r.Source, err)
 		}
 	}
-	return s.deliverLatest(ctx, id, requestID, r.Target)
-}
-
-func (s *Service) deliverLatest(ctx context.Context, id, requestID string, target DeliverTarget) error {
 	_, err := s.WithLatest(ctx, id, func(latest Comment) (Comment, error) {
-		return s.Deliver(ctx, DeliverRequest{CommentID: id, ExpectedVersion: latest.Version, RequestID: requestID, Target: target})
+		return s.deliver(ctx, DeliverRequest{CommentID: id, ExpectedVersion: latest.Version, RequestID: requestID, Target: r.Target}, r.Source != "deliver")
 	})
 	return err
 }

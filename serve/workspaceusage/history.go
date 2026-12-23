@@ -134,7 +134,8 @@ func (h History) Store(ctx context.Context, org uuid.UUID, batch []redis.XMessag
 				}
 				continue
 			}
-			if event.Sequence != cursor.Sequence+1 {
+			// gavel-proxy drops the oldest checkpoints of a stream nothing has read yet.
+			if cursor.Epoch != "" && event.Sequence != cursor.Sequence+1 {
 				return fmt.Errorf("checkpoint gap after %d", cursor.Sequence)
 			}
 			if err := record(tx, event, raw, snapshot); err != nil {

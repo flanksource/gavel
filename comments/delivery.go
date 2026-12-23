@@ -1,6 +1,7 @@
 package comments
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,11 +28,19 @@ const DeliverAgent = "deliver-agent"
 // deliveryLease bounds one inline delivery: a live-session send or a session launch.
 const deliveryLease = 5 * time.Minute
 
-// DeliverTarget is where a thread goes: a live session, or a new managed run.
+// DeliverAI is the target kind that has an AI choose the session a thread
+// belongs to, or start the target's run when none fits.
+const DeliverAI = "ai"
+
+// DeliverTarget is where a thread goes: a live session, a new managed run, or
+// wherever an AI finds it belongs. An AI target's Prompt and RunOptions are the
+// run it starts when no session fits; each, when empty, is the comment agent
+// rule's.
 type DeliverTarget struct {
 	Kind      string `json:"kind"`
 	SessionID string `json:"sessionId,omitempty"`
 	Prompt    string `json:"prompt,omitempty"`
+	SpecHash  string `json:"specHash,omitempty"`
 	// RunOptions are the host Delivery's own run choices, decoded strictly by it.
 	RunOptions json.RawMessage `json:"runOptions,omitempty"`
 	// GroupKey reuses the live session recorded for it in the target's scope.
@@ -61,13 +70,14 @@ func (t DeliverTarget) Validate() error {
 	switch {
 	case t.Kind == "session" && strings.TrimSpace(t.SessionID) != "" && t.Prompt == "" && len(t.RunOptions) == 0 && t.GroupKey == "" && !t.Fresh:
 		return nil
-	case t.Kind == "run" && strings.TrimSpace(t.Prompt) != "" && t.SessionID == "":
+	case t.Kind == "run" && strings.TrimSpace(t.Prompt) != "" && t.SessionID == "",
+		t.Kind == DeliverAI && t.SessionID == "" && t.GroupKey == "" && !t.Fresh:
 		if len(t.RunOptions) > 0 && !json.Valid(t.RunOptions) {
 			return fmt.Errorf("%w: runOptions must be JSON", ErrInvalid)
 		}
 		return nil
 	}
-	return fmt.Errorf("%w: target must be {kind:\"session\", sessionId} or {kind:\"run\", prompt, runOptions?, groupKey?, fresh?}", ErrInvalid)
+	return fmt.Errorf("%w: target must be {kind:\"session\", sessionId}, {kind:\"run\", prompt, runOptions?, groupKey?, fresh?} or {kind:\"ai\", prompt?, runOptions?}", ErrInvalid)
 }
 
 // AgentSession is a deliverable destination: a live agent session, or an ended
@@ -221,6 +231,8 @@ type DeliverThread struct {
 type DeliverOperation struct {
 	DeliverTarget
 	Threads []string `json:"threads,omitempty"`
+	// Routed marks automatic deliveries (including mentions) that have no confirmation dialog.
+	Routed bool `json:"routed,omitempty"`
 }
 
 func (s *Service) requireDelivery() error {
@@ -243,6 +255,10 @@ func (s *Service) normalizeDeliveryTarget(t DeliverTarget) (DeliverTarget, error
 // Deliver queues deliver-agent for one thread and processes exactly that
 // operation inline. A failed delivery returns the updated comment with ErrDelivery.
 func (s *Service) Deliver(ctx context.Context, req DeliverRequest) (Comment, error) {
+	return s.deliver(ctx, req, false)
+}
+
+func (s *Service) deliver(ctx context.Context, req DeliverRequest, routed bool) (Comment, error) {
 	target, err := s.normalizeDeliveryTarget(req.Target)
 	if err != nil {
 		return Comment{}, err
@@ -255,7 +271,10 @@ func (s *Service) Deliver(ctx context.Context, req DeliverRequest) (Comment, err
 	if req.Target, err = s.withRuleEdits(ctx, c.Target, req.Target); err != nil {
 		return Comment{}, err
 	}
-	payload, err := json.Marshal(req.Target)
+	if req.Target, err = s.withRuleRun(ctx, c.Target, req.Target); err != nil {
+		return Comment{}, err
+	}
+	payload, err := json.Marshal(DeliverOperation{DeliverTarget: req.Target, Routed: routed})
 	if err != nil {
 		return Comment{}, err
 	}
@@ -284,6 +303,9 @@ func (s *Service) DeliverBatch(ctx context.Context, req DeliverBatchRequest) ([]
 		return nil, err
 	}
 	if req.Target, err = s.batchEdits(ctx, ids, req.Target); err != nil {
+		return nil, err
+	}
+	if req.Target, err = s.batchRuleRun(ctx, ids, req.Target); err != nil {
 		return nil, err
 	}
 	payload, err := json.Marshal(DeliverOperation{DeliverTarget: req.Target, Threads: ids})
@@ -320,6 +342,31 @@ func (s *Service) batchEdits(ctx context.Context, ids []string, target DeliverTa
 	return target, nil
 }
 
+// batchRuleRun is withRuleRun for the threads ids of one batch, which start at
+// most one kind of run: threads whose rules differ need it set on the target.
+func (s *Service) batchRuleRun(ctx context.Context, ids []string, target DeliverTarget) (DeliverTarget, error) {
+	if target.Kind != DeliverAI {
+		return target, nil
+	}
+	var first DeliverTarget
+	for i, id := range ids {
+		c, err := s.Get(ctx, id)
+		if err != nil {
+			return target, err
+		}
+		resolved, err := s.withRuleRun(ctx, c.Target, target)
+		if err != nil {
+			return target, err
+		}
+		if i == 0 {
+			first = resolved
+		} else if resolved.Prompt != first.Prompt || !bytes.Equal(resolved.RunOptions, first.RunOptions) {
+			return target, fmt.Errorf("%w: threads %s and %s inherit different agent prompts or run options; set the target's prompt and runOptions", ErrInvalid, ids[0], id)
+		}
+	}
+	return first, nil
+}
+
 // runDelivery queues a deliver-agent operation, processes exactly it inline
 // unless a replay finds it already run, and answers the delivered threads as
 // they now are; a failed delivery answers them with ErrDelivery.
@@ -340,6 +387,9 @@ func (s *Service) runDelivery(ctx context.Context, queue QueueRequest, threads [
 			return nil, err
 		}
 		delivered = append(delivered, c)
+	}
+	if op.Conflict {
+		return delivered, fmt.Errorf("%w: %s", ErrConflict, op.Error)
 	}
 	if op.State != "done" {
 		return delivered, fmt.Errorf("%w: %s", ErrDelivery, op.Error)

@@ -2,6 +2,7 @@
 declare namespace chrome {
   type Listener<T extends unknown[]> = { addListener(callback: (...args: T) => void): void };
   namespace runtime {
+    const onInstalled: Listener<[]>;
     /** `tab` and `frameId` are set when the sender is a content script or an extension frame inside a tab. */
     type MessageSender = { tab?: tabs.Tab; frameId?: number; url?: string };
     function getURL(path: string): string;
@@ -12,10 +13,11 @@ declare namespace chrome {
     };
   }
   namespace tabs {
+    function get(tabId: number): Promise<Tab>;
     type Tab = { id?: number; windowId?: number; url?: string; title?: string; active?: boolean };
     function query(query: { active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     function create(options: { url: string }): Promise<Tab>;
-    /** A data URL of the visible area of the window's active tab; needs the host permission for that tab's origin. */
+    /** Capturing the visible tab requires a temporary activeTab grant. */
     function captureVisibleTab(windowId: number, options: { format: "png" }): Promise<string>;
     const onRemoved: Listener<[tabId: number]>;
   }
@@ -30,10 +32,15 @@ declare namespace chrome {
   }
   namespace scripting {
     type Target = { tabId: number };
+    type ContentScript = { id: string; matches: string[]; js: string[]; world: "MAIN" | "ISOLATED"; runAt: "document_start" };
+    function getRegisteredContentScripts(filter?: { ids: string[] }): Promise<ContentScript[]>;
+    function unregisterContentScripts(filter: { ids: string[] }): Promise<void>;
+    function registerContentScripts(scripts: ContentScript[]): Promise<void>;
     function executeScript(injection: { target: Target; files: string[]; world?: "ISOLATED" | "MAIN" }): Promise<{ result?: unknown }[]>;
     function executeScript<Args extends unknown[], Result>(injection: { target: Target; func: (...args: Args) => Result; args: Args; world?: "ISOLATED" | "MAIN" }): Promise<{ result?: Awaited<Result> }[]>;
   }
   namespace permissions {
+    const onRemoved: Listener<[{ origins?: string[] }]>;
     function contains(permissions: { origins: string[] }): Promise<boolean>;
     function request(permissions: { origins: string[] }): Promise<boolean>;
   }

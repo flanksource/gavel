@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import type { TodoRunOptions } from '../../types';
+import { currentAuthMode } from '../../query';
+import { HostedModelPicker } from '../HostedModelPicker';
 import { defaultRunOptionsForAction, TodoRunContextError, useTodoRunContext } from './run';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
 
@@ -46,7 +48,8 @@ export function ReviseRuntimePicker({
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         <span>Agent:</span>
-        {context && !error && (
+        {currentAuthMode() === 'clerk' ? <HostedModelPicker label="Revision model" value={value?.hostedModel}
+          disabled={unavailable} onChange={hostedModel => onChange(hostedModel ? { step: 'plan', hostedModel } : undefined)} /> : context && !error && (
           <TodoRunRuntimeBar
             action="plan"
             context={context}

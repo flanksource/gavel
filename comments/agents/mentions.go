@@ -14,15 +14,19 @@ import (
 	"github.com/flanksource/gavel/verify"
 )
 
-// Mentionables are a fresh run of each runtime family's default agent model,
-// as @<family>, and, when the query asks, the scope's live and resumable
+// Mentionables are AI delivery, as @ai, a fresh run of each runtime family's
+// default agent model, as @<family>, and, when the query asks, the scope's live and resumable
 // sessions, named by mentionName. A scope without a local working directory
 // (comments.ErrNoWorkdir) has no session mentionables; any other failure to
 // list them is returned.
 func (d delivery) Mentionables(ctx context.Context, q comments.MentionQuery) ([]comments.Mentionable, error) {
 	runtimes, err := runtimeMentionables(q.Rule, api.RuntimeCatalog())
-	if err != nil || !q.Sessions {
-		return runtimes, err
+	if err != nil {
+		return nil, err
+	}
+	runtimes = append(runtimes, comments.Mentionable{ID: comments.MentionAI, Name: comments.MentionAI, Kind: "agent", Route: comments.Route{Source: "mention:ai", Target: comments.DeliverTarget{Kind: comments.DeliverAI}}})
+	if !q.Sessions {
+		return runtimes, nil
 	}
 	dir, err := d.Workdir(ctx, comments.Target{ScopeURI: q.Target.ScopeURI})
 	if errors.Is(err, comments.ErrNoWorkdir) {

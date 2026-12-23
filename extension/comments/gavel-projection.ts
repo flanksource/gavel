@@ -31,6 +31,7 @@ export type NativeAgentRun = {
   state: string;
   error?: string;
   target?: { label: string; channel?: string };
+  reason?: string;
 };
 export type Content = {
   playground: Partial<StoredComment> & { page: string };
@@ -40,6 +41,7 @@ export type Content = {
 };
 export type NativeComment = {
   id: string;
+  tenantId?: string;
   bodyMarkdown: string;
   author: Actor;
   target: Target;
@@ -128,6 +130,7 @@ function agentRunFor(run: NativeAgentRun, messages: NativeMessage[]): StoredAgen
     state: run.state as StoredAgentRun["state"],
     ...(run.error ? { error: run.error } : {}),
     ...(run.target ? { target: run.target } : {}),
+    ...(run.reason ? { reason: run.reason } : {}),
   };
 }
 
@@ -138,6 +141,9 @@ export function project(
 ): StoredComment[] {
   if (!c.content?.playground?.page)
     throw new Error(`Comment ${c.id} is missing playground metadata`);
+  // Only the local playground can speak for the author. Hosted metadata can say "You" for every viewer.
+  const hosted = c.tenantId && c.tenantId !== "00000000-0000-0000-0000-000000000001"; // tenant.LocalOrgID
+  const author = (actor: Actor, metadata?: StoredAuthor | null) => !hosted && metadata ? metadata : authorFor(actor);
   // Gavel owns the assignee; a copy left in the playground fields is never the current one.
   const { page: _page, assignee: _assignee, ...fields } = c.content.playground;
   const capture = c.attachments?.find((a) => a.name === "screenshot.png");
@@ -146,7 +152,7 @@ export function project(
     id: c.id,
     version: c.version,
     body: fields.body === "" ? "" : c.bodyMarkdown,
-    author: fields.author ?? authorFor(c.author),
+    author: author(c.author, fields.author),
     ...(c.assignee ? { assignee: authorFor(c.assignee) } : {}),
     status: c.status,
     createdAt: new Date(c.createdAt).toISOString(),
@@ -156,7 +162,7 @@ export function project(
     ...(c.outcome
       ? {
           closedAt: new Date(c.outcome.at).toISOString(),
-          closedBy: fields.closedBy ?? authorFor(c.outcome.actor),
+          closedBy: author(c.outcome.actor, fields.closedBy),
         }
       : {}),
     ...(capture && fields.element
@@ -182,7 +188,7 @@ export function project(
       rootId: c.id,
       version: c.version,
       body: m.bodyMarkdown,
-      author: m.content?.playground?.author ?? authorFor(m.author),
+      author: author(m.author, m.content?.playground?.author),
       createdAt: new Date(m.createdAt).toISOString(),
       parentId: c.id,
       anchor: root.anchor ?? null,

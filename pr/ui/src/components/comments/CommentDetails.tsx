@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { AgentIdentityProvider } from '@flanksource/clicky-ui/chat';
 import { CommentCapture, CommentThread, DEFAULT_COMMENT_STATUSES, type CommentConfig } from '@flanksource/clicky-ui/comments';
 import { commentAgentAssignmentItems, commentCaptureOf, projectNative, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
-import { DropdownMenu } from '@flanksource/clicky-ui/components';
+import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { buildRoute, emptyRouteState } from '../../routes';
+import { mutationJSON } from '../../query';
 import { capabilitiesQuery, commentClient, commentSessionsQuery } from './queries';
-import { SendCommentDialog, type SendCommentChoice } from './SendCommentDialog';
+import { SendCommentDialog, SendHostedCommentDialog, type SendCommentChoice } from './SendCommentDialog';
 import { CommentSession } from './CommentSession';
 
 const config: CommentConfig = { statuses: DEFAULT_COMMENT_STATUSES };
@@ -26,6 +27,11 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   };
   const transition = phase === 'active' ? 'resolve' : 'reopen';
   const run = content?.agentRun;
+  const canInspect = local || (!capabilities.isPlaceholderData && has('inspect-agent-run'));
+  const stop = useMutation({
+    mutationFn: (session: string) => mutationJSON<void>({ url: `/api/v1/sessions/${encodeURIComponent(session)}/stop-comment`, method: 'POST', context: 'Stop comment run' }),
+    onSettled: async () => { await refresh(); },
+  });
   // A delivered thread, queued or sent, can be redelivered to another session
   // or a new agent; the new delivery replaces its agentRun.
   const canSend = local && phase === 'active';
@@ -35,7 +41,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   // Each session, and the thread's own even when the session list lacks it, opens on the Sessions tab.
   const sessionHref = (sessionId: string) => buildRoute({ ...emptyRouteState(), tab: 'sessions', selectedPath: sessionId });
   const identities = Object.fromEntries([
-    ...(run?.sessionId ? [[run.sessionId, { href: sessionHref(run.sessionId) }] as const] : []),
+    ...(local && run?.sessionId ? [[run.sessionId, { href: sessionHref(run.sessionId) }] as const] : []),
     ...(sessions.data ?? []).map(session => [session.id, { sessionName: session.title, href: sessionHref(session.id), ...(session.model ? { model: session.model } : { provider: session.source }) }] as const),
   ]);
   const deliveryItems = commentAgentAssignmentItems({
@@ -48,7 +54,11 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   });
   const sendToAgent = canSend
     ? <DropdownMenu size="sm" variant="outline" label={sendLabel} items={deliveryItems} />
-    : undefined;
+    : !local && (run?.state === 'queued' || run?.state === 'sent')
+      ? canInspect && run.sessionId && <Button size="sm" variant="outline" loading={stop.isPending} disabled={stop.isPending} onClick={() => stop.mutate(run.sessionId!)}>Stop run</Button>
+      : !local && phase === 'active' && has('deliver-agent')
+      ? <Button size="sm" variant="outline" onClick={() => setSending({ kind: 'run', fresh: true })}>{run ? 'Run agent again' : 'Send to agent'}</Button>
+      : undefined;
 
   return <div className="space-y-2">
     {capabilities.isPending && <p role="status" className="text-sm text-muted-foreground">Loading comment actions…</p>}
@@ -64,11 +74,12 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
       renderMaximizedActions={() => sendToAgent}
       detailTabs={[
         { id: 'capture', label: 'Capture', render: () => <CommentCapture capture={capture} expanded /> },
-        { id: 'session', label: 'Session', render: () => <CommentSession run={run} session={sessions.data?.find(entry => entry.id === run?.sessionId)} local={local} /> },
+        ...(canInspect ? [{ id: 'session', label: 'Session', render: () => <CommentSession run={run} session={sessions.data?.find(entry => entry.id === run?.sessionId)} local={local} /> }] : []),
       ]}
       renderRootDetails={() => <div className="space-y-2">
         {run && <p className="text-sm text-muted-foreground" role="status">Agent delivery {run.state}{run.target?.label ? ` · ${run.target.label}` : ''}</p>}
         {run?.error && <ActionError error={run.error} />}
+        {stop.error && stop.variables === run?.sessionId && <ActionError error={stop.error} />}
         {!maximized && sendToAgent}
         {canSend && sessions.error && <ActionError error={sessions.error} title="Could not load agent sessions" />}
       </div>}
@@ -84,6 +95,8 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
       {...(local && has('request-revision') ? { onRequestRevision: (messageId, feedback) => settled(client.requestRevision({ ...thread, messageId, feedback })) } : {})}
     />
     </AgentIdentityProvider>
-    {sending && <SendCommentDialog item={item} choice={sending} onClose={() => setSending(undefined)} refresh={refresh} />}
+    {sending && (local
+      ? <SendCommentDialog item={item} choice={sending} onClose={() => setSending(undefined)} refresh={refresh} />
+      : <SendHostedCommentDialog item={item} onClose={() => setSending(undefined)} refresh={refresh} />)}
   </div>;
 }

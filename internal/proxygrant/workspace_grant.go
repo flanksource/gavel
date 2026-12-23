@@ -102,7 +102,7 @@ func (g WorkspaceGrant) validate() error {
 	switch {
 	case uuid.Validate(g.Org) != nil:
 		return fmt.Errorf("organization %q must be a UUID", g.Org)
-	case !repositoryName(g.Repo):
+	case !IsRepositoryName(g.Repo):
 		return fmt.Errorf("repository %q must be a lowercase <owner>/<repo>", g.Repo)
 	case (g.Ref == "") == (g.Run == ""):
 		return errors.New("exactly one of ref and run is required")
@@ -120,8 +120,8 @@ func (g WorkspaceGrant) validate() error {
 	return nil
 }
 
-// repositoryName reports whether name is a lowercase <owner>/<repo>.
-func repositoryName(name string) bool {
+// IsRepositoryName reports whether name is a lowercase <owner>/<repo>.
+func IsRepositoryName(name string) bool {
 	owner, repo, ok := strings.Cut(name, "/")
 	for _, part := range []string{owner, repo} {
 		if !ok || len(name) > 256 || !repositoryPart.MatchString(part) || part == "." || part == ".." {

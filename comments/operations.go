@@ -3,6 +3,7 @@ package comments
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,6 +23,7 @@ type Operation struct {
 	LeaseUntil time.Time       `json:"leaseUntil,omitempty"`
 	Receipt    json.RawMessage `json:"receipt,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	Conflict   bool            `json:"conflict,omitempty"`
 	CreatedAt  time.Time       `json:"createdAt"`
 }
 
@@ -116,6 +118,9 @@ func (s *Service) Process(ctx context.Context, req ProcessRequest) (Operation, e
 	if deliveryErr != nil {
 		op.State = "unknown"
 		op.Error = deliveryErr.Error()
+		if op.Kind == DeliverAgent && len(receipt) == 0 && errors.Is(deliveryErr, ErrConflict) {
+			op.State, op.Conflict = "failed", true
+		}
 		if json.Valid(receipt) {
 			op.Receipt = receipt
 		}

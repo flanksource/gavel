@@ -29,7 +29,7 @@ func keepCommandLines(root *cobra.Command) error {
 		"todo import":  eachInto("file"),
 		"todo run":     foregroundRun,
 	}
-	for _, name := range []string{"status", "logs", "merge", "close", "reopen", "resolve-thread", "ai-fix", "blame", "comment"} {
+	for _, name := range []string{"status", "logs", "merge", "close", "reopen", "rerun", "resolve-thread", "ai-fix", "blame", "comment"} {
 		adapters["pr "+name] = repoAndNumber
 	}
 	for path, adapter := range adapters {

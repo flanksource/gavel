@@ -345,6 +345,13 @@ table "org_model_keys" {
     type = text
     default = ""
   }
+  # When the key was added: the earliest added of the organization's keys stands in for a provider
+  # it has none of.
+  column "created_at" {
+    null = false
+    type = timestamptz
+    default = sql("now()")
+  }
   column "updated_by" {
     null = true
     type = uuid
@@ -364,6 +371,40 @@ table "org_model_keys" {
     null = false
     type = boolean
     default = false
+  }
+  # The models, each with its efforts, the key's runs may call ([{"model", "efforts"}], as
+  # modelkeys.EnabledModel); none enables every model of its provider.
+  column "models" {
+    null = false
+    type = jsonb
+    default = sql("'[]'::jsonb")
+  }
+  # The model and effort the key's runs use in place of a model or effort it doesn't enable, and
+  # for a step naming none; empty leaves them to the step.
+  column "default_model" {
+    null = false
+    type = text
+    default = ""
+  }
+  column "default_effort" {
+    null = false
+    type = text
+    default = ""
+  }
+  # What the calls of the runs on the key may spend in a window ({"resource", "amount", "window"},
+  # as modelkeys.Budget); {} caps nothing.
+  column "budget" {
+    null = false
+    type = jsonb
+    default = sql("'{}'::jsonb")
+  }
+  # What each run on the key may spend, how many turns it may take and how many tokens each of its
+  # calls may write ({"cost", "maxTurns", "maxTokens"}, as modelkeys.SessionLimits); a step's own
+  # lower caps stay.
+  column "session_limits" {
+    null = false
+    type = jsonb
+    default = sql("'{}'::jsonb")
   }
   primary_key { columns = [column.id] }
   index "org_model_keys_org_name_idx" {
@@ -385,6 +426,43 @@ table "org_model_keys" {
     columns = [column.updated_by]
     ref_columns = [table.users.column.id]
     on_delete = SET_NULL
+    on_update = NO_ACTION
+  }
+}
+
+# The LLM token each of an organization's runtime presets names for a provider: a run under the
+# preset uses it for that provider in place of the one its runs use.
+table "org_preset_keys" {
+  schema = schema.public
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  # The preset's id in captain's runtime catalog, such as preset:db:<id>.
+  column "preset_id" {
+    null = false
+    type = text
+  }
+  column "provider" {
+    null = false
+    type = text
+  }
+  column "key_id" {
+    null = false
+    type = uuid
+  }
+  primary_key { columns = [column.org_id, column.preset_id, column.provider] }
+  index "org_preset_keys_key_id_idx" { columns = [column.key_id] }
+  foreign_key "org_preset_keys_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  foreign_key "org_preset_keys_key_id_fkey" {
+    columns = [column.key_id]
+    ref_columns = [table.org_model_keys.column.id]
+    on_delete = CASCADE
     on_update = NO_ACTION
   }
 }

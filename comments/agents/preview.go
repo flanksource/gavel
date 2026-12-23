@@ -16,6 +16,7 @@ import (
 type RunPreview struct {
 	Model           string           `json:"model"`
 	Mode            string           `json:"mode"`
+	SpecHash        string           `json:"specHash,omitempty"`
 	Resolution      api.ResolvedSpec `json:"resolution"`
 	ValidationError string           `json:"validationError,omitempty"`
 	Warnings        []string         `json:"warnings,omitempty"`

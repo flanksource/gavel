@@ -104,9 +104,13 @@ func (d delivery) start(ctx context.Context, s sessionStart) (AgentRun, error) {
 	if err != nil {
 		return run, err
 	}
-	dir, err := d.Workdir(ctx, s.Target)
-	if err != nil {
-		return run, err
+	// A resumed session runs where it always has: its transcript, and the
+	// worktree it was changing, belong to that directory.
+	dir := session.CWD
+	if session.ID == "" || dir == "" {
+		if dir, err = d.Workdir(ctx, s.Target); err != nil {
+			return run, err
+		}
 	}
 	agent := comments.Actor{Kind: "agent", ID: "gavel:" + uuid.NewString(), Label: "Gavel agent"}
 	threads, err := d.claim(ctx, s.Threads, agent, run)

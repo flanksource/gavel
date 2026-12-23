@@ -1,9 +1,11 @@
 import { Button } from '@flanksource/clicky-ui/components';
 import type { ReactNode } from 'react';
 import type { AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadPromptRunOptions, PromptRunAdvancedDialog, rememberPromptRunOptions } from './PromptRunButton';
+import { loadPromptRunOptions, PromptRunAdvancedDialog, PromptRunButton, rememberPromptRunOptions } from './PromptRunButton';
+import { setAuthMode } from '../../query';
+import { queryTestWrapper } from './queryTestWrapper';
 import type { RunContext } from './providers';
 
 vi.mock('./run', async importOriginal => ({
@@ -152,5 +154,48 @@ describe('prompt lifecycle options', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review preset' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save runtime' }));
     expect(JSON.parse(JSON.stringify(onRun.mock.lastCall?.[0]))).toEqual({ step, presets: ['review-preset'], spec: { mode: 'agent', model, effort: 'medium' } });
+  });
+});
+
+describe('a prompt run button', () => {
+  it('offers a local dashboard its runtime, not a Presets menu', () => {
+    render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={vi.fn()} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
+    expect(screen.getByLabelText('run runtime')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Approve & Run presets' })).toBeNull();
+  });
+
+  it('offers a hosted organization a Presets menu in place of a runtime, and runs and remembers the presets picked', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      const onRun = vi.fn();
+      const { unmount } = render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
+      expect(screen.queryByLabelText('run runtime')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve & Run presets' }));
+      fireEvent.click(await screen.findByText('Review preset'));
+      fireEvent.click(screen.getByRole('button', { name: 'Approve & Run' }));
+      expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
+      unmount();
+
+      render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
+      expect(screen.getByRole('button', { name: 'Approve & Run presets' }).textContent).toContain('Review preset');
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('waits for a hosted run\'s model to be picked while no key runs its default model\'s provider', async () => {
+    setAuthMode('clerk', vi.fn());
+    const run = context.promptDefaults!.run;
+    context.promptDefaults!.run = { ...run, model: 'claude-opus-5-5' };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ id: 'qwen', label: 'Qwen3 Coder', provider: 'openrouter', runtime: { model: 'openrouter/qwen/qwen3-coder' } }])));
+    try {
+      render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={vi.fn()} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
+      const button = screen.getByRole('button', { name: 'Approve & Run' }) as HTMLButtonElement;
+      await waitFor(() => expect(button.disabled).toBe(true));
+      expect(button.title).toBe('Pick a model: this organization has no Anthropic key for the default model, claude-opus-5-5.');
+    } finally {
+      context.promptDefaults!.run = run;
+      setAuthMode('none', vi.fn());
+    }
   });
 });

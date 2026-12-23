@@ -99,6 +99,43 @@ describe('ConnectGitHubButton', () => {
     expect(clerk.openUserProfile).toHaveBeenCalled();
   });
 
+  it('reads GitHub Status once the organization has an installation linked, opening the same dialog', async () => {
+    route({
+      'GET /api/github/app': () => [200, { configured: true, connected: true }],
+      'GET /api/github/installations': () => [200, [{ id: 44, account: 'ada', accountType: 'User', status: 'linked' }]],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ConnectGitHubButton />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'GitHub Status' }));
+    expect(screen.queryByRole('button', { name: 'Connect GitHub' })).toBeNull();
+    expect(await screen.findByRole('dialog', { name: 'GitHub Status' })).toBeTruthy();
+    expect(await screen.findByText('Linked to this organization')).toBeTruthy();
+  });
+
+  it("shows each installation's GitHub account avatar beside its name", async () => {
+    route({
+      'GET /api/github/app': () => [200, { configured: true, connected: true }],
+      'GET /api/github/installations': () => [200, [
+        { id: 42, account: 'flanksource', accountType: 'Organization', avatarUrl: 'https://avatars.githubusercontent.com/u/7', status: 'linked' },
+      ]],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ConnectGitHubButton />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'GitHub Status' }));
+    const avatar = await screen.findByRole('img', { name: 'flanksource' });
+    expect(avatar.getAttribute('src')).toBe('https://avatars.githubusercontent.com/u/7');
+  });
+
   it('is disabled when this gavel has no GitHub App, saying why', async () => {
     route({ 'GET /api/github/app': () => [200, { configured: false }] });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

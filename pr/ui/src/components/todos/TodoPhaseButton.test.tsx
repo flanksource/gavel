@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import type { TodoItem } from '../../types';
+import { setAuthMode } from '../../query';
+import { queryTestWrapper } from './queryTestWrapper';
+import { CREATE_RUNTIME_CONTEXT } from './createRuntimeTestHelpers';
+import type { RunContext } from './providers';
 import { LIFECYCLE_MOCK_DRAFT, LIFECYCLE_MOCK_IMPLEMENTED, LIFECYCLE_MOCK_REVIEW } from './lifecycleMock';
-import { otherLifecycleSteps, primaryLifecycleAction, primaryRunExtras, runBranchItems } from './TodoPhaseButton';
+import { otherLifecycleSteps, phasePresetsItem, primaryLifecycleAction, primaryRunExtras, runBranchItems, TodoPhaseButton } from './TodoPhaseButton';
 
 function todoWith(overrides: Partial<TodoItem> = {}): TodoItem {
   return { ref: 'todo-1', title: 'A todo', status: 'pending', priority: 'medium', ...overrides };
@@ -122,5 +127,79 @@ describe('otherLifecycleSteps', () => {
   it('returns nothing for a todo with no lifecycle payload', () => {
     const todo = todoWith({ status: 'draft' });
     expect(otherLifecycleSteps(todo, primaryLifecycleAction(todo, false))).toEqual([]);
+  });
+});
+
+// context is a run context whose runtime catalog the phase button's runtime summary reads.
+const context: RunContext = {
+  ...CREATE_RUNTIME_CONTEXT,
+  modes: [{ id: 'agent', label: 'Agent', provider: 'openai', agent: 'codex', defaultModel: 'example-model', driver: 'agent', mechanisms: [], models: [{ id: 'example-model', label: 'Example', provider: 'openai', reasoning: true }] }],
+  runtimes: [{ family: 'codex', provider: 'openai', catalogPrefix: 'openai', modes: [{ mode: 'agent', schema: { type: 'object' } }] }],
+};
+
+describe('phasePresetsItem', () => {
+  it('toggles each of the organization\'s presets on a step\'s options, marking those it applies', () => {
+    const onChange = vi.fn();
+    const item = phasePresetsItem(context, { step: 'run', presets: ['reviewer'] }, onChange, 'Presets');
+    expect(item?.label).toBe('Presets');
+    expect(item?.children?.map(child => child.label)).toEqual(['✓ Reviewer', 'Tester']);
+    item?.children?.[1]?.onSelect?.();
+    expect(onChange).toHaveBeenLastCalledWith({ step: 'run', presets: ['reviewer', 'tester'] });
+    item?.children?.[0]?.onSelect?.();
+    expect(onChange).toHaveBeenLastCalledWith({ step: 'run', presets: [] });
+  });
+
+  it('offers nothing when the organization has no presets', () => {
+    expect(phasePresetsItem({ ...context, runtimePresets: [] }, { step: 'run' }, vi.fn(), 'Presets')).toBeUndefined();
+  });
+});
+
+describe('TodoPhaseButton presets', () => {
+  const todo = todoWith({ lifecycle: LIFECYCLE_MOCK_DRAFT });
+  const renderButton = () => render(
+    <TodoPhaseButton todo={todo} sessionInProgress={false} context={context} options={{ plan: { step: 'plan', presets: ['reviewer'] } }}
+      onRunStep={vi.fn()} onOptionsChange={vi.fn()} onAdvanced={vi.fn()} />,
+    { wrapper: queryTestWrapper() },
+  );
+
+  it('offers a hosted organization the presets of the step it suggests', () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      renderButton();
+      fireEvent.click(screen.getByRole('button', { name: LIFECYCLE_MOCK_DRAFT.reason }));
+      expect(screen.getByText('Plan presets')).toBeTruthy();
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('waits for a hosted step\'s model to be picked while no key runs its default model\'s provider', async () => {
+    setAuthMode('clerk', vi.fn());
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ id: 'qwen', label: 'Qwen3 Coder', provider: 'openrouter', runtime: { model: 'openrouter/qwen/qwen3-coder' } }])));
+    const reason = 'Pick a model: this organization has no Anthropic key for the default model, claude-opus-5-5.';
+    try {
+      render(
+        <TodoPhaseButton todo={todo} sessionInProgress={false} options={{}}
+          context={{ ...context, promptDefaults: { plan: { model: 'claude-opus-5-5' }, run: { model: 'claude-opus-5-5' } } }}
+          onRunStep={vi.fn()} onOptionsChange={vi.fn()} onAdvanced={vi.fn()} />,
+        { wrapper: queryTestWrapper() },
+      );
+      const plan = screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' });
+      await waitFor(() => expect(plan.disabled).toBe(true));
+      fireEvent.click(screen.getByRole('button', { name: reason }));
+      fireEvent.click(screen.getByText('Run'));
+      const runNow = await screen.findByRole('menuitem', { name: 'Run now' });
+      expect(runNow.getAttribute('aria-disabled') ?? String((runNow as HTMLButtonElement).disabled)).toBe('true');
+    } finally {
+      vi.unstubAllGlobals();
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('offers a local dashboard its advanced options, not presets', () => {
+    renderButton();
+    fireEvent.click(screen.getByRole('button', { name: LIFECYCLE_MOCK_DRAFT.reason }));
+    expect(screen.queryByText('Plan presets')).toBeNull();
+    expect(screen.getByText('Advanced…')).toBeTruthy();
   });
 });

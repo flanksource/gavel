@@ -3,6 +3,7 @@ import { Markdown } from '@flanksource/clicky-ui/data';
 import { UiHubot, UiRobotAi, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoItem, TodoRunOptions, TodoRunPreviewResponse } from '../../types';
 import { Spinner } from '../../icons/Spinner';
+import { currentAuthMode } from '../../query';
 import { TodoRunActionButton } from './TodoRunActionButton';
 import type { RunBranchChoice } from './runBranchChoice';
 import { TodoRunWarnings } from './TodoRunWarnings';
@@ -51,6 +52,7 @@ function useRunPromptPreview(dir: string, ref: string, options: TodoRunOptions |
         runtimeProfile: options.runtimeProfile,
         spec: options.spec ?? {},
       },
+      hostedModel: options.hostedModel,
       signal: controller.signal,
     }, {
       onSuccess: data => {
@@ -130,7 +132,14 @@ export function TodoSessionStart({
     ? reconcileTodoRunOptions('plan', planOptions ?? loadLastTodoRunOptions('plan', context), context)
     : planOptions, [context, planOptions]);
   const { prompt, loading, error, resolution } = useRunPromptPreview(dir, todo.ref, options);
-  const displayOptions = options && resolution ? { ...options, spec: { ...options.spec, model: resolution.model ?? options.spec?.model, mode: resolution.runtimeMode ?? options.spec?.mode } } : options;
+  const displayOptions = options && (resolution || options.hostedModel) ? {
+    ...options,
+    spec: {
+      ...options.spec,
+      model: resolution?.model ?? options.hostedModel ?? options.spec?.model,
+      mode: resolution?.runtimeMode ?? options.spec?.mode,
+    },
+  } : options;
   const presentation = context && displayOptions ? todoRunButtonPresentation(displayOptions, context) : null;
   const runtime = context && displayOptions ? todoRunModeLabel(displayOptions, context) : '';
   // provider.icon may be a runtime icon name rather than a component, so use the
@@ -173,7 +182,7 @@ export function TodoSessionStart({
       </div>}
 
       {onRun && (
-        <div className="mt-5 flex items-center justify-center gap-2">
+        <div className={`mt-5 flex items-center justify-center gap-2 ${currentAuthMode() === 'clerk' ? 'flex-wrap' : ''}`}>
           <TodoRunActionButton dir={dir} action="run" disabled={runDisabled || !context || !!contextError} loading={runBusy} options={options ?? undefined} onOptionsChange={onRunOptionsChange} onRun={onRun} onAdvanced={onAdvanced ?? (() => {})} branchChoice={branchChoice} />
           <TodoRunActionButton dir={dir} action="plan" disabled={runDisabled || !context || !!contextError} loading={runBusy} options={selectedPlanOptions} onOptionsChange={onPlanOptionsChange} onRun={onRun} onAdvanced={onAdvanced ?? (() => {})} />
         </div>

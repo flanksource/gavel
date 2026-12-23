@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -65,7 +64,14 @@ func Delivery(options Options) (func(*comments.Service) comments.Delivery, error
 
 type delivery struct {
 	Options
-	service *comments.Service
+	service   *comments.Service
+	exclusive bool
+	// reason is why AI routing chose where the threads go, recorded on every
+	// agentRun this delivery makes.
+	reason string
+	// expected, when set, is the hand-off each thread must still have when this
+	// delivery claims it: a later one is someone else's, and the claim fails.
+	expected map[string]time.Time
 }
 
 // Execute runs one deliver-agent operation; any failure is recorded on the
@@ -73,6 +79,10 @@ type delivery struct {
 // A batch operation delivers all its threads in one message and records the
 // same run, or the same failure, on each.
 func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawMessage, error) {
+	return d.execute(ctx, op, d.deliver)
+}
+
+func (d delivery) execute(ctx context.Context, op comments.Operation, send func(context.Context, []comments.Comment, comments.DeliverOperation) (AgentRun, error)) (json.RawMessage, error) {
 	var payload comments.DeliverOperation
 	if err := json.Unmarshal(op.Payload, &payload); err != nil {
 		return nil, fmt.Errorf("decode delivery target: %w", err)
@@ -83,7 +93,10 @@ func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawM
 	}
 	run, err := AgentRun{}, requireEdits(payload.DeliverTarget)
 	if err == nil {
-		run, err = d.deliver(ctx, threads, payload.DeliverTarget)
+		run, err = send(ctx, threads, payload)
+	}
+	if d.exclusive && errors.Is(err, comments.ErrConflict) && run.RequestedAt.IsZero() {
+		return nil, err
 	}
 	if err != nil {
 		if run.RequestedAt.IsZero() {
@@ -91,7 +104,7 @@ func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawM
 		}
 		run.State, run.Error, run.Edits = "error", err.Error(), payload.Edits
 		for _, thread := range threads {
-			_, recordErr := setAgentRun(context.WithoutCancel(ctx), d.service, thread.ID, run)
+			_, recordErr := d.setAgentRun(context.WithoutCancel(ctx), thread.ID, run)
 			err = errors.Join(err, recordErr)
 		}
 	}
@@ -123,17 +136,21 @@ func (d delivery) threads(ctx context.Context, lead string, batch []string) ([]c
 // failed, and the failure is recorded all the same.
 func (d delivery) RecordFailure(ctx context.Context, commentID string, target comments.DeliverTarget, cause error) error {
 	run := AgentRun{SessionID: target.SessionID, RequestedAt: time.Now().UTC(), State: "error", Error: cause.Error(), Target: AgentRunTarget{Label: targetLabel(target)}, Edits: target.Edits}
-	_, err := setAgentRun(ctx, d.service, commentID, run)
+	_, err := d.setAgentRun(ctx, commentID, run)
 	return err
 }
 
 // deliver hands threads (one scope's, the first leading) to target: a live
 // session, an ended managed session resumed, or a new run. A run target with a
 // group reuses the group's session, live or resumed, unless Fresh.
-func (d delivery) deliver(ctx context.Context, threads []comments.Comment, target comments.DeliverTarget) (AgentRun, error) {
+func (d delivery) deliver(ctx context.Context, threads []comments.Comment, payload comments.DeliverOperation) (AgentRun, error) {
+	target := payload.DeliverTarget
 	edits := target.Edits
-	if target.Kind == "session" {
-		return d.toSession(ctx, threads, target.SessionID, edits)
+	switch target.Kind {
+	case comments.DeliverAI:
+		return d.route(ctx, threads, target)
+	case "session":
+		return d.toSession(ctx, threads, target)
 	}
 	target.GroupKey = target.EffectiveGroupKey()
 	if target.Fresh {
@@ -165,7 +182,7 @@ func (d delivery) deliver(ctx context.Context, threads []comments.Comment, targe
 }
 
 func (d delivery) NormalizeTarget(target comments.DeliverTarget) (comments.DeliverTarget, error) {
-	if target.Kind == "run" {
+	if target.Kind == "run" || target.Kind == comments.DeliverAI {
 		_, err := decodeRunOptions(target.RunOptions)
 		return target, err
 	}
@@ -308,14 +325,7 @@ func latestSessionTime(latest time.Time, candidates ...*time.Time) time.Time {
 
 // overlaps is whether a session in cwd works in dir: one holds the other.
 func overlaps(dir, cwd string) bool {
-	if cwd == "" {
-		return false
-	}
-	inside := func(parent, child string) bool {
-		rel, err := filepath.Rel(parent, child)
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}
-	return inside(dir, cwd) || inside(cwd, dir)
+	return cwd != "" && (inside(dir, cwd) || inside(cwd, dir))
 }
 
 func agentSession(record captaincli.SessionRecord) comments.AgentSession {

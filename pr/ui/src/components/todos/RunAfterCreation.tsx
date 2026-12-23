@@ -6,6 +6,8 @@ import { todoMutationJSON, type CreateTodoResponse } from './todoMutations';
 import type { TodoRunOptions } from '../../types';
 import { loadLastTodoRunOptions, reconcileTodoRunOptions, rememberTodoRunOptions, runRequestRuntime, useTodoRunContext, type TodoRunContextState } from './run';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
+import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
+import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 import { currentAuthMode } from '../../query';
 import { runtimeChoiceVisible } from '../../hostedUI';
 
@@ -26,7 +28,10 @@ export interface RunAfterCreationState {
   options: TodoRunOptions;
   selectOptions: (options: TodoRunOptions) => void;
   fields: CreateTodoRunFields;
+  /** The form can't be saved: the step's runtime isn't ready, or its model is still to pick. */
   blocked: boolean;
+  /** Why the step's model must be picked before the form is saved, as useHostedModelCheck says. */
+  modelToPick?: string | undefined;
   submitted: SubmittedTodoRun | null;
   capture: () => CreateTodoRunFields;
 }
@@ -45,18 +50,19 @@ export function useRunAfterCreation({ dir, status, enabled = true, initialStep }
   const [submitted, setSubmitted] = useState<SubmittedTodoRun | null>(null);
   const candidate = !step ? {} : selection?.dir === dir && selection.step === step ? selection.options : loadLastTodoRunOptions(step, context);
   const options = step && context ? reconcileTodoRunOptions(step, candidate, context) : candidate;
-  const fields = step ? runRequestRuntime({ step, spec: options.spec ?? {}, presets: options.presets }, currentAuthMode()) : {};
-  const blocked = !!step && (runtime.loading || !runtime.context || !!runtime.error);
+  const fields = step ? runRequestRuntime({ step, spec: options.spec ?? {}, presets: options.presets }, currentAuthMode(), options.hostedModel) : {};
+  const modelToPick = useHostedModelCheck(!runtimeChoiceVisible(currentAuthMode()) && !!step)(context?.promptDefaults?.[step]?.model, options.hostedModel);
+  const blocked = !!step && (runtime.loading || !runtime.context || !!runtime.error || !!modelToPick);
   return {
     step,
     choose: step => { setChosen(step); writeCreateStepChoice(step); },
     steps,
     loading: query.isPending && enabled,
     error: query.error instanceof Error ? query.error.message : step ? runtime.error : '',
-    runtime, options, fields, blocked, submitted,
+    runtime, options, fields, blocked, modelToPick, submitted,
     selectOptions: options => setSelection({ dir, step, options: rememberTodoRunOptions(step, options) }),
     capture: () => {
-      if (blocked) throw new Error(runtime.error || 'Runtime is not ready');
+      if (blocked) throw new Error(runtime.error || modelToPick || 'Runtime is not ready');
       setSubmitted(step ? { dir, ...fields, step } : null);
       return fields;
     },
@@ -64,6 +70,9 @@ export function useRunAfterCreation({ dir, status, enabled = true, initialStep }
 }
 
 export function RunAfterCreation({ state, disabled }: { state: RunAfterCreationState; disabled: boolean }) {
+  const stepLabel = state.steps.find(step => step.name === state.step)?.label ?? state.step;
+  // A model still to pick blocks saving, not the menus that pick it.
+  const runtimeBlocked = state.blocked && !state.modelToPick;
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -80,14 +89,20 @@ export function RunAfterCreation({ state, disabled }: { state: RunAfterCreationS
             {state.steps.map(step => <option key={step.name} value={step.name}>{step.label}</option>)}
           </Select>
         </label>
-        {/* A hosted org's runs use the repository's runtime for each step. */}
+        {state.step && !runtimeChoiceVisible(currentAuthMode()) && <HostedModelPicker label={`${state.step} model`}
+          value={state.options.hostedModel} placeholder={state.runtime.context?.promptDefaults?.[state.step]?.model}
+          disabled={disabled || runtimeBlocked} onChange={hostedModel => state.selectOptions({ ...state.options, hostedModel })} />}
         {state.step && runtimeChoiceVisible(currentAuthMode()) && (state.runtime.context && !state.runtime.error ? (
           <TodoRunRuntimeBar action={state.step} context={state.runtime.context} options={state.options} onChange={state.selectOptions} disabled={disabled || state.blocked} />
         ) : (
           <Button type="button" variant="outline" size="sm" disabled>{state.runtime.loading ? 'Loading runtime...' : 'Runtime unavailable'}</Button>
         ))}
+        {state.step && !runtimeChoiceVisible(currentAuthMode()) && state.runtime.context && !state.runtime.error && (
+          <TodoRunPresetsMenu label={stepLabel} context={state.runtime.context} options={state.options} onChange={state.selectOptions} disabled={disabled || runtimeBlocked} />
+        )}
       </div>
       {state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
+      {state.modelToPick && <p className="text-xs text-amber-700 dark:text-amber-400">{state.modelToPick}</p>}
       <p className="text-xs text-muted-foreground">Start the chosen lifecycle step on the new todo as soon as it is saved.</p>
     </div>
   );

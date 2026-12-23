@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal } from '@flanksource/clicky-ui/components';
 import { UiGitPr } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, HttpError, mutationJSON, queryKeys } from '../query';
+import { Avatar } from './Avatar';
 
 // Both requests carry a token fetched just before they're sent: the session cookie
 // expires within a minute, and a visit to GitHub's install page can outlast it.
@@ -14,6 +15,7 @@ interface Installation {
   id: number;
   account: string;
   accountType: string;
+  avatarUrl?: string;
   status: 'linked' | 'linked_elsewhere' | 'available';
 }
 
@@ -35,9 +37,11 @@ export function ConnectGitHubButton({ navigate = url => window.location.assign(u
   const [open, setOpen] = useState(false);
   const app = useQuery({
     queryKey: queryKeys.githubApp(),
-    queryFn: ({ signal }) => fetchJSON<{ configured: boolean }>({ url: '/api/github/app', signal, context: 'Read the GitHub App' }),
+    queryFn: ({ signal }) => fetchJSON<{ configured: boolean; connected: boolean }>({ url: '/api/github/app', signal, context: 'Read the GitHub App' }),
   });
   const noApp = app.data?.configured === false;
+  // Once the organization has an installation linked, the same dialog shows which.
+  const label = app.data?.connected ? 'GitHub Status' : 'Connect GitHub';
   return (
     <>
       {/* A disabled button shows no tooltip, so the reason sits on its wrapper. */}
@@ -51,15 +55,15 @@ export function ConnectGitHubButton({ navigate = url => window.location.assign(u
           title={noApp ? undefined : 'Link a gavel GitHub App installation to this organization, to see its pull requests'}
         >
           <UiGitPr className="shrink-0 text-sm" />
-          Connect GitHub
+          {label}
         </Button>
       </span>
-      {open && <ConnectGitHubDialog navigate={navigate} onClose={() => setOpen(false)} />}
+      {open && <ConnectGitHubDialog title={label} navigate={navigate} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function ConnectGitHubDialog({ navigate, onClose }: { navigate: (url: string) => void; onClose: () => void }) {
+function ConnectGitHubDialog({ title, navigate, onClose }: { title: string; navigate: (url: string) => void; onClose: () => void }) {
   const { getToken } = useAuth();
   const { openUserProfile } = useClerk();
   const queryClient = useQueryClient();
@@ -97,7 +101,7 @@ function ConnectGitHubDialog({ navigate, onClose }: { navigate: (url: string) =>
     <Modal
       open
       onClose={onClose}
-      title="Connect GitHub"
+      title={title}
       size="md"
       footer={(
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void install()}>
@@ -125,9 +129,12 @@ function ConnectGitHubDialog({ navigate, onClose }: { navigate: (url: string) =>
           <ul className="divide-y divide-border rounded border border-border">
             {installations.data.map(installation => (
               <li key={installation.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                <span>
-                  {installation.account}
-                  <span className="ml-1 text-xs text-muted-foreground">{installation.accountType === 'User' ? 'user' : 'organization'}</span>
+                <span className="flex items-center gap-2">
+                  <Avatar src={installation.avatarUrl} alt={installation.account} size={20} rounded={installation.accountType === 'User' ? 'full' : 'md'} />
+                  <span>
+                    {installation.account}
+                    <span className="ml-1 text-xs text-muted-foreground">{installation.accountType === 'User' ? 'user' : 'organization'}</span>
+                  </span>
                 </span>
                 {installation.status === 'available' ? (
                   <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Link ${installation.account}`} onClick={() => void link(installation)}>

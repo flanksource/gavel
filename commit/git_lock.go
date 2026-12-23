@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/clicky/process"
 	"github.com/flanksource/clicky/prompt"
 	"github.com/flanksource/commons/logger"
 )
@@ -151,106 +152,76 @@ func retryAfterStaleLock(ctx context.Context, command GitLockCommand, lock strin
 
 // gitLockDiagnosis is what is known about a held lock file.
 type gitLockDiagnosis struct {
-	info    os.FileInfo
-	age     time.Duration
-	holders []string
+	info os.FileInfo
+	age  time.Duration
+	lockHolders
+}
+
+// lockHolders are the pids that hold a lock file open for writing, or with
+// unknown access, and the git processes that may, because this user cannot
+// inspect them. uninspected counts the other processes that could not be.
+type lockHolders struct {
+	writers     []string
+	hiddenGits  []string
+	uninspected int
 }
 
 func (d gitLockDiagnosis) stale() bool {
-	return d.age > gitStaleLockAge && len(d.holders) == 0
+	return d.age > gitStaleLockAge && len(d.writers) == 0 && len(d.hiddenGits) == 0
 }
 
 func (d gitLockDiagnosis) String() string {
 	holder := "no process has it open for writing"
-	if len(d.holders) > 0 {
-		holder = "open by pid " + strings.Join(d.holders, ", ") + " (write or unknown access)"
+	if len(d.writers) > 0 {
+		holder = "open by pid " + strings.Join(d.writers, ", ") + " (write or unknown access)"
+	}
+	if len(d.hiddenGits) > 0 {
+		holder += "; git pid " + strings.Join(d.hiddenGits, ", ") + " may hold it, but cannot be inspected without more permission"
+	}
+	if d.uninspected > 0 {
+		holder += fmt.Sprintf("; %d processes of other users could not be checked", d.uninspected)
 	}
 	return fmt.Sprintf("age %s, %d bytes, %s", d.age.Round(time.Second), d.info.Size(), holder)
 }
 
-func diagnoseGitLock(lock string) (gitLockDiagnosis, error) {
+func diagnoseGitLock(ctx context.Context, lock string) (gitLockDiagnosis, error) {
 	info, err := os.Lstat(lock)
 	if err != nil {
 		return gitLockDiagnosis{}, fmt.Errorf("stat %s: %w", lock, err)
 	}
-	holders, err := lockHolders(lock)
+	found, err := process.Holders(ctx, lock)
 	if err != nil {
-		return gitLockDiagnosis{}, err
+		return gitLockDiagnosis{}, fmt.Errorf("cannot verify who holds %s: %w", lock, err)
 	}
-	return gitLockDiagnosis{info: info, age: time.Since(info.ModTime()), holders: holders}, nil
+	return gitLockDiagnosis{info: info, age: time.Since(info.ModTime()), lockHolders: classifyLockHolders(found)}, nil
 }
 
-// lockHolders lists potential writers. Read-only handles include macOS kqueue
-// directory watchers and do not own Git's lock. Unknown access blocks removal.
-// lsof exits 1 with no output when nothing has the path open.
-func lockHolders(path string) ([]string, error) {
-	cmd := exec.Command("lsof", "-F", "pfa", "--", path)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(out) == 0 && strings.TrimSpace(stderr.String()) == "" {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("cannot verify who holds %s: lsof: %w: %s", path, err, strings.TrimSpace(stderr.String()))
-	}
-	if stderr.Len() > 0 {
-		return nil, fmt.Errorf("cannot verify who holds %s: lsof: %s", path, strings.TrimSpace(stderr.String()))
-	}
-	holders, err := parseLockHolders(string(out))
-	if err != nil {
-		return nil, fmt.Errorf("cannot verify who holds %s: %w", path, err)
-	}
-	return holders, nil
-}
-
-func parseLockHolders(output string) ([]string, error) {
-	var holders []string
-	var pid, access string
-	var fileSeen, accessSeen bool
-	addHolder := func() {
-		if fileSeen && access != "r" && !slices.Contains(holders, pid) {
-			holders = append(holders, pid)
+// classifyLockHolders picks the processes that may own a lock out of those
+// found. Read-only handles include macOS kqueue directory watchers and do not
+// own Git's lock. Unknown access blocks removal, and so does a git process that
+// cannot be inspected: it is the one kind of process expected to hold a lock.
+func classifyLockHolders(found process.Search) lockHolders {
+	var holders lockHolders
+	for _, holder := range found.Holders {
+		pid := strconv.Itoa(holder.Process.PID)
+		if holder.Descriptor.Access != process.AccessRead && !slices.Contains(holders.writers, pid) {
+			holders.writers = append(holders.writers, pid)
 		}
 	}
-	for _, field := range splitLines(output) {
-		switch value := field[1:]; field[0] {
-		case 'p':
-			if pid != "" && !fileSeen {
-				return nil, fmt.Errorf("lsof process %s has no file descriptor", pid)
-			}
-			addHolder()
-			if number, err := strconv.Atoi(value); err != nil || number <= 0 {
-				return nil, fmt.Errorf("invalid lsof process field %q", field)
-			}
-			pid, fileSeen = value, false
-		case 'f':
-			if pid == "" || value == "" {
-				return nil, fmt.Errorf("invalid lsof descriptor field %q", field)
-			}
-			addHolder()
-			fileSeen, accessSeen, access = true, false, ""
-		case 'a':
-			if !fileSeen || accessSeen {
-				return nil, fmt.Errorf("unexpected lsof access field %q", field)
-			}
-			access, accessSeen = value, true
-		default:
-			return nil, fmt.Errorf("unexpected lsof field %q", field)
+	for _, hidden := range found.Unreadable {
+		if hidden.Name == "git" || strings.HasPrefix(hidden.Name, "git-") {
+			holders.hiddenGits = append(holders.hiddenGits, strconv.Itoa(hidden.PID))
+		} else {
+			holders.uninspected++
 		}
 	}
-	if pid != "" && !fileSeen {
-		return nil, fmt.Errorf("lsof process %s has no file descriptor", pid)
-	}
-	addHolder()
-	return holders, nil
+	return holders
 }
 
 // removeStaleGitLock removes lock when it is stale and the policy allows it,
 // returning nil once removed or the reason it was kept.
 func removeStaleGitLock(ctx context.Context, lock string, allowPrompt bool) error {
-	diag, err := diagnoseGitLock(lock)
+	diag, err := diagnoseGitLock(ctx, lock)
 	if err != nil {
 		return err
 	}
@@ -263,7 +234,7 @@ func removeStaleGitLock(ctx context.Context, lock string, allowPrompt bool) erro
 	if err := confirmStaleLockRemoval(ctx, lock, diag); err != nil {
 		return err
 	}
-	current, err := diagnoseGitLock(lock)
+	current, err := diagnoseGitLock(ctx, lock)
 	if err != nil {
 		return err
 	}

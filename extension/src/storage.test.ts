@@ -4,7 +4,7 @@ import { readGlobalDefaults, readSiteSettings, writeGlobalSession, writeSiteSett
 
 function stubLocalStorage(initial: Record<string, unknown>) {
   const store = { ...initial };
-  vi.stubGlobal("chrome", { storage: { local: {
+  vi.stubGlobal("chrome", { tabs: { get: async (id: number) => ({ url: `https://site-${id}.example/path` }) }, storage: { local: {
     get: async (key: string) => (key in store ? { [key]: store[key] } : {}),
     set: async (values: Record<string, unknown>) => { Object.assign(store, values); },
   } } });
@@ -17,13 +17,14 @@ afterEach(() => {
 });
 
 it("retains a newer session selection when separately saving other site settings", async () => {
-  vi.stubGlobal("chrome", { scripting: {
-    executeScript: async ({ func, args }: { func: (...args: unknown[]) => unknown; args: unknown[] }) =>
-      [{ result: func(...args) }],
-  } });
+  stubLocalStorage({});
+  localStorage.setItem(SITE_SETTINGS_KEY, '{"enabled":true}');
+  expect(await readSiteSettings(7)).toEqual({});
   await writeSiteSettings(7, { enabled: true, session: "sidebar-choice" });
   await writeSiteSettings(7, { enabled: true, grouping: "shared", session: "stale-popup-choice" }, { preserveSession: true });
   expect(await readSiteSettings(7)).toEqual({ enabled: true, grouping: "shared", session: "sidebar-choice" });
+  expect(await readSiteSettings(8)).toEqual({});
+  expect(localStorage.getItem(SITE_SETTINGS_KEY)).toBe('{"enabled":true}');
 });
 
 it("stores the global session beside the other global defaults and clears it again", async () => {

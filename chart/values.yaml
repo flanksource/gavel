@@ -145,6 +145,17 @@ sandbox:
       memory: ""
     # Hosts environments may reach besides the Go, npm and Python registries and GitHub.
     egress: []
+    # Runs mount their organization's Go, golangci-lint and pnpm caches, which gavel-proxy's CSI
+    # driver serves from the nodes. A run goes without when gavel-proxy is down. Substrate needs
+    # external volumes enabled and the gavel-proxy chart installed in its cluster.
+    cache:
+      enabled: false
+      # gavel-proxy's control service, as an https:// origin. It, audience and secretName are taken
+      # from workspace.substrate instead when that is enabled, as a cluster has one gavel-proxy.
+      proxyURL: ""
+      audience: gavel-proxy
+      # Existing Secret containing signing.pem and service-token.
+      secretName: ""
     # The name substrate's credential provider knows this gavel by, in each run's model key URI,
     # e.g. beta. Organizations' own model keys are injected into their runs' requests.
     gavelName: ""

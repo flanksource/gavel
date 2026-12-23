@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TodoRunOptions } from '../../types';
 import { TodoRunActionButton, TodoRunRuntimeBar } from './TodoRunActionButton';
 import type { RunContext } from './providers';
 import { setAuthMode } from '../../query';
+import { queryTestWrapper } from './queryTestWrapper';
 
 // TodoRunActionButton renders the primary Run/Plan button, its runtime chip,
 // and the advanced-options cog. It reasons only in terms of the fixed
@@ -94,7 +95,7 @@ describe('TodoRunActionButton', () => {
   it('shows a missing preset by identity without claiming the step default runtime', () => {
     const onRun = vi.fn();
     const options = { step: 'run', presets: ['missing-preset'], spec: {} };
-    render(<TodoRunActionButton dir="/repo" action="run" options={options} onRun={onRun} onAdvanced={vi.fn()} />);
+    render(<TodoRunActionButton dir="/repo" action="run" options={options} onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
     expect(screen.getByText('Preset: missing-preset')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Run runtime' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
@@ -103,7 +104,7 @@ describe('TodoRunActionButton', () => {
 
   it('dispatches a sparse request when the operator has not changed the runtime', () => {
     const onRun = vi.fn();
-    render(<TodoRunActionButton dir="/repo" action="run" onRun={onRun} onAdvanced={vi.fn()} />);
+    render(<TodoRunActionButton dir="/repo" action="run" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
 
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
 
@@ -115,7 +116,7 @@ describe('TodoRunActionButton', () => {
 
   it('opens the advanced dialog for the same action', () => {
     const onAdvanced = vi.fn();
-    render(<TodoRunActionButton dir="/repo" action="plan" onRun={vi.fn()} onAdvanced={onAdvanced} />);
+    render(<TodoRunActionButton dir="/repo" action="plan" onRun={vi.fn()} onAdvanced={onAdvanced} />, { wrapper: queryTestWrapper() });
 
     fireEvent.click(screen.getByRole('button', { name: 'Advanced plan options' }));
 
@@ -126,7 +127,7 @@ describe('TodoRunActionButton', () => {
     setAuthMode('clerk', vi.fn());
     try {
       const onRun = vi.fn();
-      render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />);
+      render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
       expect(screen.queryByRole('button', { name: 'Run runtime' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Advanced run options' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Run' }));
@@ -136,10 +137,45 @@ describe('TodoRunActionButton', () => {
     }
   });
 
+  it('waits for a hosted run\'s model to be picked while no key runs its default model\'s provider', async () => {
+    setAuthMode('clerk', vi.fn());
+    const defaults = FIXTURE_CONTEXT.promptDefaults;
+    FIXTURE_CONTEXT.promptDefaults = { ...defaults, run: { model: 'claude-opus-5-5' } };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ id: 'qwen', label: 'Qwen3 Coder', provider: 'openrouter', runtime: { model: 'openrouter/qwen/qwen3-coder' } }])));
+    try {
+      render(<TodoRunActionButton dir="repo:1" action="run" onRun={vi.fn()} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
+      const run = screen.getByRole<HTMLButtonElement>('button', { name: 'Run' });
+      await waitFor(() => expect(run.disabled).toBe(true));
+      expect(run.title).toBe('Pick a model: this organization has no Anthropic key for the default model, claude-opus-5-5.');
+    } finally {
+      FIXTURE_CONTEXT.promptDefaults = defaults;
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('lets a hosted org pick presets for a run, which runs with them and remembers them', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      const onRun = vi.fn();
+      const { unmount } = render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
+      fireEvent.click(screen.getByRole('button', { name: 'Run presets' }));
+      fireEvent.click(await screen.findByText('Review preset'));
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+      expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
+      unmount();
+
+      render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+      expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
   it('surfaces a runtime change through onOptionsChange without running', () => {
     const onRun = vi.fn();
     const onOptionsChange = vi.fn();
-    render(<TodoRunActionButton dir="/repo" action="run" onRun={onRun} onAdvanced={vi.fn()} onOptionsChange={onOptionsChange} />);
+    render(<TodoRunActionButton dir="/repo" action="run" onRun={onRun} onAdvanced={vi.fn()} onOptionsChange={onOptionsChange} />, { wrapper: queryTestWrapper() });
 
     fireEvent.click(screen.getByRole('button', { name: 'Run runtime' }));
 
@@ -197,7 +233,7 @@ describe('TodoRunActionButton branch choice', () => {
 
   it('continues on the branch by default and says how many comments are unresolved', () => {
     const onRun = vi.fn();
-    render(<TodoRunActionButton dir="/repo" action="run" branchChoice={branchChoice} onRun={onRun} onAdvanced={vi.fn()} />);
+    render(<TodoRunActionButton dir="/repo" action="run" branchChoice={branchChoice} onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
 
     expect(Array.from(branchSelect().options).map(option => option.textContent)).toEqual(['Continue on shell/1 · 2 unresolved comments', 'New branch']);
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
@@ -207,7 +243,7 @@ describe('TodoRunActionButton branch choice', () => {
 
   it('dispatches reuseBranch false after "New branch" is chosen, without remembering the choice', () => {
     const onRun = vi.fn();
-    render(<TodoRunActionButton dir="/repo" action="run" branchChoice={branchChoice} onRun={onRun} onAdvanced={vi.fn()} />);
+    render(<TodoRunActionButton dir="/repo" action="run" branchChoice={branchChoice} onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
 
     fireEvent.change(branchSelect(), { target: { value: 'new' } });
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
@@ -219,7 +255,7 @@ describe('TodoRunActionButton branch choice', () => {
 
   it('offers no choice and sends no reuseBranch without a reusable branch', () => {
     const onRun = vi.fn();
-    render(<TodoRunActionButton dir="/repo" action="run" branchChoice={null} onRun={onRun} onAdvanced={vi.fn()} />);
+    render(<TodoRunActionButton dir="/repo" action="run" branchChoice={null} onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
 
     expect(screen.queryByRole('combobox', { name: 'Branch for this run' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
@@ -228,7 +264,7 @@ describe('TodoRunActionButton branch choice', () => {
   });
 
   it('offers the choice on Run only, never on Plan', () => {
-    render(<TodoRunActionButton dir="/repo" action="plan" branchChoice={branchChoice} onRun={vi.fn()} onAdvanced={vi.fn()} />);
+    render(<TodoRunActionButton dir="/repo" action="plan" branchChoice={branchChoice} onRun={vi.fn()} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
 
     expect(screen.queryByRole('combobox', { name: 'Branch for this run' })).toBeNull();
   });

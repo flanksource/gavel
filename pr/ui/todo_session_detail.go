@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/native"
+	"github.com/flanksource/gavel/todos/run"
 	"github.com/flanksource/gavel/todos/types"
 	"github.com/google/uuid"
 )
@@ -91,9 +93,15 @@ func (s *Server) handleTodoSessionDetail(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if issue.ActivePromptRunID != nil {
-		status := todoRuns().Status(issueID)
+		owner, err := detailProvider.Repository().PromptRunOwner(r.Context(), *issue.ActivePromptRunID)
+		if err != nil && !errors.Is(err, native.ErrNotFound) {
+			writeTodoError(w, http.StatusInternalServerError, err)
+			return
+		}
+		driven := todoRuns().Status(issueID)
 		for index := range attempts {
 			if attempts[index].PromptRunID == *issue.ActivePromptRunID {
+				status := activeRunStop(driven, attempts[index].State, owner, time.Now())
 				attempts[index].CanStop = status.CanStop
 				attempts[index].Stopping = status.Stopping
 			}
@@ -102,6 +110,22 @@ func (s *Server) handleTodoSessionDetail(w http.ResponseWriter, r *http.Request)
 	if err := json.NewEncoder(w).Encode(todoSessionDetailResponse{Attempts: attempts}); err != nil {
 		panic(fmt.Errorf("encode TODO session detail: %w", err))
 	}
+}
+
+// activeRunStop is whether a TODO's active run, in state, can be stopped: as driven says when this
+// process drives it, and otherwise when it hasn't finished and its owner is gone, such as a pod a
+// deploy replaced, since the stop then reclaims it.
+func activeRunStop(driven run.ControlStatus, state captaindb.PromptRunState, owner *native.RunOwner, now time.Time) run.ControlStatus {
+	if driven.CanStop || driven.Stopping {
+		return driven
+	}
+	if state != captaindb.PromptRunStatePending && state != captaindb.PromptRunStateRunning && state != captaindb.PromptRunStateWaiting {
+		return driven
+	}
+	if alive, _ := owner.Alive(now); alive {
+		return driven
+	}
+	return run.ControlStatus{CanStop: true}
 }
 
 // listTodoAttempts returns the TODO's prompt runs, newest first, each with its

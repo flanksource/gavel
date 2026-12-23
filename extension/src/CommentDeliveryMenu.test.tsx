@@ -55,8 +55,16 @@ describe("Runs on session choices", () => {
     expect(others.getAllByRole("button").map(button => button.textContent)).toEqual([expect.stringContaining("Fix layout")]);
   });
 
+  it("names AI delivery on the button once it is chosen, and lists it once", async () => {
+    menu({ target: { kind: "ai" }, targets: [{ id: "ai", name: "ai", kind: "agent" }] });
+    expect(screen.getByRole("button", { name: /^Runs on/ }).textContent).toContain("AI's choice");
+    expect(screen.getByText("AI picks a session on sync")).toBeTruthy();
+    expect((await openMenu()).getAllByRole("button", { name: /\bai\b/i })).toHaveLength(1);
+  });
+
   it.each([
     { name: "the default", button: /^Default/, expected: undefined },
+    { name: "AI delivery", button: /^Let AI choose/, expected: { kind: "ai" } },
     { name: "the global session", button: /^Global session/, expected: { kind: "session", sessionId: GLOBAL.id } },
     { name: "this page's session", button: /^This page's session/, expected: { kind: "session", sessionId: PAGE.id } },
     { name: "another active session", button: /^Fix layout/, expected: { kind: "session", sessionId: OTHER.id } },

@@ -19,19 +19,19 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.130
-	github.com/flanksource/clicky v1.21.127
-	github.com/flanksource/clicky/aichat v1.21.117
-	github.com/flanksource/clicky/valkey v1.21.117
+	github.com/flanksource/captain v0.0.140
+	github.com/flanksource/clicky v1.21.136-0.20261223132147-9d1f6d3b9be4
+	github.com/flanksource/clicky/aichat v1.21.135
+	github.com/flanksource/clicky/valkey v1.21.135
 	github.com/flanksource/commons v1.67.1
-	github.com/flanksource/commons-db v0.1.135
+	github.com/flanksource/commons-db v0.1.144
 	github.com/flanksource/commons-db/cmd/query v0.1.129
-	github.com/flanksource/commons-db/recordstore v0.1.129
+	github.com/flanksource/commons-db/recordstore v0.1.143
 	github.com/flanksource/commons-db/tracing v0.1.129
-	github.com/flanksource/deps v1.0.60
+	github.com/flanksource/deps v1.0.66
 	github.com/flanksource/deps/start v1.0.58
 	github.com/flanksource/gavel/sdk v0.1.1
-	github.com/flanksource/gomplate/v4 v4.0.13
+	github.com/flanksource/gomplate/v4 v4.0.15
 	github.com/flanksource/mission-control-sdk/go v0.0.4
 	github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4
 	github.com/flanksource/telltale/sdk v0.0.8
@@ -41,7 +41,6 @@ require (
 	github.com/flanksource/telltale/sdk/commonslog v0.0.8
 	github.com/flanksource/telltale/sdk/otel v0.0.8
 	github.com/flanksource/uir v1.17.2
-	github.com/fsnotify/fsevents v0.2.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/ghodss/yaml v1.0.0
 	github.com/gliderlabs/ssh v0.3.8
@@ -203,10 +202,11 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/firebase/genkit/go v1.13.1 // indirect
-	github.com/flanksource/clicky/cache/swr v1.21.124-0.20261215202153-1e10c7a3b9d7 // indirect
+	github.com/flanksource/clicky/cache/swr v1.21.135 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
 	github.com/flanksource/sqlglot-go v1.7.15 // indirect
+	github.com/fsnotify/fsevents v0.2.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/go-faster/city v1.0.1 // indirect
@@ -306,13 +306,13 @@ require (
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect
 	github.com/mitchellh/reflectwalk v1.0.2 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
-	github.com/moby/go-archive v0.2.0 // indirect
+	github.com/moby/go-archive v0.3.0 // indirect
 	github.com/moby/moby/api v1.54.1 // indirect
 	github.com/moby/moby/client v0.4.0 // indirect
 	github.com/moby/patternmatcher v0.6.1 // indirect
 	github.com/moby/spdystream v0.5.1 // indirect
-	github.com/moby/sys/sequential v0.6.0 // indirect
-	github.com/moby/sys/user v0.4.0 // indirect
+	github.com/moby/sys/sequential v0.7.0 // indirect
+	github.com/moby/sys/user v0.4.1 // indirect
 	github.com/moby/sys/userns v0.1.0 // indirect
 	github.com/moby/term v0.5.2 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect

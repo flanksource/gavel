@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AgentIdentity } from "@flanksource/clicky-ui/chat";
 import type { CommentMentionable } from "@flanksource/clicky-ui/comments";
-import type { CreateDeliveryChoice, CreateDeliveryPreview } from "../comments/gavel-delivery";
+import type { CreateDeliveryChoice, CreateDeliveryPreview, DeliverTarget } from "../comments/gavel-delivery";
 import { agentsUnsupported } from "./agents-unsupported";
 import type { GavelClient, PageRef } from "./gavel-client";
 
@@ -30,22 +30,24 @@ export function useDeliveryPreview(options: {
   client: GavelClient;
   page: PageRef | undefined;
   sessionId: string | undefined;
+  /** Where a draft goes when no session is set, e.g. AI delivery. */
+  defaultTarget?: DeliverTarget | undefined;
   revision: unknown;
   body?: string;
   mentionId?: string;
   explicitSessionId?: string;
   signal?: unknown;
 }): DeliveryPreviewState {
-  const { client, page, sessionId, revision, body, mentionId, explicitSessionId, signal } = options;
+  const { client, page, sessionId, defaultTarget, revision, body, mentionId, explicitSessionId, signal } = options;
   const url = page?.url;
   const title = page?.title;
   const [state, setState] = useState<DeliveryPreviewState & { key: string }>();
-  const key = JSON.stringify([url, sessionId, body, mentionId, explicitSessionId, revision]);
+  const key = JSON.stringify([url, sessionId, defaultTarget, body, mentionId, explicitSessionId, revision]);
   useEffect(() => {
     if (!url || title === undefined) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      const delivery: CreateDeliveryChoice = { ...(sessionId ? { defaultSessionId: sessionId } : {}), ...(mentionId ? { mentionId } : {}) };
+      const delivery: CreateDeliveryChoice = { ...(sessionId ? { defaultSessionId: sessionId } : defaultTarget ? { defaultTarget } : {}), ...(mentionId ? { mentionId } : {}) };
       client.previewDelivery({ page: { url, title }, signal: controller.signal, ...(explicitSessionId ? { deliver: { kind: "session", sessionId: explicitSessionId } } : { delivery }), ...(body ? { body } : {}) }).then(
         preview => { if (!controller.signal.aborted) setState({ key, preview }); },
         (cause: unknown) => { if (!controller.signal.aborted) setState({ key, error: cause instanceof Error ? cause.message : String(cause) }); },
@@ -63,6 +65,7 @@ export function deliveryLabel(state: DeliveryPreviewState): string {
   if (preview.session) return preview.session.title;
   const target = preview.route?.target;
   if (!target) return "Post only";
+  if (target.kind === "ai") return "AI picks a session";
   if (target.kind === "session") return `Unavailable session ${target.sessionId.slice(-6)}`;
   const model = target.runOptions?.spec?.["model"];
   return `New session · ${typeof model === "string" ? model : target.prompt}`;
@@ -73,7 +76,7 @@ export function DeliveryTargetLine({ state, compact = false }: { state: Delivery
   const { preview, error } = state;
   const session = preview?.session;
   const source = preview?.route?.source;
-  const rule = source && source !== "session" && source !== "remembered-session" && source !== "deliver" && !source.startsWith("mention:") ? source : undefined;
+  const rule = source && source !== "session" && source !== "remembered-session" && source !== "default-target" && source !== "deliver" && !source.startsWith("mention:") ? source : undefined;
   return (
     <div className={`flex items-center gap-x-1.5 text-[11px] leading-4 text-muted-foreground ${compact ? "min-w-0 flex-nowrap overflow-hidden whitespace-nowrap" : "mt-1 flex-wrap"}`} aria-live="polite">
       {error ? <span role="alert">{error}</span> : session ? (
@@ -93,6 +96,7 @@ export function DraftDeliveryPreview({ body, mentionId, explicitSessionId, defau
   client: GavelClient;
   page: PageRef | undefined;
   sessionId: string | undefined;
+  defaultTarget?: DeliverTarget | undefined;
   revision: unknown;
   body: string;
   mentionId?: string;

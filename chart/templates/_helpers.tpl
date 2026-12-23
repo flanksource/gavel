@@ -44,6 +44,20 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- default (printf "%s-config" (include "gavel.fullname" .)) .Values.storage.existingSecret }}
 {{- end }}
 
+{{/*
+How gavel reaches gavel-proxy, as JSON: the settings of SSH workspaces, or of runs' caches when only
+those are on, and an empty object without either.
+*/}}
+{{- define "gavel.proxy" -}}
+{{- if .Values.workspace.substrate.enabled }}
+{{- toJson .Values.workspace.substrate }}
+{{- else if .Values.sandbox.substrate.cache.enabled }}
+{{- toJson .Values.sandbox.substrate.cache }}
+{{- else }}
+{{- toJson dict }}
+{{- end }}
+{{- end }}
+
 {{/* Fails the render when a hosted install lacks a setting it cannot start without. */}}
 {{- define "gavel.validate" -}}
 {{- $_ := required "publicURL is required: the origin users reach gavel at, such as https://gavel.example.com" .Values.publicURL }}
@@ -67,6 +81,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- if and .Values.billing.enabled .Values.secret.create }}
 {{- $_ := required (printf "billing.webhookSigningSecret is required with billing.enabled: the signing secret (whsec_...) of the Clerk webhook endpoint %s/api/billing/clerk/webhook, or set secret.create=false and bring the Secret" (trimSuffix "/" .Values.publicURL)) .Values.billing.webhookSigningSecret }}
+{{- end }}
+{{- if .Values.workspace.substrate.enabled }}
+{{- $_ := required "workspace.substrate.secretName is required" .Values.workspace.substrate.secretName }}
+{{- else if .Values.sandbox.substrate.cache.enabled }}
+{{- $_ := required "sandbox.substrate.cache.proxyURL is required with sandbox.substrate.cache.enabled: gavel-proxy's control service, https://host" .Values.sandbox.substrate.cache.proxyURL }}
+{{- $_ := required "sandbox.substrate.cache.secretName is required with sandbox.substrate.cache.enabled: the Secret holding signing.pem and service-token" .Values.sandbox.substrate.cache.secretName }}
+{{- end }}
+{{- if and .Values.sandbox.substrate.cache.enabled (not .Values.sandbox.enabled) }}
+{{- fail "sandbox.substrate.cache.enabled needs sandbox.enabled: the caches are mounted in runs' substrate environments" }}
 {{- end }}
 {{- if .Values.sandbox.telltale.enabled }}
 {{- if not .Values.sandbox.enabled }}

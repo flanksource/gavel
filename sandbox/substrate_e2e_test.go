@@ -91,3 +91,31 @@ exit 3`},
 	require.NoError(t, err, "the job's run deletes its environment once the job exits")
 	assert.Equal(t, 3, result.ExitCode)
 }
+
+func TestSubstrateExecutorDeletesARunsEnvironmentOnACluster(t *testing.T) {
+	cluster := substratetest.FromEnv(t)
+	options := substrate.Options{
+		EnvAPI: cluster.EnvAPI, Control: cluster.Control, ControlTokenFile: cluster.TokenFile,
+		Template: cluster.Template, TrustBundle: substratetest.TrustBundle,
+	}
+	executor, err := NewSubstrate(SubstrateOptions{Options: options, RunAPI: (&fakeRunAPI{}).handler()})
+	require.NoError(t, err)
+	client, err := substrate.Dial(options)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	run := uuid.New()
+	env, err := client.Create(ctx, substrate.Environment{ID: JobName(run)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = env.Delete(context.WithoutCancel(ctx)) })
+
+	require.NoError(t, executor.(Deleter).Delete(ctx, run))
+	actors, err := client.ListActors(ctx, "")
+	require.NoError(t, err)
+	for _, actor := range actors {
+		assert.NotEqual(t, JobName(run), actor.Name, "the run's environment is gone")
+	}
+	require.NoError(t, executor.(Deleter).Delete(ctx, uuid.New()), "a run without an environment has nothing to delete")
+}

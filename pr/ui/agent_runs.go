@@ -1,5 +1,4 @@
-// Hosted agent runs: a hosted todo's step is admitted and recorded here while its prompt runs in
-// a sandbox job of the todo's repository.
+// Hosted agents share the organization's sandbox and repository services.
 package ui
 
 import (
@@ -9,12 +8,15 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/forge"
 	"github.com/flanksource/gavel/github/cache"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/flanksource/gavel/sandbox/agent"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/native"
@@ -25,7 +27,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// AgentRuns runs hosted todos' steps on substrate, and their test and lint runs in sandbox jobs.
+// AgentRuns supplies hosted prompts and sandbox jobs.
 type AgentRuns struct {
 	Dispatcher *sandbox.Dispatcher
 	// Substrate is the substrate backend agent runs execute on through captain's substrate
@@ -40,7 +42,7 @@ type AgentRuns struct {
 	RunAPI http.Handler
 }
 
-// SetAgentRuns runs the organization's todo steps in sandbox jobs. Call it before serving.
+// SetAgentRuns configures the organization's sandbox before serving.
 func (s *Server) SetAgentRuns(runs AgentRuns) {
 	s.agentRuns = &runs
 }
@@ -75,7 +77,7 @@ func (s *Server) attachRemote(ctx context.Context, source todoSource, req *run.R
 	if err := requireTodoChangeable(ctx, req.Todo); err != nil {
 		return err
 	}
-	if err := requireRepositoryRuntime(req.Options); err != nil {
+	if err := s.applyHostedModel(ctx, &req.Options); err != nil {
 		return err
 	}
 	runner, err := s.remoteRunner(ctx, *source.Hosted, req.Todo)
@@ -83,16 +85,16 @@ func (s *Server) attachRemote(ctx context.Context, source todoSource, req *run.R
 		return err
 	}
 	req.Remote, req.PRs, req.Scope = runner, s.organizationPRs, tenant.FromContext(ctx)
+	req.ModelDefault = s.tokenStepModel(req.Scope)
 	return nil
 }
 
-// requireRepositoryRuntime refuses a hosted run that chooses its own runtime: each step runs
-// with the runtime the repository's configuration resolves it to.
-func requireRepositoryRuntime(options run.Options) error {
+// A caller can choose a catalog model and organization presets, not a mode or fallback chain.
+func (s *Server) applyHostedModel(ctx context.Context, options *run.Options) error {
 	model := options.Request.Model
 	var chosen string
 	switch {
-	case model.Name != "":
+	case model.Name != "" && !strings.HasPrefix(model.Name, "claude-") && !strings.HasPrefix(model.Name, modelkeys.OpenRouterSelector):
 		chosen = "model " + model.Name
 	case model.ID != "":
 		chosen = "model " + model.ID
@@ -102,8 +104,16 @@ func requireRepositoryRuntime(options run.Options) error {
 		chosen = "mode " + string(model.Mode)
 	case len(model.Fallbacks) > 0:
 		chosen = "fallback models"
-	case len(options.Presets) > 0:
-		chosen = "presets " + strings.Join(options.Presets, ", ")
+	case options.RuntimeProfile != "":
+		chosen = "a runtime profile"
+	case model.Name != "":
+		if err := s.checkHostedModel(ctx, model.Name); err != nil {
+			return err
+		}
+		// Clear inherited model IDs and fallbacks so a pick cannot bill another provider.
+		model.Mode = api.ModeAgent
+		options.Request.Model = model.WithExplicit("/id", "/fallbacks")
+		return nil
 	default:
 		return nil
 	}
@@ -158,21 +168,32 @@ func (s *Server) remoteRunner(ctx context.Context, workspace HostedWorkspace, to
 	if err != nil {
 		return nil, fmt.Errorf("todo %q has no native ID to run under: %w", todo.ID, err)
 	}
-	return s.substrateRunner(ctx, workspace, id)
+	runner, err := s.substrateRunner(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	return &remote.SubstrateRunner{TodoID: id, Runner: *runner}, nil
 }
 
-func (s *Server) substrateRunner(ctx context.Context, workspace HostedWorkspace, id uuid.UUID) (*remote.SubstrateRunner, error) {
-	if s.agentRuns == nil || s.agentRuns.Substrate == nil || s.agentRuns.Dispatcher == nil {
+func (s *Server) hasAgentSandbox() bool {
+	return s.agentRuns != nil && s.agentRuns.Substrate != nil && s.agentRuns.Dispatcher != nil && s.agentRuns.Sources != nil
+}
+
+func (s *Server) substrateRunner(ctx context.Context, workspace HostedWorkspace) (*agent.Runner, error) {
+	if !s.hasAgentSandbox() {
 		return nil, errAgentRunsNeedSubstrate
 	}
 	scope := tenant.FromContext(ctx)
+	if scope.IsLocal() || scope.OrgID != s.orgID() || scope.OrgID != workspace.Repo.Org {
+		return nil, native.ErrForbidden
+	}
 	author, err := s.runAuthor(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	return &remote.SubstrateRunner{
+	return &agent.Runner{
 		Dispatcher: s.agentRuns.Dispatcher, Sources: s.agentRuns.Sources, Backend: s.agentRuns.Substrate,
-		Scope: scope, Repo: workspace.Repo, SHA: workspace.SHA, TodoID: id,
+		Scope: scope, Repo: workspace.Repo, SHA: workspace.SHA,
 		Transcripts: s.agentRuns.Transcripts.Keep, Seeds: s.agentRuns.Transcripts.Seeds, RunAPI: s.agentRuns.RunAPI, Author: author,
 	}, nil
 }

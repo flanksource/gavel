@@ -1,9 +1,10 @@
 import type { UploadedAttachment } from "../comments/gavel-todo";
+import type { SessionTarget } from "../host/site-settings";
 import type { CommentSubmission } from "./comment-sync";
 import type { Capture } from "./todos/model";
 import type { TodoRun } from "./todos/runtime";
 
-/** Dispatched by the page-world grabber when the user closes it; the isolated-world bridge clears the site's `enabled` flag and forwards it to the background. */
+/** A page-world close only ends the current activation. Only extension controls can change saved settings. */
 export const CLOSED_EVENT = "gavel-grabber:closed";
 /** Dispatched by the page-world early script once the document is ready and the site is enabled; the bridge forwards it as a `page-enabled` request. */
 export const ENABLED_EVENT = "gavel-grabber:enabled";
@@ -32,10 +33,9 @@ export type BackgroundRequest =
   | { type: "comment-capture"; draft: CommentSubmission }
   | { type: "comment-queue"; pageUrl: string }
   | { type: "comment-retry"; pageUrl: string; id: string }
+  | { type: "set-enabled"; tabId: number; page: string; enabled: boolean }
   /** Show the grabber on `tabId` with that tab's effective settings. */
   | { type: "activate"; tabId: number }
-  /** Close the grabber on `tabId` and forget its activation. */
-  | { type: "deactivate"; tabId: number }
   /** The sender tab's document loaded while enabled for its site: activate it. */
   | { type: "page-enabled" }
   /** A PNG data URL of the sender tab's visible area. */
@@ -44,6 +44,10 @@ export type BackgroundRequest =
   | { type: "upload-attachment"; dataUrl: string; name: string }
   /** The settings the sender tab's grabber was activated with. */
   | { type: "activation" }
+  | { type: "panel-settings" }
+  | { type: "site-session"; session: string | null }
+  | { type: "site-target"; target: SessionTarget }
+  | { type: "disable-site" }
   /** The panel started or chose the extension-wide global session; the background stores it in the global defaults. `null` clears it. */
   | { type: "global-session"; session: string | null };
 

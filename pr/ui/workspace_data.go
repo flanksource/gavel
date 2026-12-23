@@ -110,6 +110,9 @@ func (s *Server) StartWorkspaceData(ctx context.Context, db *gorm.DB) (err error
 		}
 	}
 	close(data.ready)
+	if s.hosted && s.listings != nil && s.listings.Comments != nil {
+		go s.followComments(ctx, s.listings.Comments)
+	}
 	return nil
 }
 

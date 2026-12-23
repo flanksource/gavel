@@ -39,6 +39,7 @@ func (p *localPR) ClosePR(context.Context, int, string) error           { return
 func (p *localPR) ReopenPR(context.Context, int, string) error          { return nil }
 func (p *localPR) ApprovePR(context.Context, int, string) error         { return nil }
 func (p *localPR) UpdateBranch(context.Context, int, string) error      { return nil }
+func (p *localPR) RerunJobs(context.Context, model.RerunInput) error    { return nil }
 func (p *localPR) Status(ctx context.Context, number int, _ model.StatusOptions) (*model.StatusSnapshot, error) {
 	head, err := targetGit(ctx, p.remote, "rev-parse", "refs/heads/topic")
 	if err != nil {

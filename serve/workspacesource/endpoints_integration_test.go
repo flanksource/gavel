@@ -1,6 +1,7 @@
 package workspacesource
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	commonsgit "github.com/flanksource/commons-db/git"
+	"github.com/flanksource/commons-db/models"
 	"github.com/flanksource/gavel/internal/proxygrant"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/google/uuid"
@@ -31,11 +34,14 @@ var _ = Describe("The node plugin's workspace endpoints", Ordered, func() {
 		f             fixture
 		server        *httptest.Server
 		first, second string
+		bare          string
 	)
 
 	BeforeAll(func() {
 		f = newFixture("gavel_csi_endpoints")
-		sources := &sandbox.Sources{DataDir: GinkgoT().TempDir()}
+		sources := &sandbox.Sources{DataDir: GinkgoT().TempDir(), Connection: func(_ context.Context, repo sandbox.Repo) (*commonsgit.Repository, error) {
+			return commonsgit.NewRepository(commonsgit.RepositoryOptions{URL: repo.RemoteURL, ProviderType: models.ConnectionTypeGitlab})
+		}}
 		work := GinkgoT().TempDir()
 		git(work, "init", "-q", "-b", "main")
 		Expect(os.WriteFile(filepath.Join(work, "go.sum"), []byte("first\n"), 0o644)).To(Succeed())
@@ -45,7 +51,7 @@ var _ = Describe("The node plugin's workspace endpoints", Ordered, func() {
 		Expect(os.WriteFile(filepath.Join(work, "go.sum"), []byte("second\n"), 0o644)).To(Succeed())
 		git(work, "commit", "-q", "-am", "second")
 		second = git(work, "rev-parse", "HEAD")
-		bare := sources.LocalGitDir(sandbox.Repo{ID: f.repo, Org: f.org, Source: "push"})
+		bare = sources.LocalGitDir(sandbox.Repo{ID: f.repo, Org: f.org, Source: "push"})
 		Expect(os.MkdirAll(filepath.Dir(bare), 0o755)).To(Succeed())
 		git(work, "clone", "-q", "--bare", work, bare)
 
@@ -113,6 +119,20 @@ var _ = Describe("The node plugin's workspace endpoints", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		code, body, _ := fetchSource(sign(proxygrant.WorkspaceGrant{Run: run.String(), RunToken: otherRun}))
 		Expect(code).To(Equal(http.StatusForbidden), body)
+	})
+
+	It("serves a git connection's repository from its remote", func() {
+		connection := uuid.New()
+		Expect(f.db.Exec(`INSERT INTO connections (id, org_id, namespace, name, type, key_id, payload) VALUES (?, ?, '', 'acme', 'gitlab', 'k', '\x00')`,
+			connection, f.org).Error).To(Succeed())
+		Expect(f.db.Exec(`INSERT INTO repos (org_id, source, name, connection_id, remote_url) VALUES (?, 'gitlab', 'Acme/Gadget', ?, ?)`,
+			f.org, connection, "file://"+bare).Error).To(Succeed())
+		raw, err := proxygrant.SignWorkspaceGrant(proxygrant.WorkspaceGrantOptions{Key: f.private, Issuer: testIssuer, Audience: testAudience, Grant: proxygrant.WorkspaceGrant{
+			Org: f.org.String(), Repo: "acme/gadget", Ref: "main", Profile: proxygrant.ProfileCache, Actor: &proxygrant.WorkspaceActor{UID: uuid.NewString()},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		code, heads, sum := fetchSource(raw)
+		Expect([]any{code, heads, sum}).To(Equal([]any{http.StatusOK, second + " " + sandbox.WorkspaceRef, "second\n"}))
 	})
 
 	It("refuses a grant signed with another key, and a repository the organization lacks", func() {

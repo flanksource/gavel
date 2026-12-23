@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { currentAuthMode } from '../../query';
 import type { TodoChildDisposition, TodoItem, TodoPriority, TodoRunOptions, TodoStatus, TodoVisibility } from '../../types';
 import { openChildrenOf } from './todoFamily';
 import type { TodoDetailProps } from './TodoDetail';
-import { loadLastTodoRunOptions, normalizeRunOptions, rememberTodoRunOptions, requestStepFor, runSpec, useTodoRun, useTodoRunContext } from './run';
+import { loadLastTodoRunOptions, normalizeRunOptions, rememberTodoRunOptions, requestStepFor, runRequestRuntime, runSpec, useTodoRun, useTodoRunContext } from './run';
 import { loadPromptRunOptions, rememberPromptRunOptions, verificationSpec } from './PromptRunButton';
 import type { PhaseRunOptions } from './TodoPhaseButton';
 import type { TodoDetailTabKey } from './TodoDetailTabs';
@@ -87,7 +88,8 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
   function changePhaseOptions(name: string, options: TodoRunOptions) {
     if (!runContext) return;
     if (name === 'verify') {
-      setVerifySelection(rememberPromptRunOptions('verification', options, runContext));
+      const remembered = rememberPromptRunOptions('verification', options, runContext);
+      setVerifySelection({ ...remembered, hostedModel: options.hostedModel });
       return;
     }
     const remembered = rememberTodoRunOptions(name, options);
@@ -297,12 +299,12 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
     if (name === 'verify') {
       setError('');
       try {
-        await verificationRun.mutateAsync({
+        await verificationRun.mutateAsync(runRequestRuntime({
           ref: todo.ref,
           presets: options.presets,
           runtimeProfile: options.runtimeProfile,
           spec: verificationSpec(runSpec(options)),
-        });
+        }, currentAuthMode(), options.hostedModel));
         setTab('verification');
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Verification run failed');

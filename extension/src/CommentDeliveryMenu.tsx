@@ -8,7 +8,7 @@ import type { AgentSessionRuntime } from "../contracts/agent-session-store";
 import { DraftDeliveryPreview, deliveryLabel } from "./DeliveryPreview";
 import type { AgentSession } from "./gavel-client";
 
-export type DraftTarget = { kind: "mention"; mention: CommentMentionable } | { kind: "run"; runtime: AgentSessionRuntime } | { kind: "session"; sessionId: string };
+export type DraftTarget = { kind: "mention"; mention: CommentMentionable } | { kind: "run"; runtime: AgentSessionRuntime } | { kind: "session"; sessionId: string } | { kind: "ai" };
 
 /** The two sessions a site can send its comments to by default; a draft may pick either one, or any other session, for itself. */
 export type DefaultSessions = { global?: string; page?: string };
@@ -32,10 +32,11 @@ export function CommentDeliveryMenu({ target, onChange, targets, sessions, sessi
   const all = sessions ?? [];
   const titleOf = (id: string) => all.find(session => session.id === id)?.title ?? `Session ${id.slice(-6)}`;
   const others = all.filter(session => session.id !== sessionIds.global && session.id !== sessionIds.page);
-  const mentions = targets.filter(mention => !all.some(session => mention.id === `session:${session.id}`));
+  const mentions = targets.filter(mention => mention.id !== "ai" && !all.some(session => mention.id === `session:${session.id}`));
   const chosen = target?.kind === "run" ? `New ${shortContextModelName(target.runtime.spec.model)}`
     : target?.kind === "mention" ? `@${target.mention.name}`
-    : target?.kind === "session" ? titleOf(target.sessionId) : undefined;
+    : target?.kind === "session" ? titleOf(target.sessionId)
+    : target?.kind === "ai" ? "AI's choice" : undefined;
   const chosenSession = target?.kind === "session" ? target.sessionId : undefined;
   // One row beside the comment box's send button: the target menu, then where the comment goes, truncating first.
   return <div data-comment-delivery className="flex min-w-0 items-center gap-1.5">
@@ -56,6 +57,7 @@ export function CommentDeliveryMenu({ target, onChange, targets, sessions, sessi
         return <div className="space-y-2">
           <section className="space-y-1" aria-label="Sessions">
             {entry({ key: "default", label: "Default", detail: deliveryLabel(preview.defaultState), pressed: !target, onClick: () => choose() })}
+            {entry({ key: "ai", label: "Let AI choose", detail: "the session it belongs to", pressed: target?.kind === "ai", onClick: () => choose({ kind: "ai" }) })}
             {sessionEntry("global", "Global session", sessionIds.global)}
             {sessionEntry("page", "This page's session", sessionIds.page)}
             {others.length > 0 && <div className="max-h-36 space-y-1 overflow-y-auto border-t border-border pt-1" aria-label="Active sessions">
@@ -79,6 +81,7 @@ export function CommentDeliveryMenu({ target, onChange, targets, sessions, sessi
       }}
     </DropdownMenu>
     {target?.kind === "run" ? <span className="min-w-0 truncate text-[11px] text-muted-foreground" title="Starts a new session when the comment syncs." aria-live="polite">Starts a new session on sync</span>
+      : target?.kind === "ai" ? <span className="min-w-0 truncate text-[11px] text-muted-foreground" title="AI delivers the comment to the session it belongs to, or starts a new one, when it syncs." aria-live="polite">AI picks a session on sync</span>
       : <DraftDeliveryPreview {...preview} compact {...(target?.kind === "mention" ? { mentionId: target.mention.id } : {})}
           {...(target?.kind === "session" ? { explicitSessionId: target.sessionId } : {})} />}
   </div>;

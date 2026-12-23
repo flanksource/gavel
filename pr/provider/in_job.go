@@ -120,6 +120,10 @@ func (c jobClient) UpdateBranch(context.Context, int, string) error {
 	return errInJob("updating a PR's branch")
 }
 
+func (c jobClient) RerunJobs(context.Context, model.RerunInput) error {
+	return errInJob("rerunning CI jobs")
+}
+
 func errInJob(what string) error {
 	return fmt.Errorf("%s isn't available inside a sandbox job", what)
 }

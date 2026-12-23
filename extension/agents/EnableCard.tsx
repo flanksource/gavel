@@ -10,7 +10,7 @@ import { ExistingSessionPicker } from "./ExistingSessionPicker";
 import type { RuntimeCatalog } from "./runtime-families";
 import { SessionBadge } from "./SessionBadge";
 
-export type PinnedTarget = Exclude<SessionTarget, "auto">;
+export type PinnedTarget = Exclude<SessionTarget, "ai" | "auto">;
 export type StartSessionRequest = { target: PinnedTarget; prefix: string; runtime: AgentSessionRuntime | undefined };
 export type UseSessionRequest = { target: PinnedTarget; session: AgentPickerSession };
 
@@ -30,8 +30,8 @@ export type EnableCardProps = {
   context?: ReactNode;
   /** Shown in place of the context, routes and footnote while the site cannot route comments yet (first-run setup, unreachable dashboard). */
   setup?: ReactNode;
-  /** Where this site's comments go by default. */
-  target: { value: SessionTarget; onChange: (target: SessionTarget) => void };
+  /** Where this site's comments go by default. `menu` is the host's "This site" menu, shown when the site overrides the default for all sites. */
+  target: { value: SessionTarget; onChange: (target: SessionTarget) => void; menu?: ReactNode };
   /** The model a started session runs on; unset is gavel's default. */
   runtime: { value: AgentSessionRuntime | undefined; catalog: RuntimeCatalog | undefined; onChange: (runtime: AgentSessionRuntime) => void };
   sessions: {
@@ -60,7 +60,8 @@ export type EnableCardProps = {
   agentsOff?: boolean | undefined;
 };
 
-const ROUTES: Record<SessionTarget, { label: string; whenOn: string }> = {
+export const ROUTES: Record<SessionTarget, { label: string; whenOn: string }> = {
+  ai: { label: "Let AI choose", whenOn: "the session AI picks for each one" },
   page: { label: "This site's agent", whenOn: "this site's agent" },
   global: { label: "Global session", whenOn: "the global session" },
   auto: { label: "Automatic", whenOn: "a session Gavel starts for you" },
@@ -242,6 +243,9 @@ function Routes({ route }: { route: RouteContext }) {
   const selected = target.value === "auto";
   return (
     <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+      <RouteRow group={group} route="ai" selected={target.value === "ai"} disabled={!idle} onSelect={() => target.onChange("ai")}>
+        <p className={muted}>AI finds the agent working on it, in this project or its worktrees, or starts a new session</p>
+      </RouteRow>
       <SessionRoute forTarget="page" route={route} />
       <SessionRoute forTarget="global" route={route} />
       <RouteRow group={group} route="auto" selected={selected} disabled={!idle} onSelect={() => target.onChange("auto")}>
@@ -329,13 +333,14 @@ export function EnableCard(props: EnableCardProps) {
               {props.agentsOff ? (
                 <p className={muted}>Comments from this site are saved to Gavel. This dashboard doesn't run agents on them.</p>
               ) : (
-                <>
+                <div className="relative">
+                  {props.target.menu && <div className="absolute -top-0.5 right-0">{props.target.menu}</div>}
                   <fieldset className="m-0 min-w-0 border-0 p-0">
                     <legend className={`mb-2 p-0 ${muted}`}>Comments from this site go to</legend>
                     <Routes route={{ card: props, group, idle: busy === "", run, openPicker }} />
                   </fieldset>
                   <p className={`mt-2 ${muted}`}>This is only the default. Each comment can still pick another session from its Runs on menu.</p>
-                </>
+                </div>
               )}
             </div>
           </>
