@@ -154,6 +154,12 @@ func (c execStepConfig) apply(test fixtures.FixtureTest) (fixtures.FixtureTest, 
 	case c.Exec == "":
 		return test, fmt.Errorf("declares neither script nor exec")
 	}
+	if len(test.LiteralArgs) > 0 && len(c.Args) > 0 {
+		base.LiteralArgs = make(map[int]bool, len(test.LiteralArgs))
+		for i := range test.LiteralArgs {
+			base.LiteralArgs[i+len(base.Args)-len(c.Args)] = true
+		}
+	}
 	test.ExecFixtureBase = base
 	test.Expected.ExitCode = c.ExitCode
 	test.Expected.Stdout = c.Stdout
@@ -167,13 +173,18 @@ func execOutputs(result fixtures.FixtureResult) map[string]any {
 	outputs := map[string]any{"stdout": result.Stdout, "stderr": result.Stderr, "exitCode": result.ExitCode}
 	trimmed := strings.TrimSpace(result.Stdout)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-		var parsed any
-		if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+		if parsed, err := fixtures.PlainJSON([]byte(trimmed)); err == nil {
 			outputs["json"] = parsed
 		}
 	}
 	return outputs
 }
+
+const execTextInputs = `[
+        {"type": "string"},
+        {"type": "object", "additionalProperties": false, "required": ["$cel"], "properties": {"$cel": {"type": "string"}}},
+        {"type": "object", "additionalProperties": false, "required": ["$file"], "properties": {"$file": {"type": "string", "minLength": 1}, "format": {"enum": ["text", "json", "yaml"]}}}
+      ]`
 
 var execSchema = json.RawMessage(`{
   "type": "object",
@@ -184,7 +195,7 @@ var execSchema = json.RawMessage(`{
     "script": {"type": "string", "description": "Shell script run with bash -c (or exec -c)."},
     "cleanup": {"type": "string", "description": "Shell script run with bash -c at fixture teardown, on every exit path once this step ran (passed or failed), with the step's env and cwd. A non-zero exit fails the teardown."},
     "exec": {"type": "string", "description": "Executable to run."},
-    "args": {"type": "array", "items": {"type": "string"}},
+    "args": {"type": "array", "items": {"oneOf": ` + execTextInputs + `}},
     "env": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
     "cwd": {"type": "string"},
     "terminal": {"type": "string", "enum": ["", "pty"]},
@@ -204,10 +215,7 @@ var execSchema = json.RawMessage(`{
     },
     "stdin": {
       "description": "Text piped to the command's standard input, for script and exec alike; not available with terminal: pty. Large data is fine: it never goes through argv or the environment. Use {$cel: expr} to compute it, which must yield a string, for example {'a': 1}.toJSON()",
-      "oneOf": [
-        {"type": "string"},
-        {"type": "object", "additionalProperties": false, "required": ["$cel"], "properties": {"$cel": {"type": "string"}}}
-      ]
+      "oneOf": ` + execTextInputs + `
     },
     "exitCode": {"type": "integer", "description": "Expected exit code (default 0)."},
     "stdout": {"type": "string", "description": "Expected stdout, or @file for a golden file."},

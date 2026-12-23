@@ -1,17 +1,19 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/flanksource/gavel/fixtures/kinds/form"
 )
 
 // fixtureEditorSchema returns the schema bundle the fixture editor
-// (`gavel fixtures --ui --edit`) edits with: the `--schema` bundle, with every
-// `format: connection` property a picker over the UI server's connection
-// catalog and every runsOn a choice of local or a runner .gavel.yaml
-// configures for workDir.
+// (`gavel fixtures --ui --edit`) edits with: the form-shaped bundle
+// (fixtureFormSchema), with every `format: connection` property a picker over
+// the UI server's connection catalog and every runsOn a choice of local or a
+// runner .gavel.yaml configures for workDir.
 func fixtureEditorSchema(workDir string) func() (map[string]any, error) {
 	return func() (map[string]any, error) {
-		bundle, err := fixturesSchemaDocument()
+		bundle, err := fixtureFormSchema()
 		if err != nil {
 			return nil, err
 		}
@@ -22,6 +24,32 @@ func fixtureEditorSchema(workDir string) func() (map[string]any, error) {
 		editorSchemaProperties(bundle, "", append([]string{"local"}, runners.Names()...))
 		return bundle, nil
 	}
+}
+
+// fixtureFormSchema is the `--schema` bundle for schema forms. The step oneOf
+// stays as it is — a form renders a union of object branches as rows whose
+// body picks the kind — and the steps array only names its rows (`x-item`).
+func fixtureFormSchema() (map[string]any, error) {
+	bundle, err := fixturesSchemaDocument()
+	if err != nil {
+		return nil, err
+	}
+	document, ok := bundle["document"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("fixture schema bundle has no document schema (got %T)", bundle["document"])
+	}
+	properties, _ := document["properties"].(map[string]any)
+	steps, ok := properties["steps"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("fixture document schema has no steps property (got %T)", properties["steps"])
+	}
+	steps["x-item"] = map[string]any{
+		"title":      []string{"name", "id"},
+		"summary":    []string{"exec", "script", "paths", "linters", "action", "url", "query"},
+		"noun":       "step",
+		"nounPlural": "steps",
+	}
+	return bundle, nil
 }
 
 // editorSchemaProperties walks a schema, name being the property node is the

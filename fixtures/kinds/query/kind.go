@@ -265,7 +265,8 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 }
 
 // resolveConnection is the step's connection, else the profile's
-// provider.connection. With neither, a profile whose non-SQL provider.type is
+// provider.connection. A step connection that is an empty string (an optional
+// connection param left empty) names none. With neither, a profile whose non-SQL provider.type is
 // set runs on the fixture connections' context with no connection (never the
 // declared default: see runsConnectionless), and anything else takes the
 // fixture's single default connection.
@@ -275,7 +276,7 @@ func resolveConnection(ctx context.Context, step *fixtures.StepContext, cfg Conf
 		return nil, err
 	}
 	switch {
-	case cfg.Connection != nil:
+	case cfg.Connection != nil && cfg.Connection != "":
 		return conns.Resolve(cfg.Connection)
 	case profile.Provider.Connection != "":
 		return conns.Resolve(profile.Provider.Connection)
@@ -381,6 +382,11 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 	}
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if result.Metrics != nil {
+		if outputs["metrics"], err = fixtures.PlainValue(result.Metrics); err != nil {
+			return nil, nil, result, err
+		}
 	}
 	if r.transform != "" {
 		if r.live != nil {

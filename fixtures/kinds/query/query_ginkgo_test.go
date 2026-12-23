@@ -423,7 +423,7 @@ steps:
 		connection := map[string]any{"name": "lab", "type": "sqlite", "database": dbPath}
 		// The first report publishes at once; the issued SQL lands within the
 		// same burst, with the result.
-		Expect(running).To(Equal([]map[string]any{{"template": template, "params": map[string]any{"min": float64(20)}, "connection": connection}}))
+		Expect(running).To(Equal([]map[string]any{{"template": template, "params": map[string]any{"min": int64(20)}, "connection": connection}}))
 		Expect(final).To(And(HaveKeyWithValue("template", template), HaveKeyWithValue("connection", connection),
 			HaveKeyWithValue("sql", Not(ContainSubstring("$(.params.min)"))), HaveKeyWithValue("arguments", []any{float64(20)})))
 	})

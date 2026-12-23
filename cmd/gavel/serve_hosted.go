@@ -368,7 +368,7 @@ func (h *hostedDashboards) newServer(ctx context.Context, scope tenant.Scope) (*
 	// Each org keeps its own git cache: a cache serves a commit it already holds without fetching
 	// it again, so a cache two orgs shared would let one read the other's repository.
 	srv.SetGitCache(&git.Cache{Root: filepath.Join(h.sources.DataDir, "git-cache", scope.OrgID.String())})
-	srv.SetFixtureSchemaProvider(func() (any, error) { return fixturesSchemaDocument() })
+	srv.SetFixtureSchemaProvider(func() (any, error) { return fixtureFormSchema() })
 	srv.SetMeasuredUsage(h.measured)
 	if h.dispatcher != nil {
 		srv.SetAgentRuns(ui.AgentRuns{

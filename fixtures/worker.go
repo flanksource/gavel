@@ -30,11 +30,12 @@ type workerSpec struct {
 }
 
 type workerRequest struct {
-	SlotLimits  slots.Limits
-	Options     RunnerOptions
-	Spec        *workerSpec
-	Nodes       []*FixtureNode
-	NodeOptions *RunOptions
+	StreamOutput bool `json:",omitempty"`
+	SlotLimits   slots.Limits
+	Options      RunnerOptions
+	Spec         *workerSpec
+	Nodes        []*FixtureNode
+	NodeOptions  *RunOptions
 	// Prompts reports that the parent has a Prompter: the worker's form steps
 	// relay their prompts to it. NodeParams and NodePrefill are
 	// NodeOptions.Params and Prefill, which RunOptions does not serialize.
@@ -210,6 +211,9 @@ func RunWorker(wio WorkerIO) error {
 	if err != nil {
 		return err
 	}
+	if request.StreamOutput {
+		runner.output = newOutputRelay(send, "")
+	}
 	tree, runErr := runner.Run()
 	relay.stopLookups()
 	event := workerEvent{Version: workerProtocolVersion, Kind: "result", Tree: tree, Benchmark: runner.BenchmarkReport()}
@@ -266,7 +270,11 @@ func runWorkerNodes(ctx context.Context, request workerRequest, send func(worker
 }
 
 func (r *Runner) runIsolated() (*FixtureNode, error) {
-	result, err := r.runWorkerRequest(workerRequest{Options: r.options})
+	stream := r.options.Stdout != nil || r.options.Stderr != nil
+	if stream {
+		r.workerHooks = &workerHooks{event: r.writeOutput}
+	}
+	result, err := r.runWorkerRequest(workerRequest{Options: r.options, StreamOutput: stream})
 	if result == nil {
 		return nil, err
 	}
@@ -304,7 +312,7 @@ func (r *Runner) runWorker(ctx context.Context, input []byte, transport workerTr
 		return nil, fmt.Errorf("fixture worker protocol pipe: %w", err)
 	}
 	defer reader.Close()
-	answerReader, answerWriter, err := os.Pipe()
+	answerWriter, err := transport.openAnswers()
 	if err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("fixture worker answer pipe: %w", err)
@@ -313,7 +321,6 @@ func (r *Runner) runWorker(ctx context.Context, input []byte, transport workerTr
 	// answered, and a transport that waits for its input to end may return.
 	var closeAnswers sync.Once
 	finish := func() { closeAnswers.Do(func() { _ = answerWriter.Close() }) }
-	defer finish()
 	done := make(chan error, 1)
 	var result *workerEvent
 	relay := newPromptRelay(ctx, answerWriter, relayHost{Prompter: r.options.Prompter, PageExporter: r.options.PageExporter})
@@ -323,8 +330,9 @@ func (r *Runner) runWorker(ctx context.Context, input []byte, transport workerTr
 	go func() {
 		done <- r.readWorkerEvents(ctx, reader, &result, workerEvents{kill: transport.kill, finish: finish}, relay)
 	}()
-	runErr := transport.run(ctx, workerWire{input: input, events: writer, answers: answerReader})
-	closeErr := errors.Join(writer.Close(), answerReader.Close())
+	runErr := transport.run(ctx, workerWire{input: input, events: writer})
+	finish()
+	closeErr := writer.Close()
 	protocolErr := <-done
 	relayErr := relay.close()
 	if runErr != nil || protocolErr != nil || closeErr != nil || relayErr != nil {

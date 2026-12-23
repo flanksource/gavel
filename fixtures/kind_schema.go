@@ -65,6 +65,7 @@ func WaitPolicySchema() map[string]any {
 		"type": "object", "additionalProperties": false,
 		"description": "Poll the step's observable state until a CEL verdict.",
 		"properties": map[string]any{
+			"attempts": map[string]any{"type": "integer", "minimum": 1},
 			"until":    map[string]any{"type": "string", "description": "CEL over the step's outputs (+ env, steps); success when true."},
 			"failWhen": map[string]any{"type": "string", "description": "CEL that ends the wait early, loudly."},
 			"interval": durationSchema, "backoff": backoffSchema, "jitter": jitterSchema, "timeout": durationSchema,
@@ -98,6 +99,7 @@ func stepEnvelopeProperties(traces map[string]any) map[string]any {
 		"traces":          traces,
 		"id":              map[string]any{"type": "string", "description": "Step id; later steps read its outputs as steps.<id>."},
 		"name":            map[string]any{"type": "string"},
+		"icon":            map[string]any{"type": "string", "minLength": 1, "description": "Runtime icon name for the step in the execution tree and detail badge."},
 		"if":              map[string]any{"type": "string", "description": "CEL gate over env, steps and earlier steps' outputs by id; false skips the step."},
 		"cel":             map[string]any{"type": "string", "description": "CEL verdict over the step's outputs, env and steps."},
 		"export":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Env vars for later steps: NAME: "{{.outputs.x}}"; "*" exports a map; "" suppresses a kind default.`},
@@ -122,7 +124,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	var branches []any
+	var branches, probes []any
 	for _, name := range DefaultKinds.Names() {
 		kind, err := DefaultKinds.Lookup(name)
 		if err != nil {
@@ -136,12 +138,34 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 		if err != nil {
 			return nil, err
 		}
+		if monitorKind(name) {
+			probe, err := stepBranchSchema(kind, raw, traces)
+			if err != nil {
+				return nil, err
+			}
+			props := probe["properties"].(map[string]any)
+			for _, field := range []string{"foreground", "background", "export", "override", "foreach", "concurrency", "traces"} {
+				delete(props, field)
+			}
+			props["interval"], props["initialDelay"] = durationSchema, durationSchema
+			props["fresh"] = map[string]any{"type": "boolean"}
+			props["finishWhen"] = map[string]any{"type": "string"}
+			props["records"] = map[string]any{"type": "object", "required": []string{"kind"}, "additionalProperties": false, "properties": map[string]any{"kind": map[string]any{"type": "string", "minLength": 1}}}
+			probe["required"] = append(probe["required"].([]any), "id")
+			if probe["$id"] != nil {
+				probe["$id"] = "kind://monitor-" + name + ".json"
+			}
+			probes = append(probes, probe)
+		}
+		branch["properties"].(map[string]any)["monitors"] = map[string]any{"$ref": "gavel://fixture-document#/$defs/monitors"}
 		branches = append(branches, branch)
 	}
 	defaults := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 		"wait": WaitPolicySchema(), "retry": RetryPolicySchema(), "timeout": durationSchema}}
 	return map[string]any{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"$id":     "gavel://fixture-document",
+		"$defs":   map[string]any{"monitors": map[string]any{"type": "array", "items": map[string]any{"oneOf": probes}}},
 		"title":   "gavel fixture document",
 		"type":    "object", "additionalProperties": false, "required": []string{"kind", "steps"},
 		"if": map[string]any{"required": []string{"defaults"}, "properties": map[string]any{
@@ -159,6 +183,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 		"properties": map[string]any{
 			"kind":     map[string]any{"const": "Fixture"},
 			"name":     map[string]any{"type": "string"},
+			"monitors": map[string]any{"$ref": "#/$defs/monitors"},
 			"defaults": defaults,
 			"setup":    map[string]any{"type": "object", "description": "Same as the markdown front-matter setup:."},
 			"params":   map[string]any{"type": "object", "description": "JSON Schema of the run parameters, asked as a leading `params` form step unless --param/--params satisfy it."},
@@ -231,12 +256,12 @@ func stepBranchSchema(kind Kind, raw json.RawMessage, traces map[string]any) (ma
 			branch[key] = value
 		}
 	}
-	if name == "exec" {
+	if name == "exec" || name == "eval" {
 		branch["required"] = required[1:]
 		constraints, _ := branch["allOf"].([]any)
 		branch["allOf"] = append(constraints, map[string]any{"anyOf": []any{
 			map[string]any{"required": []string{"kind"}},
-			map[string]any{"required": []string{"exec"}},
+			map[string]any{"required": []string{name}},
 		}})
 	}
 	if branch["definitions"] != nil || branch["$defs"] != nil {

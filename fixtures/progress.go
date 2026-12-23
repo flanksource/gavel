@@ -56,7 +56,8 @@ func (t *executionTracker) fromFixture(source *FixtureNode, parentKey, workDir s
 	key := executionKey(source, parentKey, workDir, ordinal)
 	node := &ExecutionNode{Key: key, Name: source.Name, Kind: executionKind(source), State: ExecutionQueued, Origin: cloneOrigin(source.Origin)}
 	if source.Test != nil && source.Test.Step != nil {
-		node.Step = &StepRef{ID: source.Test.Step.ID, Kind: source.Test.Step.Kind}
+		ref := source.Test.Step.ref()
+		node.Step = &ref
 	}
 	if source.Origin != nil {
 		if span := (parsers.SourceRange{File: source.Origin.File, Line: source.Origin.Line, EndLine: source.Origin.EndLine}); span.Valid() {
@@ -120,6 +121,7 @@ func (t *executionTracker) Complete(ctx context.Context, fixture *FixtureNode, r
 		node.Traces = slices.Clone(result.Traces)
 		node.Result = progressResult(fixture, result)
 		node.Output, node.OutputTruncated, node.Metadata = "", false, nil
+		node.Streams = nil
 		t.closeFinishedOutput()
 		return nil
 	})

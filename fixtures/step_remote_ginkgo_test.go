@@ -32,6 +32,10 @@ func (probeKind) Execute(ctx context.Context, step *StepContext) (StepOutcome, e
 	if err != nil {
 		return StepOutcome{}, err
 	}
+	fmt.Fprintln(step.Stdout(), "::status::Reading batches\n::progress::2/5")
+	if err := step.SetDetail(QueryMetadataKey, map[string]any{"batch": "second"}); err != nil {
+		return StepOutcome{}, err
+	}
 	answer, err := step.Opts.Prompter.Ask(ctx, prompt.Prompt{Title: "name?"})
 	if err != nil {
 		return StepOutcome{}, err
@@ -95,6 +99,17 @@ func (t *inProcessRunner) Exec(_ context.Context, req runnerapi.ExecRequest) (in
 }
 
 type runnerSet map[string]runnerapi.Runner
+
+type blockedSync struct {
+	*inProcessRunner
+	started chan struct{}
+}
+
+func (r blockedSync) SyncUp(ctx context.Context, _ string, _ []string) error {
+	close(r.started)
+	<-ctx.Done()
+	return context.Cause(ctx)
+}
 
 func (s runnerSet) Has(name string) bool { _, ok := s[name]; return ok }
 func (s runnerSet) Resolve(_ context.Context, name string) (runnerapi.Runner, error) {
@@ -221,10 +236,37 @@ var _ = Describe("remote step dispatch", func() {
 			Step: &StepSpec{ID: id, Kind: kind, RunsOn: "linux", Config: json.RawMessage(config)}}
 	}
 
+	It("publishes remote phases and structured worker progress before completion", func() {
+		test := step("remote_probe", "probe", `{}`)
+		var phases []string
+		var reading *ExecutionNode
+		ctx := WithProgressSink(context.Background(), func(_ context.Context, snapshot ExecutionSnapshot) error {
+			node := snapshot.Root.Children[0]
+			if phase, ok := node.Metadata["phase"].(string); ok {
+				phases = append(phases, phase)
+			}
+			if node.Metadata["status"] == "Reading batches" {
+				reading = node
+			}
+			return nil
+		})
+		results, _, err := RunNodes(ctx, []*FixtureNode{{Name: test.Name, Type: TestNode, Test: &test}}, opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+		Expect(phases).To(ContainElements("linux · Resolving runner", "linux · Syncing workspace (inprocess)", "linux · Reading batches", "linux · Downloading results"))
+		Expect(reading).NotTo(BeNil())
+		Expect([]int{reading.Done, reading.Total}).To(Equal([]int{2, 5}))
+		Expect(reading.Metadata[QueryMetadataKey]).To(HaveKeyWithValue("batch", "second"))
+		Expect(string(ResultDetail(&results[0]))).To(ContainSubstring(`"runsOn"`))
+	})
+
 	It("runs the step in the runner's stdio worker and lands its outputs, exports and paths here", func() {
-		result := runStep(context.Background(), step("remote_probe", "probe", `{"seen":"{{.steps.first.value}}"}`), opts)
+		test := step("remote_probe", "probe", `{"seen":"{{.steps.first.value}}"}`)
+		test.Step.Icon = "pulse"
+		result := runStep(context.Background(), test, opts)
 
 		Expect(result.Status).To(Equal(task.StatusPASS), result.Error)
+		Expect(result.Metadata["step"]).To(Equal(test.Step.ref()))
 		Expect(runner.argv).To(Equal([]string{"/opt/gavel", WorkerCommand, WorkerStdioFlag}))
 		Expect(runner.calls).To(Equal([]string{"up:" + localRoot, "exec:" + runner.root, "down:" + localRoot}))
 		Expect(prompter.asked).To(Equal([]string{"name?"}))
@@ -232,7 +274,67 @@ var _ = Describe("remote step dispatch", func() {
 			"answer": "ada", "seen": "v1", "seeded": "from-host", "dir": filepath.Join(localRoot, "fixtures")}))
 		Expect(scope.Env.Map()).To(HaveKeyWithValue("PROBE_ANSWER", "ada"))
 		Expect(scope.Env.Origin("PROBE_ANSWER")).To(Equal("probe"))
-		Expect(result.Metadata["runsOn"]).To(Equal(RunsOnReport{Runner: "linux", Syncer: "inprocess"}))
+		report := result.Metadata["runsOn"].(RunsOnReport)
+		Expect([]string{report.Runner, report.Syncer, report.Phase}).To(Equal([]string{"linux", "inprocess", ""}))
+		Expect(report.Phases).To(ContainElement(HaveField("Name", "Executing")))
+	})
+
+	It("reports a blocked sync before cancellation and saves the failed phase", func() {
+		test := step("remote_probe", "probe", `{}`)
+		blocked := blockedSync{runner, make(chan struct{})}
+		opts.Runners = runnerSet{"linux": blocked}
+		phases := make(chan string, 8)
+		ctx, cancel := context.WithCancel(WithProgressSink(context.Background(), func(_ context.Context, snapshot ExecutionSnapshot) error {
+			if phase, ok := snapshot.Root.Children[0].Metadata["phase"].(string); ok {
+				phases <- phase
+			}
+			return nil
+		}))
+		defer cancel()
+		finished := make(chan []FixtureResult, 1)
+		go func() {
+			defer GinkgoRecover()
+			results, _, err := RunNodes(ctx, []*FixtureNode{{Name: test.Name, Type: TestNode, Test: &test}}, opts)
+			Expect(err).NotTo(HaveOccurred())
+			finished <- results
+		}()
+		Eventually(blocked.started).Should(BeClosed())
+		Expect(phases).To(Receive(Equal("linux · Resolving runner")))
+		Expect(phases).To(Receive(Equal("linux · Syncing workspace (inprocess)")))
+		cancel()
+		var results []FixtureResult
+		Eventually(finished).Should(Receive(&results))
+		Expect(results[0].Error).To(ContainSubstring("context canceled"))
+		Expect(results[0].Metadata["runsOn"].(RunsOnReport).Phases).To(HaveLen(2))
+	})
+
+	It("preserves concurrent remote foreach children and reports aggregate counts", func() {
+		DeferCleanup(DefaultKinds.Replace(newEchoKind()))
+		test := step("echo", "items", `{"say":"{{.item}}"}`)
+		test.Step.Foreach, test.Step.Concurrency = "['north','south']", 2
+		test.Step.Icon = "pulse"
+		var counts []int
+		ctx := WithProgressSink(context.Background(), func(_ context.Context, snapshot ExecutionSnapshot) error {
+			node := snapshot.Root.Children[0]
+			if node.Total == 2 {
+				counts = append(counts, node.Done)
+			}
+			return nil
+		})
+		results, snapshot, err := RunNodes(ctx, []*FixtureNode{{Name: test.Name, Type: TestNode, Test: &test}}, opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+		Expect(counts).To(ContainElements(0, 2))
+		parent := snapshot.Root.Children[0]
+		Expect(parent.Children).To(HaveLen(2))
+		for i, child := range parent.Children {
+			Expect(child.Key).To(Equal(fmt.Sprintf("%s/iteration:%d", parent.Key, i)))
+			Expect(child.State).To(Equal(ExecutionPassed))
+			Expect(child.Result).NotTo(BeNil())
+			Expect(child.Step).To(Equal(parent.Step))
+			Expect(child.Result.Metadata["step"]).To(Equal(test.Step.ref()))
+		}
+		Expect(string(parent.Children[1].IterationInput)).To(Equal(`"south"`))
 	})
 
 	It("runs a HostKind step here with its runner resolved", func() {

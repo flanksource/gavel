@@ -190,6 +190,10 @@ func (f *form) ask(ctx context.Context) (prompt.Answer, error) {
 		// show the pending form inline on that step.
 		Labels: map[string]string{"fixture": f.step.Test.SourceDir, "step": f.id, "node": f.step.Test.Name},
 	}
+	// file finds what earlier runs answered this form with.
+	if file := f.step.Opts.FixtureFile; file != "" {
+		p.Labels["file"] = file
+	}
 	if key := fixtures.ExecutionNodeKey(ctx); key != "" {
 		p.Labels["task_id"] = key
 	}
@@ -229,6 +233,9 @@ func (f *form) outcome(start time.Time, answer prompt.Answer) fixtures.StepOutco
 		at = time.Now()
 	}
 	outputs := maps.Clone(values)
+	if f.id == fixtures.ParamsStepID && !answer.Cancelled {
+		f.connectionParams(outputs)
+	}
 	outputs["approved"] = !answer.Cancelled
 	outputs["values"] = values
 	outputs["answeredBy"] = answer.By

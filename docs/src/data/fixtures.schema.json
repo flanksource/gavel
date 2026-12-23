@@ -8018,7 +8018,7 @@
               ],
               "title": "pull_request",
               "type": "object",
-              "x-icon": "git-pr"
+              "x-icon": "git-merge"
             },
             {
               "additionalProperties": false,
@@ -16482,7 +16482,7 @@
         "required": [],
         "title": "pull_request",
         "type": "object",
-        "x-icon": "git-pr"
+        "x-icon": "git-merge"
       }
     },
     "test": {
@@ -20839,8 +20839,26 @@
     "pr-status": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "comments": {
+          "additionalProperties": {
+            "properties": {
+              "actionable": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "actionable"
+            ]
+          },
+          "type": "object"
+        },
         "pr": {
           "properties": {
+            "mergeable": {
+              "type": "string"
+            },
             "number": {
               "type": "integer"
             },
@@ -20875,6 +20893,7 @@
           "additionalProperties": false,
           "type": "object",
           "required": [
+            "mergeable",
             "number",
             "url",
             "state",
@@ -21163,6 +21182,7 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
+        "comments",
         "pr",
         "git",
         "base",
