@@ -33,6 +33,10 @@ type Bridge struct {
 	FailDeliverErr error
 	// FailRecent, when set, is the error Recent returns.
 	FailRecent error
+	// BeforeLive, when set, runs as Live starts.
+	BeforeLive func()
+	// BeforeDeliver, when set, runs as Deliver starts, before anything is sent.
+	BeforeDeliver func()
 	// Details are what Session answers, by session id.
 	Details map[string]captaincli.SessionGetResult
 	// DeferEvents leaves provider events to the test driving the invocation.
@@ -60,6 +64,9 @@ func (b *Bridge) pause(stage string) {
 
 func (b *Bridge) Live(context.Context) ([]captaincli.SessionRecord, error) {
 	b.pause("live")
+	if b.BeforeLive != nil {
+		b.BeforeLive()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]captaincli.SessionRecord(nil), b.Sessions...), nil
@@ -98,6 +105,9 @@ func (b *Bridge) Session(_ context.Context, id string, _ int) (captaincli.Sessio
 
 func (b *Bridge) Deliver(_ context.Context, sessionID, text string) (deliver.Result, error) {
 	b.pause("deliver")
+	if b.BeforeDeliver != nil {
+		b.BeforeDeliver()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.FailDeliver != "" {

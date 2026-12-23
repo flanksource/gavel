@@ -106,6 +106,16 @@ var _ = Describe("AI delivery", Ordered, func() {
 		return r, threads
 	}
 
+	// handOn records what a person handing thread id to live-2 does.
+	handOn := func(ctx context.Context, id string) {
+		GinkgoHelper()
+		latest := f.get(ctx, id)
+		content, err := json.Marshal(map[string]any{"agentRun": agents.AgentRun{SessionID: "live-2", RequestedAt: time.Now().UTC(), State: "sent"}})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.svc.Act(ctx, comments.ActionRequest{ID: id, ExpectedVersion: latest.Version, Action: "metadata", Content: content})
+		Expect(err).NotTo(HaveOccurred())
+	}
+
 	It("lists the live and recent sessions of the project and its worktrees, and neither other repositories' nor its own runs", func(ctx SpecContext) {
 		r, threads := routed(ctx, "listing", comments.DeliverTarget{}, "Align the header")
 		Expect(r.sessions(ctx)).To(ConsistOf("live-1", "live-2", "in-worktree", "recent-codex"))
@@ -237,6 +247,60 @@ var _ = Describe("AI delivery", Ordered, func() {
 		r.run.OnComplete(captaincli.PromptRunSummary{Success: true})
 		run := f.runOf(ctx, threads[0].ID)()
 		Expect([]any{run.State, run.SessionID}).To(Equal([]any{"sent", "live-2"}))
+	})
+
+	It("sends nothing when a person hands the thread on between its check and its claim", func(ctx SpecContext) {
+		r, threads := routed(ctx, "raced", comments.DeliverTarget{}, "Fix the tooltip")
+		before, _ := f.bridge.Snapshot()
+		calls := 0
+		f.bridge.BeforeLive = func() {
+			// The tool lists sessions, then the delivery looks its session up after checking the thread.
+			if calls++; calls == 2 {
+				handOn(ctx, threads[0].ID)
+			}
+		}
+		DeferCleanup(func() { f.bridge.BeforeLive = nil })
+		Expect(r.deliver(ctx, "live-1")).To(MatchError(ContainSubstring("handed to another agent")))
+		after, _ := f.bridge.Snapshot()
+		Expect([]any{calls >= 2, len(after), f.runOf(ctx, threads[0].ID)().SessionID, f.get(ctx, threads[0].ID).Assignee}).
+			To(Equal([]any{true, len(before), "live-2", (*comments.Actor)(nil)}))
+		Expect(r.deliver(ctx, "live-1")).To(MatchError(ContainSubstring("not one of the threads left to deliver")))
+	})
+
+	It("keeps yielding to a person who hands the thread on while a delivery of its own is failing", func(ctx SpecContext) {
+		r, threads := routed(ctx, "overtaken-failing", comments.DeliverTarget{}, "Fix the drawer")
+		f.bridge.FailDeliver = "no channel"
+		f.bridge.BeforeDeliver = func() {
+			f.bridge.BeforeDeliver = nil
+			handOn(ctx, threads[0].ID)
+		}
+		Expect(r.deliver(ctx, "live-1")).To(MatchError(ContainSubstring("no channel")))
+		f.bridge.FailDeliver = ""
+		Expect(r.deliver(ctx, "live-1")).To(MatchError(ContainSubstring("not one of the threads left to deliver")))
+		Expect(f.runOf(ctx, threads[0].ID)().SessionID).To(Equal("live-2"))
+	})
+
+	It("does not deliver a thread again when recording an accepted delivery fails", func(ctx SpecContext) {
+		r, _ := routed(ctx, "unrecorded", comments.DeliverTarget{}, "Fix the toast")
+		f.bridge.BeforeDeliver = func() {
+			f.bridge.BeforeDeliver = nil
+			Expect(f.db.Exec("ALTER TABLE comment_agent_sessions RENAME TO comment_agent_sessions_away").Error).To(Succeed())
+		}
+		err := r.deliver(ctx, "live-1")
+		Expect(f.db.Exec("ALTER TABLE comment_agent_sessions_away RENAME TO comment_agent_sessions").Error).To(Succeed())
+		Expect(err).To(MatchError(ContainSubstring("may already have it")))
+		Expect(r.deliver(ctx, "live-2")).To(MatchError(ContainSubstring("not one of the threads left to deliver")))
+	})
+
+	It("refuses a batch whose threads inherit different runs, unless its target sets one", func(ctx SpecContext) {
+		ruled, plain := f.create(ctx, "ruled", "On the ruled page"), f.create(ctx, "plain", "On another page")
+		request := comments.DeliverBatchRequest{RequestID: "mixed", Target: comments.DeliverTarget{Kind: comments.DeliverAI, Edits: comments.EditsDirect},
+			Threads: []comments.DeliverThread{{ID: ruled.ID, ExpectedVersion: ruled.Version}, {ID: plain.ID, ExpectedVersion: plain.Version}}}
+		_, err := f.svc.DeliverBatch(ctx, request)
+		Expect(err).To(MatchError(ContainSubstring("inherit different agent prompts")))
+		request.RequestID, request.Target.Prompt, request.Target.RunOptions = "mixed-set", "editor-comments", json.RawMessage(`{}`)
+		_, err = f.svc.DeliverBatch(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("shows a session's latest messages and where related threads went", func(ctx SpecContext) {

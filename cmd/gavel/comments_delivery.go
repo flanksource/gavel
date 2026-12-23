@@ -98,8 +98,11 @@ func commentsDeliverCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if run != nil && run.State == "error" {
+			switch {
+			case run != nil && run.State == "error":
 				return fmt.Errorf("delivering comment %s: %s", thread.ID, run.Error)
+			case run == nil || run.SessionID == "":
+				return fmt.Errorf("delivering comment %s: the run choosing a session was stopped before it delivered it", thread.ID)
 			}
 		}
 		return printJSON(cmd.OutOrStdout(), delivered)

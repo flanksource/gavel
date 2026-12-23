@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -165,7 +166,7 @@ func (r *router) handOff(ids []string, target comments.DeliverTarget, reason str
 		threads = append(threads, thread)
 	}
 	d := r.delivery
-	d.reason = reason
+	d.reason, d.expected = reason, maps.Clone(r.pending)
 	run, err := d.deliver(r.ctx, threads, comments.DeliverOperation{DeliverTarget: target})
 	if err == nil {
 		for _, id := range ids {
@@ -181,8 +182,8 @@ func (r *router) handOff(ids []string, target comments.DeliverTarget, reason str
 	for _, id := range ids {
 		if unconfirmed {
 			delete(r.pending, id)
-		} else {
-			r.pending[id] = run.RequestedAt
+		} else if err := r.refresh(id, run.RequestedAt); err != nil {
+			return run, errors.Join(r.failure, err)
 		}
 	}
 	if unconfirmed {
@@ -190,6 +191,25 @@ func (r *router) handOff(ids []string, target comments.DeliverTarget, reason str
 		err = errors.Join(fmt.Errorf("%w; the session may already have it, so do not deliver it again", err), d.setRuns(r.ctx, threads, run))
 	}
 	return run, err
+}
+
+// refresh is after a failed attempt at requested: thread id is still this run's
+// to deliver unless someone else has handed it on since.
+func (r *router) refresh(id string, requested time.Time) error {
+	thread, err := r.delivery.service.Get(r.ctx, id)
+	if err != nil {
+		return fmt.Errorf("read thread %s: %w", id, err)
+	}
+	current, err := AgentRunOf(thread)
+	switch {
+	case err != nil || current == nil:
+		return err
+	case current.RequestedAt.Equal(requested):
+		r.pending[id] = requested
+	case current.RequestedAt.After(r.pending[id]):
+		delete(r.pending, id)
+	}
+	return nil
 }
 
 func (r *router) left() []string {
