@@ -232,4 +232,18 @@ func TestRunsShareTheirOrganizationsCachesOnSubstrate(t *testing.T) {
 			assert.Regexp(t, `^running without the shared cache: give gavel-proxy the limits of organization .*connection refused`, events[0])
 		}
 	})
+	// Its actor exists by then, so the run needs another environment under the same name.
+	t.Run("a run goes without the caches when gavel-proxy refuses its actor", func(t *testing.T) {
+		_, untrusted, err := ed25519.GenerateKey(nil)
+		require.NoError(t, err)
+		refusing := *proxy
+		refusing.Key = untrusted
+		dispatcher.Cache = &refusing
+		code, output, events := start(check{org: org, name: "refused", files: cachedApp, command: `test ! -e /cache && go build ./...`})()
+		assert.Zero(t, code, output)
+		if assert.Len(t, events, 2) {
+			assert.Equal(t, mounted[0], events[0])
+			assert.Regexp(t, `^running without the shared cache: register actor `, events[1])
+		}
+	})
 }
