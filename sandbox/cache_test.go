@@ -5,9 +5,12 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"io"
+	"maps"
 	"testing"
 	"time"
 
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/internal/proxygrant"
@@ -18,11 +21,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// memoryCacheProxy keeps what gavel-proxy is sent, and refuses organizations with syncErr.
+// memoryCacheProxy keeps what gavel-proxy is sent, and refuses organizations with syncErr and
+// actors with registerErr.
 type memoryCacheProxy struct {
-	syncErr    error
-	synced     []uuid.UUID
-	registered []proxygrant.WorkspaceGrant
+	syncErr     error
+	registerErr error
+	synced      []uuid.UUID
+	registered  []proxygrant.WorkspaceGrant
 }
 
 func (p *memoryCacheProxy) Sync(_ context.Context, org uuid.UUID) error {
@@ -32,7 +37,7 @@ func (p *memoryCacheProxy) Sync(_ context.Context, org uuid.UUID) error {
 
 func (p *memoryCacheProxy) RegisterActor(_ context.Context, grant proxygrant.WorkspaceGrant) error {
 	p.registered = append(p.registered, grant)
-	return nil
+	return p.registerErr
 }
 
 // cachedDispatcher is a dispatcher whose runs' caches proxy serves, with a repository of org named
@@ -154,6 +159,32 @@ func TestARunGoesWithoutTheCachesItCantHave(t *testing.T) {
 	}
 }
 
+// gavel-proxy can go down between saying it serves the organization and the run's actor existing.
+func TestARunWhoseActorIsRefusedIsRecordedToGoWithoutTheCaches(t *testing.T) {
+	proxy := &memoryCacheProxy{registerErr: errors.New("gavel-proxy answered 503 Service Unavailable")}
+	dispatcher, _, org, repo := cachedDispatcher(t, proxy, "acme/app")
+	run, err := dispatcher.RecordRun(t.Context(), uuid.New(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", RepoID: repo, Ref: "main"})
+	require.NoError(t, err)
+	defer run.Finish(nil)
+	plain, err := dispatcher.Templates.Resolve(t.Context(), org)
+	require.NoError(t, err)
+
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	require.ErrorIs(t, run.BeforeEnvironment(stopped, uuid.NewString()), proxy.registerErr)
+	assert.Equal(t, run.Template, readRun(t, dispatcher.DB, run.ID).Template, "a stopped run doesn't start again")
+
+	err = run.BeforeEnvironment(t.Context(), uuid.NewString())
+	var refused *cacheRefusedError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, plain.Name, refused.template)
+	assert.Equal(t, plain.Name, readRun(t, dispatcher.DB, run.ID).Template)
+	assert.Equal(t, []string{
+		"mounting the organization's caches at /cache",
+		"running without the shared cache: gavel-proxy answered 503 Service Unavailable",
+	}, cacheEvents(t, dispatcher.DB, run.ID))
+}
+
 // gavel-proxy can go down while a run waits, and the grant's source token only lives so long.
 func TestAWaitingRunGetsItsCachesOnceItHasRoom(t *testing.T) {
 	proxy := &memoryCacheProxy{}
@@ -192,4 +223,39 @@ func TestSubstrateCallsAJobsBeforeEnvironmentWithItsActor(t *testing.T) {
 	require.Len(t, actors, 1)
 	assert.NoError(t, uuid.Validate(actors[0]))
 	assert.Equal(t, []string{"ate-env/" + JobName(run)}, server.Deleted(), "the job never ran, and its environment is gone")
+}
+
+func TestSubstrateRunsAJobWithoutTheCachesWhenItsActorIsRefused(t *testing.T) {
+	run := uuid.New()
+	server, executor, _ := startSubstrate(t, (&fakeRunAPI{}).handler())
+	job := testJob(t, run)
+	job.Template = "gavel-org-acme-cache"
+	job.Command = []string{"sh", "-c", `echo "store=[$pnpm_config_store_dir] db=[$GAVEL_DB]"`}
+	maps.Copy(job.Env, cacheEnv)
+	var templates []string
+	job.BeforeEnvironment = func(context.Context, string) error {
+		env, _ := server.Environment("ate-env", JobName(run))
+		templates = append(templates, env.Template)
+		return &cacheRefusedError{template: "gavel-org-acme", err: errors.New("gavel-proxy answered 503 Service Unavailable")}
+	}
+	var created []any
+	job.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "created" {
+			created = append(created, event.Data["template"])
+		}
+	}
+	handle, err := executor.Submit(t.Context(), job)
+	require.NoError(t, err)
+	logs, err := handle.Logs(t.Context())
+	require.NoError(t, err)
+	output, err := io.ReadAll(logs)
+	require.NoError(t, err)
+	result, err := handle.Wait(t.Context())
+	require.NoError(t, err)
+
+	assert.Zero(t, result.ExitCode)
+	assert.Contains(t, string(output), "store=[] db=[off]", "its tools keep their own stores, as nothing is mounted at /cache")
+	assert.Equal(t, []string{"gavel-org-acme-cache"}, templates, "gavel-proxy is asked once")
+	assert.Equal(t, []any{"gavel-org-acme"}, created)
+	assert.Equal(t, []string{"ate-env/" + JobName(run), "ate-env/" + JobName(run)}, server.Deleted(), "neither environment is left behind")
 }

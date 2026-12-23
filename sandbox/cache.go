@@ -9,6 +9,9 @@ import (
 	"maps"
 	"time"
 
+	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/proxygrant"
 	"github.com/google/uuid"
@@ -73,6 +76,7 @@ func (d *Dispatcher) mountCache(ctx context.Context, id, org uuid.UUID, spec Run
 		template.Name, id, "cache", "mounting the organization's caches at "+CacheMount).Error; err != nil {
 		return fmt.Errorf("record the run's template: %w", err)
 	}
+	plain := recorded.template.Name
 	recorded.template = template
 	if recorded.env == nil {
 		recorded.env = make(map[string]string)
@@ -80,7 +84,15 @@ func (d *Dispatcher) mountCache(ctx context.Context, id, org uuid.UUID, spec Run
 	maps.Copy(recorded.env, cacheEnv)
 	recorded.beforeEnvironment = func(ctx context.Context, actorUID string) error {
 		grant.Actor = &proxygrant.WorkspaceActor{UID: actorUID}
-		return d.Cache.RegisterActor(ctx, grant)
+		err := d.Cache.RegisterActor(ctx, grant)
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		refused := &cacheRefusedError{template: plain, err: err}
+		if err := d.DB.WithContext(ctx).Exec(withEvent(`UPDATE sandbox_runs SET template = ? WHERE id = ?`), plain, id, "cache", refused.Error()).Error; err != nil {
+			logger.Warnf("record that sandbox run %s has no cache: %v", id, err)
+		}
+		return refused
 	}
 	return nil
 }
@@ -108,4 +120,69 @@ func (d *Dispatcher) cacheGrant(ctx context.Context, id, org uuid.UUID, spec Run
 		Org: org.String(), Repo: repo.Name, Run: id.String(), RunToken: token, Profile: proxygrant.ProfileCache,
 		Publish: proxygrant.PublishStores(proxygrant.Publication{Kind: spec.Kind, Ref: spec.Ref}, repo.DefaultBranch),
 	}, nil
+}
+
+// cacheRefusedError is why gavel-proxy didn't register the actor of a run, which can then only run
+// from template, its organization's without the caches.
+type cacheRefusedError struct {
+	template string
+	err      error
+}
+
+func (e *cacheRefusedError) Error() string {
+	return "running without the shared cache: " + e.err.Error()
+}
+
+func (e *cacheRefusedError) Unwrap() error { return e.err }
+
+// cacheSandbox is captain's substrate sandbox, but a run whose actor gavel-proxy refused runs in
+// another environment, without the caches. Captain has recorded an agent run by then, so running
+// it again any further out would be a second run.
+type cacheSandbox struct {
+	api.Sandbox
+	config api.SandboxConfig
+}
+
+func init() {
+	api.RegisterSandbox(api.SandboxSubstrate, func(config api.SandboxConfig) (api.Sandbox, error) {
+		sandbox, err := substraterun.Substrate(config)
+		if err != nil {
+			return nil, err
+		}
+		return &cacheSandbox{Sandbox: sandbox, config: config}, nil
+	})
+}
+
+// Unwrap is captain's sandbox, which has its other capabilities.
+func (s *cacheSandbox) Unwrap() api.Sandbox { return s.Sandbox }
+
+func (s *cacheSandbox) RunRemote(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+	result, err := runRemote(ctx, s.Sandbox, in, started)
+	var refused *cacheRefusedError
+	if !errors.As(err, &refused) {
+		return result, err
+	}
+	config := s.config
+	config.Options = maps.Clone(config.Options)
+	config.Options["template"] = refused.template
+	if env, ok := config.Options["env"].(map[string]string); ok {
+		env = maps.Clone(env)
+		maps.DeleteFunc(env, func(name, _ string) bool { return cacheEnv[name] != "" })
+		config.Options["env"] = env
+	}
+	sandbox, err := substraterun.Substrate(config)
+	if err != nil {
+		return promptrun.Result{}, err
+	}
+	defer sandbox.Close() //nolint:errcheck
+	in.BeforeEnvironment = nil
+	return runRemote(ctx, sandbox, in, started)
+}
+
+func runRemote(ctx context.Context, sandbox api.Sandbox, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+	runner, ok := api.SandboxAs[promptrun.RemoteRunner](sandbox)
+	if !ok {
+		return promptrun.Result{}, fmt.Errorf("sandbox %s runs no whole runs", sandbox.Kind())
+	}
+	return runner.RunRemote(ctx, in, started)
 }
