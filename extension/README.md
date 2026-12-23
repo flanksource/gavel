@@ -21,7 +21,7 @@ Gavel saves site settings and session choices in `chrome.storage.local`, separat
 
 Chrome associates an unpacked extension's IndexedDB with its extension ID: moving the install directory can create a new ID. Sync saved captures in the previous installation before replacing it, and keep that installation available until its queue is empty.
 
-The page composer previews where Gavel will deliver the comment. Its **Runs on** menu changes that draft's destination only: the default (the site's page or global session, or a session Gavel starts and routes when the site is on Automatic), the global session, this page's session, any other active session, a new session with a model, or an `@` target. The Session tab and Assign All use the site's default destination, which is the route chosen in the settings card: this site's agent, the global session or Automatic.
+The page composer previews where Gavel will deliver the comment. Its **Runs on** menu changes that draft's destination only: the default (the session AI picks, the site's page or global session, or a session Gavel starts and routes when the site is on Automatic), Let AI choose, the global session, this page's session, any other active session, a new session with a model, or an `@` target. The Session tab and Assign All use the site's default destination, which is the route chosen in the settings card: Let AI choose (the default), this site's agent, the global session or Automatic. AI delivery sends each comment to the live or recent session of the project that is working on it, starts a new one when none fits, and shows its reason on the comment.
 
 ## Development
 

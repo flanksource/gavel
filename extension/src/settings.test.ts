@@ -3,7 +3,7 @@ import { assertActivated, effectiveSettings, hostLaunch, panelTarget, parseGloba
 import { parseSiteSettings } from "../host/site-settings";
 
 it("allows first-run settings and offline todo capture before selecting a comment project", () => {
-  expect(effectiveSettings(parseGlobalDefaults({ server: "http://localhost:9092" }), {})).toEqual({ server: "http://localhost:9092" });
+  expect(effectiveSettings(parseGlobalDefaults({ server: "http://localhost:9092" }), {})).toEqual({ server: "http://localhost:9092", target: "ai" });
 });
 
 it("requires a project before activating the comment panel", () => {
@@ -30,27 +30,32 @@ it("normalizes server addresses and allows HTTP only on loopback", () => {
 });
 
 it("merges site settings while keeping sessions and enablement per site", () => {
-  expect(effectiveSettings(defaults, {})).toEqual(defaults);
-  expect(effectiveSettings(defaults, { project: "docs", session: "session-1", enabled: true })).toEqual({ ...defaults, project: "docs", session: "session-1", pageSession: "session-1", enabled: true });
+  expect(effectiveSettings(defaults, {})).toEqual({ ...defaults, target: "ai" });
+  expect(effectiveSettings(defaults, { project: "docs", session: "session-1", enabled: true })).toEqual({ ...defaults, project: "docs", session: "session-1", pageSession: "session-1", target: "page", enabled: true });
   expect(() => effectiveSettings(defaults, { server: "not a URL" })).toThrow();
 });
 
 describe("which session comments go to", () => {
   const withGlobal: GlobalDefaults = { ...defaults, session: "global-1" };
   it.each([
-    { name: "the page's session when the site has no target", global: withGlobal, site: { session: "page-1" }, session: "page-1" },
+    { name: "the page's session when the site has one and no target", global: withGlobal, site: { session: "page-1" }, session: "page-1", target: "page" },
+    { name: "the page's session over another default target", global: { ...withGlobal, target: "global" as const }, site: { session: "page-1" }, session: "page-1", target: "page" },
+    { name: "the default target for a site that follows it despite its own session", global: { ...withGlobal, target: "global" as const }, site: { session: "page-1", target: "default" as const }, session: "global-1", target: "global" },
+    { name: "the default target for a site without a session or target", global: { ...withGlobal, target: "global" as const }, site: { project: "docs" }, session: "global-1", target: "global" },
+    { name: "no session when AI chooses, though both exist", global: withGlobal, site: { session: "page-1", target: "ai" as const }, session: undefined, target: "ai" },
     { name: "the page's session when the target is page", global: withGlobal, site: { session: "page-1", target: "page" as const }, session: "page-1" },
     { name: "the global session when the target is global, whatever the page's own session is", global: withGlobal, site: { session: "page-1", target: "global" as const }, session: "global-1" },
     { name: "the global session when the target is global and the page has none", global: withGlobal, site: { target: "global" as const }, session: "global-1" },
     { name: "no session when the target is global and none was started", global: defaults, site: { session: "page-1", target: "global" as const }, session: undefined },
-    { name: "no session when the global one exists but the target is page and the page has none", global: withGlobal, site: {}, session: undefined },
+    { name: "AI when nothing is set, even with a global session", global: withGlobal, site: {}, session: undefined, target: "ai" },
+    { name: "no session when the global one exists but the target is page and the page has none", global: withGlobal, site: { target: "page" as const }, session: undefined },
     { name: "no session when the target is auto, though the page remembers one", global: withGlobal, site: { session: "page-1", target: "auto" as const }, session: undefined },
-  ])("resolves $name", ({ global, site, session }) => {
+  ])("resolves $name", ({ global, site, session, target }) => {
     const effective = effectiveSettings(global, site);
     expect(effective.session).toBe(session);
     expect(effective.pageSession).toBe(site.session);
     expect(effective.globalSession).toBe(global.session);
-    expect(effective.target).toBe(site.target);
+    expect(effective.target).toBe(target ?? site.target);
   });
 
   it("launches the panel with the resolved session and both candidates, so the panel can show and switch between them", () => {
@@ -69,12 +74,12 @@ describe("a site on its own dashboard", () => {
   const other = "https://other.example.com";
   it("never uses the default dashboard's project", () => {
     const effective = effectiveSettings(defaults, { server: other });
-    expect(effective).toEqual({ server: other, runtime });
+    expect(effective).toEqual({ server: other, runtime, target: "ai" });
     expect(effective).not.toHaveProperty("project");
   });
 
   it("uses its own project", () => {
-    expect(effectiveSettings(defaults, { server: other, project: "docs" })).toEqual({ server: other, project: "docs", runtime });
+    expect(effectiveSettings(defaults, { server: other, project: "docs" })).toEqual({ server: other, project: "docs", runtime, target: "ai" });
   });
 
   it("still inherits the default project on the default dashboard", () => {
@@ -87,7 +92,8 @@ it("migrates stored Gavel defaults without dropping runtime or grouping", () => 
   expect(parseGlobalDefaults({ backend: "gavel", server: `${server}/path`, project: "acme", runtime, grouping: "shared" })).toEqual({ ...defaults, grouping: "shared" });
 });
 
-it("keeps the global session through a read of the stored defaults", () => {
+it("keeps the global session and target through a read of the stored defaults", () => {
+  expect(parseGlobalDefaults({ server, target: "global" })).toEqual({ server, target: "global" });
   expect(parseGlobalDefaults({ server, project: "acme", session: "global-1" })).toEqual({ server, project: "acme", session: "global-1" });
 });
 
@@ -95,7 +101,7 @@ it.each([
   { value: "invalid", error: /object/ },
   { value: { server, session: "" }, error: /session must be a non-empty string/ },
   { value: { server, session: 3 }, error: /session must be a non-empty string, got 3/ },
-  { value: { server, target: "global" }, error: /unknown field "target"/ },
+  { value: { server, target: "everywhere" }, error: /Global default target must be ai, global, page or auto/ },
   { value: { server, project: "" }, error: /non-empty string/ },
   { value: { server, runtime: { spec: {} } }, error: /spec.model/ },
   { value: { server, grouping: "all" }, error: /shared or page/ },
@@ -117,8 +123,8 @@ const framed = (params: Record<string, string>, ancestorOrigin: string | undefin
 const without = (key: string) => Object.fromEntries(Object.entries(frameParams).filter(([name]) => name !== key));
 
 it("accepts a bundled panel only for its framing document, including file pages", () => {
-  expect(panelTarget(framed(frameParams, page, { ...defaults, grouping: "shared", session: "session-1" }))).toEqual({ server, project: "acme", runtime, grouping: "shared", agentSession: "session-1", sessionTarget: "page", parentOrigin: page, bridgeSession: "bridge-1" });
-  expect(panelTarget(framed({ server, project: "acme", parentOrigin: "null", bridgeSession: "bridge-1" }, "file://"))).toEqual({ server, project: "acme", grouping: "page", sessionTarget: "page", parentOrigin: "null", bridgeSession: "bridge-1" });
+  expect(panelTarget(framed(frameParams, page, { ...defaults, grouping: "shared", session: "session-1", target: "page" }))).toEqual({ server, project: "acme", runtime, grouping: "shared", agentSession: "session-1", sessionTarget: "page", parentOrigin: page, bridgeSession: "bridge-1" });
+  expect(panelTarget(framed({ server, project: "acme", parentOrigin: "null", bridgeSession: "bridge-1" }, "file://"))).toEqual({ server, project: "acme", grouping: "page", sessionTarget: "ai", parentOrigin: "null", bridgeSession: "bridge-1" });
 });
 
 it("reads sessions from the worker even if the page supplies its own URL settings", () => {

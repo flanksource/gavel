@@ -116,6 +116,7 @@ describe("GavelPanel settings card", () => {
     { sessionTarget: "page" as const, expected: "s-page" },
     { sessionTarget: "global" as const, expected: "s-global" },
     { sessionTarget: "auto" as const, expected: undefined },
+    { sessionTarget: "ai" as const, expected: undefined },
   ])("previews delivery to $expected when the target is $sessionTarget", ({ sessionTarget, expected }) => {
     render(<GavelPanel target={target({ sessionTarget, pageSession: "s-page", globalSession: "s-global" })} />);
     expect(PREVIEW.mock.lastCall?.[0].sessionId).toBe(expected);
@@ -188,6 +189,19 @@ describe("GavelPanel adopting the session a started run created", () => {
     ADOPT.adopt?.(RUN_SESSION);
     await waitFor(() => expect(requestBackground).toHaveBeenCalledWith({ type: "global-session", session: RUN_SESSION }));
     expect(saveHostSession).not.toHaveBeenCalled();
+  });
+
+  it("hands every open thread to AI delivery on the panel's model, and leaves the remembered sessions alone", async () => {
+    COMMENTS.list = [openThread];
+    PREVIEW.mockImplementation(() => ({ preview: { route: { target: { kind: "ai", prompt: "review" } } } }));
+    render(<GavelPanel target={target({ sessionTarget: "ai", runtime: { spec: { model: "claude-example" } }, pageSession: "s-1", globalSession: "s-global" })} />);
+    expect(PREVIEW.mock.lastCall?.[0]).toMatchObject({ sessionId: undefined, defaultTarget: { kind: "ai", runOptions: { spec: { model: "claude-example" } } } });
+    openSettings();
+    fireEvent.click(await screen.findByRole("button", { name: "Let AI Assign All (1)" }));
+    await waitFor(() => expect(COMMENTS.deliverAll).toHaveBeenCalledWith(["c-1"], expect.objectContaining({ kind: "ai" })));
+    expect(ADOPT.watch).not.toHaveBeenCalled();
+    expect(saveHostSession).not.toHaveBeenCalled();
+    expect(requestBackground).not.toHaveBeenCalled();
   });
 
   it("leaves the page's remembered session and the global one alone when the target is auto", async () => {

@@ -238,6 +238,11 @@ export class GavelClient {
     };
   }
 
+  /** AI delivery; a session it has to start runs on `runtime` (gavel's default without one). */
+  aiTarget(runtime: AgentSessionRuntime | undefined): DeliverTarget {
+    return { kind: "ai", ...(runtime ? { runOptions: { spec: runtime.spec, ...(runtime.presets ? { presets: runtime.presets } : {}) } } : {}) };
+  }
+
   /**
    * Every comment on `page`, oldest first, from the cached comments listing, with the cursor of
    * the comment change feed as it stood before they were read: a feed opened after it misses none.

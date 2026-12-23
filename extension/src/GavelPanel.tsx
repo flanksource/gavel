@@ -84,7 +84,9 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   const [sessionTarget, setSessionTarget] = useState(target.sessionTarget);
   const [pageSession, setPageSession] = useState(target.pageSession);
   const [globalSession, setGlobalSession] = useState(target.globalSession);
-  const agentSession = sessionTarget === "auto" ? undefined : sessionTarget === "global" ? globalSession : pageSession;
+  // The session target comments are pinned to; AI delivery and automatic routing choose one themselves.
+  const pinned: PinnedTarget | undefined = sessionTarget === "global" || sessionTarget === "page" ? sessionTarget : undefined;
+  const agentSession = pinned && (pinned === "global" ? globalSession : pageSession);
   const [deliveryError, setDeliveryError] = useState("");
   const { sessions, error: sessionsError, unsupported: agentsOff, refresh: refreshSessions } = useAgentSessions(client);
   const identities = useMemo(() => Object.fromEntries((sessions ?? []).map(session => [session.id, { sessionName: session.title, ...(session.model ? { model: session.model } : {}) }])), [sessions]);
@@ -92,9 +94,11 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   const [runtime, setRuntime] = useState(target.runtime);
   const { catalog, error: catalogError } = useRuntimeCatalog(target.server);
   const runDelivery = page ? client.runTarget({ page, grouping: target.grouping, ...(runtime ? { runtime } : {}) }) : undefined;
+  const aiDelivery = useMemo(() => client.aiTarget(runtime), [client, runtime]);
+  const defaultTarget = sessionTarget === "ai" ? aiDelivery : undefined;
   const [handingOff, setHandingOff] = useState(false);
   const pageAgent = useCommentAgent({ client, page });
-  const defaultState = useDeliveryPreview({ client, page, sessionId: agentSession, revision: pageAgent.agent, signal: sessions });
+  const defaultState = useDeliveryPreview({ client, page, sessionId: agentSession, defaultTarget, revision: pageAgent.agent, signal: sessions });
   const delivery = defaultState.preview?.route?.target;
   const resolvedSession = defaultState.preview?.session;
   const pageUrl = page?.url;
@@ -144,13 +148,13 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     await saveHostTarget(next);
     setSessionTarget(next);
   });
-  // Automatic routing has no session of its own to set, and must keep the one the site remembers.
+  // AI delivery and automatic routing have no session of their own to set, and must keep the one the site remembers.
   const chooseSession = (session: string | undefined) => {
-    if (sessionTarget === "auto") return;
+    if (!pinned) return;
     const revision = ++selectionRevision.current;
     setSavingSession(true);
     setDeliveryError("");
-    writeSession(sessionTarget, session)
+    writeSession(pinned, session)
       .catch((cause: unknown) => { if (revision === selectionRevision.current) setDeliveryError(describe(cause)); })
       .finally(() => { if (revision === selectionRevision.current) setSavingSession(false); });
   };
@@ -166,7 +170,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     adopt: sessionId => {
       const requested = pendingAdoption.current;
       pendingAdoption.current = undefined;
-      if (sessionTarget === "auto" || !requested || pageRef.current !== requested.page || selectionRevision.current !== requested.revision) return;
+      if (!pinned || !requested || pageRef.current !== requested.page || selectionRevision.current !== requested.revision) return;
       chooseSession(sessionId);
       void refreshSessions();
     },
@@ -224,7 +228,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
       ...(agentsOff ? {} : { renderDeliveryPreview: (draft: { body: string }) => <CommentDeliveryMenu target={draftTarget(key)} onChange={next => chooseDraftTarget(key, next)}
         targets={items} sessions={sessions} sessionIds={{ ...(globalSession ? { global: globalSession } : {}), ...(pageSession ? { page: pageSession } : {}) }}
         runtime={runtime} catalog={catalog} catalogError={catalogError}
-        preview={{ client, page, sessionId: agentSession, revision: pageAgent.agent, defaultState, body: draft.body }} /> }),
+        preview={{ client, page, sessionId: agentSession, defaultTarget, revision: pageAgent.agent, defaultState, body: draft.body }} /> }),
     };
   };
   const create = async (input: CommentCreateInput, selection: Selection) => {
@@ -240,26 +244,28 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
       await queue.capture({ ...draft, deliver: { ...deliver, groupKey: `extension:comment:${crypto.randomUUID()}` } });
     } else if (destination?.kind === "session") {
       await queue.capture({ ...draft, deliver: { kind: "session", sessionId: destination.sessionId } });
+    } else if (destination?.kind === "ai") {
+      await queue.capture({ ...draft, deliver: aiDelivery });
     } else {
       const id = await queue.capture({ ...draft, delivery: {
-        ...(agentSession ? { defaultSessionId: agentSession } : {}),
+        ...(agentSession ? { defaultSessionId: agentSession } : defaultTarget ? { defaultTarget } : {}),
         ...(destination ? { mentionId: destination.mention.id } : {}),
       } });
-      if (!destination && sessionTarget !== "auto" && pageRef.current === page.url && revision === selectionRevision.current)
+      if (!destination && pinned && pageRef.current === page.url && revision === selectionRevision.current)
         queuedAdoption.current = { id, page: page.url, revision };
     }
     if (destination) chooseDraftTarget(key, undefined);
   };
   const assignable = assignableRoots(comments.comments, resolvedSession?.id);
   const assignAll = {
-    label: `Assign All to ${deliveryLabel(defaultState)} (${assignable.length})`,
+    label: delivery?.kind === "ai" ? `Let AI Assign All (${assignable.length})` : `Assign All to ${deliveryLabel(defaultState)} (${assignable.length})`,
     disabled: savingSession || handingOff || !delivery || assignable.length === 0 || (delivery.kind === "session" && !resolvedSession),
     onSelect: () => {
       if (assignAll.disabled || !delivery || !page) return;
       const ids = assignable.map(thread => thread.id);
       const revision = selectionRevision.current;
       const launches = delivery.kind === "run" && !resolvedSession;
-      const adopts = launches && sessionTarget !== "auto";
+      const adopts = launches && pinned !== undefined;
       if (adopts) {
         pendingAdoption.current = { page: page.url, revision };
         adoption.watch(ids);
@@ -276,10 +282,12 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   };
   const renderRunDetails = (comment: Comment) => {
     const run = comment.agentRun;
-    const capture = comments.comments.find(entry => entry.id === comment.id)?.element;
+    const stored = comments.comments.find(entry => entry.id === comment.id);
+    const capture = stored?.element;
     return (
       <>
         {capture && <CommentCapture capture={capture} />}
+        {stored?.agentRun?.reason && <p className="px-1 text-xs text-muted-foreground">AI chose {stored.agentRun.target?.label ?? "this session"}: {stored.agentRun.reason}</p>}
         {run?.state === "error" && (
           <>
             <p role="alert" className="px-1 text-xs text-destructive">{run.error ?? "Agent hand-off failed without an error message."}</p>
@@ -359,7 +367,12 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
               sessionContent={<SessionTab server={target.server} sessionId={resolvedSession?.id} targetState={defaultState} />}
               renderSettings={renderSettings}
               assignAll={assignAll}
-              extraAssignItems={comment => comment.parentId || agentsOff ? [] : agentAssignItems({
+              extraAssignItems={comment => comment.parentId || agentsOff ? [] : [{
+                label: "Let AI choose",
+                title: "AI delivers this thread to the session it belongs to, or starts a new one",
+                disabled: !isUnresolved(GAVEL_COMMENT_CONFIG, comment.status),
+                onSelect: () => void deliverTo(comment, () => aiDelivery),
+              }, ...agentAssignItems({
                 sessions: sessions ?? [],
                 currentSessionId: comment.agentRun?.sessionId,
                 runtime,
@@ -367,7 +380,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
                 onSession: session => void deliverTo(comment, () => ({ kind: "session", sessionId: session.id })),
                 onNew: () => void sendFresh(comment),
                 onAdvanced: () => setAdvanced(comment),
-              })}
+              })]}
             />
           )}
         </main>

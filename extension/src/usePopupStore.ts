@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PinnedTarget } from "../agents/EnableCard";
 import type { SessionTarget, SiteSettings } from "../host/site-settings";
 import { requestBackground } from "./messages";
-import type { Stored } from "./popup-model";
+import { editField, type Stored } from "./popup-model";
 import { effectiveSettings, sameJson, type GlobalDefaults } from "./settings";
 import { discardGlobalDefaults, readGlobalDefaults, readSiteSettings, writeGlobalDefaults, writeSiteSettings } from "./storage";
 import { describe } from "./useGavelChoices";
@@ -36,6 +36,7 @@ async function readPopup(): Promise<Reading> {
 }
 
 const TARGET_STATUS: Record<SessionTarget, string> = {
+  ai: "AI delivers each comment to the session it belongs to.",
   page: "Comments go to this site's agent.",
   global: "Comments go to the global session.",
   auto: "Comments go to a session Gavel starts.",
@@ -152,7 +153,7 @@ export function usePopupStore() {
 
   /** An edit of the defaults or this site's entry; `change` is `editField`, `resetField` or `promoteField` for the row's field. */
   const edit = (change: (before: Stored) => Stored, done?: string) => run(() => save({ change, preserveSession: true }), done);
-  const chooseTarget = (target: SessionTarget) => edit(({ global, site: { target: _previous, ...others } }) => ({ global, site: target === "page" ? others : { ...others, target } }), TARGET_STATUS[target]);
+  const chooseTarget = (target: SessionTarget) => edit(before => editField(before, "target", target), TARGET_STATUS[target]);
   /** Makes `session` the one comments go to: the global defaults' session, or this site's own. */
   const adopt = ({ target, session }: { target: PinnedTarget; session: string }) => save({
     preserveSession: false,

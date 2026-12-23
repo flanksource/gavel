@@ -107,12 +107,12 @@ describe("EnableCard setup", () => {
 });
 
 describe("EnableCard routes", () => {
-  it("offers the three routes as native radios sharing one name, in a fieldset named by its legend, with the footnote, context and footer around it", () => {
+  it("offers the four routes as native radios sharing one name, in a fieldset named by its legend, with the footnote, context and footer around it", () => {
     render(<EnableCard {...card({ context: <p>Project row</p>, footer: <p>Sync status</p> })} />);
     expect(routes().tagName).toBe("FIELDSET");
     expect(routes().querySelector("legend")?.textContent).toBe(ROUTES_NAME);
     const radios = within(routes()).getAllByRole<HTMLInputElement>("radio");
-    expect(radios.map(radio => radio.closest("label")?.textContent)).toEqual(["This site's agent", "Global session", "Automatic"]);
+    expect(radios.map(radio => radio.closest("label")?.textContent)).toEqual(["Let AI choose", "This site's agent", "Global session", "Automatic"]);
     expect(new Set(radios.map(radio => radio.name)).size).toBe(1);
     expect(radios[0]?.name).not.toBe("");
     expect(screen.getByText("Project row")).toBeTruthy();
@@ -120,7 +120,14 @@ describe("EnableCard routes", () => {
     expect(screen.getByText("Sync status")).toBeTruthy();
   });
 
+  it("keeps the target's menu out of the routes, whose name is their legend", () => {
+    render(<EnableCard {...card({ target: { value: "ai", onChange: vi.fn(), menu: <button type="button">This site</button> } })} />);
+    expect(screen.getByRole("button", { name: "This site" })).toBeTruthy();
+    expect(within(routes()).queryByRole("button", { name: "This site" })).toBeNull();
+  });
+
   it.each([
+    ["ai", "Let AI choose"],
     ["page", "This site's agent"],
     ["global", "Global session"],
     ["auto", "Automatic"],

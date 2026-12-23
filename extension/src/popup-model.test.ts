@@ -166,3 +166,33 @@ describe("promoteField", () => {
     expect(input).toEqual(snapshot);
   });
 });
+
+describe("target", () => {
+  const own = { project: "docs", runtime: runtimeA };
+
+  it("is overridden and reset without touching the site's project and model", () => {
+    const base = stored({ server, project: "acme" }, own);
+    expect(isSiteOnly(base, "target")).toBe(false);
+    const edited = editField(base, "target", "global");
+    expect(edited).toEqual({ global: base.global, site: { ...own, target: "global" } });
+    expect(isSiteOnly(edited, "target")).toBe(true);
+    expect(resetField(edited, "target")).toEqual(base);
+    expect(resetField(edited, "runtime").site).toEqual({ project: "docs", target: "global" });
+    expect(editField(edited, "target", "ai")).toEqual(base);
+  });
+
+  it("follows the default despite the site's own session once reset", () => {
+    const base = stored({ server }, { session: "page-1" });
+    expect(isSiteOnly(base, "target")).toBe(true);
+    const reset = resetField(base, "target");
+    expect(reset.site).toEqual({ session: "page-1", target: "default" });
+    expect(isSiteOnly(reset, "target")).toBe(false);
+    expect(editField(reset, "target", "page").site).toEqual({ session: "page-1", target: "page" });
+  });
+
+  it("becomes the default for all sites, a site's own session included", () => {
+    expect(promoteField(stored({ server }, { ...own, target: "global" }), "target")).toEqual({ global: { server, target: "global" }, site: own });
+    expect(promoteField(stored({ server }, { session: "page-1" }), "target")).toEqual({ global: { server, target: "page" }, site: { session: "page-1", target: "default" } });
+    expect(() => promoteField(stored({ server }, own), "target")).toThrow(/target/);
+  });
+});
