@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/tools"
 	"github.com/flanksource/gavel/todos/types"
+	"github.com/google/uuid"
 )
 
 // RunOutcome is how Captain files a finished step run: the terminal state and
@@ -83,7 +84,10 @@ func (h *Host) admit(exec *todos.ExecutorContext, todo *types.TODO, step lifecyc
 		setSessionID(todo, sessionID)
 		h.updateState(exec, todo, todos.StateUpdate{SessionID: &sessionID})
 	})
-	exec.SetRunStartHook(h.runStartCommenter(exec, todo, prepared.class))
+	// A run taken over announced its start when it started, under the serve that took it up first.
+	if opts.TakeOver == uuid.Nil {
+		exec.SetRunStartHook(h.runStartCommenter(exec, todo, prepared.class))
+	}
 	input.record(admission.Record, func() error {
 		persistCtx, cancel := todos.PersistenceContext(exec)
 		defer cancel()

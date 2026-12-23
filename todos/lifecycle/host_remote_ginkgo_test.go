@@ -5,8 +5,8 @@ package lifecycle_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"os"
 	"os/exec"
