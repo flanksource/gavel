@@ -318,6 +318,23 @@ A remote step's `traces:` run on its runner: a proxy listens on the runner, and 
 
 A named database connection under `connections:` has its own `runsOn`. See [Fixture connections on remote steps](/docs/connections#fixture-connections-on-remote-steps).
 
+## Run a whole fixture on a remote runner, detached
+
+A remote step's worker ends with the fixture on the host: when the host process stops, its remote steps stop too. For a fixture that must outlive the host, such as one multi-hour SQL statement, run the whole fixture on a docker or kubernetes runner instead:
+
+```bash
+gavel fixtures --remote eks playbooks/purge.fixture.yaml --param db=example-dev
+gavel fixtures --remote eks --list                # the runner workspace's runs and their state
+gavel fixtures --remote eks --attach              # forward the newest run's UI again (or --attach=<run-id>)
+gavel fixtures --remote eks --stop <run-id>       # stop it gracefully: its teardown and cleanups run
+```
+
+Gavel syncs the workspace to the runner as `gavel remote sync` does, ships the connections the fixture needs, starts `gavel fixtures --ui` on the runner's loopback in its own session and forwards that UI, forms included, to a local URL. Ctrl-C on the host stops only the forward; the run keeps going on the runner until it ends or `--stop` ends it. A finished run keeps serving its result until stopped. Its record and log live in `.gavel/remote-runs/` of the runner workspace, so the workspace's `.gitignore` must ignore `.gavel/`.
+
+The connections shipped are the `format: connection` params given with `--param`/`--params` (or their defaults), every host connection of a connection param's `x-connection-types` left for the runner's form, and the literal `connection:` references of the steps, `setup:` and `connections:`. They are resolved on the host and written, with the params, into a private directory on the runner that is removed when the run exits. A kubernetes connection on the host's kubeconfig file or default kubeconfig, and an azure connection without a client secret, are refused. Only `--param`, `--params` and the fixture's param flags reach the runner; other `gavel fixtures` flags are refused with `--remote`. ssh and https runners do not run detached fixtures.
+
+`gavel remote stop` and `gavel remote update` delete a kubernetes runner's pod (or stop or recreate a docker runner's container), which kills its detached runs.
+
 ## Document reference
 
 The document-level fields are below; `steps` contains the typed kinds indexed above. Use [Step policies](/docs/fixture-step-policies) for shared waits, retries, exports, and lifetime controls. Regenerate the downloadable bundle using `gavel fixtures --schema` when your installed version differs.
