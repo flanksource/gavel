@@ -6,7 +6,9 @@ import type { Alias } from 'vite';
 // (../clicky-ui/packages/ui next to gavel) for both `vite serve` and
 // `vite build`, so local bundles and `--dev` runs use clicky-ui's source,
 // including subpaths not yet published. It is gated on the sibling being
-// present, so CI keeps the published package.
+// present, so CI keeps the published package. GAVEL_UI_LOCAL_CLICKY names the
+// sibling package directory explicitly and wins over CI=true: `task ui:local`
+// sets it so a checkout's static bundle builds against the sibling too.
 //
 // The aliases come from the sibling's own package.json exports: each
 // `./dist/<x>.js` entry resolves to `src/<x>.ts(x)`; stylesheets stay on the
@@ -19,9 +21,13 @@ export interface LocalClicky {
 }
 
 export function localClicky(gavelRoot: string, label: string): LocalClicky {
-  const pkgDir = resolve(gavelRoot, '../clicky-ui/packages/ui');
+  const explicit = process.env.GAVEL_UI_LOCAL_CLICKY;
+  const pkgDir = explicit ? resolve(explicit) : resolve(gavelRoot, '../clicky-ui/packages/ui');
   const src = resolve(pkgDir, 'src');
-  if (process.env.CI === 'true' || !existsSync(src)) {
+  if (explicit && !existsSync(src)) {
+    throw new Error(`[${label}] GAVEL_UI_LOCAL_CLICKY=${explicit} has no src/ directory`);
+  }
+  if ((!explicit && process.env.CI === 'true') || !existsSync(src)) {
     return { enabled: false, aliases: [], server: {} };
   }
   console.log(`[${label}] resolving @flanksource/clicky-ui from local source (${src})`);

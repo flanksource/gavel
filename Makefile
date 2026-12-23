@@ -19,7 +19,9 @@ deps: ensure-task
 	@echo "Ensuring Go module dependencies are available"
 	@go mod download
 
+# A checkout build serves .bin/web-assets, so refresh it first when a frontend changed.
 build: deps
+	@$(TASK) ui:local
 	@$(TASK) build
 
 menu-bar: ensure-task
