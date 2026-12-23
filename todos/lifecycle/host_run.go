@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -168,6 +169,10 @@ func (h *Host) Dispatch(ctx context.Context, todo *types.TODO, resolution *Resol
 		// to record — the refusal is the dispatch's error, as a refused
 		// preparation is.
 		return nil, fmt.Errorf("step %s: run %s was not admitted: %w", step.Name, admission.PromptRunID, d.err)
+	}
+	if errors.Is(d.err, promptrun.ErrDetached) {
+		// The run runs on where it executes; the serve that takes it over collects its outcome.
+		return nil, fmt.Errorf("step %s: %w", step.Name, d.err)
 	}
 	outcome := h.collect(step, prepared, d, start)
 	outcome.StartStatus = startStatus

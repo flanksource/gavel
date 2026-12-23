@@ -5,6 +5,7 @@ package lifecycle_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"errors"
 	"github.com/google/uuid"
 	"os"
@@ -100,6 +101,15 @@ var _ = Describe("a host whose runs execute elsewhere", func() {
 		Expect(runner.runs[0].Input.Resolved.Spec.Prompt.User).To(ContainSubstring("Implement the thing"))
 	})
 
+	It("leaves a run its caller detached from without an outcome, for the serve that takes it over", func() {
+		host.Remote = detachingRunner{}
+
+		outcome, err := host.RunStep(ctx, hostTodo(), stepNamed(host.Def, "run"), lifecycle.RunOptions{})
+
+		Expect(err).To(MatchError(promptrun.ErrDetached))
+		Expect(outcome).To(BeNil(), "the run runs on: it has no outcome yet")
+	})
+
 	It("keeps a plan's content but not its path, which names a file in the sandbox", func() {
 		// A file that exists on serve, which a run elsewhere must not get serve to read.
 		onServe := filepath.Join(GinkgoT().TempDir(), "secrets.md")
@@ -180,6 +190,13 @@ var _ = Describe("a host for a hosted repository", func() {
 })
 
 // capturingRunner keeps the remote run it is handed and runs nothing.
+// detachingRunner is a runner whose run its caller detached from, which runs on where it executes.
+type detachingRunner struct{}
+
+func (detachingRunner) Run(context.Context, lifecycle.RemoteRun) (promptrun.Result, error) {
+	return promptrun.Result{}, fmt.Errorf("substrate run env-1: %w", promptrun.ErrDetached)
+}
+
 type capturingRunner struct{ runs []lifecycle.RemoteRun }
 
 func (c *capturingRunner) Run(_ context.Context, run lifecycle.RemoteRun) (promptrun.Result, error) {
