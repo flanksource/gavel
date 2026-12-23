@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestAccess(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Workspace access") }
@@ -73,6 +74,25 @@ var _ = Describe("workspace access", func() {
 			(&Service{Repository: &memory{}}).Handler().ServeHTTP(res, req)
 			Expect(res.Code).To(Equal(caller.status))
 		}
+	})
+	It("sends one event on connecting and per change, and a comment while nothing changes", func() {
+		recorder := httptest.NewRecorder()
+		stream := &eventStream{w: recorder, flusher: recorder}
+		idle, changed, lost := context.DeadlineExceeded, error(nil), errors.New("connection lost")
+		outcomes := []error{idle, idle, changed, idle, lost}
+
+		err := stream.follower().run(context.Background(), time.Minute, func(context.Context) error {
+			outcome := outcomes[0]
+			outcomes = outcomes[1:]
+			return outcome
+		})
+		Expect(err).To(MatchError(lost))
+		stream.fail(err)
+
+		const event, comment = "event: workspace-access\ndata: {}\n\n", ": heartbeat\n\n"
+		Expect(recorder.Body.String()).To(Equal(event + comment + comment + event + comment +
+			"event: workspace-access-error\ndata: {\"error\":\"connection lost\"}\n\n"))
+		Expect(recorder.Header().Get("Content-Type")).To(Equal("text/event-stream"))
 	})
 	It("requires the reviewed canonical path and keeps command-line roots fixed", func() {
 		root, err := Canonical(GinkgoT().TempDir())
