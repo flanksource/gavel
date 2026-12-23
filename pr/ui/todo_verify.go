@@ -95,6 +95,21 @@ type todoVerificationFixturePayload struct {
 	Dir     string `json:"dir,omitempty"`
 	Ref     string `json:"ref,omitempty"`
 	Fixture string `json:"fixture"`
+	// Format says what Fixture holds: a `kind: Fixture` YAML document, stored as
+	// the section's lone `yaml fixture` fence, or fixture markdown, stored as
+	// written. Omitted means markdown.
+	Format todos.VerificationFormat `json:"format,omitempty"`
+}
+
+// verificationSection is the Verification section markdown a payload stores.
+func (p todoVerificationFixturePayload) verificationSection() (string, error) {
+	switch p.Format {
+	case todos.VerificationFormatYAML:
+		return todos.WrapVerificationYAML(p.Fixture), nil
+	case todos.VerificationFormatMarkdown, "":
+		return p.Fixture, nil
+	}
+	return "", fmt.Errorf("unknown verification format %q: want %q or %q", p.Format, todos.VerificationFormatYAML, todos.VerificationFormatMarkdown)
 }
 
 // handleTodoVerificationFixture saves a todo's dedicated verification markdown
@@ -106,12 +121,17 @@ func (s *Server) handleTodoVerificationFixture(w http.ResponseWriter, r *http.Re
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
+	section, err := payload.verificationSection()
+	if err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
 	provider, source, todo, status, err := s.loadTodoForWrite(r, payload.Dir, payload.Ref)
 	if err != nil {
 		writeTodoError(w, status, err)
 		return
 	}
-	if err := provider.Edit(r.Context(), todo, todos.EditRequest{Verification: &payload.Fixture}); err != nil {
+	if err := provider.Edit(r.Context(), todo, todos.EditRequest{Verification: &section}); err != nil {
 		writeTodoError(w, http.StatusInternalServerError, err)
 		return
 	}

@@ -119,6 +119,11 @@ export interface TodoItem {
   // the heading); present on detail responses, edited via the Verification
   // tab's FixtureEditor and saved through /api/todos/verification/fixture.
   verificationMarkdown?: string;
+  // "yaml" when the section is a lone `yaml fixture` fence (verificationYaml is
+  // its `kind: Fixture` document), "markdown" for any other fixture; absent when
+  // the todo has no verification.
+  verificationFormat?: TodoVerificationFormat;
+  verificationYaml?: string;
   // Plan-run bookkeeping (present on detail responses once a plan run finishes):
   // the native plan file's absolute path and whether the last plan was new/
   // updated/unchanged. The plan CONTENT is fetched lazily by the Plan tab via
@@ -230,6 +235,7 @@ export interface TodoExternalIssue {
 
 // TodoPlanStatus is how a plan run classified its plan relative to any prior one.
 export type TodoPlanStatus = 'new' | 'updated' | 'unchanged';
+export type TodoVerificationFormat = 'yaml' | 'markdown';
 
 // TodoQuestion is one blocking question from an agent that parked in `ask`.
 export interface TodoQuestion {
@@ -406,4 +412,12 @@ export interface PRLinkedTodo {
   source: TodoPRLinkSource;
   // Agent session of the todo's latest run; absent when it has never run.
   sessionId?: string;
+  // Agent of the todo's latest run; absent when it has never run.
+  runtime?: PRLinkedTodoRuntime;
+}
+
+export interface PRLinkedTodoRuntime {
+  provider?: string;
+  model?: string;
+  effort?: string;
 }
