@@ -237,6 +237,10 @@ func parseLaunchctlPrint(out string) (bool, int) {
 	var state string
 	var pid int
 	for line := range strings.SplitSeq(out, "\n") {
+		// launchctl indents service fields once. Nested coalitions have their own state.
+		if strings.HasPrefix(line, "\t\t") {
+			continue
+		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
