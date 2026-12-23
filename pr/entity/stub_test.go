@@ -107,6 +107,17 @@ func (c stubClient) ApprovePR(_ context.Context, number int, body string) error 
 	return nil
 }
 
+// refusedRun is the workflow run the stub refuses to rerun.
+const refusedRun = 500
+
+func (c stubClient) RerunJobs(_ context.Context, in model.RerunInput) error {
+	if in.RunID == refusedRun {
+		return fmt.Errorf("run %d refused", in.RunID)
+	}
+	c.s.record(fmt.Sprintf("rerun %+v", in))
+	return nil
+}
+
 func (c stubClient) UpdateBranch(_ context.Context, number int, head string) error {
 	c.s.record(fmt.Sprintf("update-branch #%d %s", number, head))
 	return nil

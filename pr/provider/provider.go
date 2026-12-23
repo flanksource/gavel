@@ -48,6 +48,8 @@ type Client interface {
 	// UpdateBranch rebases PR number's head branch onto its base, refusing a head that moved
 	// from headSHA when it is set.
 	UpdateBranch(ctx context.Context, number int, headSHA string) error
+	// RerunJobs starts jobs of a finished workflow run again.
+	RerunJobs(ctx context.Context, in model.RerunInput) error
 	RecommendReviewers(blame.Request) (*blame.Recommendations, error)
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/commons-db/git"
+	"github.com/flanksource/gavel/pr/model"
 )
 
 // ClosePR abandons (Azure DevOps) or closes the PR through its provider, commenting first.
@@ -38,6 +39,10 @@ func (c connectionClient) ApprovePR(ctx context.Context, number int, body string
 
 func (c connectionClient) UpdateBranch(context.Context, int, string) error {
 	return c.unsupported("updating a pull request's branch")
+}
+
+func (c connectionClient) RerunJobs(context.Context, model.RerunInput) error {
+	return c.unsupported("rerunning CI jobs")
 }
 
 // unsupported is the error for an operation the client's provider offers gavel no API for.
