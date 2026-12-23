@@ -48,6 +48,8 @@ Save it as `purge.fixture.yaml` and run `gavel fixtures purge.fixture.yaml --ui 
 
 `title` and `description` are templates over the run's roots. `schema` is an object JSON Schema, and `default` pre-fills it. The answer is validated against the schema: an invalid one is refused and the form stays pending.
 
+To start from the values of an earlier run, pick it under **Reuse values from an earlier run** above the form. The list holds the last 10 distinct answers to this form that runs in the same workspace recorded, named by their start time and the values that differ. Picking one only fills the form: review it, change what you need and submit. Values of properties the form no longer declares are left out.
+
 Rerunning from the `--ui` run view asks each form again, pre-filled with what the previous run answered or was supplied, over `default`. You can still change any value before you submit. An earlier answer to a property the form no longer declares, or no longer of its type, is dropped. A rejected or unanswered form starts from `default` again.
 
 Outputs:
