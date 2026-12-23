@@ -2,9 +2,15 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+// ErrPRAlreadyUpstream is a conflict rebase that leaves nothing to publish
+// because every commit of the PR already landed in its base: the PR is
+// superseded, and publishing the base would only empty it.
+var ErrPRAlreadyUpstream = errors.New("PR is already upstream")
 
 func (t RunTarget) validateUpdate(ctx context.Context, dir, head string) error {
 	if head == t.HeadSHA || t.Rebase {
@@ -35,6 +41,13 @@ func (t RunTarget) validateConflictRebase(ctx context.Context, dir, head string)
 		return fmt.Errorf("invalid PR rebase base SHA %q", t.RebaseBase)
 	}
 	if head == t.RebaseBase {
+		unlanded, err := targetGit(ctx, dir, "rev-list", "--cherry-pick", "--right-only", t.RebaseBase+"..."+t.HeadSHA)
+		if err != nil {
+			return err
+		}
+		if unlanded == "" {
+			return fmt.Errorf("%w: every commit of %s is already in base %s, so the rebase leaves nothing to publish; close the PR as superseded", ErrPRAlreadyUpstream, t.HeadSHA, t.RebaseBase)
+		}
 		return fmt.Errorf("PR rebase must replay the published branch, got only its base %s", head)
 	}
 	if _, err := targetGit(ctx, dir, "merge-base", "--is-ancestor", t.RebaseBase, head); err != nil {

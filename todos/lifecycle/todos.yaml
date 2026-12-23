@@ -90,6 +90,8 @@ steps:
             stage: worktree
             gates: full
     outcomes:
+      # A PR already in its base was closed instead of pushed: the work is done upstream.
+      - { status: completed, when: "run.superseded" }
       # The definition of done is the verdict, ahead of the agent's own claim.
       - { status: pending, when: "run.state == 'cancelled'" }
       - { status: failed, when: "run.state == 'failed'" }

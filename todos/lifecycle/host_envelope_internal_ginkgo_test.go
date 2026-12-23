@@ -76,6 +76,16 @@ var _ = ginkgo.Describe("collecting a finished run", func() {
 		}))
 	})
 
+	ginkgo.It("reports a run whose PR hook closed the PR as superseded", func() {
+		run := &tools.Run{}
+		run.MarkPRSuperseded()
+		out := host.collect(runStep, prepared, dispatched{out: promptrun.Result{Response: &api.Response{Text: completed}}, execution: execution, tools: run}, time.Now())
+		gomega.Expect(out.Result.Run.Superseded).To(gomega.BeTrue())
+
+		plain := collect(promptrun.Result{Response: &api.Response{Text: completed}})
+		gomega.Expect(plain.Result.Run.Superseded).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("records no workspace for a run that reported none", func() {
 		out := collect(promptrun.Result{Response: &api.Response{Text: completed}})
 		gomega.Expect(out.Execution.Workspace).To(gomega.BeNil())
