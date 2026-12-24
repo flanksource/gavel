@@ -28,10 +28,15 @@ func (r *Repository) CountIssuesByStatus(ctx context.Context, workspaceIDs []uui
 		SELECT issue.workspace_id,
 		       issue.status,
 		       COALESCE(runtime.execution_state, 'idle') AS execution_state,
-		       COALESCE(runtime.step_kind::text, '') AS step_kind,
-		       COALESCE(runtime.approval_state::text, '') AS approval_state,
+		       COALESCE(link.step_kind::text, '') AS step_kind,
+		       COALESCE(plan.approval_state::text, '') AS approval_state,
 		       COUNT(*)                                  AS count
-		FROM `+issueFrom+`
+		FROM todo_issues AS issue
+		LEFT JOIN (SELECT issue_id, execution_state FROM todo_issue_runtime OFFSET 0) AS runtime
+		  ON runtime.issue_id = issue.id
+		LEFT JOIN todo_issue_prompt_runs AS link
+		  ON link.issue_id = issue.id AND link.prompt_run_id = issue.active_prompt_run_id
+		LEFT JOIN captain_session_plans AS plan ON plan.id = issue.selected_plan_id
 		WHERE issue.workspace_id IN ? AND `+inOrgWorkspace("issue.workspace_id")+` AND `+visible+`
 		  AND issue.parent_issue_id IS NULL AND issue.archived_at IS NULL
 		GROUP BY 1, 2, 3, 4, 5`,
