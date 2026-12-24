@@ -63,8 +63,8 @@ func (r *remoteStep) hasCredentialFiles(seed *ScopeSeed) bool {
 	return false
 }
 
-func hasCredentialFiles(seed *ScopeSeed) bool {
-	for _, name := range credentialEnv {
+func (r *remoteStep) hasCredentialFiles(seed *ScopeSeed) bool {
+	for _, name := range r.credentialVars() {
 		if filepath.IsAbs(seed.Env[name]) {
 			return true
 		}
