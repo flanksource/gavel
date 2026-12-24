@@ -46,14 +46,20 @@ var _ = Describe("Go -toolexec", func() {
 		Expect(err).NotTo(HaveOccurred())
 		tool = filepath.Join(home, "compile")
 	})
+	// A script rather than a link: a multi-call coreutils picks its utility by
+	// the name it is run under, and compile is none of them. exec keeps the PID.
+	runs := func(program string) {
+		GinkgoHelper()
+		Expect(os.WriteFile(tool, []byte("#!/bin/sh\nexec "+program+" \"$@\"\n"), 0o700)).To(Succeed())
+	}
 	It("passes cache identity probes through without loading configuration", func(ctx SpecContext) {
-		Expect(os.Symlink("/bin/echo", tool)).To(Succeed())
+		runs("/bin/echo")
 		out, err := exec.CommandContext(ctx, wrapper, tool, "-V=full").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(out)).To(Equal("-V=full\n"))
 	})
 	It("admits adaptive compiles from host pressure the slots daemon samples", func(ctx SpecContext) {
-		Expect(os.Symlink("/bin/echo", tool)).To(Succeed())
+		runs("/bin/echo")
 		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {go: {compile: 1, adaptive: true}}\n"), 0600)).To(Succeed())
 		out, err := exec.CommandContext(ctx, wrapper, tool, "admitted").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
@@ -69,7 +75,7 @@ var _ = Describe("Go -toolexec", func() {
 		Expect(syscall.Kill(pid, syscall.SIGTERM)).To(Succeed())
 	}, SpecTimeout(time.Minute))
 	It("holds the slot through exec and releases it on process exit", func(ctx SpecContext) {
-		Expect(os.Symlink("/bin/cat", tool)).To(Succeed())
+		runs("/bin/cat")
 		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {go: {compile: 1}}\n"), 0600)).To(Succeed())
 		cmd := exec.CommandContext(ctx, wrapper, tool)
 		input, err := cmd.StdinPipe()
