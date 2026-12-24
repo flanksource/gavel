@@ -13,7 +13,8 @@ import { UiAdd, type IconProps } from '@flanksource/clicky-ui/icons';
 // a duplicate React 18 under vitest and crashes on render. Stub the components so
 // the test exercises PRActions' own collapse branching, not clicky internals. A
 // closed DropdownMenu renders only its trigger — mirror that so hidden menu items
-// stay out of the DOM.
+// stay out of the DOM; menuItems records them for tests of the menu's contents.
+const menuItems = vi.hoisted(() => ({ current: [] as { label?: ReactNode }[] }));
 vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => {
   const { Button, SegmentedControl, Switch, ModalProvider, useModal, zIndex } = await importOriginal<typeof import('@flanksource/clicky-ui/components')>();
   return {
@@ -29,10 +30,13 @@ vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => {
       {items?.map((item, index) => <Button key={index} onClick={item.onSelect} disabled={disabled}>{item.label}</Button>)}
     </div>
   ),
-  DropdownMenu: ({ trigger }: { trigger: ReactNode }) => <div>{trigger}</div>,
+  DropdownMenu: ({ trigger, items }: { trigger: ReactNode; items: { label?: ReactNode }[] }) => {
+    menuItems.current = items;
+    return <div>{trigger}</div>;
+  },
   Modal: ({ children, footer, title, error, minimized }: { children: ReactNode; footer: ReactNode; title: string; error?: ReactNode; minimized?: boolean }) => !minimized && (
     // oxlint-disable-next-line clicky-ui/no-adhoc-overlay -- this IS the stub standing in for clicky's Modal.
-    <div role="dialog" aria-label={title}>{children}{error && <div role="alert">{error}</div>}{footer}</div>
+    <div role="dialog" aria-label={title}>{children}{error && <div role="alert">{error}</div>}<footer>{footer}</footer></div>
   ),
   };
 });
@@ -256,7 +260,11 @@ describe('PRActions responsive collapse', () => {
     expect(alert.textContent).not.toContain('Submission outcome unknown');
     expect((screen.getAllByRole('button', { name: 'Merge' }).at(-1) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: /Create a merge commit instead/ }));
+    expect(alert.querySelector('button')).toBeNull();
+    const mergeCommit = screen.getByRole('button', { name: 'Create a merge commit' });
+    expect(mergeCommit.closest('footer')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Squash and merge' }).closest('footer')).toBeTruthy();
+    fireEvent.click(mergeCommit);
     expect(screen.queryByRole('alert')).toBeNull();
     expect((screen.getByRole('textbox', { name: 'Commit title' }) as HTMLInputElement).value).toBe('Merge pull request #7 from acme/feature');
     expect((screen.getByRole('textbox', { name: 'Commit message' }) as HTMLTextAreaElement).value).toBe('Add widgets');
@@ -395,6 +403,59 @@ describe('PRActions responsive collapse', () => {
   });
 });
 
+describe('PRActions draft state', () => {
+  const directions = [
+    { name: 'a draft', isDraft: true, button: 'Ready for review', title: 'Mark ready for review', hidden: 'Mark as draft' },
+    { name: 'a ready PR', isDraft: false, button: 'Mark as draft', title: 'Mark as draft', hidden: 'Ready for review' },
+  ];
+
+  it.each(directions)('confirms and toggles $name', async ({ isDraft, button, title, hidden }) => {
+    const fetchMock = vi.fn(async () => new Response('{"status":"ok"}'));
+    vi.stubGlobal('fetch', fetchMock);
+    const onChanged = vi.fn();
+    renderActions({ detail: { pr: { ...mergeDetail.pr!, isDraft } }, onChanged });
+    expect(screen.queryByRole('button', { name: hidden })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    expect(screen.getByRole('dialog', { name: title }).textContent).toContain('acme/widget#7');
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: title }).at(-1)!);
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith('/api/prs/draft', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo: 'acme/widget', number: 7, draft: !isDraft }),
+    });
+  });
+
+  it.each(directions)('offers the action for $name in the collapsed menu', ({ isDraft, button, hidden }) => {
+    renderActions({ detail: { pr: { ...mergeDetail.pr!, isDraft } }, collapsed: true });
+    const items = menuItems.current.map(item => render(<div>{item.label}</div>).container.textContent);
+    expect(items).toContain(button);
+    expect(items).not.toContain(hidden);
+  });
+
+  it.each([
+    ['merged', { state: 'MERGED' }],
+    ['closed', { state: 'CLOSED' }],
+    ['Azure DevOps', { provider: 'azuredevops' }],
+    ['GitLab', { provider: 'gitlab' }],
+  ])('offers neither direction for a %s PR', (_name, overrides) => {
+    renderActions({ detail: { pr: { ...mergeDetail.pr!, isDraft: true, ...overrides } } });
+    expect(screen.queryByRole('button', { name: /Ready for review|Mark as draft/ })).toBeNull();
+  });
+
+  it("shows GitHub's refusal in the dialog", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'Draft pull requests are not supported' }), { status: 422 })));
+    renderActions({ detail: mergeDetail });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as draft' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Mark as draft' }).at(-1)!);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Draft pull requests are not supported');
+    expect(alert.textContent).not.toContain('outcome unknown');
+  });
+});
+
 describe('PRActions update branch', () => {
   const behindPR = makePR({ behind: 2 });
   const headDetail = { pr: { nodeId: 'PR_node_7', state: 'OPEN', headRefOid: 'abc123' } } as PRDetail;
@@ -457,7 +518,9 @@ describe('PRActions update branch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Send to rebase prompt/ }));
+    const send = await screen.findByRole('button', { name: 'Send to rebase prompt' });
+    expect(send.closest('footer')).toBeTruthy();
+    fireEvent.click(send);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     const [url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];

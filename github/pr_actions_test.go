@@ -211,6 +211,46 @@ func TestClosePullRequest_EmptyNodeIDFailsBeforeRequest(t *testing.T) {
 	assert.Contains(t, err.Error(), "node ID is required")
 }
 
+func TestSetPullRequestDraft(t *testing.T) {
+	cases := []struct {
+		name, nodeID, response, wantMutation, wantErr string
+		draft                                         bool
+	}{
+		{name: "to draft", nodeID: "PR_node_1", draft: true, response: `{"data":{}}`, wantMutation: "convertPullRequestToDraft"},
+		{name: "to ready", nodeID: "PR_node_1", response: `{"data":{}}`, wantMutation: "markPullRequestReadyForReview"},
+		{name: "refused", nodeID: "PR_node_1", draft: true, response: `{"errors":[{"message":"Draft pull requests are not supported"}]}`,
+			wantMutation: "convertPullRequestToDraft", wantErr: "Draft pull requests are not supported"},
+		{name: "no node ID", nodeID: "  ", wantErr: "node ID is required"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var payload struct {
+				Query     string         `json:"query"`
+				Variables map[string]any `json:"variables"`
+			}
+			srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("GITHUB_API_URL", srv.URL)
+
+			err := SetPullRequestDraft(Options{Token: "tok"}, tc.nodeID, tc.draft)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			if tc.wantMutation == "" {
+				assert.Empty(t, payload.Query, "no request without a node ID")
+				return
+			}
+			assert.Contains(t, payload.Query, tc.wantMutation)
+			assert.Equal(t, map[string]any{"prId": tc.nodeID}, payload.Variables)
+		})
+	}
+}
+
 func TestCommentOnPullRequest_SendsMutation(t *testing.T) {
 	var gotVars map[string]any
 	var gotQuery string

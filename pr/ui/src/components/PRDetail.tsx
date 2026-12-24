@@ -177,11 +177,12 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
   const workspaces = useMemo(() => (projects ?? []).filter(p => !!p.dir), [projects]);
   const [containerRef, containerWidth] = useContainerWidth<HTMLDivElement>();
 
-  // Below this the header can't lay Approve / Merge / Update / New todo out
-  // beside the title, so they collapse into an overflow dropdown. The menu-bar
-  // window is 760 wide by default (min 520) and the desktop split pane can be
-  // dragged narrower still, so this tracks the panel's own width, not the viewport.
-  const collapsedActions = containerWidth > 0 && containerWidth < 560;
+  // Below this the header can't lay Approve / Merge / Update / the draft toggle /
+  // New todo out beside a readable title, so they collapse into an overflow
+  // dropdown. The menu-bar window is 760 wide by default (min 520) and the desktop
+  // split pane can be dragged narrower still, so this tracks the panel's own width,
+  // not the viewport.
+  const collapsedActions = containerWidth > 0 && containerWidth < 800;
   const extraActions = useMemo<ExtraAction[]>(
     () => [{
       label: 'New todo',
@@ -459,6 +460,7 @@ function BranchLink({ pr, projects, branch }: { pr: PRItem; projects: Project[];
 
 function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDetail | null; projects: Project[]; action?: ReactNode }) {
   const info = detail?.pr;
+  const isDraft = info?.isDraft ?? pr.isDraft;
   const authorAvatarUrl = pr.authorAvatarUrl || info?.author?.avatarUrl;
   const { label: mergeStatus, block } = prMergeStatus(pr, info);
   return (
@@ -508,8 +510,8 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
           <BranchLink pr={pr} projects={projects} branch={pr.target} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className={stateColor(pr.state, pr.isDraft)}>
-            {pr.isDraft ? 'Draft' : pr.state}
+          <span className={stateColor(pr.state, isDraft)}>
+            {isDraft ? 'Draft' : pr.state}
           </span>
           {(pr.reviewDecision || info?.reviewDecision) && (
             <>

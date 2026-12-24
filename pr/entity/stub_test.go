@@ -107,6 +107,11 @@ func (c stubClient) ApprovePR(_ context.Context, number int, body string) error 
 	return nil
 }
 
+func (c stubClient) SetDraft(_ context.Context, number int, draft bool) error {
+	c.s.record(fmt.Sprintf("set-draft #%d %t", number, draft))
+	return nil
+}
+
 // refusedRun is the workflow run the stub refuses to rerun.
 const refusedRun = 500
 

@@ -64,6 +64,16 @@ describe('PRDetailPanel', () => {
     expect(screen.queryByRole('menu', { name: 'Merge details' })).toBeNull();
   });
 
+  it.each([[true, false, 'Draft'], [false, true, 'OPEN']])("labels the PR by its detail's draft state (%s) over a stale list row", (isDraft, stale, label) => {
+    const pr = makePR({ isDraft: stale });
+    const info = {
+      number: pr.number, title: pr.title, url: pr.url, author: { login: pr.author },
+      headRefName: 'feature', baseRefName: 'main', state: 'OPEN', isDraft, reviewDecision: '', mergeable: 'MERGEABLE',
+    };
+    renderPRDetail(<PRDetailPanel pr={pr} detail={{ pr: info }} loading={false} />);
+    expect([screen.queryByText('Draft'), screen.queryByText('OPEN')].map(el => el?.textContent).filter(Boolean)).toEqual([label]);
+  });
+
   it('renders inline and block Markdown in an expanded PR comment', () => {
     const guideUrl = 'https://example.com/guide';
     const comment = {
