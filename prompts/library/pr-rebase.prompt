@@ -54,7 +54,10 @@ tools:
             set -- "$@" "$tip"
       {{/each}}
           )
+          # Verified against this plan: a ref can move while the replay runs, and
+          # HEAD does.
           if [ -z "$plan" ]; then
+            : > "$queue"
             git rev-parse HEAD
             exit 0
           fi
@@ -65,11 +68,15 @@ tools:
           done_count=$(git rev-list --count "$base"..HEAD)
           test "$pick" = "$(sed -n "$((done_count+1))p" "$queue")"
           git diff --check HEAD
-          git diff --name-only --diff-filter=U -z > "$queue.paths"
+          # Once they are staged no path is unmerged, so a commit that failed is
+          # tried again with the paths kept from before.
+          git diff --name-only --diff-filter=U -z > "$queue.unmerged"
+          if [ -s "$queue.unmerged" ]; then mv "$queue.unmerged" "$queue.paths"; fi
           test -s "$queue.paths"
           git --literal-pathspecs add --pathspec-from-file="$queue.paths" --pathspec-file-nul
           git diff --cached --check
           git -c core.hooksPath=/dev/null commit --no-gpg-sign --allow-empty --no-edit
+          rm "$queue.paths"
           ;;
         *) echo "unknown replay action" >&2; exit 1 ;;
       esac
@@ -210,12 +217,9 @@ workflow:
       - git diff --check {{shq baseSha}} HEAD
       - |-
         set -e
-        set --
-{{#each refs}}
-        tip=$(git rev-parse --verify --end-of-options {{shq this}}'^{commit}')
-        set -- "$@" "$tip"
-{{/each}}
-        expected=$(git rev-list --no-merges --count "$@" --not {{shq baseSha}})
+        plan=$(git rev-parse --git-path gavel-replay)
+        test -f "$plan" || { echo "incomplete replay: it was never started" >&2; exit 1; }
+        expected=$(wc -l < "$plan" | tr -d ' ')
         actual=$(git rev-list --count {{shq baseSha}}..HEAD)
         if [ "$actual" != "$expected" ]; then
           echo "incomplete replay: expected $expected commits, got $actual" >&2

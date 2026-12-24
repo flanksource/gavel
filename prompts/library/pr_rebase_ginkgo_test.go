@@ -128,30 +128,87 @@ var _ = Describe("pr-rebase.prompt", func() {
 		Expect(err).NotTo(HaveOccurred(), out)
 	})
 
-	It("rejects an untouched base and a partial replay, counting shared history once", func() {
-		dir := GinkgoT().TempDir()
+	// replayFixture is a repository whose topic adds first and second to main,
+	// and a replay worktree at main.
+	replayFixture := func() (dir, wt, base string) {
+		GinkgoHelper()
+		dir, wt = GinkgoT().TempDir(), GinkgoT().TempDir()
 		gitIn(dir, "init", "-q", "-b", "main")
-		base := commitFile(dir, "base")
+		gitIn(dir, "config", "user.name", "Test")
+		gitIn(dir, "config", "user.email", "test@example.com")
+		base = commitFile(dir, "base")
 		gitIn(dir, "switch", "-q", "-c", "topic")
-		first := commitFile(dir, "first")
-		second := commitFile(dir, "second")
+		commitFile(dir, "first")
+		commitFile(dir, "second")
 		gitIn(dir, "switch", "-q", "main")
-		commands := renderRefs(base, first, "topic").Workflow.Verify.Commands
-		verify := func() error {
-			for _, command := range commands {
-				cmd := exec.Command("sh", "-c", command)
-				cmd.Dir = dir
-				if out, err := cmd.CombinedOutput(); err != nil {
-					return fmt.Errorf("%s: %w: %s", command, err, out)
-				}
+		gitIn(dir, "worktree", "add", "-b", "gavel/replay/test", wt, base)
+		return dir, wt, base
+	}
+	verify := func(wt string, spec api.Spec) error {
+		for _, command := range spec.Workflow.Verify.Commands {
+			cmd := exec.Command("sh", "-c", command)
+			cmd.Dir = wt
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("%s: %w: %s", command, err, out)
 			}
-			return nil
 		}
-		Expect(verify()).To(MatchError(ContainSubstring("incomplete replay")))
-		gitIn(dir, "cherry-pick", first)
-		Expect(verify()).To(MatchError(ContainSubstring("incomplete replay")))
-		gitIn(dir, "cherry-pick", second)
-		Expect(verify()).To(Succeed())
+		return nil
+	}
+
+	It("rejects an untouched base and a partial replay, counting shared history once", func() {
+		dir, wt, base := replayFixture()
+		spec := renderRefs(base, "topic~1", "topic")
+		Expect(verify(wt, spec)).To(MatchError(ContainSubstring("incomplete replay: it was never started")))
+		out, err := runTool(wt, spec, "replay", `{"action":"start"}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(verify(wt, spec)).To(Succeed())
+		gitIn(wt, "reset", "-q", "--hard", "HEAD~1")
+		Expect(verify(wt, spec)).To(MatchError(ContainSubstring("expected 2 commits, got 1")))
+		Expect(gitIn(dir, "rev-parse", "HEAD")).To(Equal(base))
+	})
+
+	It("verifies what the refs named when it started, though they have moved since", func() {
+		dir, wt, base := replayFixture()
+		spec := renderRefs(base, "topic", "HEAD")
+		out, err := runTool(wt, spec, "replay", `{"action":"start"}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+		gitIn(dir, "switch", "-q", "topic")
+		commitFile(dir, "later")
+		Expect(verify(wt, spec)).To(Succeed())
+	})
+
+	It("accepts a replay of nothing", func() {
+		_, wt, base := replayFixture()
+		spec := renderRefs(base, "main")
+		out, err := runTool(wt, spec, "replay", `{"action":"start"}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(verify(wt, spec)).To(Succeed())
+	})
+
+	It("continues after the commit of a staged resolution failed", func() {
+		dir, wt, base := replayFixture()
+		Expect(os.WriteFile(wt+"/first", []byte("base"), 0o644)).To(Succeed())
+		gitIn(wt, "add", "first")
+		gitIn(wt, "commit", "-m", "conflicting")
+		base = gitIn(wt, "rev-parse", "HEAD")
+		spec := renderRefs(base, "topic")
+		out, err := runTool(wt, spec, "replay", `{"action":"start"}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(out).To(ContainSubstring("first"))
+		Expect(os.WriteFile(wt+"/first", []byte("both"), 0o644)).To(Succeed())
+		// The commit fails for want of an identity.
+		gitIn(dir, "config", "user.useConfigOnly", "true")
+		gitIn(dir, "config", "--unset", "user.email")
+		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		GinkgoT().Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+		out, err = runTool(wt, spec, "replay", `{"action":"continue"}`)
+		Expect(err).To(HaveOccurred(), out)
+		Expect(gitIn(wt, "diff", "--name-only", "--diff-filter=U")).To(BeEmpty())
+		gitIn(dir, "config", "user.email", "test@example.com")
+		out, err = runTool(wt, spec, "replay", `{"action":"continue"}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(gitIn(wt, "log", "--reverse", "--format=%s", base+"..HEAD")).To(Equal("first\nsecond"))
+		Expect(verify(wt, spec)).To(Succeed())
 	})
 
 	It("ships at the library root, so it resolves by bare name", func() {
