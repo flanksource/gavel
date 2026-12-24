@@ -2,7 +2,7 @@
 // local dashboard, the presets menu for a hosted organization, whose runs use its presets only.
 import { useEffect, useState, type ComponentType } from "react";
 import { Button, Select } from "@flanksource/clicky-ui/components";
-import { RuntimeBar, runtimeSpecFields, type AISpecRuntimeValue } from "@flanksource/clicky-ui/ai";
+import { RuntimeBar, runtimeSpecFields, workspacesFromSandboxCatalog, type AISpecRuntimeValue } from "@flanksource/clicky-ui/ai";
 import { UiCog, type IconProps } from "@flanksource/clicky-ui/icons";
 import type { TodoRunOptions } from "../../types";
 import { Spinner } from "../../icons/Spinner";
@@ -56,6 +56,7 @@ export function TodoRunRuntimeBar({
         effectiveMode={inherited.mode}
         families={families}
         models={models}
+        workspaces={action === "verify" ? [] : workspacesFromSandboxCatalog(context.sandboxes)}
         reasoningEfforts={context.efforts}
         ariaLabel={`${runActionPresentation(action, context).label} runtime`}
         className="min-w-0"

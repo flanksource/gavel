@@ -188,12 +188,17 @@ remote:
           limits: {cpu: "2", memory: 4Gi, ephemeralStorage: 20Gi}
         nodeSelector:
           kubernetes.io/arch: amd64
+        tools:                                # prebuilt binaries copied into the pod, on PATH
+          - name: acme-cli
+            image: registry.example/acme/acme-cli:v1.2.3
+            path: /usr/local/bin/acme-cli
       workdir: /workspace
 ```
 
 - `ssh` takes `url` (`ssh://[user@]host[:port]`), `identity` and `knownHosts`. A `/<repo>` or `/<owner>/<repo>` path on the url names the repository only for a checkout without a git `origin`; the origin always wins. `https` takes `url`. The docker and kubernetes blocks are described below.
 - `docker.binary` is `docker` (the default) or `podman`; `docker` also takes `network` and `volumes`.
-- `kubernetes` takes `connection` (a `connection://` reference) or `context` (a context of the local kubeconfig; both empty use its current context), `namespace`, `image`, `serviceAccount`, `resources` and `nodeSelector`.
+- `kubernetes` takes `connection` (a `connection://` reference) or `context` (a context of the local kubeconfig; both empty use its current context), `namespace`, `image`, `serviceAccount`, `resources`, `nodeSelector` and `tools`.
+- `kubernetes.tools` ships prebuilt binaries from other images into the pod, so fixture steps that `runsOn` the runner call them by name without uploading a local build. Each tool has a `name` (the file name on `PATH`: lowercase letters, digits and `-`, at most 58 characters, unique), an `image` and the absolute `path` of the file inside that image. The pod gets one init container per tool, `tool-<name>`, which runs `cp <path> /opt/gavel/tools/<name>` into an `emptyDir` the runner container mounts, so the tool image needs `cp` and the binary must run in the runner image (a static build does). Every command gavel runs in the pod — `remote exec`/`shell`, offload jobs and fixture workers with their steps — starts with `/opt/gavel/tools` leading `PATH`. Tools are part of the runner's spec hash: changing them makes `gavel remote update` (or `start --recreate`) recreate the pod. On the command line, pass `--tool name=image#/path/in/image` (repeatable; `#` separates the path because image references contain `:`) to `gavel remote add` or `edit`; it replaces the runner's tools.
 - `workdir` and `sync` (docker, podman and kubernetes only) are shared by those kinds. `workdir` is an absolute path and defaults to `/workspace`, and holds the runner's [workspaces](#workspaces). ssh workspaces are managed by the server, so `workdir` is rejected on ssh, and so are `sync.mode: rsync` and `sync.exclude`: an ssh runner receives a git snapshot, which already honours `.gitignore`. https runners reject both.
 - `gavel remote sync`, `exec` and `shell` and `gavel fixtures` steps share the stable workspace of the checkout's origin and branch, so an `exec` sees what the `sync` before it left. Each `gavel test`/`gavel lint` offload job gets a worktree of its own, removed when it ends, so concurrent jobs never share a checkout; on the rsync syncer, which has no worktrees, a runner runs one offload job at a time in the stable workspace. See [Workspaces](#workspaces).
 - A job's live UI is served on a local `http://127.0.0.1:<port>` URL that relays to the runner, so the runner's UI port is never exposed.

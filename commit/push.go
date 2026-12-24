@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
@@ -61,13 +62,23 @@ type pushDeps struct {
 }
 
 func defaultPushDeps(ctx context.Context, opts Options) pushDeps {
+	var pushedHead string
 	return pushDeps{
 		searchPRs:     github.SearchPRs,
 		defaultBranch: github.DefaultBranch,
 		createPR:      github.CreatePR,
 		isAncestor:    gitIsAncestor,
 		gitPush: func(workDir, refspec string) error {
-			return runGitPush(ctx, remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: refspec, ForceWithLease: opts.ForceWithLease})
+			if err := runGitPush(ctx, remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: refspec, ForceWithLease: opts.ForceWithLease}); err != nil {
+				return err
+			}
+			source, _, _ := strings.Cut(refspec, ":")
+			head, err := gitRevList(workDir, source, "-1")
+			if err != nil || len(head) == 0 {
+				return fmt.Errorf("read the pushed head %q: %w", source, err)
+			}
+			pushedHead = head[0]
+			return nil
 		},
 		rebaseOnto: func(workDir, branch string) error {
 			return rebaseOnto(ctx, remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: branch})
@@ -79,18 +90,45 @@ func defaultPushDeps(ctx context.Context, opts Options) pushDeps {
 		confirmProtectedRef: func(branch string) bool {
 			return confirmProtectedBranchPush(ctx, branch)
 		},
-		enableAutoMerge: func(opts github.Options, pr *model.CreatePRResult, method string) error {
+		enableAutoMerge: func(ghOpts github.Options, pr *model.CreatePRResult, method string) error {
+			if ghOpts.Repo == "" {
+				ghOpts.Repo = opts.target.repo
+			}
+			return enableAutoMergeAtHead(ctx, ghOpts, pr, method, pushedHead)
+		},
+	}
+}
+
+var autoMergeHeadPoll = struct{ Interval, Timeout time.Duration }{500 * time.Millisecond, 30 * time.Second}
+
+// enableAutoMergeAtHead enables auto-merge pinned to the head this run pushed:
+// GitHub learns of a push asynchronously, so it waits until the PR reports that
+// head and retries the "expected head oid" rejection a lagging read still yields.
+func enableAutoMergeAtHead(ctx context.Context, opts github.Options, pr *model.CreatePRResult, method, head string) error {
+	deadline := time.Now().Add(autoMergeHeadPoll.Timeout)
+	for {
+		info, err := github.FetchPR(opts, pr.Number)
+		if err != nil {
+			return fmt.Errorf("read PR #%d before enabling auto-merge: %w", pr.Number, err)
+		}
+		if head == "" || info.HeadRefOID == head {
 			nodeID := pr.NodeID
 			if nodeID == "" {
-				// An existing PR comes from search results, which carry no node ID.
-				info, err := github.FetchPR(opts, pr.Number)
-				if err != nil {
-					return fmt.Errorf("resolve node ID of PR #%d: %w", pr.Number, err)
-				}
 				nodeID = info.NodeID
 			}
-			return github.EnableAutoMerge(opts, github.MergeOptions{NodeID: nodeID, Method: method})
-		},
+			err = github.EnableAutoMerge(opts, github.MergeOptions{NodeID: nodeID, Method: method, HeadSHA: head})
+			if err == nil || head == "" || !strings.Contains(err.Error(), "expected head oid") {
+				return err
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("PR #%d did not report pushed head %s within %s (reports %s)", pr.Number, head, autoMergeHeadPoll.Timeout, info.HeadRefOID)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(autoMergeHeadPoll.Interval):
+		}
 	}
 }
 

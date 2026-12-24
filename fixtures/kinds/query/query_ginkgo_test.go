@@ -423,7 +423,7 @@ steps:
 		connection := map[string]any{"name": "lab", "type": "sqlite", "database": dbPath}
 		// The first report publishes at once; the issued SQL lands within the
 		// same burst, with the result.
-		Expect(running).To(Equal([]map[string]any{{"template": template, "params": map[string]any{"min": float64(20)}, "connection": connection}}))
+		Expect(running).To(Equal([]map[string]any{{"template": template, "params": map[string]any{"min": int64(20)}, "connection": connection}}))
 		Expect(final).To(And(HaveKeyWithValue("template", template), HaveKeyWithValue("connection", connection),
 			HaveKeyWithValue("sql", Not(ContainSubstring("$(.params.min)"))), HaveKeyWithValue("arguments", []any{float64(20)})))
 	})
@@ -480,7 +480,7 @@ steps:
 		},
 		Entry("one default", "connections: [lab]\n", task.StatusPASS, ""),
 		Entry("no defaults", "", task.StatusERR, "no default connection"),
-		Entry("a default per type", "connections: [lab, warehouse]\n", task.StatusERR, `2 default connections declared ("lab" (sqlite), "warehouse" (postgres))`),
+		Entry("a default per type", "connections: [lab, warehouse]\n", task.StatusERR, `2 connections declared that it could use ("lab" (sqlite), "warehouse" (postgres))`),
 	)
 
 	It("runs a markdown Query row against the retired front-matter connection: key", func() {

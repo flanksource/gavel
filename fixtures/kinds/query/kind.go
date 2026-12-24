@@ -60,6 +60,8 @@ var (
 
 func (Kind) Name() string { return "query" }
 
+func (Kind) Icon() string { return "database" }
+
 func (Kind) Schema() json.RawMessage { return schema }
 
 // RawConfigKeys leaves the query text to the SQL provider, which binds its
@@ -240,6 +242,9 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 	if err := UseConnection(&profile, resolved); err != nil {
 		return nil, err
 	}
+	if step.Spec.Connections != nil && profile.Provider.Type != "exec" {
+		return nil, fmt.Errorf("connections: a %s query runs no command to give them to: name the one it reads as connection", profile.Provider.Type)
+	}
 	target, err := sqlTarget(resolved.Connection, cfg.Database)
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", resolved.Connection.Name, err)
@@ -263,24 +268,30 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 }
 
 // resolveConnection is the step's connection, else the profile's
-// provider.connection. With neither, a profile whose non-SQL provider.type is
-// set runs on the fixture connections' context with no connection (never the
-// declared default: see runsConnectionless), and anything else takes the
-// fixture's single default connection.
+// provider.connection. A step connection that is an empty string (an optional
+// connection param left empty) names none. With neither it is the one declared
+// connection of a type the profile's provider reads; a profile that can do
+// without one (runsConnectionless) then runs on the fixture connections'
+// context alone.
 func resolveConnection(ctx context.Context, step *fixtures.StepContext, cfg Config, profile cdbquery.Profile) (*dbconn.Resolved, error) {
 	conns, err := dbconn.StepConnections(ctx, step, dbconn.Options{})
 	if err != nil {
 		return nil, err
 	}
 	switch {
-	case cfg.Connection != nil:
+	case cfg.Connection != nil && cfg.Connection != "":
 		return conns.Resolve(cfg.Connection)
 	case profile.Provider.Connection != "":
 		return conns.Resolve(profile.Provider.Connection)
-	case runsConnectionless(profile):
+	}
+	types := connectionTypes(profile)
+	if len(types) == 0 {
 		return conns.Unbound(), nil
 	}
-	resolved, err := conns.SingleDefault()
+	resolved, err := conns.SingleDefault(types...)
+	if errors.Is(err, dbconn.ErrNoDefault) && runsConnectionless(profile) {
+		return conns.Unbound(), nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("no connection on the step (or a Connection column) or provider.connection on the profile: %w", err)
 	}
@@ -342,7 +353,8 @@ func loadConfig(step *fixtures.StepContext) (Config, error) {
 func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[string]any, []models.Violation, *cdbquery.Result, error) {
 	execProvider := r.profile.Provider.Type == "exec"
 	if execProvider {
-		ctx = cdbexec.WithStderr(ctx, step.Stderr())
+		env, secrets := step.CommandConnections()
+		ctx = cdbexec.WithEnvironment(cdbexec.WithStderr(ctx, step.Stderr()), cdbexec.Environment{Vars: env, Sensitive: secrets})
 	}
 	var sink *storeSink
 	if r.threshold != records.NeverRecord {
@@ -379,6 +391,11 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 	}
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if result.Metrics != nil {
+		if outputs["metrics"], err = fixtures.PlainValue(result.Metrics); err != nil {
+			return nil, nil, result, err
+		}
 	}
 	if r.transform != "" {
 		if r.live != nil {

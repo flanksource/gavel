@@ -37,7 +37,7 @@ function serve(snap: Snapshot, routes: Routes = {}) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
-    if (url === '/api/tests') return new Response(JSON.stringify(snap));
+    if (url === '/api/tests?details=deferred') return new Response(JSON.stringify(snap));
     const route = routes[`${init?.method ?? 'GET'} ${url}`];
     if (route) return route(init);
     throw new Error(`unexpected ${init?.method ?? 'GET'} ${url}`);
@@ -91,6 +91,24 @@ describe('App', () => {
     expect(screen.queryByRole('tab', { name: /Bench/ })).toBeNull();
     expect(screen.queryByRole('tab', { name: /Processes/ })).toBeNull();
     expect(await screen.findByText('Ok')).toBeTruthy();
+  });
+
+  it('reads a deferred step detail only once its step is selected', async () => {
+    const step: Test = {
+      name: 'lint', framework: 'fixture', passed: true,
+      detail: { step: { id: 'lint', kind: 'query' } }, detail_deferred: { id: 'abc', bytes: 90_000 },
+    };
+    const detail = { step: { id: 'lint', kind: 'query' }, outputs: { marker: 'from-the-whole-detail' } };
+    const calls = serve(snapshot({ tests: [{ name: 'purge', framework: 'fixture', children: [step, { ...step, name: 'stage', detail_deferred: { id: 'def', bytes: 90_000 } }] }] }), {
+      'GET /api/tests/detail/abc': () => new Response(JSON.stringify(detail)),
+    });
+    open('/');
+
+    fireEvent.click(await screen.findByText('lint'));
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Outputs' }));
+    expect(await screen.findByText(/from-the-whole-detail/)).toBeTruthy();
+    expect(calls.map(call => call.url).filter(url => url.includes('/detail/'))).toEqual(['/api/tests/detail/abc']);
   });
 
   it('adds a Lint tab for a run that linted, and switches to it with the URL', async () => {

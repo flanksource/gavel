@@ -16,13 +16,24 @@ import (
 const stateFile = "pressure.json"
 
 type controller struct {
+	quiet  bool
 	global pool
+	// target is the busy share of host CPU time admission steers toward.
+	target float64
 	sample func(context.Context) (pressureSample, error)
 	now    func() time.Time
 }
 
 func newController(global pool) *controller {
-	return &controller{global: global, sample: sampleHost, now: time.Now}
+	return &controller{global: global, target: DefaultCPUTarget, sample: hostSampler(filepath.Dir(global.dir)), now: time.Now}
+}
+
+// steer sets the CPU target from resolved limits; zero keeps the default.
+func (c *controller) steer(target float64) *controller {
+	if target > 0 {
+		c.target = target
+	}
+	return c
 }
 
 func readPressureState(dir string) (adaptiveState, error) {
@@ -57,20 +68,8 @@ func (c *controller) locked(ctx context.Context, fn func(adaptiveState) error) (
 	return fn(state)
 }
 
-func (c *controller) save(state adaptiveState) (err error) {
-	f, err := os.CreateTemp(c.global.dir, ".pressure-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if removeErr := os.Remove(f.Name()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			err = errors.Join(err, removeErr)
-		}
-	}()
-	if err := errors.Join(json.NewEncoder(f).Encode(state), f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), filepath.Join(c.global.dir, stateFile))
+func (c *controller) save(state adaptiveState) error {
+	return writeJSONFile(filepath.Join(c.global.dir, stateFile), state)
 }
 
 func (c *controller) refresh(ctx context.Context) (err error) {
@@ -88,9 +87,7 @@ func (c *controller) refresh(ctx context.Context) (err error) {
 	if err != nil || !sampleDue(state, c.now()) {
 		return err
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, sampleInterval)
-	sample, probeErr := c.sample(probeCtx)
-	cancel()
+	sample, probeErr := c.sample(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -116,18 +113,19 @@ func (c *controller) update(state adaptiveState, sample pressureSample, probeErr
 	}
 	if probeErr != nil {
 		state.ProbeError = probeErr.Error()
-		if before.ProbeError != state.ProbeError {
+		if !c.quiet && before.ProbeError != state.ProbeError {
 			logger.Warnf("Adaptive slots could not sample host pressure: %v", probeErr)
 		}
 		return c.save(state)
 	}
 	state.ProbeError = ""
-	if reading, ok := sample.since(state.Sample); ok {
+	state.Target = c.target
+	if reading, ok := sample.since(state.Sample, c.target); ok {
 		state.Ready = true
 		state.apply(reading, sample.At)
 	} else {
 		state.Ready = false
-		state.SwapIntervals, state.Pressured, state.Healthy = 0, 0, 0
+		state.SwapIntervals, state.Pressured, state.Growing = 0, 0, 0
 		if state.Sample.Boot != sample.Boot {
 			state.Running, state.Stopping, state.Swapping, state.Revoked = nil, "", false, false
 		}
@@ -136,9 +134,9 @@ func (c *controller) update(state adaptiveState, sample pressureSample, probeErr
 	if err := c.selectVictim(&state, sample.At); err != nil {
 		return err
 	}
-	if state.Pressure != before.Pressure || state.admission() != before.admission() || state.Stopping != "" && state.Stopping != before.Stopping {
-		logger.Infof("Adaptive slots: admission %d/%d, pressure %s, swap in %.0f B/s, swap out %.0f B/s",
-			state.admission(), state.Ceiling, state.Pressure, state.SwapIn, state.SwapOut)
+	if !c.quiet && (state.Pressure != before.Pressure || state.admission() != before.admission() || state.Stopping != "" && state.Stopping != before.Stopping) {
+		logger.Infof("Adaptive slots: admission %d/%d, pressure %s, CPU %.0f%% (kernel %.0f%%, target %.0f%%), swap in %.0f B/s, swap out %.0f B/s",
+			state.admission(), state.Ceiling, state.Pressure, 100*state.Busy, 100*state.Kernel, 100*state.Target, state.SwapIn, state.SwapOut)
 	}
 	return c.save(state)
 }

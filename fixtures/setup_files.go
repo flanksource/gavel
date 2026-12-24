@@ -30,6 +30,8 @@ type declaredSetup struct {
 	spec      *SetupSpec
 	mdPath    string
 	sourceDir string
+	// connections is the file's `connections:`, which the setup may use.
+	connections *ConnectionSet
 }
 
 // declaredSetups lists, in tree order, the setup each file under nodes
@@ -52,7 +54,7 @@ func declaredSetups(nodes []*FixtureNode) []declaredSetup {
 				return
 			}
 			seen[file] = true
-			declared = append(declared, declaredSetup{spec: node.Test.Setup, mdPath: file, sourceDir: node.Test.SourceDir})
+			declared = append(declared, declaredSetup{spec: node.Test.Setup, mdPath: file, sourceDir: node.Test.SourceDir, connections: node.Test.Connections})
 		})
 	}
 	return declared
@@ -73,7 +75,11 @@ func nodeFile(node *FixtureNode) string {
 // build tree A while the tests exercise tree B — and pass.
 func (s *fileSetups) prepare(ctx flanksourceContext.Context, nodes []*FixtureNode) error {
 	for _, declared := range declaredSetups(nodes) {
-		if setupReadsParams(declared.spec) {
+		waits, err := declared.waitsForParams()
+		if err != nil {
+			return fmt.Errorf("%s: setup: %w", declared.mdPath, err)
+		}
+		if waits {
 			if err := s.deferSetup(nodes, declared); err != nil {
 				return err
 			}
@@ -82,6 +88,9 @@ func (s *fileSetups) prepare(ctx flanksourceContext.Context, nodes []*FixtureNod
 		prepared, err := prepareSetup(ctx, declared.mdPath, declared.sourceDir, declared.spec, nil)
 		if err != nil {
 			return err
+		}
+		if err := declared.connect(ctx, prepared, setupVars(nil), s.host); err != nil {
+			return errors.Join(err, prepared.Cleanup())
 		}
 		s.store(declared.mdPath, prepared)
 	}
@@ -93,20 +102,30 @@ func (s *fileSetups) prepare(ctx flanksourceContext.Context, nodes []*FixtureNod
 // the run (a checkout or cwd): those must be prepared before `build:`, which
 // runs before any step can answer the form.
 func (s *fileSetups) deferSetup(nodes []*FixtureNode, declared declaredSetup) error {
-	hasParams := false
+	hasParams, before := false, ""
 	for _, root := range nodes {
 		root.Walk(func(node *FixtureNode) {
 			hasParams = hasParams || (nodeFile(node) == declared.mdPath && node.Test != nil && node.Test.Step != nil && node.Test.Step.ID == ParamsStepID)
+			if nodeFile(node) == declared.mdPath && node.Test != nil && declared.spec.uses != nil {
+				if node.Test.Build != "" {
+					before = "build"
+				} else if node.Test.FrontMatter.Daemon != "" {
+					before = "daemon"
+				}
+			}
 		})
 	}
 	if !hasParams {
 		return fmt.Errorf("%s: setup: reads {{.params…}} or a $cel value but the fixture declares no params step", declared.mdPath)
 	}
+	if before != "" {
+		return fmt.Errorf("%s: setup: connections reads params, and %s: starts before the form is answered", declared.mdPath, before)
+	}
 	relocates, err := declared.spec.declares("checkout", "cwd")
 	if err != nil {
 		return fmt.Errorf("%s: setup: %w", declared.mdPath, err)
 	}
-	if relocates {
+	if relocates || declared.spec.raw == nil && (declared.spec.Checkout != nil || declared.spec.Cwd != "") {
 		return fmt.Errorf("%s: setup: a setup that reads {{.params…}} or a $cel value is prepared after the params form, so it cannot declare checkout or cwd", declared.mdPath)
 	}
 	s.mu.Lock()
@@ -114,7 +133,7 @@ func (s *fileSetups) deferSetup(nodes []*FixtureNode, declared declaredSetup) er
 	if s.deferred == nil {
 		s.deferred = map[string]deferredSetup{}
 	}
-	s.deferred[declared.mdPath] = deferredSetup{spec: declared.spec, sourceDir: declared.sourceDir}
+	s.deferred[declared.mdPath] = deferredSetup{declared}
 	return nil
 }
 
@@ -156,7 +175,7 @@ func (s *fileSetups) afterParams(ctx flanksourceContext.Context, test FixtureTes
 	if !ok {
 		return result
 	}
-	prepared, err := prepareParamsSetup(ctx, file, deferred, scope, s.host, test.Connections)
+	prepared, err := prepareParamsSetup(ctx, deferred, scope, s.host)
 	if err == nil {
 		s.store(file, prepared)
 		err = exportSetupEnv(scope, prepared)

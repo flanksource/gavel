@@ -3,6 +3,8 @@ package slots
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -18,19 +20,87 @@ func (v *Value) UnmarshalJSON(data []byte) error {
 }
 
 type Config struct {
-	Global         *Value `json:"global,omitempty" yaml:"global,omitempty"`
-	ProjectDefault *Value `json:"projectDefault,omitempty" yaml:"projectDefault,omitempty"`
-	Project        *Value `json:"project,omitempty" yaml:"project,omitempty"`
-	Adaptive       bool   `json:"adaptive,omitempty" yaml:"adaptive,omitempty"`
+	Tools          map[string]Value `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Linters        map[string]Value `json:"linters,omitempty" yaml:"linters,omitempty"`
+	Go             *ToolConfig      `json:"go,omitempty" yaml:"go,omitempty"`
+	Global         *Value           `json:"global,omitempty" yaml:"global,omitempty"`
+	ProjectDefault *Value           `json:"projectDefault,omitempty" yaml:"projectDefault,omitempty"`
+	Project        *Value           `json:"project,omitempty" yaml:"project,omitempty"`
+	Adaptive       bool             `json:"adaptive,omitempty" yaml:"adaptive,omitempty"`
+	// CPUTarget is the busy share of host CPU time adaptive admission steers
+	// toward, a percentage from 10% to 95%.
+	CPUTarget *Value `json:"cpuTarget,omitempty" yaml:"cpuTarget,omitempty"`
 }
 
 type Limits struct {
-	Global   int  `json:"global,omitempty"`
-	Project  int  `json:"project,omitempty"`
-	Adaptive bool `json:"adaptive,omitempty"`
+	Named    map[string]int `json:"named,omitempty"`
+	Pool     string         `json:"pool,omitempty"`
+	Go       ToolLimits     `json:"-"`
+	Global   int            `json:"global,omitempty"`
+	Project  int            `json:"project,omitempty"`
+	Adaptive bool           `json:"adaptive,omitempty"`
+	// CPUTarget is set whenever Adaptive is, as a fraction of CPU time.
+	CPUTarget float64 `json:"cpu_target,omitempty"`
 }
 
-func (l Limits) Enabled() bool { return l.Global > 0 || l.Project > 0 || l.Adaptive }
+// cpuTarget resolves slots.cpuTarget to a fraction, defaulting to DefaultCPUTarget.
+func (c Config) cpuTarget() (float64, error) {
+	if c.CPUTarget == nil {
+		return DefaultCPUTarget, nil
+	}
+	raw := strings.TrimSuffix(string(*c.CPUTarget), "%")
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 10 || n > 95 || strings.ContainsAny(raw, "+- ") {
+		return 0, fmt.Errorf("slots.cpuTarget: expected a percentage from 10%% to 95%%, got %q", *c.CPUTarget)
+	}
+	return float64(n) / 100, nil
+}
+
+func (l Limits) Enabled() bool {
+	return l.Global > 0 || l.Project > 0 || l.Adaptive || len(l.Named) > 0
+}
+
+func (l Limits) ForLinter(name string) Limits {
+	if key := "linters/" + name; l.Named[key] > 0 {
+		return Limits{Pool: key, Named: l.Named}
+	}
+	return l
+}
+
+func (l Limits) ForTool(binary string) Limits {
+	if l.Pool != "" {
+		return l
+	}
+	if key := "tools/" + filepath.Base(binary); l.Named[key] > 0 {
+		return Limits{Pool: key, Named: l.Named}
+	}
+	l.Named = nil
+	return l
+}
+
+const NamePattern = `^[a-zA-Z0-9_+@-][a-zA-Z0-9_+@.-]*$`
+
+var validName = regexp.MustCompile(NamePattern)
+
+func (c Config) namedLimits(cores int) (map[string]int, error) {
+	if len(c.Tools)+len(c.Linters) == 0 {
+		return nil, nil
+	}
+	limits := make(map[string]int)
+	for kind, entries := range map[string]map[string]Value{"tools": c.Tools, "linters": c.Linters} {
+		for name, value := range entries {
+			if !validName.MatchString(name) {
+				return nil, fmt.Errorf("slots.%s: invalid pool name %q", kind, name)
+			}
+			n, err := Parse("slots."+kind+"."+name, value, cores)
+			if err != nil {
+				return nil, err
+			}
+			limits[kind+"/"+name] = n
+		}
+	}
+	return limits, nil
+}
 
 func Parse(key string, value Value, cores int) (int, error) {
 	raw := string(value)
@@ -57,6 +127,17 @@ func Parse(key string, value Value, cores int) (int, error) {
 }
 
 func (c Config) Validate(cores int) error {
+	if _, err := c.namedLimits(cores); err != nil {
+		return err
+	}
+	if _, err := c.cpuTarget(); err != nil {
+		return err
+	}
+	if c.Go != nil {
+		if _, err := c.ToolLimits(cores); err != nil {
+			return err
+		}
+	}
 	for _, field := range []struct {
 		key   string
 		value *Value
@@ -78,13 +159,24 @@ func Resolve(global, project Config, cores int) (Limits, error) {
 		return Limits{}, err
 	}
 	limits := Limits{Adaptive: global.Adaptive}
+	tools, err := global.ToolLimits(cores)
+	if err != nil {
+		return Limits{}, err
+	}
+	limits.Go = tools
+	limits.Named, err = global.namedLimits(cores)
+	if err != nil {
+		return Limits{}, err
+	}
 	if limits.Adaptive {
 		if cores < 1 {
 			return Limits{}, fmt.Errorf("slots.adaptive: effective CPU count must be positive, got %d", cores)
 		}
 		limits.Global = cores
+		if limits.CPUTarget, err = global.cpuTarget(); err != nil {
+			return Limits{}, err
+		}
 	}
-	var err error
 	if global.Global != nil {
 		limits.Global, err = Parse("slots.global", *global.Global, cores)
 		if err != nil {

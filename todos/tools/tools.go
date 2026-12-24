@@ -104,6 +104,23 @@ type Run struct {
 	writes  []todos.ToolWrite
 	plan    string
 	threads []string
+	// superseded is set when the run's PR turned out to be already in its base
+	// and was closed instead of pushed.
+	superseded bool
+}
+
+// MarkPRSuperseded records that the run's PR was already in its base and was closed.
+func (r *Run) MarkPRSuperseded() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.superseded = true
+}
+
+// PRSuperseded reports whether the run closed its PR as already in its base.
+func (r *Run) PRSuperseded() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.superseded
 }
 
 func (r *Run) record(name string, todo *types.TODO) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -38,6 +39,7 @@ func (r *testCommandRun) startUI(cancelRun context.CancelFunc, gitInfo *testui.S
 	uiServer.BeginRun("initial")
 	opts.FixturePrompter, opts.FixtureRunID = uiServer.Prompter(), uiServer.PromptOwner()
 	uiServer.SetConnectionCatalog(opts.WorkDir)
+	uiServer.SetFormHistory(fixtureFormHistory(opts.Dirs.StateRoot))
 	pageRuntime, err := pageRuntimeOptions(opts.WorkDir, opts.Dev)
 	if err != nil {
 		return err
@@ -53,6 +55,36 @@ func (r *testCommandRun) startUI(cancelRun context.CancelFunc, gitInfo *testui.S
 		}
 	}
 	return nil
+}
+
+// serveFixtureEditor serves the fixture editor (`gavel fixtures --ui --edit`)
+// until the run is stopped. Nothing runs until the editor asks for a file.
+func (r *testCommandRun) serveFixtureEditor() (any, error) {
+	if !r.opts.UI {
+		return nil, fmt.Errorf("the fixture editor is served by the --ui dashboard; it needs --ui")
+	}
+	err := uiServer.SetFixtureEdit(testui.FixtureEditOptions{Roots: r.opts.FixtureEditRoots, Schema: fixtureEditorSchema(r.opts.WorkDir)})
+	if err != nil {
+		return nil, err
+	}
+	uiServer.MarkDone()
+	r.succeeded = true
+	<-r.stop.Done()
+	return nil, nil
+}
+
+// fixtureEditRerun scopes an editor rerun to the one file it names, under
+// the editor's roots; the editor never reruns its whole selection.
+func fixtureEditRerun(req testui.RerunRequest) (testui.RerunRequest, error) {
+	if req.Fixture == "" {
+		return req, testui.BadRerunRequest{Reason: "the fixture editor runs one fixture file at a time: name it in fixture"}
+	}
+	file, err := uiServer.ResolveFixtureEditPath(req.Fixture)
+	if err != nil {
+		return req, testui.BadRerunRequest{Reason: err.Error()}
+	}
+	req.Fixture = file
+	return req, nil
 }
 
 func testUIRerunUpdates() (chan []parsers.Test, <-chan struct{}) {
@@ -73,6 +105,13 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 	uiServer.SetRerunFunc(func(req testui.RerunRequest, output *testui.RerunOutputBuffer) error {
 		// Refused before anything runs, so the last run stays on screen.
 		before := uiServer.Snapshot()
+		editing := len(opts.FixtureEditRoots) > 0 && !req.Lint
+		if editing {
+			var err error
+			if req, err = fixtureEditRerun(req); err != nil {
+				return err
+			}
+		}
 		if opts.FixtureRunner != nil && req.FromStep != "" {
 			file := absoluteFixtureFile(req.Fixture, opts.FixtureCommand.Cwd)
 			if !hasFixtureFile(before.Tests, file, opts.FixtureCommand.Cwd) {
@@ -114,6 +153,9 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 		}
 		updates, streamed := testUIRerunUpdates()
 		rerunOpts := prepareRerunOptions(opts, req, fixture, updates)
+		if editing && fixture.Resume == nil {
+			rerunOpts = fixture.scope(rerunOpts, req.Fixture)
+		}
 		rerunOpts.FixtureRunID = uiServer.PromptOwner()
 		rerunOpts.Context = rerunCtx
 		rerunOpts.OutputTee = output.StdoutWriter()

@@ -3,6 +3,7 @@ package fixtures
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky/task"
@@ -196,11 +197,11 @@ func ResultDetail(result *FixtureResult) json.RawMessage {
 	// A typed (YAML/JSON) step's record: which step it was, what it produced and
 	// exported, how its wait went, every Execute attempt and what a background
 	// watcher saw.
-	for _, key := range []string{"step", "foreach", "iteration", "iterationInput", "outputs", ViewMetadataKey, FormMetadataKey, ViolationMetadataKey, QueryMetadataKey, FilesMetadataKey, "exports", "wait", "attempts", "events", "background", "source", "reused"} {
+	for _, key := range []string{"step", "runsOn", "foreach", "iteration", "iterationInput", "outputs", ViewMetadataKey, FormMetadataKey, ViolationMetadataKey, QueryMetadataKey, FilesMetadataKey, "exports", "wait", "attempts", "events", "background", "source", "reused"} {
 		if value, ok := result.Metadata[key]; ok {
 			if key == "attempts" {
 				if attempts, typed := value.([]AttemptReport); typed {
-					value = attemptDetails(attempts)
+					value = attemptDetails(result, attempts)
 				}
 			}
 			detail[key] = value
@@ -216,7 +217,10 @@ func ResultDetail(result *FixtureResult) json.RawMessage {
 	return raw
 }
 
-func attemptDetails(attempts []AttemptReport) []map[string]any {
+// attemptDetails are the attempts as the detail of result, their step, carries
+// them. A step that ran once without a wait produced what its attempt did, so
+// the attempt does not repeat the outputs and view the step already holds.
+func attemptDetails(result *FixtureResult, attempts []AttemptReport) []map[string]any {
 	details := make([]map[string]any, 0, len(attempts))
 	for _, attempt := range attempts {
 		entry := map[string]any{"attempt": attempt.Attempt, "status": attempt.Status, "durationMs": attempt.DurationMs}
@@ -224,7 +228,16 @@ func attemptDetails(attempts []AttemptReport) []map[string]any {
 			entry["error"] = attempt.Error
 		}
 		if attempt.Result != nil {
-			entry["result"] = VerifyNodeFrom(attempt.Result)
+			recorded := *attempt.Result
+			if _, waited := result.Metadata["wait"]; len(attempts) == 1 && !waited {
+				recorded.Metadata = maps.Clone(recorded.Metadata)
+				for _, key := range []string{"outputs", ViewMetadataKey} {
+					if _, held := result.Metadata[key]; held {
+						delete(recorded.Metadata, key)
+					}
+				}
+			}
+			entry["result"] = VerifyNodeFrom(&recorded)
 		}
 		details = append(details, entry)
 	}

@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/anmitsu/go-shlex"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/clicky/task"
 	commonsCtx "github.com/flanksource/commons/context"
@@ -64,6 +68,7 @@ func (o *TestOrchestrator) goPackageOptions(framework Framework, pkg string, opt
 	if environment, ok := o.prepared[preparedPackage{framework, pkg}]; ok {
 		runtime = (processruntime.Options{Env: environment.Variables()}).Merge(runtime)
 	}
+	runtime.Slots = runtime.Slots.ForTool("go")
 	return runtime, opts, nil
 }
 
@@ -181,12 +186,15 @@ func (o *TestOrchestrator) planUnfocusedGoBatch(base goBatchPlan) ([]goBatchPlan
 // at once (-p) and returns the -p it may use: 0 with slots disabled, else the granted
 // count (or the wanted one when running on an inherited lease).
 func (o *TestOrchestrator) acquireGoBatchSlots(ctx commonsCtx.Context, plan goBatchPlan) (*slots.Lease, int, error) {
+	if !plan.runtime.Slots.Enabled() {
+		return nil, 0, nil
+	}
 	wanted, err := goBatchParallelism(plan)
 	if err != nil {
 		return nil, 0, err
 	}
 	lease, err := o.acquireSlots(ctx, slots.Request{Limits: plan.runtime.Slots, WorkDir: o.WorkDir, Command: "go test " + strings.Join(plan.targets, " "), Count: wanted})
-	if err != nil || !plan.runtime.Slots.Enabled() {
+	if err != nil {
 		return lease, 0, err
 	}
 	if granted := lease.Count(); granted > 0 && granted < wanted {
@@ -508,12 +516,44 @@ func goImportPrefix(workDir string) (string, error) {
 }
 
 // goBatchParallelism is how many test binaries a batch wants to run at once:
-// its own -p, or go test's default of GOMAXPROCS.
+// explicit -p overrides GOFLAGS, which overrides Go's default.
 func goBatchParallelism(plan goBatchPlan) (int, error) {
 	if plan.opts.Parallel > 0 {
 		return plan.opts.Parallel, nil
 	}
-	return goruntime.GOMAXPROCS(0), nil
+	flags, ok := plan.runtime.Env["GOFLAGS"]
+	if !ok {
+		flags = os.Getenv("GOFLAGS")
+	}
+	if flags == "" {
+		cmd := osexec.Command(prepare.ResolveExecutable("go", plan.runtime.Env["PATH"]), "env", "GOFLAGS")
+		cmd.Dir = plan.opts.Cwd
+		cmd.Env = cmd.Environ()
+		for name, value := range plan.runtime.Env {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+		output, err := cmd.Output()
+		if err != nil {
+			return 0, fmt.Errorf("go env GOFLAGS: %w", err)
+		}
+		flags = strings.TrimSpace(string(output))
+	}
+	args, err := shlex.Split(flags, true)
+	if err != nil {
+		return 0, fmt.Errorf("parse GOFLAGS: %w", err)
+	}
+	parallel := goruntime.GOMAXPROCS(0)
+	for _, arg := range args {
+		name, value, _ := strings.Cut(arg, "=")
+		if name != "-p" && name != "--p" {
+			continue
+		}
+		parallel, err = strconv.Atoi(value)
+		if err != nil || parallel < 1 {
+			return 0, fmt.Errorf("GOFLAGS %s: expected a positive number", arg)
+		}
+	}
+	return parallel, nil
 }
 
 // buildGoBatchCommand runs the batch with -p=parallel when parallel is

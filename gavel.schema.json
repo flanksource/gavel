@@ -15,6 +15,9 @@
         "endpoint": {
           "type": "string"
         },
+        "profile": {
+          "type": "string"
+        },
         "region": {
           "type": "string"
         },
@@ -337,6 +340,9 @@
           "type": "string"
         },
         "endpoint": {
+          "type": "string"
+        },
+        "profile": {
           "type": "string"
         },
         "region": {
@@ -2520,12 +2526,20 @@
       "additionalProperties": false,
       "description": "Settings for `gavel commit`.",
       "properties": {
+        "addMetadata": {
+          "description": "Append Gavel-Issue-Id and Claude-Session-Id trailers when available. Enabled by default. Override with --add-metadata=true or --add-metadata=false.",
+          "type": "boolean"
+        },
         "allow": {
           "description": "Paths allowed through even when a broader commit.gitignore glob matches. Useful for generated artifacts you intentionally commit. Appended and deduped across layers.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "autosquash": {
+          "description": "Fold fixup commits into their targets with an automatic rebase after gavel commit --fixup. Enabled by default.",
+          "type": "boolean"
         },
         "fix": {
           "additionalProperties": false,
@@ -2712,6 +2726,64 @@
             "additionalProperties": false,
             "description": "A commit hook.",
             "properties": {
+              "connections": {
+                "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                "items": {
+                  "oneOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "access": {
+                          "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                          "enum": [
+                            "stored",
+                            "temporary"
+                          ]
+                        },
+                        "connection": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "env": {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                          "type": "object"
+                        },
+                        "mode": {
+                          "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                          "enum": [
+                            "direct",
+                            "proxied"
+                          ]
+                        },
+                        "scope": {
+                          "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                          "type": "object"
+                        },
+                        "ttl": {
+                          "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "connection"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
               "files": {
                 "description": "Glob patterns; the hook runs only when staged files match one of them. Runs unconditionally when omitted.",
                 "items": {
@@ -2761,6 +2833,15 @@
         "maxCommits": {
           "description": "Maximum number of commits AI grouping may produce. 0 uses the built-in default.",
           "type": "integer"
+        },
+        "mergeType": {
+          "description": "Method used when you request auto-merge. Defaults to rebase. This setting leaves auto-merge off until requested.",
+          "enum": [
+            "rebase",
+            "merge",
+            "squash"
+          ],
+          "type": "string"
         },
         "message": {
           "additionalProperties": false,
@@ -2960,6 +3041,16 @@
             "object"
           ],
           "x-prompt-id": "commit.squash"
+        },
+        "stage": {
+          "description": "Default selection for gavel commit. Session uses the current agent's edits or the index. Unstaged adds tracked changes. All also includes untracked files.",
+          "enum": [
+            "session",
+            "staged",
+            "unstaged",
+            "all"
+          ],
+          "type": "string"
         },
         "summary": {
           "additionalProperties": false,
@@ -3555,6 +3646,64 @@
                   "additionalProperties": false,
                   "description": "A preparation command.",
                   "properties": {
+                    "connections": {
+                      "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "access": {
+                                "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                "enum": [
+                                  "stored",
+                                  "temporary"
+                                ]
+                              },
+                              "connection": {
+                                "oneOf": [
+                                  {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "env": {
+                                "additionalProperties": {
+                                  "type": "string"
+                                },
+                                "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                "type": "object"
+                              },
+                              "mode": {
+                                "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                "enum": [
+                                  "direct",
+                                  "proxied"
+                                ]
+                              },
+                              "scope": {
+                                "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                "type": "object"
+                              },
+                              "ttl": {
+                                "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connection"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
                     "env": {
                       "description": "Names of environment variables that affect the prepared output.",
                       "items": {
@@ -3857,6 +4006,64 @@
                     "additionalProperties": false,
                     "description": "A preparation command.",
                     "properties": {
+                      "connections": {
+                        "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "access": {
+                                  "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                  "enum": [
+                                    "stored",
+                                    "temporary"
+                                  ]
+                                },
+                                "connection": {
+                                  "oneOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "env": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                  "type": "object"
+                                },
+                                "mode": {
+                                  "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                  "enum": [
+                                    "direct",
+                                    "proxied"
+                                  ]
+                                },
+                                "scope": {
+                                  "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                  "type": "object"
+                                },
+                                "ttl": {
+                                  "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "connection"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
                       "env": {
                         "description": "Names of environment variables that affect the prepared output.",
                         "items": {
@@ -4129,6 +4336,64 @@
                     "additionalProperties": false,
                     "description": "A preparation command.",
                     "properties": {
+                      "connections": {
+                        "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "access": {
+                                  "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                  "enum": [
+                                    "stored",
+                                    "temporary"
+                                  ]
+                                },
+                                "connection": {
+                                  "oneOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "env": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                  "type": "object"
+                                },
+                                "mode": {
+                                  "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                  "enum": [
+                                    "direct",
+                                    "proxied"
+                                  ]
+                                },
+                                "scope": {
+                                  "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                  "type": "object"
+                                },
+                                "ttl": {
+                                  "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "connection"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
                       "env": {
                         "description": "Names of environment variables that affect the prepared output.",
                         "items": {
@@ -4388,6 +4653,64 @@
         "additionalProperties": false,
         "description": "A hook step.",
         "properties": {
+          "connections": {
+            "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+            "items": {
+              "oneOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                      "enum": [
+                        "stored",
+                        "temporary"
+                      ]
+                    },
+                    "connection": {
+                      "oneOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "env": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                      "type": "object"
+                    },
+                    "mode": {
+                      "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                      "enum": [
+                        "direct",
+                        "proxied"
+                      ]
+                    },
+                    "scope": {
+                      "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                      "type": "object"
+                    },
+                    "ttl": {
+                      "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Optional display name for the step.",
             "type": "string"
@@ -5031,6 +5354,64 @@
         "additionalProperties": false,
         "description": "A hook step.",
         "properties": {
+          "connections": {
+            "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+            "items": {
+              "oneOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                      "enum": [
+                        "stored",
+                        "temporary"
+                      ]
+                    },
+                    "connection": {
+                      "oneOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "env": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                      "type": "object"
+                    },
+                    "mode": {
+                      "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                      "enum": [
+                        "direct",
+                        "proxied"
+                      ]
+                    },
+                    "scope": {
+                      "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                      "type": "object"
+                    },
+                    "ttl": {
+                      "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Optional display name for the step.",
             "type": "string"
@@ -5345,6 +5726,36 @@
                   "serviceAccount": {
                     "description": "Service account the pod runs as.",
                     "type": "string"
+                  },
+                  "tools": {
+                    "description": "Files copied from other images into the pod before it starts, on the PATH of every command gavel runs there.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "A file an init container copies out of image with `cp \u003cpath\u003e /opt/gavel/tools/\u003cname\u003e`, so the image needs cp.",
+                      "properties": {
+                        "image": {
+                          "description": "Image the file is copied from.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "File name on PATH, unique among the tools: lowercase letters, digits and '-'.",
+                          "maxLength": 58,
+                          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                          "type": "string"
+                        },
+                        "path": {
+                          "description": "Absolute path of the file inside image.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "image",
+                        "path"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -5356,6 +5767,12 @@
                 "additionalProperties": false,
                 "description": "Hosted workspace runner. Use ssh://ws@host:port/owner/repo.",
                 "properties": {
+                  "dashboardPort": {
+                    "description": "Private HTTP port served directly by the runner host.",
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "identity": {
                     "description": "Private key path used to authenticate. Defaults to the keys offered by ssh-agent.",
                     "type": "string"
@@ -5383,6 +5800,12 @@
                 "additionalProperties": false,
                 "description": "A host running the `gavel ssh serve` service.",
                 "properties": {
+                  "dashboardPort": {
+                    "description": "Private HTTP port served directly by the runner host.",
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "identity": {
                     "description": "Private key path used to authenticate. Defaults to the keys offered by ssh-agent.",
                     "type": "string"
@@ -5511,6 +5934,20 @@
           "description": "Enable CPU and memory pressure scheduling and terminate supervised tests during sustained swap activity. Read only from ~/.gavel.yaml. When global is omitted, the effective CPU count is the ceiling.",
           "type": "boolean"
         },
+        "cpuTarget": {
+          "description": "Busy share of host CPU time adaptive admission steers toward, from 10% to 95%; defaults to 75%. Read only from ~/.gavel.yaml.",
+          "oneOf": [
+            {
+              "maximum": 95,
+              "minimum": 10,
+              "type": "integer"
+            },
+            {
+              "pattern": "^([1-8][0-9]|9[0-5])%?$",
+              "type": "string"
+            }
+          ]
+        },
         "global": {
           "description": "Maximum across all projects; read only from ~/.gavel.yaml. Project configuration cannot override it. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
           "oneOf": [
@@ -5523,6 +5960,63 @@
               "type": "string"
             }
           ]
+        },
+        "go": {
+          "additionalProperties": false,
+          "description": "Independent machine-wide pools for gavel-go-tool, configured in ~/.gavel.yaml.",
+          "properties": {
+            "adaptive": {
+              "description": "Scale Go tool capacity with host pressure and pause new tools while swapping.",
+              "type": "boolean"
+            },
+            "compile": {
+              "description": "Maximum concurrent Go compilers. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+              "oneOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                  "type": "string"
+                }
+              ]
+            },
+            "link": {
+              "description": "Maximum concurrent Go linkers. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+              "oneOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "linters": {
+          "additionalProperties": {
+            "description": "Maximum concurrent invocations. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+            "oneOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Independent machine-wide limits by canonical linter name in ~/.gavel.yaml. Linter pools take precedence over tools. Unmatched commands use shared slots.",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9_+@-][a-zA-Z0-9_+@.-]*$"
+          },
+          "type": "object"
         },
         "project": {
           "description": "Project's maximum, overriding the home projectDefault; it never bypasses the global pool. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
@@ -5549,6 +6043,26 @@
               "type": "string"
             }
           ]
+        },
+        "tools": {
+          "additionalProperties": {
+            "description": "Maximum concurrent invocations. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+            "oneOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Independent machine-wide limits by executable basename in ~/.gavel.yaml. Linter pools take precedence over tools. Unmatched commands use shared slots.",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9_+@-][a-zA-Z0-9_+@.-]*$"
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -6189,6 +6703,64 @@
                   "additionalProperties": false,
                   "description": "A preparation command.",
                   "properties": {
+                    "connections": {
+                      "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "access": {
+                                "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                "enum": [
+                                  "stored",
+                                  "temporary"
+                                ]
+                              },
+                              "connection": {
+                                "oneOf": [
+                                  {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "env": {
+                                "additionalProperties": {
+                                  "type": "string"
+                                },
+                                "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                "type": "object"
+                              },
+                              "mode": {
+                                "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                "enum": [
+                                  "direct",
+                                  "proxied"
+                                ]
+                              },
+                              "scope": {
+                                "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                "type": "object"
+                              },
+                              "ttl": {
+                                "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connection"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
                     "env": {
                       "description": "Names of environment variables that affect the prepared output.",
                       "items": {

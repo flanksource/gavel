@@ -59,13 +59,24 @@ flagged rather than silently ignored.
 
 ## Machine-wide slots
 
-`slots.global` and `slots.projectDefault` are read only from `~/.gavel.yaml`. A project's layered `.gavel.yaml` may set `slots.project` to override its default share; the global limit still applies. Each linter invocation and fixture command needs one slot in both configured pools. A batched `go test` (such as `./...`) takes up to one slot per test binary it runs in parallel (its `-p`, by default `GOMAXPROCS`), downgraded to the slots that are free (at least one) rather than waiting for all of them, and runs with `-p` set to the slots it got. Linked worktrees share a project pool identified by their canonical git common directory.
+Run `gavel slots configure` to edit the global ceiling, default project share, Go compiler and linker limits, and the two adaptive scheduling settings in `~/.gavel.yaml`. Use `gavel slots configure --project` to edit only the current repository's override. Clear a limit to remove it. Review the YAML and choose **Save** to apply the change. **Cancel** leaves the file untouched. Go commands also need the [Go tool hook](#go-compiler-and-linker-limits).
+
+`slots.global` and `slots.projectDefault` are read only from `~/.gavel.yaml`. A project's layered `.gavel.yaml` may set `slots.project` to override its default share; the global limit still applies. Commands without a dedicated pool need one slot in each configured shared pool. A batched `go test` (such as `./...`) takes up to one slot per test binary it runs in parallel (its `-p`, by default `GOMAXPROCS`), downgraded to the slots that are free (at least one) rather than waiting for all of them, and runs with `-p` set to the slots it got. Linked worktrees share a project pool identified by their canonical git common directory.
+
+Use **Add linter** in `gavel slots configure` to select a built-in or custom linter from the current repository. Use **Add tool** to enter an executable basename. Set a count or CPU percentage, review the preview and save. Clear a limit to remove that pool.
+
+Each entry under `slots.linters` or `slots.tools` in `~/.gavel.yaml` creates an independent machine-wide pool. Gavel checks the canonical linter name first, then the executable basename. For example, commit scans and `gavel lint secrets` share `linters/betterleaks` even with a custom executable. These pools have fixed capacity independent of global, project and adaptive limits. Run `gavel slots` to see configured capacity, holders and waiters.
 
 ```yaml
 # ~/.gavel.yaml
 slots:
   global: 8
   projectDefault: 50%
+  linters:
+    betterleaks: 2
+    golangci-lint: 1
+  tools:
+    terraform: 2
 ```
 
 Set `slots: {project: 2}` in a repository's `.gavel.yaml` to cap that project at two subprocesses. Values must be positive integers or percentages from `1%` to `100%` of CPU cores, rounded down with a minimum of one. Invalid values fail with their key name. Omitted pools are unlimited; with no slots configured, no locks are taken.
@@ -80,20 +91,61 @@ Enable `slots.adaptive` in the execution user's `~/.gavel.yaml` on Linux or macO
 slots:
   adaptive: true
   global: 75%
+  cpuTarget: 75%
 ```
 
-Every two seconds, Gavel samples CPU and memory pressure and swap activity in the shared slot cache. Sustained CPU or memory pressure reduces new admissions. Active swap-out, or swap-in with memory pressure, pauses admissions. Two consecutive intervals trigger a stop of one supervised test process group at a time, starting with the largest slot grant. A Go batch stops as a unit. Interrupted work is reported as `host-swapping` and remains eligible for rerun. After 20 healthy seconds, Gavel admits one slot and restores more capacity gradually.
+Gavel steers capacity to keep host CPU near `slots.cpuTarget`, which defaults to 75% and accepts 10% to 95%. Every two seconds it measures the busy share of CPU time, split into user and kernel time, along with swap-in and swap-out rates and memory pressure. On macOS memory pressure is the kernel's level. Linux also reads available memory, CPU and memory stalls, and cgroup throttling. These signals are judged together:
+
+- **Grow**: busy CPU is below the target with no memory strain or heavy swap-out. After three such samples, capacity grows in proportion to the remaining headroom. Swap-in alone never blocks growth, and neither does a macOS memory warning on its own.
+- **Hold**: busy CPU is within 10 points above the target. Capacity stays where it is.
+- **Shrink**: busy CPU is more than 10 points above the target, Linux reports CPU stalls (`cpu-pressure`), the kernel takes 40% or more of CPU time (`kernel-pressure`), or memory is strained (`memory-pressure`). Memory counts as strained when macOS reports critical pressure, when a macOS warning comes with heavy swap-out or with kernel time at or above user time, or when Linux reports memory stalls or less than 10% available memory. CPU and kernel pressure shrink capacity by a quarter after three consecutive samples. Memory pressure takes six. At least one slot stays available.
+- **Thrashing**: memory is strained, swap-out is at least 1 MiB/s and kernel time is at or above user time. Admission pauses at once. Two consecutive intervals stop one supervised test process group at a time, starting with the largest slot grant. A Go batch stops as a unit. Interrupted work is reported as `host-swapping` and remains eligible for rerun. When thrashing clears, Gavel reopens one slot and grows from there.
+
+On macOS the memory-pressure sysctls are unavailable inside agent sandboxes, so Gavel samples through a persistent slots daemon. The first adaptive process starts it, and later processes reach it at `slots/daemon.sock` in the Gavel cache. A daemon started inside a sandbox inherits that sandbox and cannot sample, so run `gavel slots daemon start` from an unsandboxed terminal first. Then allow the agent to connect to the socket path, for example with Codex's `allow-unix-socket` setting. `gavel slots daemon status` shows whether the daemon listens, whether its probe works and any backoff. `gavel slots daemon stop` stops it. `gavel slots daemon --stdio` serves the same protocol over stdin and stdout. When a newer Gavel finds a daemon started from an older binary that speaks a different protocol, it stops that daemon and starts its own. Linux samples in-process because it reads the caller's own cgroups.
+
+If the daemon cannot start or sample, `gavel-go-tool` builds at the static `compile` and `link` limits instead of failing. It prints nothing, because the Go build cache would replay the message on every cached build. Instead it backs off before trying again, starting at 30 seconds and doubling up to 30 minutes. The backoff persists in the cache, so a broken probe costs one attempt per window rather than one per compile. A successful sample or `gavel slots daemon start` clears it.
+
+### Go compiler and linker limits
+
+On macOS and Linux, independent Go commands can share compiler and linker limits. Install the wrapper from the Gavel source checkout with `go install ./cmd/gavel-go-tool` or `make install`. Add these keys under `slots` in `~/.gavel.yaml` on the machine running Go.
+
+```yaml
+slots:
+  go:
+    compile: 4
+    link: 1
+    adaptive: true
+```
+
+`compile` and `link` accept positive counts or CPU percentages. Configure at least one. An omitted tool runs without a limit. `slots.go.adaptive` defaults to false. When enabled it scales each ceiling with the host pressure controller, keeps at least one slot per tool during ordinary pressure and pauses new tools while the host thrashes. It leaves running tools alone. The separate `slots.adaptive` setting controls supervised test interruption.
+
+With the install directory on PATH, add the hook to the environment of each participating shell or IDE. Run this once after setting your other Go flags.
+
+```sh
+export GOFLAGS="$(go env GOFLAGS) -toolexec=$(command -v gavel-go-tool)"
+go env GOFLAGS
+gavel slots
+```
+
+Use the same user cache directory across processes. The hook runs for builds, tests and installs that honor these flags, including nested Go commands under a Gavel lease. It passes version queries and other tools through unchanged. Each tool holds a separate OS lock until it exits. Direct tool invocations and commands that replace the hook bypass the caps. Remove the hook from `GOFLAGS` before uninstalling the binary or removing its configuration.
 
 ### Seeing who holds slots
 
-`gavel slots` lists every pool with the processes holding a slot and those queued for one. `--project` keeps only the global pool and the current repository's, and `--format json` suits scripts.
+`gavel slots` shows live CPU, memory and swap bars even when adaptive scheduling is off. CPU shows the share of time spent in user code, the kernel and idle across all cores. Memory and swap show used and total bytes. These bars measure the whole machine, including processes outside Gavel.
 
-Adaptive pools also show the current slot limit, configured ceiling, pressure reason, sample age and swap rates.
+The summary shows global and Go tool capacity, running processes and queued requests. The table groups slots held by the same lease into one row and shows each waiting request separately. Directory names include enough parent directories to distinguish checkouts with the same name.
+
+Adaptive pools show the effective limit, configured ceiling, pressure reason and sample age. Swap arrows show bytes per second out (↑) and in (↓). Use `--all` to include idle pools, `--verbose` for individual slots and `--project` for machine-wide pools and the current repository. JSON always includes individual slots and idle pools with full directory paths, stable pool IDs and numeric swap rates when available.
 
 ```bash
 gavel slots
+gavel slots --all --verbose
 gavel slots --project --format json
+gavel slots cleanup --dry-run
+gavel slots cleanup
 ```
+
+Gavel checks for stale project pools at most once an hour when acquiring slots or listing pools. An unused pool becomes eligible after 30 days of inactivity if the Git common directory still exists, or 24 hours after Gavel first observes it missing. A returning repository resets the missing timer. Cleanup skips active pools and removes only project slot metadata. Use `gavel slots cleanup --dry-run` to preview eligible pools or `gavel slots cleanup` to run a sweep immediately.
 
 Each running `gavel test`, `gavel lint` and `gavel fixtures` also publishes its status to `status/<pid>.json` in the cache directory. The status carries the run's test counts, the same task-group progress the test UI shows (test packages, linters, prompt lint, fixtures), the tasks running now, and the slots the process holds or waits for. The file is rewritten when anything changes and removed when the run ends. Once a run has lasted 30 seconds it also serves the status on `status/<pid>.sock`: `GET /status` returns it, and `GET /status/stream` streams each change as a server-sent event. `telltale top` reads these to show each gavel process's progress and slots live. Other tools can use the Go client in `github.com/flanksource/gavel/sdk/status`.
 
@@ -290,8 +342,32 @@ A file's schema is, in order: the `--schema` / `lint.options.schema` override, i
 
 Settings for `gavel commit`.
 
+To disable automatic issue and session trailers for all projects, set the following in `~/.gavel.yaml`. Use `true` in a project's `.gavel.yaml` to enable them again for that project.
+
+```yaml
+commit:
+  addMetadata: false
+```
+
+In **Settings → Commit**, choose **Enabled**, **Disabled** or **Inherit** for **Add metadata** at the User or Project level. Inherit removes the override from that file. The setting also applies to automated TODO and pull request fixture commits. For a single commit, use `--add-metadata=true` or `--add-metadata=false`. Disabling trailers leaves session-based file selection unchanged.
+
+You can also set how Gavel selects files, handles fixups and merges PRs. For example, these preferences limit commits to staged changes, leave fixups separate and select a merge commit when you explicitly request auto-merge.
+
+```yaml
+commit:
+  stage: staged
+  autosquash: false
+  mergeType: merge
+```
+
+Select **Inherit** to remove a preference from the current layer. CLI flags override project settings, which override user settings. Explicit file lists, dashboard snapshots and automated TODO file selection keep their own scope. Without a staging preference, `gavel commit -A` uses the current index if it contains changes and otherwise stages all eligible files. The worktree commit command defaults to staged files for a single commit.
+
 | Key | Type | Default | Merge | Description |
 | --- | --- | --- | --- | --- |
+| `commit.addMetadata` | bool | `true` | last explicit value wins | Append `Gavel-Issue-Id` and `Claude-Session-Id` when available. |
+| `commit.stage` | string | `session` | last explicit value wins | Choose `session`, `staged`, `unstaged` (tracked changes) or `all` (including eligible untracked files). Use `--stage` for a single run or a specific session ID. |
+| `commit.autosquash` | bool | `true` | last explicit value wins | Automatically rebase after `gavel commit --fixup`. Override with `--no-autosquash` or `--no-autosquash=false`. |
+| `commit.mergeType` | string | `rebase` | last explicit value wins | Choose `rebase`, `merge` or `squash` for `gavel commit --push --auto-merge`, worktree pushes and the Open PR dialog. Override with `--merge-type`. |
 | `commit.message` | prompt override | built-in | field-wise over `ai` | AI spec for commit-message generation. |
 | `commit.squash` | prompt override | built-in | field-wise over `ai` | Consolidates messages for `gavel commit --since`; takes `messages` as input. |
 | `commit.grouping` | prompt override | built-in | field-wise over `ai` | AI spec for AI commit grouping (`gavel commit -G`). |

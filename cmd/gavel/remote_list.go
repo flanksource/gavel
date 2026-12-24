@@ -14,8 +14,9 @@ import (
 
 // RunnerRow is one configured runner in `gavel remote list`.
 type RunnerRow struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
+	DashboardPort uint16 `json:"dashboardPort,omitempty"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
 	// Where is an ssh or https runner's url, a container or pod runner's image.
 	Where   string `json:"where"`
 	WorkDir string `json:"workdir,omitempty"`
@@ -32,13 +33,18 @@ func (RunnerRow) Columns() []api.ColumnDef {
 		clicky.Column("name").Label("Runner").Build(),
 		clicky.Column("kind").Label("Kind").Build(),
 		clicky.Column("where").Label("URL/Image").Build(),
+		clicky.Column("dashboardPort").Label("Dashboard port").Build(),
 		clicky.Column("workdir").Label("Workdir").Build(),
 		clicky.Column("sync").Label("Sync").Build(),
 	}
 }
 
 func (r RunnerRow) Row() map[string]any {
-	return map[string]any{"name": clicky.Text(r.Name, "font-bold"), "kind": r.Kind, "where": r.Where, "workdir": r.WorkDir, "sync": r.Sync}
+	port := ""
+	if r.DashboardPort != 0 {
+		port = fmt.Sprint(r.DashboardPort)
+	}
+	return map[string]any{"name": clicky.Text(r.Name, "font-bold"), "kind": r.Kind, "where": r.Where, "workdir": r.WorkDir, "sync": r.Sync, "dashboardPort": port}
 }
 
 func runRemoteList(_ context.Context, opts RemoteStatusOptions) (any, error) {
@@ -65,6 +71,11 @@ func runnerRows(runners map[string]verify.RemoteRunner) RunnerRows {
 		case r.Kubernetes != nil:
 			row.Where, row.WorkDir, row.Sync = r.Kubernetes.Image, r.Root(), r.SyncMode()
 		case r.SSH != nil, r.Proxy != nil:
+			if r.SSH != nil {
+				row.DashboardPort = r.SSH.DashboardPort
+			} else {
+				row.DashboardPort = r.Proxy.DashboardPort
+			}
 			row.Sync = verify.SyncGit
 		}
 		rows = append(rows, row)

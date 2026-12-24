@@ -66,6 +66,11 @@ func (p *prExecution) configure(prepared *preparedStep) error {
 	}
 	workflow.Commits = []api.Commit{{On: api.CommitOnTurn, Mode: api.CommitModeCommit, Stage: api.CommitStageWorktree, Gates: api.CommitGatesFull}}
 	spec.Workflow = &workflow
+	if p.target.RebaseBase != "" {
+		tools := api.Tools{"claude:Bash(git add:*)": api.ToolPolicyAllow}
+		maps.Copy(tools, spec.Permissions.Tools)
+		spec.Permissions.Tools = tools
+	}
 	spec.Prompt.Metadata = maps.Clone(spec.Prompt.Metadata)
 	if spec.Prompt.Metadata == nil {
 		spec.Prompt.Metadata = map[string]string{}
@@ -117,6 +122,12 @@ func (h *Host) resolvePR(ctx context.Context, todo *types.TODO, class types.RunM
 	target, err := provider.TargetOf(snapshot.PR)
 	if err != nil {
 		return nil, err
+	}
+	if class == types.ModeRun && (snapshot.PR.IsConflicting() || snapshot.PR.MergeState == "DIRTY") {
+		if snapshot.PR.BaseRefOID == "" {
+			return nil, fmt.Errorf("conflicting PR #%d has no base SHA for rebase", number)
+		}
+		target.RebaseBase = snapshot.PR.BaseRefOID
 	}
 	return &prExecution{client: client, number: number, snapshot: snapshot, openThreads: openThreads(snapshot), target: target, workDir: workDir, write: class == types.ModeRun}, nil
 }

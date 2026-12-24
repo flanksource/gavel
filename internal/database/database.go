@@ -369,20 +369,10 @@ func resolveDSN() (string, string, error) {
 	}
 }
 
+// resolveEmbeddedDSN starts Gavel's embedded cluster or reuses the running one
+// through commons-db, which also saves and loads its performance diagnostics
+// settings. A reused server's closer is a no-op, so the hook never stops it.
 func resolveEmbeddedDSN() (string, string, error) {
-	if running, err := service.FindRunningEmbeddedPostgres(); err != nil {
-		logger.V(1).Infof("probe running embedded postgres: %v", err)
-	} else if running != nil {
-		logger.Debugf("reusing embedded postgres (pid=%d, port=%d)", running.PID, running.Port)
-		dsn := service.EmbeddedDSN(running.Port)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := commonsdb.EnsurePerformanceDiagnostics(ctx, dsn); err != nil {
-			return "", "", fmt.Errorf("validate reused Gavel embedded PostgreSQL: %w", err)
-		}
-		return dsn, "db.json (embedded, reused)", nil
-	}
-
 	embeddedConfig, err := service.EmbeddedPostgresConfig()
 	if err != nil {
 		return "", "", err

@@ -29,12 +29,13 @@ const (
 	viewTabBench     = "bench"
 	viewTabProcesses = "processes"
 	viewTabHistory   = "history"
+	viewTabEdit      = "edit"
 )
 
 // exportableTab reports whether a tab has an export rendering; the files,
-// processes and history tabs are page-only.
+// processes, history and fixture editor tabs are page-only.
 func exportableTab(tab string) bool {
-	return tab != viewTabFiles && tab != viewTabProcesses && tab != viewTabHistory
+	return tab != viewTabFiles && tab != viewTabProcesses && tab != viewTabHistory && tab != viewTabEdit
 }
 
 type routeRequest struct {
@@ -288,7 +289,7 @@ func parseRouteRequest(r *http.Request) (routeRequest, bool) {
 	}
 
 	switch tabSeg {
-	case viewTabTests, viewTabLint, viewTabFiles, viewTabBench, viewTabProcesses, viewTabHistory:
+	case viewTabTests, viewTabLint, viewTabFiles, viewTabBench, viewTabProcesses, viewTabHistory, viewTabEdit:
 		req.Tab = tabSeg
 	default:
 		return routeRequest{}, false
@@ -297,8 +298,8 @@ func parseRouteRequest(r *http.Request) (routeRequest, bool) {
 	if len(segments) > 1 {
 		req.NodePath = append(req.NodePath, segments[1:]...)
 	}
-	// A files path names a file, whose extension is not an export format.
-	if req.Tab == viewTabFiles {
+	// A files or editor path names a file, whose extension is not an export format.
+	if req.Tab == viewTabFiles || req.Tab == viewTabEdit {
 		req.IsExport = pathFormat != ""
 		return req, true
 	}

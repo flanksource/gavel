@@ -95,32 +95,67 @@ func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 	}
 	return true
 }
+
+// heartbeat is how long a follower waits for a change before it is told there
+// was none.
+const heartbeat = 15 * time.Second
+
 func (s *Service) events(w http.ResponseWriter, r *http.Request) {
-	started := false
 	f, ok := w.(http.Flusher)
 	if !ok {
 		Respond(w, nil, errors.New("streaming unavailable"))
 		return
 	}
-	err := s.Follow(r.Context(), func() error {
-		started = true
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-store")
-		_, err := fmt.Fprint(w, "event: workspace-access\ndata: {}\n\n")
-		f.Flush()
-		return err
-	})
-	if err != nil && r.Context().Err() == nil {
-		if !started {
-			Respond(w, nil, err)
-		} else {
-			data, _ := json.Marshal(map[string]string{"error": err.Error()})
-			_, _ = fmt.Fprintf(w, "event: workspace-access-error\ndata: %s\n\n", data)
-			f.Flush()
-		}
+	stream := &eventStream{w: w, flusher: f}
+	if err := s.Follow(r.Context(), stream.follower()); err != nil && r.Context().Err() == nil {
+		stream.fail(err)
 	}
 }
-func (s *Service) Follow(ctx context.Context, changed func() error) error {
+
+// eventStream answers with JSON until it is followed, then with SSE.
+type eventStream struct {
+	w       http.ResponseWriter
+	flusher http.Flusher
+	started bool
+}
+
+func (e *eventStream) follower() Follower {
+	return Follower{
+		Changed: func() error { return e.write("event: workspace-access\ndata: {}\n\n") },
+		Idle:    func() error { return e.write(": heartbeat\n\n") },
+	}
+}
+
+func (e *eventStream) write(message string) error {
+	if !e.started {
+		e.started = true
+		e.w.Header().Set("Content-Type", "text/event-stream")
+		e.w.Header().Set("Cache-Control", "no-store")
+	}
+	_, err := io.WriteString(e.w, message)
+	e.flusher.Flush()
+	return err
+}
+
+func (e *eventStream) fail(err error) {
+	if !e.started {
+		Respond(e.w, nil, err)
+		return
+	}
+	data, _ := json.Marshal(map[string]string{"error": err.Error()})
+	_ = e.write(fmt.Sprintf("event: workspace-access-error\ndata: %s\n\n", data))
+}
+
+// Follower is told of access changes. An error from either func ends the following.
+type Follower struct {
+	// Changed is called once at the start and after each change.
+	Changed func() error
+	// Idle is called when a while passed without a change.
+	Idle func() error
+}
+
+// Follow reports access changes until ctx ends.
+func (s *Service) Follow(ctx context.Context, follower Follower) error {
 	if _, err := database.Require(ctx, "workspace access notifications"); err != nil {
 		return err
 	}
@@ -136,14 +171,27 @@ func (s *Service) Follow(ctx context.Context, changed func() error) error {
 	if _, err = conn.Exec(ctx, "LISTEN gavel_workspace_access_change"); err != nil {
 		return err
 	}
+	return follower.run(ctx, heartbeat, func(ctx context.Context) error {
+		_, err := conn.WaitForNotification(ctx)
+		return err
+	})
+}
+
+func (f Follower) run(ctx context.Context, idle time.Duration, wait func(context.Context) error) error {
+	report := f.Changed
 	for ctx.Err() == nil {
-		if err := changed(); err != nil {
+		if err := report(); err != nil {
 			return err
 		}
-		wait, cancel := context.WithTimeout(ctx, 15*time.Second)
-		_, err = conn.WaitForNotification(wait)
+		waiting, cancel := context.WithTimeout(ctx, idle)
+		err := wait(waiting)
 		cancel()
-		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		switch {
+		case err == nil:
+			report = f.Changed
+		case errors.Is(err, context.DeadlineExceeded):
+			report = f.Idle
+		default:
 			return err
 		}
 	}

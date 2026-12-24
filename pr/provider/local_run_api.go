@@ -106,8 +106,7 @@ func (a localRunAPI) resolve(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// push fast-forwards the PR's source branch from base, the head the run's turn started at, to
-// the commits the run sent.
+// push leases the update on the head the turn started at.
 func (a localRunAPI) push(w http.ResponseWriter, r *http.Request) {
 	pr, ok := a.openHead(r.Context(), w)
 	if !ok {
@@ -161,9 +160,14 @@ func (a localRunAPI) receive(ctx context.Context, base string, bundle io.Reader)
 		return "", nil, fmt.Errorf("read the run's commits: %w", err)
 	}
 	done := func() { _, _ = targetGit(context.WithoutCancel(ctx), a.repo, "update-ref", "-d", incoming) }
-	if _, err := targetGit(ctx, a.repo, "merge-base", "--is-ancestor", base, sha); err != nil {
+	target := a.target
+	if base != target.HeadSHA {
+		target.RebaseBase = ""
+	}
+	target.HeadSHA = base
+	if err := target.validateUpdate(ctx, a.repo, sha); err != nil {
 		done()
-		return "", nil, fmt.Errorf("the run's commits don't continue the PR's head %s", base)
+		return "", nil, err
 	}
 	return sha, done, nil
 }

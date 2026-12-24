@@ -14,6 +14,15 @@ import (
 )
 
 var _ = Describe("create TODO from PR", func() {
+	It("uses the linked provider URL for a conflict and selected checks", func() {
+		pr := &types.PR{Number: 17, URL: "https://gitlab.com/acme/widget/-/merge_requests/17"}
+		body, err := bodyWithCreateSections(TodoCreatePayload{
+			PR: pr, PRVerification: &todoPRVerificationPayload{PRNumber: pr.Number, Conflicts: true, Actions: []string{"build"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(body).To(And(ContainSubstring("```yaml fixture"), ContainSubstring(pr.URL), ContainSubstring("!conflicts.present"), ContainSubstring("build")))
+	})
+
 	It("keeps selected comment markdown and generated sections in the created body", func() {
 		workDir := GinkgoT().TempDir()
 		server := &Server{ghOpts: github.Options{WorkDir: workDir}}
@@ -39,6 +48,9 @@ var _ = Describe("create TODO from PR", func() {
 		Expect(json.Unmarshal(rec.Body.Bytes(), &response)).To(Succeed())
 		Expect(response.Todo.Body).To(ContainSubstring(comment))
 		Expect(response.Todo.Criteria).To(ConsistOf(types.AcceptanceCriterion{Text: "Tests pass"}))
-		Expect(response.Todo.VerificationMarkdown).To(ContainSubstring("gavel pr status 17 --repo acme/widget --comments 901"))
+		Expect(response.Todo.VerificationFormat).To(Equal("yaml"))
+		Expect(response.Todo.VerificationYAML).To(ContainSubstring("kind: pull_request"))
+		Expect(response.Todo.VerificationMarkdown).To(ContainSubstring("https://github.com/acme/widget/pull/17"))
+		Expect(response.Todo.VerificationMarkdown).To(ContainSubstring("901"))
 	})
 })

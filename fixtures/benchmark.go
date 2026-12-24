@@ -29,6 +29,7 @@ type BenchmarkEntry struct {
 	CommandMS      *float64        `json:"command_ms,omitempty"`
 	ProfileSamples *int            `json:"profile_samples,omitempty"`
 	Profile        *FixtureProfile `json:"profile,omitempty"`
+	Monitors       map[string]any  `json:"monitors,omitempty"`
 	SQLProfile     *SQLProfile     `json:"sql_profile,omitempty"`
 	Violations     []string        `json:"violations,omitempty"`
 }
@@ -176,6 +177,7 @@ func (r *Runner) fillBenchmarkEntries(report *BenchmarkReport, root *ExecutionNo
 			Origin: node.Origin, DurationMS: milliseconds(node.Duration)}
 		if result := results[node.Key]; result != nil {
 			entry.SQLProfile = result.SQLProfile
+			entry.Monitors, _ = result.Metadata["monitors"].(map[string]any)
 		}
 		if report.Profile != nil {
 			pid := 0

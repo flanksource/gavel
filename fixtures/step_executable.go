@@ -12,6 +12,9 @@ func prepareExecutable(ctx context.Context, kind Kind, step *StepContext, runner
 	if !ok || step.Opts.PreparedExecutable != "" {
 		return func(context.Context) error { return nil }, nil
 	}
+	if step.evidence == nil {
+		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+	}
 	executable, cleanup, err := prepare.PrepareExecutable(ctx, step, runner)
 	if cleanup == nil {
 		cleanup = func(context.Context) error { return nil }

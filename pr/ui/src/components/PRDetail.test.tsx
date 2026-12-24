@@ -5,20 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRDetailPanel } from './PRDetail';
 import type { GavelResultsSummary, PRItem } from '../types';
 
-// clicky-ui's SplitButton / DropdownMenu pull @floating-ui/react, which resolves
-// a duplicate React 18 under vitest and crashes on render (see PRActions.test.tsx).
-// Stub the components so the test exercises PRDetailPanel's own close-button
-// wiring, not clicky internals.
 const openModal = vi.hoisted(() => vi.fn());
-vi.mock('@flanksource/clicky-ui/components', () => ({
+vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
+  ...await importOriginal<typeof import('@flanksource/clicky-ui/components')>(),
   useModal: () => ({ openModal }),
-  Button: ({ children, onClick, title, disabled, ...rest }: any) => (
-    <button onClick={onClick} title={title} disabled={disabled} aria-label={rest['aria-label']}>{children}</button>
-  ),
-  SplitButton: ({ label, onClick, title, disabled }: { label: ReactNode; onClick?: () => void; title?: string; disabled?: boolean }) => (
-    <button onClick={onClick} title={title} disabled={disabled}>{label}</button>
-  ),
-  DropdownMenu: ({ trigger }: { trigger: ReactNode }) => <div>{trigger}</div>,
   Modal: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   useListMenuSelection: () => ({ selectedKeys: [], toggle: () => {}, selectAll: () => {}, clear: () => {} }),
 }));
@@ -48,6 +38,32 @@ function renderPRDetail(children: ReactNode) {
 }
 
 describe('PRDetailPanel', () => {
+  it('separates Git conflicts, branch requirements and failed checks with a shared header checklist', async () => {
+    const pr = makePR({ mergeable: 'MERGEABLE' });
+    const info = {
+      number: pr.number, title: pr.title, url: pr.url, author: { login: pr.author },
+      headRefName: 'feature', baseRefName: 'main', state: 'OPEN', isDraft: false, reviewDecision: '',
+      mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      mergeRules: [{ type: 'required_status_checks', parameters: {
+        strict_required_status_checks_policy: false, required_status_checks: [{ context: 'Test', integration_id: 15368 }],
+      } }],
+      statusCheckRollup: ['Go Format Check', 'Test'].map(name => ({ name, appId: 15368, status: 'COMPLETED', conclusion: 'FAILURE' })),
+    };
+    renderPRDetail(<PRDetailPanel pr={pr} detail={{ pr: info }} loading={false} />);
+    expect(screen.queryByText('MERGEABLE')).toBeNull();
+    const trigger = screen.getByRole('button', { name: /No Git conflicts.*1 required check failed.*1 other failure/i });
+    fireEvent.mouseEnter(trigger);
+    expect((await screen.findByRole('tooltip')).textContent).toContain('Go Format Check');
+    fireEvent.click(trigger);
+    fireEvent.mouseLeave(trigger);
+    const dropdown = await screen.findByRole('menu', { name: 'Merge details' });
+    expect(Array.from(dropdown.querySelectorAll('li'), row => row.textContent)).toEqual([
+      'Git conflictsNone', 'Required checks0/1 passed', 'TestFailed', 'Other failing checks1', 'Go Format CheckFailed',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close' }));
+    expect(screen.queryByRole('menu', { name: 'Merge details' })).toBeNull();
+  });
+
   it.each([[true, false, 'Draft'], [false, true, 'OPEN']])("labels the PR by its detail's draft state (%s) over a stale list row", (isDraft, stale, label) => {
     const pr = makePR({ isDraft: stale });
     const info = {

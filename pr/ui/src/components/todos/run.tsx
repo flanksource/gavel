@@ -173,10 +173,12 @@ export function shortTodoRunModelName(id: string | undefined): string {
   if (["fable", "opus", "sonnet", "haiku"].includes(parts[0] ?? "")) {
     const version: string[] = [];
     let index = 1;
-    while (index < parts.length && /^\d+$/.test(parts[index]!)) {
+    while (index < parts.length && /^\d{1,2}$/.test(parts[index]!)) {
       version.push(parts[index]!);
       index += 1;
     }
+    // A dated snapshot (claude-sonnet-4-5-20250929) is the same model.
+    if (/^\d{8}$/.test(parts[index] ?? "")) index += 1;
     const head = version.length > 0 ? `${parts[0]}-${version.join(".")}` : parts[0];
     const rest = parts.slice(index).join("-");
     return rest ? `${head}-${rest}` : head;

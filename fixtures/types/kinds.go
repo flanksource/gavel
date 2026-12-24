@@ -15,8 +15,8 @@ import (
 // and a YAML/JSON step selects one with `kind:`.
 func init() {
 	fixtures.RegisterKind(execKind{})
-	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindTest, run: RunTestStep})
-	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindLint, run: RunLintStep})
+	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindTest, icon: "beaker", run: RunTestStep})
+	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindLint, icon: "list-checks", run: RunLintStep})
 	fixtures.RegisterKind(NewAIKind(RunAIStep))
 }
 
@@ -25,6 +25,8 @@ func init() {
 type execKind struct{}
 
 func (execKind) Name() string { return "exec" }
+
+func (execKind) Icon() string { return "terminal" }
 
 func (execKind) Schema() json.RawMessage { return execSchema }
 
@@ -45,14 +47,21 @@ func (execKind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]an
 }
 
 // execCleanup runs the step's cleanup script at teardown with the step's env
-// and cwd; a non-zero exit is the teardown's error, naming its output.
+// and cwd, and connections of its own; a non-zero exit is the teardown's error, naming its output.
 func execCleanup(step *fixtures.StepContext, cfg execStepConfig) func(context.Context) error {
 	return func(ctx context.Context) error {
 		test, err := execStepConfig{Script: cfg.Cleanup, Env: cfg.Env, CWD: cfg.CWD}.apply(step.Test)
 		if err != nil {
 			return fmt.Errorf("exec step %q cleanup: %w", step.Spec.ID, err)
 		}
-		result := (&ExecFixture{}).Run(ctx, test, step.Opts)
+		opts, release, err := step.Reconnected(ctx)
+		if err != nil {
+			return fmt.Errorf("exec step %q cleanup: %w", step.Spec.ID, err)
+		}
+		result := (&ExecFixture{}).Run(ctx, test, opts)
+		if err := release(ctx); err != nil {
+			return fmt.Errorf("exec step %q cleanup: release connections: %w", step.Spec.ID, err)
+		}
 		if result.Status != task.StatusPASS {
 			return fmt.Errorf("exec step %q cleanup exited %d: %s\n%s%s", step.Spec.ID, result.ExitCode, result.Error, result.Stdout, result.Stderr)
 		}
@@ -105,7 +114,7 @@ func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		outcome = fixtures.StepOutcome{Result: result, Outputs: execOutputs(result)}
 	}
 	if cfg.Cleanup != "" {
-		outcome.Cleanup = execCleanup(step, cfg)
+		outcome.Cleanup, outcome.Reconnects = execCleanup(step, cfg), true
 	}
 	return outcome, nil
 }
@@ -152,6 +161,12 @@ func (c execStepConfig) apply(test fixtures.FixtureTest) (fixtures.FixtureTest, 
 	case c.Exec == "":
 		return test, fmt.Errorf("declares neither script nor exec")
 	}
+	if len(test.LiteralArgs) > 0 && len(c.Args) > 0 {
+		base.LiteralArgs = make(map[int]bool, len(test.LiteralArgs))
+		for i := range test.LiteralArgs {
+			base.LiteralArgs[i+len(base.Args)-len(c.Args)] = true
+		}
+	}
 	test.ExecFixtureBase = base
 	test.Expected.ExitCode = c.ExitCode
 	test.Expected.Stdout = c.Stdout
@@ -165,13 +180,18 @@ func execOutputs(result fixtures.FixtureResult) map[string]any {
 	outputs := map[string]any{"stdout": result.Stdout, "stderr": result.Stderr, "exitCode": result.ExitCode}
 	trimmed := strings.TrimSpace(result.Stdout)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-		var parsed any
-		if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+		if parsed, err := fixtures.PlainJSON([]byte(trimmed)); err == nil {
 			outputs["json"] = parsed
 		}
 	}
 	return outputs
 }
+
+const execTextInputs = `[
+        {"type": "string"},
+        {"type": "object", "additionalProperties": false, "required": ["$cel"], "properties": {"$cel": {"type": "string"}}},
+        {"type": "object", "additionalProperties": false, "required": ["$file"], "properties": {"$file": {"type": "string", "minLength": 1}, "format": {"enum": ["text", "json", "yaml"]}}}
+      ]`
 
 var execSchema = json.RawMessage(`{
   "type": "object",
@@ -182,7 +202,7 @@ var execSchema = json.RawMessage(`{
     "script": {"type": "string", "description": "Shell script run with bash -c (or exec -c)."},
     "cleanup": {"type": "string", "description": "Shell script run with bash -c at fixture teardown, on every exit path once this step ran (passed or failed), with the step's env and cwd. A non-zero exit fails the teardown."},
     "exec": {"type": "string", "description": "Executable to run."},
-    "args": {"type": "array", "items": {"type": "string"}},
+    "args": {"type": "array", "items": {"oneOf": ` + execTextInputs + `}},
     "env": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
     "cwd": {"type": "string"},
     "terminal": {"type": "string", "enum": ["", "pty"]},
@@ -202,10 +222,7 @@ var execSchema = json.RawMessage(`{
     },
     "stdin": {
       "description": "Text piped to the command's standard input, for script and exec alike; not available with terminal: pty. Large data is fine: it never goes through argv or the environment. Use {$cel: expr} to compute it, which must yield a string, for example {'a': 1}.toJSON()",
-      "oneOf": [
-        {"type": "string"},
-        {"type": "object", "additionalProperties": false, "required": ["$cel"], "properties": {"$cel": {"type": "string"}}}
-      ]
+      "oneOf": ` + execTextInputs + `
     },
     "exitCode": {"type": "integer", "description": "Expected exit code (default 0)."},
     "stdout": {"type": "string", "description": "Expected stdout, or @file for a golden file."},
@@ -245,10 +262,13 @@ var execSchema = json.RawMessage(`{
 // body; a YAML/JSON step's config is the same option set (JSON is YAML).
 type runnerKind struct {
 	name string
+	icon string
 	run  func(fixtures.FixtureTest, fixtures.RunOptions) fixtures.FixtureResult
 }
 
 func (k runnerKind) Name() string { return k.name }
+
+func (k runnerKind) Icon() string { return k.icon }
 
 func (k runnerKind) Schema() json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"type": "object", "description": "Options of `+"`gavel %s`"+`, as the YAML keys of a `+"`yaml %s`"+` fence; see gavel fixtures --schema for the full option set."}`, k.name, k.name))

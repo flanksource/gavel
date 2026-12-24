@@ -36,6 +36,7 @@ import {
   UiArrowLeft,
   UiBeaker,
   UiChartLineUp,
+  UiEdit,
   UiFileCode,
   UiHistory,
   UiListChecks,
@@ -57,6 +58,8 @@ import { apiBase, apiUrl } from './config';
 import { fetchProcessMetricsFromSamples } from './processMetrics';
 import { useProcessTrace } from './hooks/use-process-trace';
 import { useRunHistory } from './hooks/use-run-history';
+import { useFixtureEdit } from './hooks/use-fixture-edit';
+import type { FixtureEditFile } from './fixture-edit';
 import { useTestRun } from './hooks/use-test-run';
 import { buildLintRerunBody } from './lintRerun';
 import {
@@ -69,6 +72,7 @@ import {
 import { rebaseTraces, processMount, processSources, withProcessSource } from './traces';
 import type { RerunRequest, Test, TestEditAction, TestEditScope } from './types';
 import { withExportPaths } from './exportPaths';
+import { replaceNode, useDeferredDetail } from './hooks/use-deferred-detail';
 import { isLintOnlyPhase, processLinksByPid, stripTestTaskGroup, type ProcessStepLink } from './utils';
 
 function countFixtureWork(tests: Test[]): number {
@@ -80,6 +84,8 @@ const asGavel = (tests: ClickyTest[]): Test[] => tests as Test[];
 // The Files tab (and with it the file viewer and its highlighter) is a separate chunk, loaded
 // the first time the tab is shown.
 const FilesTab = lazy(() => import('./FilesTab'));
+// The fixture editor brings Monaco and its workers, so it loads on first use too.
+const EditTab = lazy(() => import('./EditTab'));
 // A prompt lint result's live session pulls in the AI bundle, so it too loads
 // on first use.
 const PromptRunView = lazy(() => import('./PromptRunView'));
@@ -211,12 +217,13 @@ const loadPage = (href: string) => window.location.assign(href);
 export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const scope = useMemo(() => (runId ? { runId } : {}), [runId]);
   const base = apiBase(scope);
-  const run = useTestRun(scope.runId ? { runId: scope.runId } : {});
+  const run = useTestRun({ ...scope, deferDetails: true });
   const { snapshot, tests, lint, status: snapshotStatus, runMeta, done, statusText, error: streamError } = run;
   const performance = snapshot?.performance;
   const runError = snapshot?.error;
   const lintRun = !!snapshotStatus.lint_run;
   const history = useRunHistory();
+  const fixtureEdit = useFixtureEdit(scope);
 
   // react-doctor-disable-next-line react-doctor/prefer-use-sync-external-store -- route is app state mirrored to the URL; it keeps per-tab filters the URL omits, so it is not derivable from location
   const [route, setRoute] = useState<RouteState>(() => parseRoute(window.location));
@@ -271,6 +278,13 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     }
   }, [performance, route, commitRoute]);
 
+  // `gavel fixtures --ui --edit` runs nothing up front, so its page opens on the editor.
+  useEffect(() => {
+    if (fixtureEdit.enabled && route.tab === 'tests' && !route.selectedPath && tests.length === 0) {
+      commitRoute({ ...route, tab: 'edit', selectedPath: '' }, 'replace');
+    }
+  }, [fixtureEdit.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // While linters are still running but the test phase has settled, drop the
   // "Running tests across packages" virtual task group so the only pending row
   // is "Running linters". Real parsed test results stay visible.
@@ -279,13 +293,20 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     [tests, snapshotStatus.running],
   );
   const totals = useMemo(() => aggregateStatusCounts(displayedTests), [displayedTests]);
-  const filteredTests = useMemo(
+  const listedTests = useMemo(
     () => annotateRoutePaths(collapseSingleChildChains(withExportPaths(filterTests(withOwnNames(displayedTests), route.filters.status, route.filters.framework)))),
     [displayedTests, route.filters],
   );
-  const selectedTest = useMemo(
-    () => (route.tab === 'tests' && route.selectedPath ? findNodeByRoutePath(filteredTests, route.selectedPath) : null),
-    [route.tab, route.selectedPath, filteredTests],
+  const listedSelection = useMemo(
+    () => (route.tab === 'tests' && route.selectedPath ? findNodeByRoutePath(listedTests, route.selectedPath) : null),
+    [route.tab, route.selectedPath, listedTests],
+  );
+  const selectedDetail = useDeferredDetail(base, listedSelection);
+  const selectedTest = selectedDetail.node;
+  // The tree marks its selection by reference, so it lists the node with its detail loaded.
+  const filteredTests = useMemo(
+    () => (selectedTest && selectedTest !== listedSelection ? replaceNode(listedTests, selectedTest) : listedTests),
+    [listedTests, listedSelection, selectedTest],
   );
   const selectedRemoteTest = !!selectedTest && filteredTests.some(root =>
     root.name.startsWith('remote:') && !!findNodeByRoutePath([root], route.selectedPath));
@@ -425,6 +446,17 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       setRerunBusy(false);
     }
   }, [rerunBusy, run, say]);
+
+  const onSelectFixture = useCallback((file: FixtureEditFile) => {
+    const { line: _line, folder: _folder, ...rest } = route;
+    commitRoute({ ...rest, tab: 'edit', selectedPath: file.rel, workDir: file.root });
+  }, [route, commitRoute]);
+  // The run streams into the Tests tab, which the editor hands over to.
+  const onRunFixture = useCallback((file: FixtureEditFile) => {
+    const { workDir: _workDir, line: _line, folder: _folder, ...rest } = route;
+    commitRoute({ ...rest, tab: 'tests', selectedPath: '' });
+    void startRerun({ fixture: file.path }, file.rel);
+  }, [route, commitRoute, startRerun]);
 
   const onRerun = useCallback((node: ClickyTest) => {
     if (node.framework === 'task') return;
@@ -582,6 +614,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const canExport = (route.tab === 'tests' && displayedTests.length > 0) || (route.tab === 'lint' && lintRun) || (route.tab === 'bench' && showBenchTab);
   const canGlobalStop = snapshotStatus.running && !!snapshotStatus.stop_supported;
   const tabs = [
+    ...(fixtureEdit.enabled ? [{ id: 'edit', label: 'Edit', icon: UiEdit, count: fixtureEdit.listing?.files.length ?? 0, countColor: 'bg-muted-foreground' }] : []),
     { id: 'tests', label: 'Tests', icon: UiBeaker, count: totals.failed > 0 ? totals.failed : totals.total, countColor: totals.failed > 0 ? 'bg-red-500' : 'bg-muted-foreground' },
     ...(showLintTab ? [{ id: 'lint', label: 'Lint', icon: UiListChecks, count: lintTotal, countColor: lintTotal > 0 ? 'bg-yellow-500' : 'bg-muted-foreground' }] : []),
     ...(showFilesTab ? [{ id: 'files', label: 'Files', icon: UiFileCode, count: findings.length, countColor: findings.length > 0 ? 'bg-yellow-500' : 'bg-muted-foreground' }] : []),
@@ -610,7 +643,10 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       />
     </>
   );
-  const status = notice ?? streamError ?? statusText;
+  const detailStatus = selectedDetail.error
+    ? `Could not load the step detail: ${selectedDetail.error}`
+    : selectedDetail.loading ? 'Loading the step detail…' : undefined;
+  const status = notice ?? streamError ?? detailStatus ?? statusText;
   const { __gavelBackTo: backTo, __gavelShards: shards } = window as unknown as { __gavelBackTo?: string; __gavelShards?: ResultsShards | null };
 
   return (
@@ -726,6 +762,31 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
                   getFindingActions={getFindingActions}
                 />
               </Suspense>
+            </div>
+          </div>
+        )}
+
+        {route.tab === 'edit' && (
+          <div className="flex h-full flex-col">
+            <PageHeader icon={UiEdit} title="Fixture Editor" status={fixtureEdit.error ?? status} actions={runActions} />
+            <div className="min-h-0 flex-1">
+              {fixtureEdit.listing ? (
+                <Suspense fallback={<FilesLoading />}>
+                  <EditTab
+                    listing={fixtureEdit.listing}
+                    selected={route.selectedPath ? { rel: route.selectedPath, ...(route.workDir ? { root: route.workDir } : {}) } : null}
+                    onSelect={onSelectFixture}
+                    onRun={onRunFixture}
+                    onReloadListing={fixtureEdit.reload}
+                    runBusy={rerunBusy || !!snapshotStatus.running}
+                    scope={scope}
+                  />
+                </Suspense>
+              ) : (
+                <p className="p-density-4 text-sm text-muted-foreground">
+                  {fixtureEdit.error ?? 'The fixture editor is served by gavel fixtures --ui --edit.'}
+                </p>
+              )}
             </div>
           </div>
         )}

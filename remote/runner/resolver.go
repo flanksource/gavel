@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +24,7 @@ import (
 )
 
 // Resolver opens, starts, probes and provisions the configured runners once
-// per process.
+// per process, or again once Options.Reload shows a runner's config changed.
 type Resolver struct {
 	cfg     verify.RemoteConfig
 	opts    Options
@@ -32,8 +33,10 @@ type Resolver struct {
 }
 
 // resolution is one runner's provisioned Remote and, once Resolve has
-// succeeded, the same Remote bound to the work dir's stable workspace.
+// succeeded, the same Remote bound to the work dir's stable workspace. cfg is
+// the runner config it was resolved from.
 type resolution struct {
+	cfg    verify.RemoteRunner
 	once   sync.Once
 	remote *Remote
 	err    error
@@ -73,12 +76,36 @@ func (r *Resolver) WithWorkspace(name string) *Resolver {
 	}
 	opts := r.opts
 	opts.Workspace = name
-	return NewResolver(r.cfg, opts)
+	return NewResolver(r.config(), opts)
+}
+
+// config is the runner config as last loaded.
+func (r *Resolver) config() verify.RemoteConfig {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cfg
+}
+
+// reload re-reads the runner config with Options.Reload, when set, so a
+// runner a fixture step reconfigured mid-run (gavel remote add --force)
+// resolves with its new spec instead of the one the process started with.
+func (r *Resolver) reload() error {
+	if r.opts.Reload == nil {
+		return nil
+	}
+	cfg, err := r.opts.Reload()
+	if err != nil {
+		return fmt.Errorf("reload the remote runner config: %w", err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cfg = cfg
+	return nil
 }
 
 // Has reports whether name is a configured runner.
 func (r *Resolver) Has(name string) bool {
-	_, ok := r.cfg.Runners[name]
+	_, ok := r.config().Runners[name]
 	return ok
 }
 
@@ -87,7 +114,7 @@ func (r *Resolver) Has(name string) bool {
 // Concurrent and later calls share the first successful binding. A stable
 // workspace outlives the run, so there is nothing to release.
 func (r *Resolver) Resolve(ctx context.Context, name string) (runnerapi.Runner, error) {
-	if r.cfg.Runners[name].Proxy != nil {
+	if r.config().Runners[name].Proxy != nil {
 		return nil, fmt.Errorf("proxy runner %s requires an execution scope", name)
 	}
 	res, err := r.provisioned(ctx, name)
@@ -99,7 +126,7 @@ func (r *Resolver) Resolve(ctx context.Context, name string) (runnerapi.Runner, 
 
 // JobRunner returns the named runner, provisioned, to run jobs on (Remote.Job).
 func (r *Resolver) JobRunner(ctx context.Context, name string) (JobRunner, error) {
-	if cfg := r.cfg.Runners[name]; cfg.Proxy != nil {
+	if cfg := r.config().Runners[name]; cfg.Proxy != nil {
 		return proxyTarget{name: name, cfg: cfg}, cfg.Validate()
 	}
 	res, err := r.provisioned(ctx, name)
@@ -109,38 +136,44 @@ func (r *Resolver) JobRunner(ctx context.Context, name string) (JobRunner, error
 	return res.remote, nil
 }
 
-// provisioned resolves the named runner once per process.
+// provisioned resolves the named runner once per process, and again when its
+// reloaded config differs from the one its cached resolution was made from.
 func (r *Resolver) provisioned(ctx context.Context, name string) (*resolution, error) {
-	if !r.Has(name) {
-		return nil, r.unknown(name)
+	if err := r.reload(); err != nil {
+		return nil, err
 	}
 	r.mu.Lock()
+	cfg, configured := r.cfg.Runners[name]
 	res, ok := r.runners[name]
-	if !ok {
-		res = &resolution{}
+	if configured && (!ok || !reflect.DeepEqual(res.cfg, cfg)) {
+		res = &resolution{cfg: cfg}
 		r.runners[name] = res
 	}
 	r.mu.Unlock()
+	if !configured {
+		return nil, r.unknown(name)
+	}
 	res.once.Do(func() { res.remote, res.err = r.resolve(ctx, name) })
 	return res, res.err
 }
 
 func (r *Resolver) unknown(name string) error {
-	return fmt.Errorf("no remote runner named %q (configured: %s)", name, strings.Join(slices.Sorted(maps.Keys(r.cfg.Runners)), ", "))
+	return fmt.Errorf("no remote runner named %q (configured: %s)", name, strings.Join(r.Names(), ", "))
 }
 
 // WorkDir is the local workspace root runners sync from.
 func (r *Resolver) WorkDir() string { return r.opts.WorkDir }
 
 // Names are the configured runners, sorted.
-func (r *Resolver) Names() []string { return slices.Sorted(maps.Keys(r.cfg.Runners)) }
+func (r *Resolver) Names() []string { return slices.Sorted(maps.Keys(r.config().Runners)) }
 
 // Open returns the named runner's driver without touching it.
 func (r *Resolver) Open(ctx context.Context, name string) (Driver, error) {
-	if !r.Has(name) {
+	cfg, ok := r.config().Runners[name]
+	if !ok {
 		return nil, r.unknown(name)
 	}
-	return Open(ctx, name, r.cfg.Runners[name], r.opts)
+	return Open(ctx, name, cfg, r.opts)
 }
 
 // Prepare starts the named runner if needed, then attaches to it.
@@ -160,11 +193,12 @@ func (r *Resolver) Prepare(ctx context.Context, name string) (*Remote, error) {
 // workspace is keyed on first need (Remote.Key), so attaching works from any
 // directory and opens no workspace.
 func (r *Resolver) Attach(ctx context.Context, driver Driver) (*Remote, error) {
-	name, cfg := driver.Name(), r.cfg.Runners[driver.Name()]
+	all := r.config()
+	name, cfg := driver.Name(), all.Runners[driver.Name()]
 	if r.opts.Executable == "" || r.opts.WorkDir == "" {
 		return nil, fmt.Errorf("remote runner %s: Options.Executable and Options.WorkDir are required", name)
 	}
-	env, err := r.cfg.ResolveEnv("remote runner "+name, cfg.Env, os.LookupEnv, os.Environ())
+	env, err := all.ResolveEnv("remote runner "+name, cfg.Env, os.LookupEnv, os.Environ())
 	if err != nil {
 		return nil, err
 	}
@@ -301,6 +335,15 @@ func (t *Remote) Platform() runnerapi.Platform { return t.caps.Platform }
 func (t *Remote) SourceDir() string            { return t.sourceDir }
 func (t *Remote) GavelPath() string            { return t.gavel }
 func (t *Remote) Syncer() string               { return t.syncer.Name() }
+
+// KubeContext is the Kubernetes context of the cluster the runner's pod is in,
+// as this host names it; "" for any other runner, or an unnamed one.
+func (t *Remote) KubeContext() string {
+	if t.cfg.Kubernetes == nil {
+		return ""
+	}
+	return t.cfg.Kubernetes.Context
+}
 
 // Key is the work dir's stable workspace on this runner, keyed on the first
 // call that succeeds.

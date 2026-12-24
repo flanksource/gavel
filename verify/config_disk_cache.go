@@ -11,13 +11,11 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/workspace"
-	"github.com/ghodss/yaml"
 	"github.com/gofrs/flock"
 )
 
-// configCacheVersion 2 keys layers by file path, since a directory now holds
-// its .gavel.yaml and snippets.
-const configCacheVersion = 2
+// Older cached layers may have discarded named tool and linter limits.
+const configCacheVersion = 3
 
 type configDiskLayer struct {
 	Exists bool            `json:"exists"`
@@ -104,20 +102,12 @@ func (c *configDiskCache) resolve(layers []gavelConfigLayer) ([]GavelConfig, boo
 			entry.Hash = hex.EncodeToString(hash[:])
 			if previous := c.Layers[key]; previous.Exists && previous.Hash == entry.Hash && json.Valid(previous.Value) {
 				entry.Value = previous.Value
-			} else {
-				if _, err := ParseGavelConfig(layer.path, layer.data); err != nil {
-					return nil, false, err
-				}
-				encoded, err := yaml.YAMLToJSON(layer.data)
-				if err != nil {
-					return nil, false, fmt.Errorf("parse %s: %w", layer.path, err)
-				}
-				entry.Value = encoded
 			}
-			cfg, err := decodeGavelConfig(layer.path, entry.Value)
+			cfg, encoded, err := layer.decode(entry.Value)
 			if err != nil {
 				return nil, false, err
 			}
+			entry.Value = encoded
 			configs = append(configs, cfg)
 		}
 		previous, exists := c.Layers[key]

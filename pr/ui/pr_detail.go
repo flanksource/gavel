@@ -330,13 +330,14 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 	}
 	ctx, repo := opts.Context, opts.Repo
 
-	pr, err := github.FetchPR(opts, number)
+	pr, err := github.FetchPRWithRequirements(opts, number)
 	if err != nil {
 		if ctx.Err() == nil {
 			logger.Warnf("failed to fetch PR %s#%d: %v", repo, number, err)
 		}
 		return prDetail{Error: err.Error(), sourceError: err}
 	}
+	loadMergeRules(opts, pr)
 	detail := prDetail{PR: pr, Comments: prwatch.MergeAndFilter(pr.Comments, pr.ReviewThreads)}
 	emit("pr", prFrame(pr, detail.Comments))
 
@@ -379,6 +380,19 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 	}
 	emit.emitGavel(detail.GavelResults)
 	return detail
+}
+
+func loadMergeRules(opts github.Options, pr *model.PRInfo) {
+	pr.MergeRules, pr.MergeRulesError = nil, ""
+	if pr.State != "OPEN" {
+		return
+	}
+	rules, err := github.FetchBranchRules(opts, pr.BaseRefName)
+	if err != nil {
+		pr.MergeRulesError = err.Error()
+		return
+	}
+	pr.MergeRules = rules
 }
 
 // headRunIDs lists the workflow runs behind the checks of the PR's head commit.

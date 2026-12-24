@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	captainapi "github.com/flanksource/captain/pkg/api"
 	flagmeta "github.com/flanksource/clicky/flags"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
@@ -334,12 +335,24 @@ func applyKnownFlagHints(name string, prop fixtureSchemaProperty) {
 	case "show-passed":
 		prop["x-help"] = fixtureHelpBlock("Rendering", "Add passing tests or clean linters as child nodes. The CLI also exposes this as `--show-passed`.", "fixtures --help")
 	case "permission-mode":
-		prop["enum"] = []string{"acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan"}
+		prop["enum"] = enumStrings(captainapi.AllPermissionModes())
+	case "access":
+		prop["enum"] = enumStrings(captainapi.AllAccessLevels())
+	case "mode":
+		prop["enum"] = enumStrings(captainapi.AllRuntimeModes())
 	case "timeout", "test-timeout", "lint-timeout", "auto-stop", "idle-timeout":
 		prop["format"] = "duration"
 		prop["examples"] = []any{"30s", "2m", "5m"}
 		prop["x-help"] = fixtureHelpBlock("Execution", "Duration string for per-step or whole-run deadlines.", "fixtures --help")
 	}
+}
+
+func enumStrings[T ~string](values []T) []string {
+	out := make([]string, len(values))
+	for i, value := range values {
+		out[i] = string(value)
+	}
+	return out
 }
 
 func linterSchemaValues() []string {

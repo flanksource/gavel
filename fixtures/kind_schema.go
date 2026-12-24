@@ -8,7 +8,9 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
+	"github.com/flanksource/gavel/connectionuse"
 	"github.com/flanksource/gavel/fixtures/records"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // recordsStoreName is a record store's name.
@@ -65,6 +67,7 @@ func WaitPolicySchema() map[string]any {
 		"type": "object", "additionalProperties": false,
 		"description": "Poll the step's observable state until a CEL verdict.",
 		"properties": map[string]any{
+			"attempts": map[string]any{"type": "integer", "minimum": 1},
 			"until":    map[string]any{"type": "string", "description": "CEL over the step's outputs (+ env, steps); success when true."},
 			"failWhen": map[string]any{"type": "string", "description": "CEL that ends the wait early, loudly."},
 			"interval": durationSchema, "backoff": backoffSchema, "jitter": jitterSchema, "timeout": durationSchema,
@@ -92,12 +95,33 @@ func RunsOnSchema() map[string]any {
 		"description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's."}
 }
 
+// ConnectionUsesSchema is the schema of a step's, or setup's, `connections:`
+// list.
+func ConnectionUsesSchema() map[string]any {
+	schema := connectionuse.Schema(map[string]any{"type": "object", "additionalProperties": false, "required": []string{CELValueKey},
+		"properties": map[string]any{CELValueKey: map[string]any{"type": "string", "minLength": 1}}})
+	schema["description"] = schema["description"].(string) + " A name may be one the fixture declares, params.<name>, a template or {$cel: <expr>}."
+	return schema
+}
+
+// DeclaredConnectionSchema is a `connections:` entry that names a connection
+// and says where it resolves or which credential it uses.
+func DeclaredConnectionSchema() map[string]any {
+	properties := connectionuse.AccessProperties()
+	properties["connection"] = map[string]any{"type": []string{"string", "object"}, "description": "A connection name, connection:// reference, params.<name>, template or {$cel: <expr>}."}
+	properties[connectionRunsOnKey] = map[string]any{"type": "string", "enum": []string{runnerapi.Local, ConnectionRunsOnRemote},
+		"description": "Where a remote step resolves the connection: local (the default) on the host, sent to the target resolved; remote by the target's gavel."}
+	return map[string]any{"type": "object", "title": "Placed reference", "required": []string{"connection"}, "additionalProperties": false, "properties": properties}
+}
+
 // stepEnvelopeProperties are the schema properties every step accepts.
 func stepEnvelopeProperties(traces map[string]any) map[string]any {
 	return map[string]any{
 		"traces":          traces,
+		"connections":     ConnectionUsesSchema(),
 		"id":              map[string]any{"type": "string", "description": "Step id; later steps read its outputs as steps.<id>."},
 		"name":            map[string]any{"type": "string"},
+		"icon":            map[string]any{"type": "string", "minLength": 1, "description": "Runtime icon name for the step in the execution tree and detail badge."},
 		"if":              map[string]any{"type": "string", "description": "CEL gate over env, steps and earlier steps' outputs by id; false skips the step."},
 		"cel":             map[string]any{"type": "string", "description": "CEL verdict over the step's outputs, env and steps."},
 		"export":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Env vars for later steps: NAME: "{{.outputs.x}}"; "*" exports a map; "" suppresses a kind default.`},
@@ -122,7 +146,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	var branches []any
+	var branches, probes []any
 	for _, name := range DefaultKinds.Names() {
 		kind, err := DefaultKinds.Lookup(name)
 		if err != nil {
@@ -132,16 +156,38 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 		if override, ok := overrides[name]; ok {
 			raw = override
 		}
-		branch, err := stepBranchSchema(name, raw, traces)
+		branch, err := stepBranchSchema(kind, raw, traces)
 		if err != nil {
 			return nil, err
 		}
+		if monitorKind(name) {
+			probe, err := stepBranchSchema(kind, raw, traces)
+			if err != nil {
+				return nil, err
+			}
+			props := probe["properties"].(map[string]any)
+			for _, field := range []string{"foreground", "background", "export", "override", "foreach", "concurrency", "traces"} {
+				delete(props, field)
+			}
+			props["interval"], props["initialDelay"] = durationSchema, durationSchema
+			props["fresh"] = map[string]any{"type": "boolean"}
+			props["finishWhen"] = map[string]any{"type": "string"}
+			props["records"] = map[string]any{"type": "object", "required": []string{"kind"}, "additionalProperties": false, "properties": map[string]any{"kind": map[string]any{"type": "string", "minLength": 1}}}
+			probe["required"] = append(probe["required"].([]any), "id")
+			if probe["$id"] != nil {
+				probe["$id"] = "kind://monitor-" + name + ".json"
+			}
+			probes = append(probes, probe)
+		}
+		branch["properties"].(map[string]any)["monitors"] = map[string]any{"$ref": "gavel://fixture-document#/$defs/monitors"}
 		branches = append(branches, branch)
 	}
 	defaults := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 		"wait": WaitPolicySchema(), "retry": RetryPolicySchema(), "timeout": durationSchema}}
 	return map[string]any{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"$id":     "gavel://fixture-document",
+		"$defs":   map[string]any{"monitors": map[string]any{"type": "array", "items": map[string]any{"oneOf": probes}}},
 		"title":   "gavel fixture document",
 		"type":    "object", "additionalProperties": false, "required": []string{"kind", "steps"},
 		"if": map[string]any{"required": []string{"defaults"}, "properties": map[string]any{
@@ -159,6 +205,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 		"properties": map[string]any{
 			"kind":     map[string]any{"const": "Fixture"},
 			"name":     map[string]any{"type": "string"},
+			"monitors": map[string]any{"$ref": "#/$defs/monitors"},
 			"defaults": defaults,
 			"setup":    map[string]any{"type": "object", "description": "Same as the markdown front-matter setup:."},
 			"params":   map[string]any{"type": "object", "description": "JSON Schema of the run parameters, asked as a leading `params` form step unless --param/--params satisfy it."},
@@ -166,9 +213,9 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			"traces":   traces,
 			"runsOn":   RunsOnSchema(),
 			"connections": map[string]any{
-				"description": "The fixture's connections: a list of default references (one per connection type), or a map of named connections, each a reference or an inline connection spec. `records` is reserved for the record store.",
+				"description": "The fixture's connections: a list of default references (one per connection type), or a map of named connections, each a reference or an inline connection spec. A reference may be params.<name>, or a connection of it such as params.context.db, a template or {$cel: <expr>}; {connection: <ref>, access: temporary, ttl, scope} makes a short-lived credential for each step that uses it. Declaring one gives it to no command: a step, or setup, lists what its processes get under its own connections. `records` is reserved for the record store.",
 				"oneOf": []any{
-					map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}},
+					map[string]any{"type": "array", "items": map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1}, map[string]any{"type": "object"}}}},
 					map[string]any{"type": "object", "propertyNames": map[string]any{"not": map[string]any{"const": records.ConnectionName}},
 						"additionalProperties": map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1}, map[string]any{"type": "object"}}}},
 				},
@@ -193,7 +240,7 @@ func FenceSchema(kind Kind) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	branch, err := stepBranchSchema(kind.Name(), kind.Schema(), traces)
+	branch, err := stepBranchSchema(kind, kind.Schema(), traces)
 	if err != nil {
 		return nil, err
 	}
@@ -203,9 +250,11 @@ func FenceSchema(kind Kind) (map[string]any, error) {
 }
 
 // stepBranchSchema merges the envelope with one kind's config schema: the
-// kind's properties next to the envelope's, `kind` pinned to its name, and the
-// kind's required/anyOf/additionalProperties carried over.
-func stepBranchSchema(name string, raw json.RawMessage, traces map[string]any) (map[string]any, error) {
+// kind's properties next to the envelope's, `kind` pinned to its name, the
+// kind's required/anyOf/additionalProperties carried over, and its icon as
+// `x-icon`.
+func stepBranchSchema(kind Kind, raw json.RawMessage, traces map[string]any) (map[string]any, error) {
+	name := kind.Name()
 	var config map[string]any
 	if err := json.Unmarshal(raw, &config); err != nil {
 		return nil, fmt.Errorf("kind %q: schema is not a JSON object: %w", name, err)
@@ -216,6 +265,9 @@ func stepBranchSchema(name string, raw json.RawMessage, traces map[string]any) (
 	}
 	properties["kind"] = map[string]any{"const": name}
 	branch := map[string]any{"type": "object", "title": name, "properties": properties}
+	if icon, ok := kind.(IconKind); ok {
+		branch["x-icon"] = icon.Icon()
+	}
 	required := []any{"kind"}
 	if kindRequired, ok := config["required"].([]any); ok {
 		required = append(required, kindRequired...)
@@ -226,12 +278,12 @@ func stepBranchSchema(name string, raw json.RawMessage, traces map[string]any) (
 			branch[key] = value
 		}
 	}
-	if name == "exec" {
+	if name == "exec" || name == "eval" {
 		branch["required"] = required[1:]
 		constraints, _ := branch["allOf"].([]any)
 		branch["allOf"] = append(constraints, map[string]any{"anyOf": []any{
 			map[string]any{"required": []string{"kind"}},
-			map[string]any{"required": []string{"exec"}},
+			map[string]any{"required": []string{name}},
 		}})
 	}
 	if branch["definitions"] != nil || branch["$defs"] != nil {

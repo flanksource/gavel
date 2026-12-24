@@ -60,9 +60,7 @@ func (st *testRunTraceStores) status(run testui.TraceRun, process *traces.Proces
 	if !ok {
 		srv = testui.NewServer()
 		srv.LoadSnapshot(testui.Snapshot{Metadata: &testui.SnapshotMetadata{RunID: run.RunID, ProcessTrace: process}})
-		if err := queryapp.Serve(srv); err != nil {
-			return nil, err
-		}
+		queryapp.Serve(srv)
 		if err := srv.ReopenTraces(run); err != nil {
 			return nil, err
 		}

@@ -11,9 +11,9 @@ import {
 import type { FileReviewView, ProblemFilters } from '@flanksource/clicky-ui/file-findings';
 import { basePath } from './config';
 
-export type TabKey = 'tests' | 'lint' | 'files' | 'bench' | 'processes' | 'history';
+export type TabKey = 'tests' | 'lint' | 'files' | 'bench' | 'processes' | 'history' | 'edit';
 
-const TAB_KEYS: readonly TabKey[] = ['tests', 'lint', 'files', 'bench', 'processes', 'history'];
+const TAB_KEYS: readonly TabKey[] = ['tests', 'lint', 'files', 'bench', 'processes', 'history', 'edit'];
 
 export interface RouteState {
   tab: TabKey;
@@ -121,6 +121,8 @@ export function buildRoute(state: RouteState): string {
     if (state.problemFilters.severity.size > 0) params.set('problemSeverity', encodeFilterState(state.problemFilters.severity).join(','));
     if (state.problemFilters.type.size > 0) params.set('problemType', encodeFilterState(state.problemFilters.type).join(','));
   }
+  // Edit tab: the open fixture is `selectedPath` under the editor root `?dir=`.
+  if (state.tab === 'edit' && state.workDir) params.set('dir', state.workDir);
   if (state.tab === 'bench' && state.sampleIndex !== undefined) params.set('sample', String(state.sampleIndex));
   if (state.tab === 'processes' && state.hideExited) params.set('hideExited', '1');
   if (state.tab === 'processes' && state.processSource) params.set('source', state.processSource);

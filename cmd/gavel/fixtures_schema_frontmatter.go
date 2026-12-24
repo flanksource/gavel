@@ -61,18 +61,16 @@ func fixtureFrontmatterSchema() fixtureJSONSchema {
 				"oneOf": []any{
 					map[string]any{"type": "array", "title": "Defaults", "items": map[string]any{"oneOf": []any{
 						map[string]any{"type": "string", "title": "Reference"},
-						map[string]any{"type": "object", "title": "Placed reference", "required": []string{"connection"}, "additionalProperties": false,
-							"properties": map[string]any{"connection": map[string]any{"type": "string"}, "runsOn": connectionRunsOnSchema()}},
+						fixtures.DeclaredConnectionSchema(),
 					}}},
 					map[string]any{"type": "object", "title": "Named", "additionalProperties": map[string]any{"oneOf": []any{
 						map[string]any{"type": "string", "title": "Reference"},
-						map[string]any{"type": "object", "title": "Placed reference", "required": []string{"connection", "runsOn"}, "additionalProperties": false,
-							"properties": map[string]any{"connection": map[string]any{"type": "string"}, "runsOn": connectionRunsOnSchema()}},
+						fixtures.DeclaredConnectionSchema(),
 						map[string]any{"type": "object", "title": "Inline connection", "required": []string{"type"}, "additionalProperties": true,
 							"properties": map[string]any{"type": map[string]any{"type": "string"}, "url": map[string]any{"type": "string"}, "runsOn": connectionRunsOnSchema()}},
 					}}},
 				},
-			}, "Connections", "List entries become the default of their resolved type: a query step or `x-query` without `connection` uses the single default, and a `format: connection` picker of that type is prefilled with it. Two defaults of one type are an error. Map entries are named connections, resolved by name ahead of the catalog; inline credentials stay on the server and never reach the browser. An entry's `runsOn` says where a remote step resolves it: `local` (the default) on the host, sent to the target resolved; `remote` by the target's gavel, as `{connection: <ref>, runsOn: remote}` for a reference, in either form. A host step leaves a `runsOn: remote` list entry unresolved. Replaces the deprecated `connection:` key.", "fixtures --help",
+			}, "Connections", "List entries become the default of their resolved type: a query step or `x-query` without `connection` uses the single default, and a `format: connection` picker of that type is prefilled with it. Two defaults of one type are an error. Map entries are named connections, resolved by name ahead of the catalog; inline credentials stay on the server and never reach the browser. An entry's `runsOn` says where a remote step resolves it: `local` (the default) on the host, sent to the target resolved; `remote` by the target's gavel, as `{connection: <ref>, runsOn: remote}` for a reference, in either form. A value may read the answered params (`params.db`, a connection it offers such as `params.context.db`, a template or `{$cel: ...}`). `{connection: <ref>, access: temporary, ttl: 30m, scope: {...}}` makes a short-lived credential for each step that uses it, and fails when the type cannot make one. Declaring a connection gives it to no command: a step lists what its processes get under its own `connections`. A host step leaves a `runsOn: remote` list entry unresolved. Replaces the deprecated `connection:` key.", "fixtures --help",
 				[]any{"connection://pg/main", map[string]any{"connection": "connection://pg/box", "runsOn": fixtures.ConnectionRunsOnRemote}},
 				map[string]any{"warehouse": "connection://pg/warehouse", "scratch": map[string]any{"type": "sqlite", "url": "./scratch.db"}}),
 			"setup":      fixtureSetupSchema(),
@@ -145,10 +143,12 @@ func fixtureSetupSchema() fixtureJSONSchema {
 			},
 			"checkout": fixtureSetupCheckoutSchema(),
 			"connections": fixtureJSONSchema{
-				"type":                 "object",
-				"description":          "Cloud and Kubernetes connections whose credentials are injected into the fixture environment.",
-				"additionalProperties": true,
-				"x-help":               fixtureHelpBlock("Setup", "Named connections (aws, azure, gcp, kubernetes, …). Each accepts inline credentials or a `connection://namespace/name` reference, resolved against the configured database or, without one, the fixture directory's `.connections` catalog. A connection's `runsOn: remote` leaves it for a remote step's target to prepare, from its database or the `.connections` catalog synced to it; `local` (the default) prepares it on the host and copies its credential files to the target. An Azure connection needs `runsOn: remote` for a remote step.", "fixtures --help"),
+				"description": "Connections whose credentials are injected into the fixture environment: a list of them, or cloud and Kubernetes ones by kind.",
+				"oneOf": []any{
+					fixtures.ConnectionUsesSchema(),
+					map[string]any{"type": "object", "title": "By kind", "additionalProperties": true},
+				},
+				"x-help": fixtureHelpBlock("Setup", "A list, `[cluster, {connection: search, mode: proxied}]`, gives every process of the file the connections it names, as a step's own `connections` does for that step. As a map: named connections (aws, azure, gcp, kubernetes, …). Each accepts inline credentials or a `connection://namespace/name` reference, resolved against the configured database or, without one, the fixture directory's `.connections` catalog. A connection's `runsOn: remote` leaves it for a remote step's target to prepare, from its database or the `.connections` catalog synced to it; `local` (the default) prepares it on the host and copies its credential files to the target. An Azure connection needs `runsOn: remote` for a remote step.", "fixtures --help"),
 			},
 		},
 	}

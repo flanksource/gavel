@@ -81,7 +81,7 @@ func (p *Provider) TodosForPR(ctx context.Context, url string) ([]todos.PRLinked
 
 func LinkedTODO(entry native.PRLinkedIssue) todos.PRLinkedTODO {
 	id := entry.Issue.ID.String()
-	return todos.PRLinkedTODO{
+	linked := todos.PRLinkedTODO{
 		ID:        id,
 		ShortID:   id[:8],
 		Title:     entry.Issue.Title,
@@ -91,6 +91,10 @@ func LinkedTODO(entry native.PRLinkedIssue) todos.PRLinkedTODO {
 		Source:    entry.Source,
 		SessionID: strings.TrimSpace(entry.Issue.Overview.ProviderSessionID),
 	}
+	if runtime := entry.Runtime; runtime != (native.RunRuntime{}) {
+		linked.Runtime = &todos.PRLinkedRuntime{Provider: runtime.Provider, Model: runtime.Model, Effort: runtime.Effort}
+	}
+	return linked
 }
 
 func prLinkFromNative(link native.PRLink) todos.PRLink {

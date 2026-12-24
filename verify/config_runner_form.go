@@ -35,14 +35,15 @@ type RunnerForm struct {
 	// Host, Port and System are the inputs of provisioning a new ssh runner:
 	// the bootstrap [user@]host[:sshport], the gavel ssh port and whether the
 	// service is a root one. An existing ssh runner is edited through URL.
-	Host     string   `json:"host,omitempty"`
-	Port     int      `json:"port,omitempty"`
-	System   bool     `json:"system,omitempty"`
-	URL      string   `json:"url,omitempty"`
-	Identity string   `json:"identity,omitempty"`
-	Image    string   `json:"image,omitempty"`
-	Network  string   `json:"network,omitempty"`
-	Volumes  []string `json:"volumes,omitempty"`
+	DashboardPort uint16   `json:"dashboardPort,omitempty"`
+	Host          string   `json:"host,omitempty"`
+	Port          int      `json:"port,omitempty"`
+	System        bool     `json:"system,omitempty"`
+	URL           string   `json:"url,omitempty"`
+	Identity      string   `json:"identity,omitempty"`
+	Image         string   `json:"image,omitempty"`
+	Network       string   `json:"network,omitempty"`
+	Volumes       []string `json:"volumes,omitempty"`
 	// Cluster is a kubeconfig context or a connection:// ref.
 	Cluster     string            `json:"cluster,omitempty"`
 	Namespace   string            `json:"namespace,omitempty"`
@@ -60,6 +61,8 @@ type RunnerForm struct {
 	MemoryLimit             string `json:"memoryLimit,omitempty"`
 	EphemeralStorageRequest string `json:"ephemeralStorageRequest,omitempty"`
 	EphemeralStorageLimit   string `json:"ephemeralStorageLimit,omitempty"`
+	// Tools are kubernetes tools as name=image#/path/in/image.
+	Tools []string `json:"tools,omitempty"`
 }
 
 // NewRunnerForm is the form showing r, with the work dir, sync mode and down
@@ -78,8 +81,10 @@ func NewRunnerForm(r RemoteRunner) RunnerForm {
 	case r.Proxy != nil:
 		f.Runtime, f.URL, f.Identity, f.Workspace = RuntimeProxy, r.Proxy.URL, r.Proxy.Identity, r.Proxy.Workspace
 		f.KnownHosts = r.Proxy.KnownHosts
+		f.DashboardPort = r.Proxy.DashboardPort
 	case r.SSH != nil:
 		f.Runtime, f.URL, f.Identity = RuntimeSSH, r.SSH.URL, r.SSH.Identity
+		f.DashboardPort = r.SSH.DashboardPort
 	case r.HTTPS != nil:
 		f.Runtime, f.URL = RuntimeHTTPS, r.HTTPS.URL
 	case r.Docker != nil:
@@ -91,6 +96,9 @@ func NewRunnerForm(r RemoteRunner) RunnerForm {
 		f.Runtime, f.Image, f.Namespace, f.Cluster = RuntimeKubernetes, r.Kubernetes.Image, r.Kubernetes.Namespace, r.Kubernetes.Context
 		if r.Kubernetes.Connection != "" {
 			f.Cluster = r.Kubernetes.Connection
+		}
+		for _, tool := range r.Kubernetes.Tools {
+			f.Tools = append(f.Tools, tool.String())
 		}
 	}
 	return f
@@ -146,6 +154,7 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 			s = *base.SSH
 		}
 		s.URL, s.Identity = f.URL, f.Identity
+		s.DashboardPort = f.DashboardPort
 		r.SSH = &s
 	case RuntimeProxy:
 		p := ProxyRunner{}
@@ -154,13 +163,18 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 		}
 		p.Workspace, p.URL, p.Identity = f.Workspace, f.URL, f.Identity
 		p.KnownHosts = f.KnownHosts
+		p.DashboardPort = f.DashboardPort
 		r.Proxy = &p
 	case RuntimeHTTPS:
 		r.HTTPS = &HTTPSRunner{URL: f.URL}
 	case RuntimeDocker, RuntimePodman:
 		r.Docker = f.docker(base.Docker)
 	case RuntimeKubernetes:
-		r.Kubernetes = f.kubernetes(base.Kubernetes)
+		k, err := f.kubernetes(base.Kubernetes)
+		if err != nil {
+			return RemoteRunner{}, err
+		}
+		r.Kubernetes = k
 	default:
 		return RemoteRunner{}, fmt.Errorf("runtime %q: want ssh, https, docker, podman, kubernetes or proxy", f.Runtime)
 	}
@@ -188,12 +202,19 @@ func (f RunnerForm) docker(base *DockerRunner) *DockerRunner {
 	return &d
 }
 
-func (f RunnerForm) kubernetes(base *KubernetesRunner) *KubernetesRunner {
+func (f RunnerForm) kubernetes(base *KubernetesRunner) (*KubernetesRunner, error) {
 	k := KubernetesRunner{}
 	if base != nil {
 		k = *base
 	}
-	k.Image, k.Namespace, k.Context, k.Connection = f.Image, f.Namespace, f.Cluster, ""
+	k.Image, k.Namespace, k.Context, k.Connection, k.Tools = f.Image, f.Namespace, f.Cluster, "", nil
+	for _, spec := range f.Tools {
+		tool, err := ParseKubernetesTool(spec)
+		if err != nil {
+			return nil, err
+		}
+		k.Tools = append(k.Tools, tool)
+	}
 	k.Resources = KubernetesResources{
 		Requests: ResourceList{CPU: f.CPURequest, Memory: f.MemoryRequest, EphemeralStorage: f.EphemeralStorageRequest},
 		Limits:   ResourceList{CPU: f.CPULimit, Memory: f.MemoryLimit, EphemeralStorage: f.EphemeralStorageLimit},
@@ -201,7 +222,7 @@ func (f RunnerForm) kubernetes(base *KubernetesRunner) *KubernetesRunner {
 	if strings.HasPrefix(f.Cluster, connectionRefPrefix) {
 		k.Context, k.Connection = "", f.Cluster
 	}
-	return &k
+	return &k, nil
 }
 
 func unlessDefault(value, def string) string {

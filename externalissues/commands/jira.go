@@ -50,6 +50,44 @@ type externalIssueSync struct {
 	Extract     *bool    `flag:"extract" help:"Download attachments and include PDF/DOCX Markdown with images in attachments/cas (requires uvx)"`
 }
 
+type externalIssueCreate struct {
+	Project string `flag:"project" required:"true" help:"Project key"`
+	Type    string `flag:"type" required:"true" help:"Issue type name, such as Bug or Task"`
+	Summary string `flag:"summary" required:"true" help:"Issue title"`
+	externalIssueFields
+}
+
+type externalIssueUpdate struct {
+	externalIssueRef
+	Summary string `flag:"summary" help:"Issue title"`
+	externalIssueFields
+}
+
+func (o externalIssueUpdate) issueFields() jira.IssueFields {
+	fields := o.externalIssueFields.issueFields()
+	fields.Summary = o.Summary
+	return fields
+}
+
+func (o externalIssueCreate) issueFields() jira.IssueFields {
+	fields := o.externalIssueFields.issueFields()
+	fields.Project, fields.Type, fields.Summary = o.Project, o.Type, o.Summary
+	return fields
+}
+
+func (o externalIssueFields) issueFields() jira.IssueFields {
+	return jira.IssueFields{Description: o.Description, Priority: o.Priority, Labels: o.Labels, Components: o.Components, Parent: o.Parent, Fields: o.Fields}
+}
+
+type externalIssueFields struct {
+	Description string   `flag:"description" clicky:"cli-file-read" help:"Description in Markdown; @file reads it from a file"`
+	Priority    string   `flag:"priority" help:"Priority name"`
+	Labels      []string `flag:"label" help:"Labels"`
+	Components  []string `flag:"component" help:"Component names"`
+	Parent      string   `flag:"parent" help:"Parent issue key"`
+	Fields      []string `flag:"field" split:"false" help:"Repeatable ID=VALUE for other fields; a VALUE starting with { or [ is sent as JSON, and a rich-text field's VALUE is Markdown"`
+}
+
 type externalCommentCreate struct {
 	externalIssueRef
 	Body string `flag:"body" required:"true" help:"Comment in Markdown"`
@@ -160,6 +198,47 @@ func Register(rootCmd *cobra.Command) {
 		}
 		return c.List(ctx, jira.SearchOptions{JQL: opts.JQL, Limit: opts.Limit, After: opts.After, Fields: fields, NoCache: noCache, Store: store()})
 	})
+	// withCatalog checks fields before any request, then gives them the field
+	// catalog when --field needs it to recognise rich-text fields.
+	withCatalog := func(ctx context.Context, fields jira.IssueFields, check func(jira.IssueFields) (map[string]any, error)) (*jira.Client, jira.IssueFields, error) {
+		if _, err := check(fields); err != nil {
+			return nil, fields, err
+		}
+		c, err := client(ctx)
+		if err != nil || len(fields.Fields) == 0 {
+			return c, fields, err
+		}
+		fields.Catalog, err = c.Catalog(ctx, jira.CatalogOptions{NoCache: noCache, Store: store()})
+		return c, fields, err
+	}
+	createCmd := clicky.AddNamedCommandWithContext("create", provider, externalIssueCreate{}, func(ctx context.Context, opts externalIssueCreate) (jira.CreatedIssue, error) {
+		c, fields, err := withCatalog(ctx, opts.issueFields(), jira.IssueFields.CreateFields)
+		if err != nil {
+			return jira.CreatedIssue{}, err
+		}
+		return c.CreateIssue(ctx, fields)
+	})
+	updateCmd := clicky.AddNamedCommandWithContext("update", provider, externalIssueUpdate{}, func(ctx context.Context, opts externalIssueUpdate) (jira.CreatedIssue, error) {
+		key, err := opts.one()
+		if err != nil {
+			return jira.CreatedIssue{}, err
+		}
+		c, fields, err := withCatalog(ctx, opts.issueFields(), jira.IssueFields.UpdateFields)
+		if err != nil {
+			return jira.CreatedIssue{}, err
+		}
+		return c.UpdateIssue(ctx, key, fields)
+	})
+	updateCmd.Use = "update KEY"
+	updateCmd.Short = "Update the given fields of an issue"
+	updateCmd.Example = `  # Replace an issue's description from a Markdown file
+  gavel external-issues jira update EXAMPLE-9 --description @defect.md`
+	createCmd.Short = "Create an issue"
+	createCmd.Example = `  # Create a bug with a Markdown description read from a file
+  gavel external-issues jira create --project EXAMPLE --type Bug --summary "Undo appends a stack trace" --description @defect.md --priority High
+
+  # Set a select custom field by ID
+  gavel external-issues jira create --project EXAMPLE --type Task --summary "Follow up" --field 'customfield_10010={"value":"Yes"}'`
 	comments := &cobra.Command{Use: "comment", Short: "Read or create issue comments"}
 	provider.AddCommand(comments)
 	clicky.AddNamedCommandWithContext("list", comments, externalIssueRef{}, func(ctx context.Context, opts externalIssueRef) (jira.Comments, error) {

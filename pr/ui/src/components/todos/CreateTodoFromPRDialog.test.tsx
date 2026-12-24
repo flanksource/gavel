@@ -116,6 +116,7 @@ vi.mock('@flanksource/clicky-ui/icons', async importOriginal => ({
   UiBeaker: () => <span />,
   UiComment: () => <span />,
   UiError: () => <span />,
+  UiGitMerge: () => <span />,
   UiLinkExternal: () => <span />,
   UiPass: () => <span />,
   UiWarningTriangle: () => <span />,
@@ -564,6 +565,32 @@ describe('CreateTodoFromPRDialog', () => {
       { text: 'Test `storage › saves records` passes' },
       { text: 'Resolve golangci-lint (errcheck) violation at pkg/store/save.go:23' },
     ]);
+  });
+
+  it('offers a conflicting PR\'s merge conflict as a preselected signal and quick todo', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => createdResponse());
+    vi.stubGlobal('fetch', fetchMock);
+    render(<CreateTodoFromPRDialog open onClose={vi.fn()} pr={{ ...pr, mergeable: 'CONFLICTING' }} detail={detail} workspaces={workspaces} />);
+
+    expect(screen.getByText('Merge conflicts')).toBeTruthy();
+    expect((screen.getByLabelText('Include conflict:main') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve merge conflicts' }));
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Resolve merge conflicts in acme/widget#17');
+    fireEvent.click(screen.getByRole('button', { name: 'Add todo' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(payload.criteria).toEqual([{ text: 'PR merges into `main` without conflicts' }]);
+    expect(payload.prVerification).toEqual({ prNumber: 17, repo: 'acme/widget', conflicts: true });
+    expect(payload.body).toContain('## Merge conflicts');
+    expect(payload.body).toContain('Rebase the branch onto the current `main`');
+    expect(payload.body).not.toContain('## Failure details');
+  });
+
+  it('names merge conflicts among the signals a PR without any lacks', () => {
+    render(<CreateTodoFromPRDialog open onClose={vi.fn()} pr={{ ...pr, checkStatus: undefined }} detail={null} workspaces={workspaces} />);
+
+    expect(screen.getByText(/^No merge conflicts, failing tests, lint violations, checks, or open comments on this PR/)).toBeTruthy();
   });
 
   it('pages a phone between the signal list and the tapped signal\'s detail', () => {

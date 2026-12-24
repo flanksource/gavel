@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/flanksource/commons-db/git/watch"
 )
 
 // Rescan runs the scans the background would, synchronously: the refs of the
@@ -101,14 +103,14 @@ func (t *Tracker) DueRoots(now time.Time) []string {
 
 // WorktreeEventsAvailable is whether this build can watch worktrees for file
 // events.
-const WorktreeEventsAvailable = worktreeEventsAvailable
+const WorktreeEventsAvailable = watch.Available
 
 // WatchWorktrees covers every live worktree with file events, as a running
 // stream does, without starting one and without marking any worktree dirty.
 func (t *Tracker) WatchWorktrees() {
 	roots := t.liveRoots()
 	for i := range roots {
-		roots[i].resolved = roots[i].worktree
+		roots[i].Resolved = roots[i].Path
 	}
 	t.mu.Lock()
 	t.watched = roots
@@ -125,13 +127,13 @@ func (t *Tracker) UnwatchWorktrees() {
 
 // FileChanged delivers the file event of a change at path.
 func (t *Tracker) FileChanged(path string) {
-	t.fileEvents([]fileEvent{{path: path}})
+	t.fileEvents([]watch.Event{{Path: path}})
 }
 
 // EventsDropped delivers the event sent once the changes at or under path were
 // lost.
 func (t *Tracker) EventsDropped(path string) {
-	t.fileEvents([]fileEvent{{path: path, rescan: true}})
+	t.fileEvents([]watch.Event{{Path: path, Rescan: true}})
 }
 
 // WatchedWorktrees lists, sorted, the worktrees file events cover.
@@ -140,7 +142,7 @@ func (t *Tracker) WatchedWorktrees() []string {
 	defer t.mu.Unlock()
 	paths := make([]string, 0, len(t.watched))
 	for _, root := range t.watched {
-		paths = append(paths, root.worktree)
+		paths = append(paths, root.Path)
 	}
 	sort.Strings(paths)
 	return paths

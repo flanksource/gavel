@@ -29,7 +29,7 @@ A human has reviewed and approved this implementation plan. Follow it — do not
 1. Implement ALL todo items listed above
 2. Investigate the codebase to understand the root cause of each issue
 3. Implement fixes that address the underlying issues
-4. Do NOT run git add or git commit — gavel manages commits automatically
+4. Do NOT run git commit. Gavel manages commits automatically. Only use git add to stage resolved PR rebase conflicts, naming each resolved path explicitly.
 5. Record anything a later reader needs on the TODO with the todo tools (`todo_comment`, `todo_update`) rather than in prose only you will see.
 
 Your fixes should:

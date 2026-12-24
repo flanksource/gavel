@@ -33,6 +33,8 @@ type Kind struct{}
 
 func (Kind) Name() string { return "services" }
 
+func (Kind) Icon() string { return "services" }
+
 // TemplatesOwnConfig opts out of the executor's config rendering: `.port` and
 // `.services.<name>` only exist while the entries start, one after another.
 func (Kind) TemplatesOwnConfig() {}

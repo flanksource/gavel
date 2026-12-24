@@ -46,11 +46,19 @@ func EffectiveCPUs() (int, error) {
 	return cores, nil
 }
 
-func sampleHost(ctx context.Context) (pressureSample, error) {
+// Linux samples in-process: /proc is readable inside sandboxes, and the cgroup
+// scopes come from /proc/self, so a shared daemon would report its own cgroups.
+func hostSampler(string) func(context.Context) (pressureSample, error) { return timedProbe }
+
+func probeHost(ctx context.Context) (pressureSample, error) {
 	if err := ctx.Err(); err != nil {
 		return pressureSample{}, err
 	}
-	return readLinuxPressure(os.DirFS("/"), uint64(os.Getpagesize()))
+	sample, err := readLinuxPressure(os.DirFS("/"), uint64(os.Getpagesize()))
+	if err != nil {
+		return pressureSample{}, err
+	}
+	return sample.withCPU(ctx)
 }
 
 func readLinuxPressure(root fs.FS, pageSize uint64) (pressureSample, error) {

@@ -9,8 +9,8 @@
     "connection": {
       "description": "A connection name or connection:// reference (host catalog first, then the gavel connection layers and ./.connections), or an inline commons-db connection spec (type/url/username/password, each a string or {valueFrom}). Overrides the profile's provider.connection. `records` is the fixture's record store, a read-only sqlite connection.",
       "oneOf": [
-        { "type": "string", "minLength": 1 },
-        { "type": "object" }
+        { "type": "string", "minLength": 1, "format": "connection", "title": "Connection" },
+        { "type": "object", "title": "Inline spec" }
       ]
     },
     "database": {

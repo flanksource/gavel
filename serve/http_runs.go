@@ -183,9 +183,7 @@ func (s *httpRunServer) replay(id, dir, saved string) (*testui.Server, error) {
 		if trace.WorkDir != dir {
 			return nil, fmt.Errorf("trace storage is outside the push run")
 		}
-		if err := queryapp.Serve(srv); err != nil {
-			return nil, err
-		}
+		queryapp.Serve(srv)
 		if err := srv.ReopenTraces(*trace); err != nil {
 			return nil, err
 		}

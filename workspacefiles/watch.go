@@ -134,6 +134,7 @@ func (s *Service) watch() {
 			return
 		case now := <-ticker.C:
 			s.expire(now)
+			s.filesystems.expire(now)
 		case change, ok := <-s.watcher.Events:
 			if !ok {
 				return

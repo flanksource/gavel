@@ -36,6 +36,7 @@ type Kind struct{}
 
 func init()               { fixtures.RegisterKind(Kind{}) }
 func (Kind) Name() string { return "facet" }
+func (Kind) Icon() string { return "layout-template" }
 func (Kind) Schema() json.RawMessage {
 	return json.RawMessage(`{
  "type":"object","additionalProperties":false,"required":["template"],
@@ -44,9 +45,10 @@ func (Kind) Schema() json.RawMessage {
  "data":{"description":"Data the template renders (templated; {$cel: <expr>} computes a typed value)."},
  "format":{"type":"string","enum":["html","pdf","png"],"description":"Format to render."},
  "formats":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","enum":["html","pdf","png"]},"description":"Formats to render, one document each."},
- "output":{"type":"string","description":"Output directory, relative to the fixture file's directory (default .tmp/facet/<step id>); each document is <template name>.<format>."},
+ "output":{"type":"string","description":"Output directory, relative to the fixture file's directory (default .tmp/facet/<step id>); each document is <filename>.<format>."},
+ "filename":{"type":"string","minLength":1,"description":"Document name without its extension, relative to the output directory; it may name subdirectories (e.g. {{.params.country}}/{{.params.scheme}}) and must stay inside the output directory. Default: the template's name."},
  "mode":{"type":"string","enum":["cli","connection","runtime"],"description":"cli runs the local facet binary, connection POSTs to a facet serve connection, runtime exports html in the UI's browser page runtime. Default connection when connection is set, else cli."},
- "connection":{"type":"string","description":"Saved facet connection (name or connection://name) for mode connection."},
+ "connection":{"type":"string","format":"connection","description":"Saved facet connection (name or connection://name) for mode connection."},
  "runtime":{"type":"string","description":"Named facet runtime (name, name@version or a folder) for modes cli and runtime; gavel fixtures --facet-runtime overrides it."},
  "options":{"type":"object","additionalProperties":true,
   "properties":{"html":{"type":"object","description":"Options for the html render only; they override the shared keys."},
@@ -63,6 +65,7 @@ type config struct {
 	Format     string         `json:"format,omitempty"`
 	Formats    []string       `json:"formats,omitempty"`
 	Output     string         `json:"output,omitempty"`
+	Filename   string         `json:"filename,omitempty"`
 	Mode       string         `json:"mode,omitempty"`
 	Connection string         `json:"connection,omitempty"`
 	Runtime    string         `json:"runtime,omitempty"`
@@ -104,7 +107,7 @@ type render struct {
 	formats       []string
 	options       map[string]map[string]any
 	srcDir, entry string
-	output        string
+	output, name  string
 	server        facetrender.Server
 	exporter      fixtures.PageExporter
 }
@@ -131,7 +134,29 @@ func newRender(ctx context.Context, step *fixtures.StepContext, cfg config) (*re
 	if r.output, err = outputDir(dir, step.Spec.ID, cfg.Output); err != nil {
 		return nil, err
 	}
+	if r.name, err = documentName(cfg.Filename, r.entry); err != nil {
+		return nil, err
+	}
 	return r, r.checkMode(ctx)
+}
+
+// documentName is filename, a relative path without extension inside the
+// output directory, else the template's name.
+func documentName(filename, entry string) (string, error) {
+	if filename == "" {
+		return strings.TrimSuffix(entry, filepath.Ext(entry)), nil
+	}
+	if filepath.IsAbs(filename) {
+		return "", fmt.Errorf("filename %q must be relative to the output directory", filename)
+	}
+	name := filepath.Clean(filename)
+	if name == "." || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("filename %q must stay inside the output directory", filename)
+	}
+	if _, isFormat := mimes[strings.TrimPrefix(filepath.Ext(name), ".")]; isFormat {
+		return "", fmt.Errorf("filename %q must not carry an extension: each format adds its own", filename)
+	}
+	return name, nil
 }
 
 func renderFormats(cfg config) ([]string, error) {
@@ -221,10 +246,10 @@ func (r *render) write(ctx context.Context, format string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(r.output, 0o755); err != nil {
+	path := filepath.Join(r.output, r.name+"."+format)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("create output directory: %w", err)
 	}
-	path := filepath.Join(r.output, strings.TrimSuffix(r.entry, filepath.Ext(r.entry))+"."+format)
 	if err := os.WriteFile(path, rendered, 0o644); err != nil {
 		return "", fmt.Errorf("write %s: %w", path, err)
 	}

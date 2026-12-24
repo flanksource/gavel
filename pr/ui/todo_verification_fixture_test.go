@@ -105,6 +105,81 @@ func TestHandleTodoVerificationFixtureSavesSection(t *testing.T) {
 	}
 }
 
+// The Verification tab saves a YAML fixture document by default: the server
+// stores it as the section's lone `yaml fixture` fence and hands the document
+// back unwrapped, with its format, so the editor round-trips YAML.
+func TestHandleTodoVerificationFixtureSavesYAMLDocument(t *testing.T) {
+	workDir := t.TempDir()
+	s := &Server{ghOpts: github.Options{WorkDir: workDir}}
+	created, err := uiTestProviderFor(workDir).Create(t.Context(), todos.CreateRequest{Title: "Fix parser", Body: "Some description."})
+	if err != nil {
+		t.Fatalf("seed create: %v", err)
+	}
+	document := "kind: Fixture\nsteps:\n  - name: unit tests\n    exec: echo ok\n"
+
+	saved := saveVerificationFixture(t, s, todoVerificationFixturePayload{
+		Ref: todos.TODOReference(created), Fixture: document, Format: todos.VerificationFormatYAML,
+	}, http.StatusOK)
+
+	got := [3]string{saved.VerificationFormat, saved.VerificationYAML, saved.VerificationMarkdown}
+	want := [3]string{"yaml", document, todos.WrapVerificationYAML(document)}
+	if got != want {
+		t.Fatalf("saved (format, yaml, markdown) = %q, want %q", got, want)
+	}
+}
+
+func TestHandleTodoVerificationFixtureReportsMarkdownFormat(t *testing.T) {
+	workDir := t.TempDir()
+	s := &Server{ghOpts: github.Options{WorkDir: workDir}}
+	created, err := uiTestProviderFor(workDir).Create(t.Context(), todos.CreateRequest{Title: "Fix parser", Body: "Some description."})
+	if err != nil {
+		t.Fatalf("seed create: %v", err)
+	}
+	fixture := "```test\nquery: SELECT 2\n```"
+
+	saved := saveVerificationFixture(t, s, todoVerificationFixturePayload{
+		Ref: todos.TODOReference(created), Fixture: fixture, Format: todos.VerificationFormatMarkdown,
+	}, http.StatusOK)
+
+	got := [3]string{saved.VerificationFormat, saved.VerificationYAML, saved.VerificationMarkdown}
+	if want := [3]string{"markdown", "", fixture}; got != want {
+		t.Fatalf("saved (format, yaml, markdown) = %q, want %q", got, want)
+	}
+}
+
+func TestHandleTodoVerificationFixtureRejectsUnknownFormat(t *testing.T) {
+	workDir := t.TempDir()
+	s := &Server{ghOpts: github.Options{WorkDir: workDir}}
+	created, err := uiTestProviderFor(workDir).Create(t.Context(), todos.CreateRequest{Title: "Fix parser", Body: "Some description."})
+	if err != nil {
+		t.Fatalf("seed create: %v", err)
+	}
+
+	saveVerificationFixture(t, s, todoVerificationFixturePayload{
+		Ref: todos.TODOReference(created), Fixture: "x", Format: "toml",
+	}, http.StatusBadRequest)
+}
+
+func saveVerificationFixture(t *testing.T, s *Server, payload todoVerificationFixturePayload, status int) todoSummary {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal save payload: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	s.handleTodoVerificationFixture(rec, httptest.NewRequest(http.MethodPost, "/api/todos/verification/fixture", bytes.NewReader(raw)))
+	if rec.Code != status {
+		t.Fatalf("save status = %d, want %d; body = %q", rec.Code, status, rec.Body.String())
+	}
+	var saved todoSummary
+	if status == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+			t.Fatalf("unmarshal save response: %v", err)
+		}
+	}
+	return saved
+}
+
 // A save whose re-read fails is reported as the failure it is. Answering with
 // the pre-edit todo under a 200 would show the user their save silently
 // reverted, and their next save would overwrite a body that had already changed.

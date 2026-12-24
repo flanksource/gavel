@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from 'react';
-import { OrderedPresetSelect, RuntimeBar, runtimeSpecFields, SpecRuntimeEditor, promptRuntimeValueToPayload, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
+import { OrderedPresetSelect, RuntimeBar, runtimeSpecFields, SpecRuntimeEditor, promptRuntimeValueToPayload, workspacesFromSandboxCatalog, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
 import { Button, DropdownMenu, Modal } from '@flanksource/clicky-ui/components';
 import { UiChevronDown, UiCog, UiHistory, UiPlay, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoRunOptions } from '../../types';
@@ -375,11 +375,13 @@ export function PromptRunAdvancedDialog({
         models={models}
         families={buildRunFamilies(context)}
         tools={context.tools}
+        sandboxCatalog={verification ? undefined : context.sandboxes}
         sections={verification ? VERIFICATION_SPEC_SECTIONS : APPROVAL_SPEC_SECTIONS}
         beforeSections={
           <div className="space-y-2">
             <RuntimeBar
               {...runtimeBarOptions}
+              workspaces={verification ? [] : workspacesFromSandboxCatalog(context.sandboxes)}
               showTimeout
               showCost
               actions={{ fields: runtimeSpecFields(runtimeBarOptions).filter(field => !verification || field.id === 'permissions.mode') }}

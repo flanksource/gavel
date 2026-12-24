@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"hash"
 	"io"
@@ -9,12 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-func (app frontend) fingerprint(profile string) (string, error) {
+func (app frontend) fingerprint(profile, localClicky string) (string, error) {
 	sum := sha256.New()
-	fmt.Fprintf(sum, "gavel-assets-v2 published %s %s\n", app.name, profile)
+	if localClicky == "" {
+		fmt.Fprintf(sum, "gavel-assets-v2 published %s %s\n", app.name, profile)
+	} else {
+		fmt.Fprintf(sum, "gavel-assets-v2 local-clicky %s %s %s\n", app.name, profile, localClicky)
+	}
 	for _, argv := range [][]string{{"node", "--version"}, {"corepack", "pnpm", "--version"}} {
 		command := exec.Command(argv[0], argv[1:]...)
 		command.Dir = app.directory
@@ -32,12 +38,49 @@ func (app frontend) fingerprint(profile string) (string, error) {
 			return "", err
 		}
 	}
+	if localClicky != "" {
+		sibling, err := localClickyInputs(localClicky)
+		if err != nil {
+			return "", err
+		}
+		inputs = append(inputs, sibling...)
+	}
 	for _, name := range inputs {
 		if err := hashInputs(sum, name); err != nil {
 			return "", err
 		}
 	}
 	return fmt.Sprintf("%x", sum.Sum(nil)), nil
+}
+
+// localClickyInputs lists what a frontend built against the clicky-ui sibling
+// reads from it: Vite aliases its source and takes its stylesheets from the
+// built dist/ its package.json exports name (see testrunner/ui/vite.clicky.ts).
+func localClickyInputs(dir string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return nil, fmt.Errorf("read local clicky-ui manifest: %w", err)
+	}
+	var manifest struct {
+		Exports map[string]json.RawMessage `json:"exports"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("parse local clicky-ui manifest %s: %w", filepath.Join(dir, "package.json"), err)
+	}
+	var styles []string
+	for _, target := range manifest.Exports {
+		var file string
+		if json.Unmarshal(target, &file) == nil && strings.HasSuffix(file, ".css") {
+			styles = append(styles, filepath.Join(dir, file))
+		}
+	}
+	slices.Sort(styles)
+	for _, style := range styles {
+		if _, err := os.Stat(style); err != nil {
+			return nil, fmt.Errorf("local clicky-ui stylesheet %s is missing; build the sibling first (task clicky-ui:build): %w", style, err)
+		}
+	}
+	return append([]string{filepath.Join(dir, "src"), filepath.Join(dir, "package.json")}, styles...), nil
 }
 
 func hashInputs(sum hash.Hash, path string) error {

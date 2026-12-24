@@ -13,15 +13,12 @@ type LayerIcon = SegmentedOption<SettingsLayer>['icon'];
 interface Props {
   layer: SettingsLayer;
   onChange: (layer: SettingsLayer) => void;
-  hasProject: boolean;
   path: string;
 }
 
-export function LayerSwitch({ layer, onChange, hasProject, path }: Props) {
+export function LayerSwitch({ layer, onChange, path }: Props) {
   const options: SegmentedOption<SettingsLayer>[] = [
-    ...(hasProject
-      ? [{ id: 'project' as const, label: 'Project', icon: UiFolderGit as unknown as LayerIcon }]
-      : []),
+    { id: 'project', label: 'Project', icon: UiFolderGit as unknown as LayerIcon },
     { id: 'user' as const, label: 'User', icon: UiCog as unknown as LayerIcon },
   ];
   return (

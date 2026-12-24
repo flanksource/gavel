@@ -20,6 +20,7 @@ type Kind struct{}
 var _ fixtures.ExecutableKind = Kind{}
 
 func (Kind) Name() string            { return "go" }
+func (Kind) Icon() string            { return "file-code" }
 func (Kind) Schema() json.RawMessage { return schema }
 
 func (Kind) RawConfigKeys() []string {

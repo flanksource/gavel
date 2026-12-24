@@ -143,9 +143,13 @@ func TestTodoNewEndpointAddsPRVerificationFixture(t *testing.T) {
 	if len(resp.Todo.Criteria) != 1 || resp.Todo.Criteria[0].Text != "Test `TestParser` passes" {
 		t.Fatalf("criteria not preserved: %+v", resp.Todo.Criteria)
 	}
-	want := "gavel pr status 7 --repo flanksource/gavel --comments 101,102 --actions '*'"
-	if !strings.Contains(resp.Todo.VerificationMarkdown, want) {
-		t.Fatalf("verification fixture missing command %q: %q", want, resp.Todo.VerificationMarkdown)
+	if resp.Todo.VerificationFormat != "yaml" {
+		t.Fatalf("verification format = %q, want yaml: %q", resp.Todo.VerificationFormat, resp.Todo.VerificationMarkdown)
+	}
+	for _, want := range []string{"kind: pull_request", "https://github.com/flanksource/gavel/pull/7", `["101", "102"].all(id`, "size(checks.failed) == 0"} {
+		if !strings.Contains(resp.Todo.VerificationYAML, want) {
+			t.Fatalf("verification fixture missing %q: %q", want, resp.Todo.VerificationYAML)
+		}
 	}
 	if strings.Contains(resp.Todo.Body, "CI check") || strings.Contains(resp.Todo.Body, "Address @") {
 		t.Fatalf("PR gates should not be duplicated as criteria: %q", resp.Todo.Body)

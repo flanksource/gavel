@@ -52,7 +52,8 @@ func remoteRunnerSchema() map[string]any {
 
 func sshRunnerSchema() map[string]any {
 	ssh := object("A host running the `gavel ssh serve` service.", map[string]any{
-		"url": stringProp("ssh://host[:port], optionally with a /<repo> or /<owner>/<repo> path used only for a checkout without a git origin. The port defaults to 22."),
+		"dashboardPort": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535, "description": "Private HTTP port served directly by the runner host."},
+		"url":           stringProp("ssh://host[:port], optionally with a /<repo> or /<owner>/<repo> path used only for a checkout without a git origin. The port defaults to 22."),
 		"identity": stringProp("Private key path used to authenticate. Defaults to the keys offered by " +
 			"ssh-agent."),
 		"knownHosts": stringWithDefault("known_hosts file used to verify the runner's host key.",
@@ -95,9 +96,21 @@ func kubernetesRunnerSchema() map[string]any {
 			"limits": resourceListSchema("Most the pod may use.", DefaultKubernetesResources.Limits, ""),
 		}),
 		"nodeSelector": mapObject("Node labels the pod must schedule on.", map[string]any{"type": "string"}),
+		"tools":        arrayOf("Files copied from other images into the pod before it starts, on the PATH of every command gavel runs there.", kubernetesToolSchema()),
 	})
 	kubernetes["required"] = []any{"image"}
 	return kubernetes
+}
+
+func kubernetesToolSchema() map[string]any {
+	tool := object("A file an init container copies out of image with `cp <path> "+KubernetesToolsDir+"/<name>`, so the image needs cp.", map[string]any{
+		"name": map[string]any{"type": "string", "pattern": runnerNamePattern.String(), "maxLength": maxToolName,
+			"description": "File name on PATH, unique among the tools: lowercase letters, digits and '-'."},
+		"image": stringProp("Image the file is copied from."),
+		"path":  stringProp("Absolute path of the file inside image."),
+	})
+	tool["required"] = []any{"name", "image", "path"}
+	return tool
 }
 
 // resourceListSchema describes one ResourceList, each field defaulting to

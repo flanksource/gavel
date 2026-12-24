@@ -98,6 +98,9 @@ var _ = Describe("launch admission", func() {
 		Expect(paths).To(HaveKey("/api/launch/prepare"))
 		Expect(paths).To(HaveKey("/api/launch/prompts"))
 		Expect(paths).To(HaveKey("/api/runs/{executionId}/stream"))
+		Expect(paths).To(HaveKeyWithValue("/api/workspace/files", HaveKey("post")))
+		Expect(paths).To(HaveKeyWithValue("/api/workspace/events", HaveKeyWithValue("get",
+			HaveKeyWithValue("parameters", Equal([]any{apiParameter("root", "query", true)})))))
 	})
 	It("admits a saved prompt with runtime-only spec overrides over HTTP", func() {
 		body, err := json.Marshal(map[string]any{

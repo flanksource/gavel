@@ -19,16 +19,16 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.139
-	github.com/flanksource/clicky v1.21.135
+	github.com/flanksource/captain v0.0.140
+	github.com/flanksource/clicky v1.21.136-0.20261223132147-9d1f6d3b9be4
 	github.com/flanksource/clicky/aichat v1.21.135
 	github.com/flanksource/clicky/valkey v1.21.135
-	github.com/flanksource/commons v1.67.0
-	github.com/flanksource/commons-db v0.1.138
+	github.com/flanksource/commons v1.67.1
+	github.com/flanksource/commons-db v0.1.144
 	github.com/flanksource/commons-db/cmd/query v0.1.129
-	github.com/flanksource/commons-db/recordstore v0.1.138
+	github.com/flanksource/commons-db/recordstore v0.1.143
 	github.com/flanksource/commons-db/tracing v0.1.129
-	github.com/flanksource/deps v1.0.63
+	github.com/flanksource/deps v1.0.66
 	github.com/flanksource/deps/start v1.0.58
 	github.com/flanksource/gavel/sdk v0.1.1
 	github.com/flanksource/gomplate/v4 v4.0.15
@@ -41,7 +41,6 @@ require (
 	github.com/flanksource/telltale/sdk/commonslog v0.0.8
 	github.com/flanksource/telltale/sdk/otel v0.0.8
 	github.com/flanksource/uir v1.17.2
-	github.com/fsnotify/fsevents v0.2.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/ghodss/yaml v1.0.0
 	github.com/gliderlabs/ssh v0.3.8
@@ -60,6 +59,7 @@ require (
 	github.com/lib/pq v1.12.3
 	github.com/lrstanley/bubblezone/v2 v2.0.0
 	github.com/mattbaird/jsonpatch v0.0.0-20240118010651-0ba75a80ca38
+	github.com/maypok86/otter/v2 v2.4.0
 	github.com/microsoft/go-mssqldb v1.10.0
 	github.com/onsi/ginkgo/v2 v2.37.0
 	github.com/onsi/gomega v1.45.0
@@ -206,6 +206,7 @@ require (
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
 	github.com/flanksource/sqlglot-go v1.7.15 // indirect
+	github.com/fsnotify/fsevents v0.2.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/go-faster/city v1.0.1 // indirect
@@ -300,7 +301,6 @@ require (
 	github.com/mattn/go-isatty v0.0.22 // indirect
 	github.com/mattn/go-localereader v0.0.1 // indirect
 	github.com/mattn/go-runewidth v0.0.21 // indirect
-	github.com/maypok86/otter/v2 v2.4.0 // indirect
 	github.com/mbleigh/raymond v0.0.0-20250414171441-6b3a58ab9e0a // indirect
 	github.com/mitchellh/go-wordwrap v1.0.1 // indirect
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect

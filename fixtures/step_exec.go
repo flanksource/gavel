@@ -16,7 +16,10 @@ import (
 type StepRef struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
+	Icon string `json:"icon,omitempty"`
 }
+
+func (s StepSpec) ref() StepRef { return StepRef{ID: s.ID, Kind: s.Kind, Icon: s.Icon} }
 
 // runStep runs one fixture test through its Kind. It is the one execution path
 // for every frontend: render the step's config, Execute it (or Start it in the
@@ -131,11 +134,22 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) (result F
 			return recordSkipped(skippedByIf(step), step, "if: "+spec.If)
 		}
 	}
+	if len(spec.FixtureMonitors)+len(spec.Monitors) > 0 {
+		return step.guarded(ctx, kind)
+	}
+	return runWorkload(ctx, kind, step)
+}
+
+func runWorkload(ctx context.Context, kind Kind, step *StepContext) (result FixtureResult) {
+	spec := step.Spec
 	remote, err := placeStep(ctx, kind, step)
 	if err != nil {
 		return stepError(step, err)
 	}
 	if remote != "" {
+		if err := step.admit(ctx); err != nil {
+			return stepError(step, err)
+		}
 		return runRemoteStep(ctx, kind, step, remote)
 	}
 	cleanup, err := prepareExecutable(ctx, kind, step, nil)
@@ -241,7 +255,7 @@ func newStepContext(test FixtureTest, spec StepSpec, opts RunOptions) (*StepCont
 	if sourceDir == "" {
 		sourceDir = opts.WorkDir
 	}
-	step := &StepContext{Test: test, Spec: spec, Opts: opts, Scope: opts.Scope, WorkDir: opts.Setup.Dir(sourceDir)}
+	step := &StepContext{Test: test, Spec: spec, Opts: opts, Scope: opts.Scope, WorkDir: opts.Setup.Dir(sourceDir), given: &given{}}
 	if test.Step != nil {
 		tmp, err := opts.Scope.TempDir()
 		if err != nil {
@@ -308,13 +322,26 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 			return step.Iteration.addTo(vars)
 		}}
 	outcome, attempts := retry.run(ctx, func(ctx context.Context) (StepOutcome, error) {
+		if err := step.admit(ctx); err != nil {
+			return StepOutcome{}, err
+		}
 		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+		if err := step.connect(ctx); err != nil {
+			return StepOutcome{}, err
+		}
 		outcome, err := kind.Execute(ctx, step)
 		outcome.Result = step.evidence.fill(outcome.Result)
 		return outcome, err
 	})
 	finalStarted := time.Now()
 	result := normalizeResult(outcome.Result, step)
+	step.stampConnections(&result)
+	keepsConnections := outcome.Cleanup != nil && !outcome.Reconnects
+	if keepsConnections {
+		if err := scope.AddCleanup(stepLabel(step)+" connections", step.finish); err != nil {
+			result = result.Errorf(err, "release connections")
+		}
+	}
 	if outcome.Cleanup != nil {
 		if err := scope.AddCleanup(stepLabel(step), outcome.Cleanup); err != nil {
 			result = result.Errorf(err, "register cleanup")
@@ -347,11 +374,16 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 	if waited != nil {
 		waited.Outputs = reportOutputs(kind, waited.Outputs)
 	}
+	if !keepsConnections {
+		if err := step.finish(ctx); err != nil {
+			result = result.Errorf(err, "release connections")
+		}
+	}
 	if step.Test.Step != nil {
 		for i := range attempts {
 			attempts[i].Result.Type = step.Spec.Kind
 			attempts[i].Result.Name = step.Test.Name
-			attempts[i].Result.Metadata["step"] = StepRef{ID: step.Spec.ID, Kind: step.Spec.Kind}
+			attempts[i].Result.Metadata["step"] = step.Spec.ref()
 		}
 		if len(attempts) > 0 {
 			attempts[len(attempts)-1].DurationMs += time.Since(finalStarted).Milliseconds()
@@ -412,6 +444,9 @@ func effectiveRetry(spec StepSpec) RetryPolicy {
 }
 
 func waitOn(ctx context.Context, observer Observer, step *StepContext, handle any, policy WaitPolicy) (WaitReport, map[string]any) {
+	if step.evidence.relay != nil {
+		step.ReportPhase("Waiting for completion")
+	}
 	return waiter{
 		policy:  policy,
 		observe: func(ctx context.Context) (map[string]any, error) { return observer.Observe(ctx, step, handle) },
@@ -474,6 +509,13 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 		return stepError(step, err)
 	}
 	step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+	if err := step.connect(ctx); err != nil {
+		return stepError(step, err)
+	}
+	// Teardown stops background steps before it runs cleanups.
+	if err := step.Scope.AddCleanup(stepLabel(step)+" connections", step.finish); err != nil {
+		return stepError(step, err)
+	}
 	handle, err := background.Start(ctx, step)
 	if err != nil {
 		return stepError(step, fmt.Errorf("start background step %s: %w", stepLabel(step), err))
@@ -482,6 +524,7 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 		return stepError(step, fmt.Errorf("background step %s started after fixture teardown: %s", stepLabel(step), stopped.Error))
 	}
 	result := normalizeResult(FixtureResult{Status: task.StatusPASS}, step)
+	step.stampConnections(&result)
 	// A wait holds the step until the running work is ready; teardown stops
 	// it whatever the wait concluded.
 	var waited *WaitReport
@@ -542,7 +585,7 @@ func stampStepMetadata(result *FixtureResult, spec StepSpec, outputs map[string]
 	if attempts == nil {
 		attempts = []AttemptReport{}
 	}
-	result.Metadata["step"] = StepRef{ID: spec.ID, Kind: spec.Kind}
+	result.Metadata["step"] = spec.ref()
 	result.Metadata["outputs"] = outputs
 	result.Metadata["exports"] = exports
 	result.Metadata["attempts"] = attempts

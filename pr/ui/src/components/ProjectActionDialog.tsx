@@ -11,6 +11,7 @@ import {
   type ProjectActionName,
 } from './oneShotQueries';
 import { ErrorBoundary } from './ErrorBoundary';
+import { commitBooleanPost } from './CommitPreferences';
 import { RuntimeOptions } from './project-action/RuntimeOptions';
 import { runtimeKeys, withoutRemovedAIOptions } from './project-action/runtime';
 import { openPRTargetOptions } from './project-action/openPRTargets';
@@ -184,6 +185,7 @@ function ProjectActionFormDialog({ projectName, repos, action, stagedFiles, onCl
             value={formValue}
             onChange={updateValue}
             applyDefaults={false}
+            post={action === 'commit' ? [commitBooleanPost] : undefined}
             pre={action === 'open-pr' ? [...commitExtensions, targets.extension] : action === 'commit' ? commitExtensions : formExtensions}
             size="sm"
             layout={{ mode: 'stacked' }}

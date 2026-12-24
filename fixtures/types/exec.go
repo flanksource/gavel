@@ -20,7 +20,6 @@ import (
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/slots"
-	"github.com/flanksource/gomplate/v4"
 	"github.com/flanksource/repomap"
 )
 
@@ -60,7 +59,7 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	// The child starts from the fixture's ChildEnv — the process environment,
 	// the armed traces' exports, front matter and the setup — and the rest is
 	// set over it. Precedence, highest first: the fixture's own `env:` >
-	// variables earlier steps exported into the fixture Env > the setup's
+	// its `connections:` > variables earlier steps exported into the fixture Env > the setup's
 	// environment > the auto-injected roots > ChildEnv.
 	childEnv, err := opts.ChildEnv()
 	if err != nil {
@@ -167,6 +166,11 @@ func setExecEnvironment(exec *fixtures.ExecFixtureBase, opts fixtures.RunOptions
 	if exec.Env == nil {
 		exec.Env = make(map[string]any)
 	}
+	for name, value := range opts.ConnectionEnv {
+		if _, ok := exec.Env[name]; !ok {
+			exec.Env[name] = value
+		}
+	}
 	for name := range opts.Scope.Env.Exported() {
 		if _, ok := exec.Env[name]; !ok {
 			exec.Env[name], _ = opts.Scope.Env.Get(name)
@@ -210,7 +214,7 @@ func (e *ExecFixture) execute(ctx context.Context, result fixtures.FixtureResult
 	if exec.Stdin != "" && (exec.Terminal == "pty" || terminalTrace != nil) {
 		return result.Errorf(fmt.Errorf("stdin cannot be combined with a pty or an armed terminal trace"), "prepare stdin")
 	}
-	lease, err := slots.Acquire(ctx, slots.Request{Limits: opts.ProcessRuntime.Slots, WorkDir: workDir, Command: strings.Join(append([]string{exec.Exec}, exec.Args...), " ")})
+	lease, err := slots.Acquire(ctx, slots.Request{Limits: opts.ProcessRuntime.Slots.ForTool(exec.Exec), WorkDir: workDir, Command: strings.Join(append([]string{exec.Exec}, exec.Args...), " ")})
 	if err != nil {
 		return result.Errorf(err, "fixture slots")
 	}
@@ -521,7 +525,7 @@ func ResolveWorkDirFromCWD(cwd, baseDir string, opts fixtures.RunOptions) string
 
 func templateString(value string, data map[string]any) (string, error) {
 	value = fixtures.ExpandVars(value, data)
-	return gomplate.RunTemplate(data, gomplate.Template{Template: value, Strict: true})
+	return fixtures.RenderGoTemplate(value, data)
 }
 
 func findGoModRoot(path string) string {

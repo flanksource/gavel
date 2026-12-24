@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import type { PromptRunEditorProps, RuntimePreset } from '@flanksource/clicky-ui/ai';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TodoRunOptions } from '../../types';
 import { TodoRunAdvancedDialog } from './TodoRunAdvancedDialog';
@@ -67,6 +67,8 @@ const FIXTURE_CONTEXT: RunContext = {
   promptDefaults: { 'security-review': { mode: 'agent', model: 'claude-opus-4-8' } },
   runtimePresets: [{ id: 'review-preset', name: 'Review preset', scope: 'context', spec: { model: 'preset-model' } }],
   lifecycle: { steps: STEPS },
+  inputSchemas: { run: { type: 'object', properties: { test: { type: 'object' } } } },
+  sandboxes: { kinds: [{ kind: 'substrate', description: 'Substrate', capabilities: [], modes: ['api', 'cli', 'agent'], backends: [{ name: 'beta', kind: 'substrate' }] }] },
 };
 
 vi.mock('./run', async importOriginal => ({
@@ -85,7 +87,8 @@ vi.mock('./run', async importOriginal => ({
   reconcileTodoRunOptions: (_action: string, options: TodoRunOptions) => ({ ...options, spec: { ...options.spec, effort: 'reconciled-effort' } }),
 }));
 
-vi.mock('@flanksource/clicky-ui/components', () => ({
+vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
+  rehydrateRefs: (await importOriginal<typeof import('@flanksource/clicky-ui/components')>()).rehydrateRefs,
   Button: ({ children, variant: _variant, size: _size, loading: _loading, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string; loading?: boolean }) => (
     // oxlint-disable-next-line clicky-ui/prefer-clicky-components -- test mock for the Clicky Button itself.
     <button type="button" {...props}>{children}</button>
@@ -237,6 +240,19 @@ describe('TodoRunAdvancedDialog step picker', () => {
     expect(options).not.toHaveProperty('runMode');
   });
 
+  it('previews and submits declared inputs and clears them on a step without inputs', () => {
+    const { onRun } = setup({ initialMode: 'run' });
+    expect(editor.props?.variablesSchema).toEqual(FIXTURE_CONTEXT.inputSchemas?.run);
+    const variables = { test: { focus: 'examples' } };
+    act(() => editor.props!.onChange({ ...editor.props!.value, variables }));
+    expect(preview.mock.lastCall?.[0].body.spec.variables).toEqual(variables);
+    fireEvent.click(footer().getByRole('button', { name: 'Run' }));
+    expect(onRun.mock.lastCall?.[0].spec.variables).toEqual(variables);
+    fireEvent.click(picker().getByRole('button', { name: 'Plan' }));
+    expect(editor.props?.variablesSchema).toEqual({ type: 'object', properties: {} });
+    expect(preview.mock.lastCall?.[0].body.spec).not.toHaveProperty('variables');
+  });
+
   it('dispatches a built-in step by name without legacy bookkeeping', () => {
     const { onRun } = setup({ initialMode: 'run' });
 
@@ -248,6 +264,20 @@ describe('TodoRunAdvancedDialog step picker', () => {
     expect(requestStepFor(options)).toBe('plan');
     expect(options).not.toHaveProperty('driver');
     expect(options).not.toHaveProperty('runMode');
+  });
+});
+
+describe('TodoRunAdvancedDialog substrate workspaces', () => {
+  it('hands the host sandbox catalog to the editor so its runtime bar lists the substrate backends', () => {
+    setup({ initialMode: 'run' });
+    expect(editor.props?.sandboxCatalog).toEqual(FIXTURE_CONTEXT.sandboxes);
+  });
+
+  it('dispatches the workspace the operator picked as the spec sandbox', () => {
+    const { onRun } = setup({ initialMode: 'run' });
+    act(() => editor.props!.onChange({ ...editor.props!.value, spec: { mode: 'agent', sandbox: { mode: 'substrate', backend: 'beta' } } }));
+    fireEvent.click(footer().getByRole('button', { name: 'Run' }));
+    expect((onRun.mock.calls[0]![0] as TodoRunOptions).spec?.sandbox).toEqual({ mode: 'substrate', backend: 'beta' });
   });
 });
 

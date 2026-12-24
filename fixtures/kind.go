@@ -35,6 +35,12 @@ type Kind interface {
 	Execute(ctx context.Context, step *StepContext) (StepOutcome, error)
 }
 
+// IconKind names the icon a kind's steps show in editors and trees: a
+// clicky-ui icon name, carried into the step schema as `x-icon`.
+type IconKind interface {
+	Icon() string
+}
+
 // StepPlanner resolves kind-specific defaults across the whole fixture before execution.
 // Implementations may normalize their own Config fields without performing external work.
 type StepPlanner interface {
@@ -127,14 +133,17 @@ type BackgroundHandle interface {
 // StepSpec is the kind-agnostic envelope of a fixture step. Config holds the
 // kind-specific keys, decoded by the kind itself (KindConfig).
 type StepSpec struct {
-	ID         string            `yaml:"id,omitempty" json:"id,omitempty"`
-	Name       string            `yaml:"name,omitempty" json:"name,omitempty"`
-	Kind       string            `yaml:"kind" json:"kind"`
-	If         string            `yaml:"if,omitempty" json:"if,omitempty"` // CEL gate: false skips the step, an error fails it
-	CEL        string            `yaml:"cel,omitempty" json:"cel,omitempty"`
-	Export     map[string]string `yaml:"export,omitempty" json:"export,omitempty"`
-	Override   bool              `yaml:"override,omitempty" json:"override,omitempty"`
-	Background bool              `yaml:"background,omitempty" json:"background,omitempty"`
+	Monitors        []MonitorSpec     `yaml:"monitors,omitempty" json:"monitors,omitempty"`
+	FixtureMonitors []MonitorSpec     `json:"fixtureMonitors,omitempty" yaml:"-"`
+	ID              string            `yaml:"id,omitempty" json:"id,omitempty"`
+	Name            string            `yaml:"name,omitempty" json:"name,omitempty"`
+	Icon            string            `yaml:"icon,omitempty" json:"icon,omitempty"`
+	Kind            string            `yaml:"kind" json:"kind"`
+	If              string            `yaml:"if,omitempty" json:"if,omitempty"` // CEL gate: false skips the step, an error fails it
+	CEL             string            `yaml:"cel,omitempty" json:"cel,omitempty"`
+	Export          map[string]string `yaml:"export,omitempty" json:"export,omitempty"`
+	Override        bool              `yaml:"override,omitempty" json:"override,omitempty"`
+	Background      bool              `yaml:"background,omitempty" json:"background,omitempty"`
 	// RunsOn names the remote runner the step runs on; empty takes the
 	// document's runsOn, and "local" runs it on the host (EffectiveRunsOn).
 	RunsOn string    `yaml:"runsOn,omitempty" json:"runsOn,omitempty"`
@@ -151,6 +160,8 @@ type StepSpec struct {
 	Wait        *WaitPolicy  `yaml:"wait,omitempty" json:"wait,omitempty"`
 	Retry       *RetryPolicy `yaml:"retry,omitempty" json:"retry,omitempty"`
 	Timeout     *Duration    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	// Connections are given to the step's processes, over the setup's.
+	Connections *ConnectionUses `yaml:"connections,omitempty" json:"connections,omitempty"`
 	// Traces arms traces around this step, replacing the document's.
 	Traces *TraceSpecs     `yaml:"traces,omitempty" json:"traces,omitempty"`
 	Config json.RawMessage `yaml:"-" json:"config,omitempty"`
@@ -167,7 +178,7 @@ type StepDefaults struct {
 }
 
 // StepSpecKeys are the envelope keys; everything else on a step is Config.
-var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "runsOn", "sync", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces"}
+var StepSpecKeys = []string{"monitors", "id", "name", "icon", "kind", "if", "cel", "export", "override", "background", "runsOn", "sync", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces", "connections"}
 
 // EffectiveTimeout is the step's hard cap: its own `timeout:`, else the
 // document default; nil when neither declares one.
@@ -195,12 +206,17 @@ type StepOutcome struct {
 	// Cleanup, when set, runs at fixture teardown in reverse registration order
 	// (a started service, a browser process).
 	Cleanup func(context.Context) error
+	// Reconnects reports that Cleanup takes connections of its own
+	// (Reconnected). Otherwise the step's are kept for what it left running,
+	// until after Cleanup.
+	Reconnects bool
 }
 
 // StepContext is everything a kind sees when it runs, and where it records
 // what the run produced (Stdout, Stderr, SetDetail, SetCommand, Progress): the
 // runner folds that into the step's result whether Execute succeeded or not.
 type StepContext struct {
+	guards  []*liveMonitor
 	Test    FixtureTest
 	Spec    StepSpec
 	Opts    RunOptions
@@ -216,6 +232,7 @@ type StepContext struct {
 	// runner is the remote runner a HostKind step's runsOn names; nil when it
 	// runs for the host.
 	runner runnerapi.Runner
+	given  *given
 }
 
 // Runner is the remote runner a HostKind step's runsOn resolved to; false
@@ -256,7 +273,7 @@ func (s *StepContext) Expand(text string) (string, error) {
 
 // ChildEnv is the environment a process this step starts inherits: the
 // fixture Env with its armed traces' exports (RunOptions.ChildEnv).
-func (s *StepContext) ChildEnv() map[string]string { return childEnv(s.Scope, s.Opts.Traces) }
+func (s *StepContext) ChildEnv() map[string]string { return childEnv(s.Scope, s.Opts) }
 
 // Environ is ChildEnv as sorted KEY=VALUE pairs, for os/exec.
 func (s *StepContext) Environ() []string {
@@ -290,7 +307,8 @@ func (s *StepContext) vars() map[string]any {
 
 // RecordsLocation is where the fixture's record store lives: the run's work
 // dir, the store `--records` (RunOptions.Records) or the fixture's `records:`
-// names, else the run's own, and the run its steps record as.
+// names, else the store of the run it resumes, else the run's own, and the run
+// its steps record as.
 func (s *StepContext) RecordsLocation() (records.Location, error) {
 	name := s.Opts.Records
 	if name == "" {
@@ -298,6 +316,13 @@ func (s *StepContext) RecordsLocation() (records.Location, error) {
 	}
 	location := records.Location{WorkDir: s.Opts.WorkDir, Name: name,
 		Run: records.RunName(s.Scope.recordsRunID(s.Opts.RecordsRun), s.Scope.recordsFile)}
+	if name == "" {
+		resumed, err := s.Opts.Resume.recordsStore(s.Opts.WorkDir)
+		if err != nil {
+			return location, err
+		}
+		location.Resumed = resumed
+	}
 	return location, location.Validate()
 }
 
@@ -345,6 +370,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 
 // WaitPolicy polls a step's observable state until a CEL verdict.
 type WaitPolicy struct {
+	Attempts *int `yaml:"attempts,omitempty" json:"attempts,omitempty"`
 	// Until is a CEL expression over the step's outputs (+ env, steps); the
 	// wait succeeds the first observation it is true.
 	Until string `yaml:"until,omitempty" json:"until,omitempty"`

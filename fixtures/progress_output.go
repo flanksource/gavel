@@ -29,6 +29,7 @@ type outputStream struct {
 	initialDetail atomic.Bool
 	tail          string
 	cut           bool
+	streams       *LiveStreams
 	closed        bool
 	pending       liveUpdate
 }
@@ -42,6 +43,7 @@ type liveUpdate struct {
 	pids        []int
 	task        *task.Task
 	description *string
+	remote      *remoteUpdate
 }
 
 func (t *executionTracker) OutputWriter(ctx context.Context, fixture *FixtureNode) io.Writer {
@@ -68,28 +70,44 @@ func (t *executionTracker) liveStream(ctx context.Context, fixture *FixtureNode)
 }
 
 func (s *outputStream) Write(p []byte) (int, error) {
+	s.writeStream(false, p)
+	return len(p), nil
+}
+
+func (s *outputStream) writeStream(stderr bool, p []byte) {
 	if len(p) != 0 && s.tracker.sink != nil {
 		s.record(func(update *liveUpdate) {
-			chunk := p
-			if len(chunk) >= MaxExecutionOutput {
-				s.cut = s.cut || len(s.tail)+len(chunk) > MaxExecutionOutput
-				s.tail = ""
-				chunk = chunk[len(chunk)-MaxExecutionOutput:]
-			}
-			output := s.tail + string(chunk)
-			cut := max(0, len(output)-MaxExecutionOutput)
-			if cut > 0 || s.cut {
-				for cut < len(output) && !utf8.RuneStart(output[cut]) {
-					cut++
+			if stderr {
+				if s.streams == nil {
+					s.streams = &LiveStreams{Stdout: s.tail, StdoutTruncated: s.cut}
 				}
+				s.streams.Stderr, s.streams.StderrTruncated = appendOutputTail(s.streams.Stderr, s.streams.StderrTruncated, p)
+			} else if s.streams != nil {
+				s.streams.Stdout, s.streams.StdoutTruncated = appendOutputTail(s.streams.Stdout, s.streams.StdoutTruncated, p)
 			}
-			if cut > 0 {
-				output = strings.Clone(output[cut:])
-			}
-			s.tail, s.cut, update.output = output, s.cut || cut > 0, true
+			s.tail, s.cut = appendOutputTail(s.tail, s.cut, p)
+			update.output = true
 		})
 	}
-	return len(p), nil
+}
+
+func appendOutputTail(tail string, truncated bool, chunk []byte) (string, bool) {
+	if len(chunk) >= MaxExecutionOutput {
+		truncated = truncated || len(tail)+len(chunk) > MaxExecutionOutput
+		tail = ""
+		chunk = chunk[len(chunk)-MaxExecutionOutput:]
+	}
+	output := tail + string(chunk)
+	cut := max(0, len(output)-MaxExecutionOutput)
+	if cut > 0 || truncated {
+		for cut < len(output) && !utf8.RuneStart(output[cut]) {
+			cut++
+		}
+	}
+	if cut > 0 {
+		return strings.Clone(output[cut:]), true
+	}
+	return output, truncated
 }
 
 func (s *outputStream) setMetadata(key string, value any) {
@@ -146,6 +164,10 @@ func (t *executionTracker) mergeLiveLocked(consume bool) []liveUpdate {
 		if node := t.fixture[stream.fixture]; node != nil && node.FinishedAt == nil {
 			if update.output {
 				node.Output, node.OutputTruncated = stream.tail, stream.cut
+				if stream.streams != nil {
+					streams := *stream.streams
+					node.Streams = &streams
+				}
 			}
 			if len(update.metadata) > 0 {
 				if node.Metadata == nil {
@@ -155,6 +177,9 @@ func (t *executionTracker) mergeLiveLocked(consume bool) []liveUpdate {
 			}
 			if update.hasProgress {
 				node.Done, node.Total = update.done, update.total
+			}
+			if update.remote != nil {
+				update.remote.apply(node)
 			}
 			for _, pid := range update.pids {
 				if !slices.Contains(node.PIDs, pid) {
@@ -182,6 +207,7 @@ func (t *executionTracker) closeFinishedOutput() {
 		if t.fixture[key].FinishedAt != nil {
 			stream.closed = true
 			stream.tail, stream.pending = "", liveUpdate{}
+			stream.streams = nil
 			delete(t.livePending, stream)
 			delete(t.liveStreams, key)
 		}
@@ -227,6 +253,7 @@ func (t *executionTracker) closeLive(ctx context.Context) error {
 	t.liveMu.Lock()
 	for _, stream := range t.liveStreams {
 		stream.tail, stream.pending = "", liveUpdate{}
+		stream.streams = nil
 	}
 	clear(t.liveStreams)
 	t.liveMu.Unlock()

@@ -13,6 +13,7 @@ import (
 )
 
 type todoPRVerificationPayload struct {
+	Conflicts  bool     `json:"conflicts,omitempty"`
 	PRNumber   int      `json:"prNumber,omitempty"`
 	Repo       string   `json:"repo,omitempty"`
 	CommentIDs []int64  `json:"commentIds,omitempty"`
@@ -33,9 +34,7 @@ type TodoCreatePayload struct {
 	// checklist on create — used by the dashboard's "create todo from PR" flow to
 	// seed a todo with the PR's failing tests and lint violations as criteria.
 	Criteria []types.AcceptanceCriterion `json:"criteria,omitempty"`
-	// PRVerification, when set, is converted server-side into a generated exec
-	// fixture in "## Verification" so GitHub comments/actions are checked by the
-	// fixture runner rather than duplicated as AI-scored acceptance criteria.
+	// PRVerification generates a pull_request fixture for the selected signals.
 	PRVerification *todoPRVerificationPayload `json:"prVerification,omitempty"`
 	// Labels tags the new todo. Presentation for each label is resolved from the
 	// label definitions, not stored here.
@@ -114,9 +113,14 @@ func (s *Server) handleTodoCreate(w http.ResponseWriter, r *http.Request) {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
+	body, err := bodyWithCreateSections(payload)
+	if err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
 	todo, err := provider.Create(r.Context(), todos.CreateRequest{
 		Title:    payload.Title,
-		Body:     bodyWithCreateSections(payload.Body, payload.Criteria, payload.PRVerification),
+		Body:     body,
 		Priority: payload.Priority, Status: payload.Status,
 		Labels: payload.Labels, Parent: payload.Parent, PR: payload.PR,
 		Visibility: payload.Visibility,
@@ -145,12 +149,19 @@ func bodyWithCriteria(body string, criteria []types.AcceptanceCriterion) string 
 	return todos.UpsertCriteriaSection(body, criteria)
 }
 
-func bodyWithCreateSections(body string, criteria []types.AcceptanceCriterion, verification *todoPRVerificationPayload) string {
-	body = bodyWithCriteria(body, criteria)
+func bodyWithCreateSections(payload TodoCreatePayload) (string, error) {
+	body := bodyWithCriteria(payload.Body, payload.Criteria)
+	verification := payload.PRVerification
 	if verification == nil {
-		return body
+		return body, nil
+	}
+	var url string
+	if payload.PR != nil {
+		url = payload.PR.URL
 	}
 	return prwatch.UpsertPRStatusVerification(body, prwatch.PRStatusVerification{
+		URL:        url,
+		Conflicts:  verification.Conflicts,
 		PRNumber:   verification.PRNumber,
 		Repo:       verification.Repo,
 		CommentIDs: verification.CommentIDs,
@@ -221,9 +232,15 @@ func (s *Server) handleTodoNew(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	payload.Body = todoBodyWithAttachments(payload.Body, attachments)
+	body, err := bodyWithCreateSections(payload.TodoCreatePayload)
+	if err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
 	todo, err := provider.Create(r.Context(), todos.CreateRequest{
 		Title:    payload.Title,
-		Body:     bodyWithCreateSections(todoBodyWithAttachments(payload.Body, attachments), payload.Criteria, payload.PRVerification),
+		Body:     body,
 		Priority: payload.Priority, Status: payload.Status,
 		Labels: payload.Labels, Parent: payload.Parent, PR: payload.PR,
 		Visibility: payload.Visibility,

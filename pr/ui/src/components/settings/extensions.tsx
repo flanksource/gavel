@@ -4,6 +4,9 @@
 
 import type { ChatModel } from "@flanksource/clicky-ui/chat";
 import type { SpecRuntimeFamily } from "@flanksource/clicky-ui/ai";
+import { Combobox, SegmentedControl } from "@flanksource/clicky-ui/components";
+import { toolTabsPost } from "./ToolTabs";
+import { commitBooleanPost } from "../CommitPreferences";
 import type {
   PostExtension,
   PreExtension,
@@ -18,6 +21,7 @@ import { ChipsEditor } from "./widgets/ChipsEditor";
 import { LayerBadge } from "./widgets/LayerBadge";
 import {
   pathOf,
+  humanizeKey,
   promptIdOf,
   usesPromptPicker,
   type PromptDescriptor,
@@ -28,6 +32,34 @@ import { provenanceForPath, type GavelTrace } from "./provenance";
 // generic array control (large, order-insensitive, append-and-dedupe lists).
 const CHIP_PATHS = new Set(["commit.gitignore", "commit.allow"]);
 
+const choicePost: PostExtension = (field, nodes) => {
+  const path = pathOf(field.schema);
+  if (!path || !["commit.stage", "commit.mergeType", "commit.precommit.mode", "procfile.autoRestart", "pr.report.mode"].includes(path)) return nodes;
+  let selected = field.value;
+  if (path === "commit.precommit.mode" && selected === false) selected = "skip";
+  if (path === "procfile.autoRestart" && typeof selected === "boolean") {
+    selected = selected ? "on-failure" : "no";
+  }
+  const choices = field.options?.map(({ value }) => ({
+    id: value,
+    label: value === "merge" ? "Merge commit" : humanizeKey(value),
+  }));
+  if (!choices?.length) throw new Error(`Missing choices for ${path}`);
+  return {
+    label: nodes.label,
+    value: (
+      <SegmentedControl
+        aria-label={field.label}
+        size="sm"
+        wrap
+        value={typeof selected === "string" ? selected : ""}
+        options={[{ id: "", label: "Inherit" }, ...choices]}
+        onChange={(value) => field.onChange(value === "" ? undefined : value)}
+      />
+    ),
+  };
+};
+
 function lifecyclePost(scopeQuery: string): PostExtension {
   return (field, nodes) => {
     const path = pathOf(field.schema);
@@ -37,9 +69,14 @@ function lifecyclePost(scopeQuery: string): PostExtension {
   };
 }
 
-// sectionIconPre adds each top-level section's glyph to its form heading. It keys
-// off the field name, so nested fields that reuse a section name inherit it too.
-export const sectionIconPre: PreExtension = (field) => {
+const settingsLayoutPre: PreExtension = (field) => {
+  if (promptIdOf(field.schema) || usesPromptPicker(field.schema)) {
+    return { ...field, schema: { ...field.schema, "x-object-display": "row" }, label: field.label || "Prompt" };
+  }
+  const path = pathOf(field.schema);
+  if (path === "lint.linters" || path === "test.frameworks") {
+    return { ...field, kind: "object", layout: "stack" };
+  }
   const Glyph = sectionIcon[field.key];
   if (!Glyph || field.labelIcon != null) return field;
   return {
@@ -73,6 +110,44 @@ function promptPost(
           models={models}
           families={families}
         />
+      ),
+    };
+  };
+}
+
+function inlineModelPost(models: ChatModel[]): PostExtension {
+  const options = models.map(model => ({
+    value: model.id, label: model.label, disabled: model.configured === false,
+  }));
+  return (field, nodes) => {
+    if (!promptIdOf(field.schema) && !usesPromptPicker(field.schema)) return nodes;
+    const spec: Record<string, unknown> = typeof field.value === "string"
+      ? { prompt: { user: field.value } }
+      : (field.value as Record<string, unknown> | undefined) ?? {};
+    return {
+      label: nodes.label,
+      value: (
+        <div className="grid min-w-0 items-center gap-2 @md/settings:!grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @max-md/settings:!grid-cols-1">
+          <Combobox
+            ariaLabel={`${field.label} model`}
+            className="min-w-0 w-full"
+            size="sm"
+            options={options}
+            value={typeof spec.model === "string" ? spec.model : ""}
+            placeholder="Inherit model"
+            allowCustomValue={false}
+            onChange={model => {
+              const next = { ...spec };
+              if (model) next.model = model;
+              else delete next.model;
+              field.onChange(Object.keys(next).length ? next : undefined);
+            }}
+          />
+          {/* The adjacent selector already displays the model. Keep the prompt preview and errors. */}
+          <div className="min-w-0 [&>div>button>span:not(:last-child)]:hidden [&>div>button>svg]:hidden">
+            {nodes.value}
+          </div>
+        </div>
       ),
     };
   };
@@ -137,7 +212,7 @@ function layerBadgePost(trace: GavelTrace | null): PostExtension {
 }
 
 export function buildPre(): PreExtension[] {
-  return [sectionIconPre];
+  return [settingsLayoutPre];
 }
 
 export function buildPost(
@@ -150,7 +225,11 @@ export function buildPost(
   return [
     aiDefaultsPost(models, families),
     promptPost(registry, scopeQuery, models, families),
+    inlineModelPost(models),
+    toolTabsPost,
     chipsPost,
+    commitBooleanPost,
+    choicePost,
     lifecyclePost(scopeQuery),
     layerBadgePost(trace),
   ];

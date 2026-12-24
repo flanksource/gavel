@@ -465,7 +465,7 @@ func configureLocalDashboard(ctx context.Context, srv *ui.Server, runtime serveR
 		useConnectionCatalog(runtime.DB)
 	}
 	srv.SetFixtureSchemaProvider(func() (any, error) {
-		return fixturesSchemaDocument()
+		return fixtureFormSchema()
 	})
 	srv.SetProjectActionOptionsProvider(projectActionCommandProvider{})
 	srv.SetProjectCommitRunner(runDashboardCommit)

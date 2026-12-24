@@ -41,6 +41,85 @@ gavel connections --source=server delete example
 
 Hosted clients send the existing bearer token and selected organization to `/api/connections`. Members can list redacted metadata; administrators can create, edit, validate and delete. Validation runs on the server. A hosted client never creates a local KEK to repair a server error. GitHub App installation links and token caching continue to use their existing storage.
 
+## Give a command its connections
+
+Declaring a connection never puts its credentials in a command's environment. A step, a setup or a hook lists the connections its processes get, and gavel sets the variables and private files their tools read.
+
+| Level | Where | How long |
+|---|---|---|
+| Step | `connections:` on a step | The step's processes. Each `foreach` item gets its own. |
+| File | `setup.connections` as a list | Every step, `build`, `daemon` and monitor of the file |
+| Hook | `connections:` on a `pre`, `post`, `commit.hooks` or `prepare` entry of `.gavel.yaml` | That hook |
+
+```yaml
+kind: Fixture
+params:
+  type: object
+  required: [cluster, db]
+  properties:
+    cluster: {type: string, format: connection, x-connection-types: [kubernetes]}
+    db: {type: string, format: connection, x-connection-types: [postgres]}
+steps:
+  - {id: pods, kind: exec, connections: [params.cluster], exec: kubectl, args: [get, pods]}
+  - {id: size, kind: exec, connections: [params.db], script: 'psql -c "select pg_database_size(current_database())"'}
+  - id: publish
+    kind: exec
+    connections: [{connection: "connection://hub", env: {HUB_USER: username, HUB_TOKEN: password}}]
+    script: ./publish.sh
+```
+
+An entry is a name the fixture declares, a saved connection's name, a `connection://` reference, `params.<name>`, a template or `{$cel: …}`. A `.gavel.yaml` hook takes names and references only.
+
+| Type | Variables |
+|---|---|
+| `kubernetes`, `aws`, `gcp`, `azure`, `opensearch` | As a `setup.connections` entry of that kind sets them |
+| `sql_server` | `SQLCMDSERVER`, `SQLCMDDBNAME`, `SQLCMDUSER`, `SQLCMDPASSWORD` |
+| `postgres` | `DATABASE_URL` and the `PG*` variables |
+| `github` | `GITHUB_TOKEN`, `GH_TOKEN` |
+| Any other | None by itself: map its fields with `env` |
+
+`env` maps variables to the connection's fields (`url`, `username`, `password`, `certificate`, `properties.<name>`) in place of the ones above. Two connections of one step that set the same variable are an error. A step's own `env:` wins over its connections, and they win over the setup and exported variables. The step's result records which connections it was given, never their values.
+
+A run that `gavel serve` or `gavel ssh serve` starts for a pushed branch refuses `connections:` on its hooks, because whoever pushes writes `.gavel.yaml`.
+
+### Keep the credential from the command
+
+`mode: proxied` gives the command a placeholder and a proxy that puts the real credential in on the way out. It works for `https` connections that authenticate with a header, when the command sends the placeholder as the whole header value, and for Kubernetes. Any other type fails; gavel never falls back to handing the credential over. It is not available for a step on a remote runner.
+
+### Temporary credentials
+
+`access: temporary` makes a new, short-lived credential and gives it back afterwards, including when the step fails or is cancelled:
+
+```yaml
+connections:
+  cluster: {connection: params.cluster, access: temporary, ttl: 30m, scope: {serviceAccount: reader, namespace: uat}}
+steps:
+  - {id: pods, kind: exec, connections: [cluster], exec: kubectl, args: [get, pods]}
+```
+
+| Type | `scope` | Ends with the step |
+|---|---|---|
+| `kubernetes` | `serviceAccount`, `namespace` | No, it expires (10 minutes at least) |
+| `aws` | `role` | No, it expires |
+| `github` (an app) | `repositories`, `permissions` | Yes |
+| `azure`, `gcp` | | No, it expires |
+| A [plugin's](#connection-plugins) type | The plugin's own | If the plugin can |
+
+`ttl` is the step's timeout and a margin unless set. A setup's list and a hook must set it. When the type, scope or duration cannot be had the step fails before its command starts, and the stored credential is not used instead. A step's `cleanup:` gets a credential of its own, since it runs when the file ends.
+
+## Connection plugins
+
+An executable named `connection-<type>` adds that connection type. Gavel looks for it in the directories of `CONNECTION_PLUGINS_DIR`, then in `PATH`, and needs no configuration. Its connections appear in pickers and `gavel connections list`, and are named `connection://<type>/<name>`, with those beneath one named `connection://<type>/<name>/<child>`.
+
+```bash
+gavel connections plugins
+gavel connections list --type acme
+```
+
+A param of a plugin's type also takes the short name, so `--context uat` is `connection://acme/uat`. An expression reads the connection's properties and the connections it offers: `params.context.country`, `connection: params.context.db`.
+
+A plugin starts when its type is first listed or used. It cannot replace a built-in type, a project cannot add one, and the hosted server uses none. A step on a remote runner does not need the plugin there, because the host resolves the connection. A `runsOn: remote` connection and a whole-fixture `--remote` run do.
+
 ## Fixture connections on remote steps
 
 A fixture's `connections:` entries can each set `runsOn` when a step runs on a [remote runner](/docs/infrastructure#remote-runners), in the map form and the list form alike. The value is `local` or `remote`; any other value, such as a runner name, is rejected. A reference entry that sets it is spelled `{connection: <ref>, runsOn: remote}`. A list entry is either a plain reference or that object. The same key works on the objects under `setup.connections` (`kubernetes`, `aws`, `gcp`, `azure` and so on).
@@ -62,6 +141,8 @@ connections:
 `remote` sends the reference as declared and the runner's gavel resolves it, so the runner needs its own database or connection files for it. A step on the host leaves a `remote` list entry unresolved, so it is not a default there.
 
 A `setup.connections` entry that the host prepares (`local`) writes credentials to files that its environment points at. For a remote step, gavel copies the files named by `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`, `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_CONFIG` to `.gavel/creds/<run>/` in the runner's source directory with mode `0600`, rewrites those variables for the step, and removes the copy when the step ends. A variable whose path does not exist on the host is left as is, since it may be the runner's own.
+
+A step's own `connections:` are resolved on the host. Their variables go in the step's request, their private files are copied beside those above, and both end with the step. One declared `runsOn: remote` is resolved by the runner instead.
 
 A `setup.connections` entry with `runsOn: remote` is prepared by the runner, in the step's worker, and its credentials stay there. A setup rendered from `params` is rendered once on the host: the host prepares its `local` connections and sends only the rendered `remote` ones to the runner.
 

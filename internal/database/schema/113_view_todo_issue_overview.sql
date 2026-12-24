@@ -40,8 +40,9 @@ LEFT JOIN LATERAL (
 ) plan ON true
 LEFT JOIN LATERAL (
   WITH RECURSIVE candidates AS (
-    SELECT identity.id,
-      (identity.path IS NOT NULL OR metadata.history_file IS NOT NULL OR metadata.message_count > 0 OR metadata.turn_count > 0) AS bearing
+    SELECT identity.id, metadata.message_count,
+      (identity.path IS NOT NULL OR metadata.history_file IS NOT NULL) AS logged,
+      (metadata.message_count > 0 OR metadata.turn_count > 0) AS populated
     FROM public.captain_sessions identity
     LEFT JOIN LATERAL (
       SELECT history_file, message_count, turn_count FROM public.captain_session_overview
@@ -49,8 +50,13 @@ LEFT JOIN LATERAL (
     ) metadata ON true
     WHERE identity.provider_session_id = admission.provider_session_id AND identity.source IN ('claude', 'codex', 'api')
   ), root_id AS (
+    -- A remote run is recorded twice: the runner mirrors a partial transcript and
+    -- the monitor ingests the full log. Exactly one row must win, because an error
+    -- here fails every workspace's read and not only this issue's.
     SELECT (
-      SELECT id FROM candidates WHERE bearing OR NOT EXISTS (SELECT 1 FROM candidates WHERE bearing)
+      SELECT id FROM candidates
+      ORDER BY logged DESC, COALESCE(populated, false) DESC, message_count DESC NULLS LAST, id
+      LIMIT 1
     ) AS id
   ), thread AS (
     SELECT id FROM root_id WHERE id IS NOT NULL

@@ -145,6 +145,7 @@ func runShimExec(ctx context.Context, tool string, args []string, stdin io.Reade
 	if err != nil {
 		return fail("slots config: %v", err)
 	}
+	runtime.Slots = runtime.Slots.ForLinter(tool).ForTool(real)
 
 	if ctx == nil {
 		ctx = context.Background()

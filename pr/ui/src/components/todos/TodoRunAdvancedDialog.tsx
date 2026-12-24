@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Field, Modal, SegmentedControl, Tabs } from "@flanksource/clicky-ui/components";
+import { Button, Field, Modal, rehydrateRefs, SegmentedControl, Tabs } from "@flanksource/clicky-ui/components";
 import { CodeBlock, Markdown } from "@flanksource/clicky-ui/data";
 import { PromptRunEditor, promptRuntimeValueToPayload, type AIPromptRunValue, type AISpecRuntimeValue, type ResolvedRuntimeSpec, type RuntimePreset } from "@flanksource/clicky-ui/ai";
 import { createRuntimePreset, runtimePresetLibraryQuery } from "../prompts/runtimePresetCatalog";
@@ -113,6 +113,11 @@ export function TodoRunAdvancedDialog({
   const offersBranchChoice = !!branchChoice && step === "run";
   const steps = context?.lifecycle.steps ?? [];
   const selectedStep = steps.find((item) => item.name === step);
+  const inputSchema = context?.inputSchemas?.[step];
+  const variablesSchema = useMemo(() => {
+    const schema = inputSchema && rehydrateRefs(inputSchema);
+    return schema?.properties ? schema : { type: "object" as const, properties: {} };
+  }, [inputSchema]);
   const submitLabel = selectedStep?.label ?? step;
   const families = context ? buildRunFamilies(context) : [];
   const runtimeKey = JSON.stringify({ dir, refID, step, presets: runRequest.presets, spec: runtimeValue });
@@ -209,7 +214,7 @@ export function TodoRunAdvancedDialog({
       ref: refID,
       step,
       presets,
-      spec: { ...spec, prompt },
+      spec: { ...spec, prompt, ...(Object.keys(variablesSchema.properties ?? {}).length && runRequest.variables ? { variables: runRequest.variables } : {}) },
       resume: (isCmux && resume) || undefined,
       reuseBranch: offersBranchChoice ? reuseBranch : undefined,
     };
@@ -246,7 +251,7 @@ export function TodoRunAdvancedDialog({
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, context, contextError, refID, step, runtimeValue, runRequest.presets, resume, reuseBranch, offersBranchChoice, isCmux, promptDraft, promptDirty, regenNonce, previewMutation.mutate]);
+  }, [open, context, contextError, refID, step, runtimeValue, runRequest.presets, runRequest.variables, variablesSchema, resume, reuseBranch, offersBranchChoice, isCmux, promptDraft, promptDirty, regenNonce, previewMutation.mutate]);
 
   if (!open) return null;
 
@@ -320,7 +325,7 @@ export function TodoRunAdvancedDialog({
                     options={steps.map((item) => ({ id: item.name, label: item.label, disabled: item.readOnly }))}
                   />
                 </Field>
-                <PromptRunEditor value={runRequest} onChange={setRunRequest} presets={context.runtimePresets ?? []} onCreatePreset={saveRuntimePreset} models={activeModels} families={families} tools={context.tools} specSections={step === "verify" ? VERIFY_SPEC_SECTIONS : RUN_SPEC_SECTIONS} promptEditor={step === "verify" ? undefined : promptEditorNode} promptLabel="Prompt" resolution={resolution}>
+                <PromptRunEditor variablesSchema={variablesSchema} value={runRequest} onChange={setRunRequest} presets={context.runtimePresets ?? []} onCreatePreset={saveRuntimePreset} models={activeModels} families={families} tools={context.tools} sandboxCatalog={step === "verify" ? undefined : context.sandboxes} specSections={step === "verify" ? VERIFY_SPEC_SECTIONS : RUN_SPEC_SECTIONS} promptEditor={step === "verify" ? undefined : promptEditorNode} promptLabel="Prompt" resolution={resolution}>
                   <>
                     {branchChoice && offersBranchChoice && (
                       <fieldset className="space-y-1 border-0 p-0">

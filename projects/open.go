@@ -71,6 +71,15 @@ func Shared(ctx context.Context) (Service, error) {
 	return process.service, nil
 }
 
+// InvalidateShared evicts the local list after a catalog notification or reconnect.
+func InvalidateShared() {
+	process.Lock()
+	defer process.Unlock()
+	if db, ok := process.service.(*DB); ok {
+		db.local.Invalidate()
+	}
+}
+
 // UseFileForTest makes Shared the file-only catalog at path, for another
 // package's tests, and returns the restore.
 func UseFileForTest(path string) (restore func()) {

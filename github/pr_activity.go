@@ -35,13 +35,13 @@ type incompleteActivityError struct {
 func (*incompleteActivityError) Error() string { return "incomplete PR activity batch" }
 
 const prActivityFields = `
-  number title state isDraft reviewDecision mergeable mergeStateStatus headRefOid updatedAt
+  number title state isDraft reviewDecision mergeable mergeStateStatus headRefOid baseRefName updatedAt
   baseRef { target { oid } }
   commits(last: 1) { nodes { commit { id oid statusCheckRollup { contexts(first: 100) {
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
-      ... on CheckRun { id name status conclusion detailsUrl checkSuite { app { slug } workflowRun { workflow { name } } } }
+      ... on CheckRun { id name status conclusion detailsUrl checkSuite { app { slug databaseId } workflowRun { workflow { name } } } }
       ... on StatusContext { context state targetUrl }
     }
   } } } } }

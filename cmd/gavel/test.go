@@ -3,12 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -110,9 +108,7 @@ func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase stri
 			name = phase
 		}
 		err := reportStep(phase, name, step.Run, func(out io.Writer) error {
-			cmd := exec.Command("sh", "-c", step.Run)
-			cmd.Dir, cmd.Stdout, cmd.Stderr = workDir, out, out
-			return cmd.Run()
+			return verify.RunHookStep(workDir, name, step, out)
 		})
 		if err != nil {
 			return fmt.Errorf("%s hook %q failed: %w", phase, name, err)
@@ -393,9 +389,7 @@ func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := queryapp.Serve(srv); err != nil {
-		return nil, nil, errors.Join(err, listener.Close())
-	}
+	queryapp.Serve(srv)
 	return srv, listener, nil
 }
 
