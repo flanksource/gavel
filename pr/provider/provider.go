@@ -45,6 +45,8 @@ type Client interface {
 	ReopenPR(ctx context.Context, number int, comment string) error
 	// ApprovePR approves PR number as the client's identity, with body as the review comment.
 	ApprovePR(ctx context.Context, number int, body string) error
+	// SetDraft converts PR number to a draft, or marks it ready for review when draft is false.
+	SetDraft(ctx context.Context, number int, draft bool) error
 	// UpdateBranch rebases PR number's head branch onto its base, refusing a head that moved
 	// from headSHA when it is set.
 	UpdateBranch(ctx context.Context, number int, headSHA string) error

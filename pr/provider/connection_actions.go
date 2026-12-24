@@ -37,6 +37,10 @@ func (c connectionClient) ApprovePR(ctx context.Context, number int, body string
 	return nil
 }
 
+func (c connectionClient) SetDraft(context.Context, int, bool) error {
+	return c.unsupported("changing a pull request's draft state")
+}
+
 func (c connectionClient) UpdateBranch(context.Context, int, string) error {
 	return c.unsupported("updating a pull request's branch")
 }

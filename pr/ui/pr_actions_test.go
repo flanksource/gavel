@@ -98,6 +98,58 @@ func TestPRApproveEndpointValidation(t *testing.T) {
 	}
 }
 
+// TestPRDraftEndpoint verifies POST /api/prs/draft sends the requested direction to GitHub, and
+// that a refused or invalid request answers 4xx without requesting a refresh.
+func TestPRDraftEndpoint(t *testing.T) {
+	const ok = `{"data":{}}`
+	tests := []struct {
+		name, method, body, response string
+		wantSts                      int
+		wantMutation, wantBody       string
+	}{
+		{name: "to draft", method: "POST", body: `{"repo":"acme/widget","number":7,"draft":true}`, response: ok, wantSts: 200, wantMutation: "convertPullRequestToDraft"},
+		{name: "to ready", method: "POST", body: `{"repo":"acme/widget","number":7,"draft":false}`, response: ok, wantSts: 200, wantMutation: "markPullRequestReadyForReview"},
+		{name: "refused by GitHub", method: "POST", body: `{"repo":"acme/widget","number":7,"draft":true}`,
+			response: `{"errors":[{"message":"Draft pull requests are not supported"}]}`, wantSts: 422,
+			wantMutation: "convertPullRequestToDraft", wantBody: "Draft pull requests are not supported"},
+		{name: "wrong method", method: "GET", body: `{}`, wantSts: 405},
+		{name: "missing repo", method: "POST", body: `{"number":7,"draft":true}`, wantSts: 400},
+		{name: "missing draft", method: "POST", body: `{"repo":"acme/widget","number":7}`, wantSts: 400, wantBody: "draft is required"},
+		{name: "connection pull request", method: "POST", body: `{"repo":"acme/Platform/rules","number":9,"draft":true}`, wantSts: 422, wantBody: "azure"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var mutation string
+			gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				request, _ := io.ReadAll(r.Body)
+				if !strings.Contains(string(request), "mutation(") {
+					_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"id":"PR_node_7","number":7,"state":"OPEN"}}}}`))
+					return
+				}
+				mutation = string(request)
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			t.Cleanup(gh.Close)
+			t.Setenv("GITHUB_API_URL", gh.URL)
+
+			s := &Server{refreshCh: make(chan struct{}, 1), ghOpts: github.Options{Token: "tok"},
+				prs: github.PRSearchResults{{Provider: "azure", Repo: "acme/Platform/rules", Number: 9}}}
+			rec := httptest.NewRecorder()
+			s.handlePRDraft(rec, httptest.NewRequest(tc.method, "/api/prs/draft", strings.NewReader(tc.body)))
+
+			if rec.Code != tc.wantSts || !strings.Contains(rec.Body.String(), tc.wantBody) {
+				t.Fatalf("status = %d, body = %q; want %d containing %q", rec.Code, rec.Body.String(), tc.wantSts, tc.wantBody)
+			}
+			if (tc.wantMutation == "") != (mutation == "") || !strings.Contains(mutation, tc.wantMutation) {
+				t.Errorf("mutation = %q, want %q", mutation, tc.wantMutation)
+			}
+			if refreshed := len(s.refreshCh) == 1; refreshed != (tc.wantSts == http.StatusOK) {
+				t.Errorf("refresh requested = %v with status %d", refreshed, rec.Code)
+			}
+		})
+	}
+}
+
 // TestAfterPRActionTriggersRefresh verifies a completed action requests an
 // immediate poll refresh so the merged/approved state shows up promptly.
 func TestAfterPRActionTriggersRefresh(t *testing.T) {

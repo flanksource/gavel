@@ -12,7 +12,7 @@ import { defaultMergeMessage, prActionFormKey, prActionMutationKey, readPRAction
 type Draft = ReturnType<typeof readPRActionDraft>;
 type UpdateBranchConflict = { error: string; rebase?: Record<string, unknown>; rebaseBlocked?: string };
 type RebaseRefusal = { error: string; detail?: string; rebase?: Record<string, unknown>; rebaseBlocked?: string };
-const titles = { merge: 'Merge pull request', approve: 'Approve pull request', 'update-branch': 'Update branch' } as const;
+const titles = { merge: 'Merge pull request', approve: 'Approve pull request', ready: 'Mark ready for review', draft: 'Mark as draft', 'update-branch': 'Update branch' } as const;
 const methods: SegmentedOption<MergeMethod>[] = [
   { id: 'rebase', label: 'Rebase', icon: UiGitMerge, title: 'Rebase and merge' },
   { id: 'squash', label: 'Squash', icon: UiGitPr, title: 'Squash and merge' },
@@ -123,15 +123,6 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
     <div className="space-y-2">
       <p>{rebaseRefusal.error}</p>
       {rebaseRefusal.detail && <p className="text-xs text-muted-foreground">{rebaseRefusal.detail}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={() => chooseMethod('squash')}><UiGitPr />Squash and merge instead</Button>
-        <Button size="sm" variant="outline" onClick={() => chooseMethod('merge')}><UiGitGraph />Create a merge commit instead</Button>
-        {rebaseRefusal.rebase && (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => { void rebase.start(rebaseRefusal.rebase!); }}>
-            <UiSparkles />Send to rebase prompt
-          </Button>
-        )}
-      </div>
       {rebaseRefusal.rebaseBlocked && (
         <p className="text-xs text-muted-foreground">Rebase prompt unavailable: {rebaseRefusal.rebaseBlocked}</p>
       )}
@@ -154,7 +145,18 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
         error={error}
         size="lg"
         footer={
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {rebaseRefused && (
+              <div className="mr-auto flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => chooseMethod('squash')}><UiGitPr />Squash and merge</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => chooseMethod('merge')}><UiGitGraph />Create a merge commit</Button>
+                {rebaseRefusal.rebase && (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => { void rebase.start(rebaseRefusal.rebase!); }}>
+                    <UiSparkles />Send to rebase prompt
+                  </Button>
+                )}
+              </div>
+            )}
             <Button variant="outline" onClick={close}>{rebase.active ? 'Close' : 'Cancel'}</Button>
             {conflict?.rebase && !rebase.active ? (
               <Button disabled={busy} onClick={() => { void rebase.start(conflict.rebase!); }}>
@@ -244,6 +246,9 @@ function sendAction({ pending, repo, number, nodeId, headSha, url, comment, comm
       // A pull request from a git connection (Azure DevOps) is approved by repo and number, without
       // the GraphQL node ID a GitHub one needs.
       return mutationJSON({ url: '/api/prs/approve', method, body: { repo, number, nodeId: nodeId || undefined, body: comment.trim() }, context: titles.approve });
+    case 'ready':
+    case 'draft':
+      return mutationJSON({ url: '/api/prs/draft', method, body: { repo, number, draft: pending.type === 'draft' }, context: titles[pending.type] });
     case 'update-branch':
       return mutationJSON({ url: '/api/prs/update-branch', method, body: { repo, number, nodeId, headSha: headSha || undefined }, context: 'Update pull request branch' });
     case 'merge': {
@@ -266,6 +271,10 @@ function actionCopy({ pending, repo, number, base, provider }: Draft) {
       };
     case 'approve':
       return { label: 'Approve', description: `Submit an approving review on ${ref}.` };
+    case 'ready':
+      return { label: titles.ready, description: `Mark ${ref} ready for review. GitHub may notify its reviewers and code owners.` };
+    case 'draft':
+      return { label: titles.draft, description: `Convert ${ref} to a draft. It can't be merged until it is marked ready for review.` };
     case 'update-branch':
       return { label: 'Update branch', description: `Rebase the head branch of ${ref} onto ${base} to bring it up to date. This rewrites the PR's commits without adding a merge commit.` };
   }

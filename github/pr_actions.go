@@ -201,6 +201,42 @@ func ReopenPullRequest(opts Options, prNodeID string) error {
 	return nil
 }
 
+const convertToDraftMutation = `mutation($prId: ID!) {
+  convertPullRequestToDraft(input: {pullRequestId: $prId}) {
+    pullRequest { number isDraft }
+  }
+}`
+
+const markReadyForReviewMutation = `mutation($prId: ID!) {
+  markPullRequestReadyForReview(input: {pullRequestId: $prId}) {
+    pullRequest { number isDraft }
+  }
+}`
+
+// SetPullRequestDraft converts the pull request identified by its GraphQL node ID to a draft, or
+// marks it ready for review — the equivalent of gh pr ready [--undo].
+func SetPullRequestDraft(opts Options, prNodeID string, draft bool) error {
+	if strings.TrimSpace(prNodeID) == "" {
+		return fmt.Errorf("SetPullRequestDraft: PR node ID is required")
+	}
+	token, err := opts.token()
+	if err != nil {
+		return err
+	}
+
+	mutation, action := markReadyForReviewMutation, "mark pull request ready for review"
+	if draft {
+		mutation, action = convertToDraftMutation, "convert pull request to draft"
+	}
+	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, mutation, map[string]any{
+		"prId": prNodeID,
+	})
+	if err != nil {
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	return nil
+}
+
 const addCommentMutation = `mutation($subjectId: ID!, $body: String!) {
   addComment(input: {subjectId: $subjectId, body: $body}) {
     commentEdge { node { url } }

@@ -116,6 +116,10 @@ func (c jobClient) ApprovePR(context.Context, int, string) error {
 	return errInJob("approving a PR")
 }
 
+func (c jobClient) SetDraft(context.Context, int, bool) error {
+	return errInJob("changing a PR's draft state")
+}
+
 func (c jobClient) UpdateBranch(context.Context, int, string) error {
 	return errInJob("updating a PR's branch")
 }

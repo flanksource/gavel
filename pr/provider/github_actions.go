@@ -59,6 +59,14 @@ func (c gitHubClient) ApprovePR(_ context.Context, number int, body string) erro
 	return github.ApprovePullRequest(c.opts, node, body)
 }
 
+func (c gitHubClient) SetDraft(_ context.Context, number int, draft bool) error {
+	node, err := c.nodeID(number)
+	if err != nil {
+		return err
+	}
+	return github.SetPullRequestDraft(c.opts, node, draft)
+}
+
 func (c gitHubClient) RerunJobs(ctx context.Context, in model.RerunInput) error {
 	opts := c.opts
 	opts.Context = ctx
