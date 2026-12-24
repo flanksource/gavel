@@ -813,7 +813,7 @@ func TestHostedStepsRunOnTheDefaultModelOfTheirLLMToken(t *testing.T) {
 	_, created = hostedCall(t, h.base, http.MethodPost, "/api/todos", h.grace, "org:member", map[string]any{"dir": h.workspace, "title": "Fix the docs"})
 	status, previewed = hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.grace, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "plan"})
 	require.Equal(t, http.StatusOK, status, previewed)
-	assert.Equal(t, "claude-opus-5-5", previewed["model"], "grace's steps run on her own Claude subscription, which the organization's default doesn't govern")
+	assert.Equal(t, "claude-opus-5-6", previewed["model"], "grace's steps run on her own Claude subscription, which the organization's default doesn't govern")
 
 	runsPlanStep(t, h, "Fix the tests", 30*time.Second)
 	h.substrate.mu.Lock()
@@ -858,7 +858,7 @@ func TestHostedRunPreviewsResolveAsTheRunWould(t *testing.T) {
 	status, previewed := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", preview)
 	require.Equal(t, http.StatusOK, status, previewed)
 	assert.Equal(t, "plan", previewed["step"])
-	assert.Equal(t, "claude-opus-5-5", previewed["model"], "the repository's plan runtime")
+	assert.Equal(t, "claude-opus-5-6", previewed["model"], "the repository's plan runtime")
 
 	status, refused := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.grace, "org:member", preview)
 	assert.Equal(t, http.StatusForbidden, status, "only those who can run it preview a run: %v", refused)
