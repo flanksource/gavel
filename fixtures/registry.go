@@ -3,6 +3,7 @@ package fixtures
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/flanksource/captain/pkg/api"
 	dbcontext "github.com/flanksource/commons-db/context"
@@ -15,22 +16,24 @@ import (
 // ChildEnv is the environment every process a fixture starts inherits: the
 // fixture scope's Env (process, trace exports of file- and run-scope traces,
 // setup, front matter, step exports), with the fixture's test-scope trace
-// exports over every variable no step exported. Every kind that launches a
+// exports over every variable no step exported, and the step's own
+// `connections:` over all of them. Every kind that launches a
 // child builds its environment here, so an armed trace observes it.
 func (o RunOptions) ChildEnv() (map[string]string, error) {
 	if o.Scope == nil {
 		return nil, fmt.Errorf("fixtures: no fixture scope to build a child environment from")
 	}
-	return childEnv(o.Scope, o.Traces), nil
+	return childEnv(o.Scope, o), nil
 }
 
-func childEnv(scope *StepScope, armed *FixtureTraces) map[string]string {
+func childEnv(scope *StepScope, opts RunOptions) map[string]string {
 	env := scope.Env.Map()
-	for key, value := range armed.Env() {
+	for key, value := range opts.Traces.Env() {
 		if scope.Env.Origin(key) == "" {
 			env[key] = value
 		}
 	}
+	maps.Copy(env, opts.ConnectionEnv)
 	return env
 }
 
@@ -112,6 +115,12 @@ type RunOptions struct {
 	// Connections resolves connection references ahead of gavel's layered
 	// connection store, so a host (oipa-cli serve) can supply its catalog.
 	Connections dbcontext.ConnectionResolver `json:"-" yaml:"-"`
+	// ConnectionEnv is what the step's own `connections:` set, for its
+	// processes alone: no expression or template sees it.
+	ConnectionEnv map[string]string `json:"-" yaml:"-"`
+	// SentConnections are the connections a remote step's host resolved, as
+	// the environment of the step or of each of its foreach items.
+	SentConnections []map[string]string `json:"-" yaml:"-"`
 	// Profiles is the host's query-profile store, layered under the
 	// fixture directory's `.profiles/` and the user's gavel profiles.
 	Profiles profilestore.Store `json:"-" yaml:"-"`

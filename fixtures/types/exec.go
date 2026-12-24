@@ -59,7 +59,7 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	// The child starts from the fixture's ChildEnv — the process environment,
 	// the armed traces' exports, front matter and the setup — and the rest is
 	// set over it. Precedence, highest first: the fixture's own `env:` >
-	// variables earlier steps exported into the fixture Env > the setup's
+	// its `connections:` > variables earlier steps exported into the fixture Env > the setup's
 	// environment > the auto-injected roots > ChildEnv.
 	childEnv, err := opts.ChildEnv()
 	if err != nil {
@@ -165,6 +165,11 @@ func setExecTemplateVars(fixture *fixtures.FixtureTest, opts fixtures.RunOptions
 func setExecEnvironment(exec *fixtures.ExecFixtureBase, opts fixtures.RunOptions, templateData map[string]any) {
 	if exec.Env == nil {
 		exec.Env = make(map[string]any)
+	}
+	for name, value := range opts.ConnectionEnv {
+		if _, ok := exec.Env[name]; !ok {
+			exec.Env[name] = value
+		}
 	}
 	for name := range opts.Scope.Env.Exported() {
 		if _, ok := exec.Env[name]; !ok {

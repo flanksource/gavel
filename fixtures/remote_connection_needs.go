@@ -84,7 +84,11 @@ func (s *connectionNeedSet) addTest(test *FixtureTest, params map[string]any) er
 			return fmt.Errorf("step %s: %w", step.ID, err)
 		}
 	}
+	if test.Step != nil {
+		s.addUses(test.Step.Connections, test.Connections)
+	}
 	if test.Setup != nil {
+		s.addUses(test.Setup.uses, test.Connections)
 		raw, err := json.Marshal(test.Setup)
 		if err != nil {
 			return fmt.Errorf("setup: %w", err)
@@ -97,13 +101,31 @@ func (s *connectionNeedSet) addTest(test *FixtureTest, params map[string]any) er
 	return nil
 }
 
+// addUses records the references uses name themselves; those of a name set
+// declares are the declaration's.
+func (s *connectionNeedSet) addUses(uses *ConnectionUses, set *ConnectionSet) {
+	for _, name := range uses.names() {
+		if set != nil {
+			if _, declared := set.Named[strings.TrimPrefix(name, connectionScheme)]; declared {
+				continue
+			}
+		}
+		s.addRef(name)
+	}
+}
+
 func (s *connectionNeedSet) addConnectionSet(set *ConnectionSet) {
 	if set == nil {
 		return
 	}
 	for _, name := range set.NamedKeys() {
-		if ref, ok := set.Named[name].(string); ok && !set.RemoteResolved(name) {
+		ref, isRef := set.Named[name].(string)
+		if isRef && !set.RemoteResolved(name) {
 			s.addRef(ref)
+		}
+		if object, _ := set.Named[name].(map[string]any); isRef && answeredOnRunner(strings.TrimSpace(ref)) || isComputed(object) {
+			delete(s.refs, name)
+			delete(s.refs, connectionScheme+name)
 		}
 	}
 	for _, entry := range set.Defaults {
@@ -113,13 +135,17 @@ func (s *connectionNeedSet) addConnectionSet(set *ConnectionSet) {
 	}
 }
 
-// addRef records ref unless it is templated or CEL, which a param answers.
+// addRef records ref unless it is templated or CEL, which a param answers, or
+// a plugin's, which the runner's own plugin answers.
 func (s *connectionNeedSet) addRef(ref string) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" || strings.Contains(ref, "{{") || strings.HasPrefix(ref, "params.") || strings.HasPrefix(ref, "$") {
-		return
+	if ref = strings.TrimSpace(ref); !answeredOnRunner(ref) {
+		s.refs[ref] = true
 	}
-	s.refs[ref] = true
+}
+
+func answeredOnRunner(ref string) bool {
+	_, owned := PluginRegistry().Owns(ref)
+	return owned || ref == "" || strings.Contains(ref, "{{") || strings.HasPrefix(ref, "params.") || strings.HasPrefix(ref, "$")
 }
 
 func (s *connectionNeedSet) addLiteralRefs(raw json.RawMessage) error {

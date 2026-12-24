@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -22,17 +23,14 @@ import (
 // none). kinds/dbconn registers it. A params-reading setup resolves its
 // references through it, so a picked connection resolves to the one the
 // picker offered.
-var StepConnectionCatalog func(ctx context.Context, workDir string, host dbcontext.ConnectionResolver, set *ConnectionSet) (dbcontext.Context, error)
+var StepConnectionCatalog func(ctx context.Context, request CatalogRequest) (dbcontext.Context, error)
 
 // paramsTemplate matches a Go template action reading the `params` root.
 var paramsTemplate = regexp.MustCompile(`\{\{[^}]*\.params\b`)
 
 // deferredSetup is a file's `setup:` that reads params or computes a value
 // with `$cel`: it can only be prepared once the file's params form answered.
-type deferredSetup struct {
-	spec      *SetupSpec
-	sourceDir string
-}
+type deferredSetup struct{ declaredSetup }
 
 // setupReadsParams reports whether a setup was kept as authored because it
 // reads `{{.params.…}}` or computes a value, e.g.
@@ -160,34 +158,58 @@ func decodeSetup(tree any) (shell.Setup, map[string]string, error) {
 // values — over the scope's step outputs (`params` among them) and prepares
 // the result, resolving its connection references through host first, then
 // the catalog.
-func prepareParamsSetup(ctx flanksourceContext.Context, mdPath string, deferred deferredSetup, scope *StepScope, host dbcontext.ConnectionResolver, set *ConnectionSet) (*PreparedSetup, error) {
-	tree, err := decodeOrderedJSON(deferred.spec.raw)
+func prepareParamsSetup(ctx flanksourceContext.Context, deferred deferredSetup, scope *StepScope, host dbcontext.ConnectionResolver) (*PreparedSetup, error) {
+	vars := setupVars(scope)
+	prepared, err := deferred.prepareRendered(ctx, vars, host)
 	if err != nil {
-		return nil, fmt.Errorf("%s: setup: decode: %w", mdPath, err)
+		return nil, err
 	}
-	vars := stepIDRoots(scope)
-	vars["env"] = scope.Env.Map()
-	vars["steps"] = scope.StepOutputs()
+	if err := deferred.connect(ctx, prepared, vars, host); err != nil {
+		return nil, errors.Join(err, prepared.Cleanup())
+	}
+	return prepared, nil
+}
+
+// rendered is the setup with the values the form gave it.
+func (d deferredSetup) rendered(vars map[string]any) (*SetupSpec, error) {
+	if d.spec.raw == nil {
+		return d.spec, nil // only its connections list reads params
+	}
+	tree, err := decodeOrderedJSON(d.spec.raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: setup: decode: %w", d.mdPath, err)
+	}
 	rendered, err := renderValue(tree, vars)
 	if err != nil {
-		return nil, fmt.Errorf("%s: setup: %w", mdPath, err)
+		return nil, fmt.Errorf("%s: setup: %w", d.mdPath, err)
 	}
 	setup, runsOn, err := decodeSetup(expandConnectionShorthand(rendered))
 	if err != nil {
-		return nil, fmt.Errorf("%s: setup: decode rendered: %w", mdPath, err)
+		return nil, fmt.Errorf("%s: setup: decode rendered: %w", d.mdPath, err)
 	}
-	spec := SetupSpec{Setup: setup, connectionRunsOn: runsOn}
+	return &SetupSpec{Setup: setup, connectionRunsOn: runsOn}, nil
+}
+
+func (d deferredSetup) prepareRendered(ctx flanksourceContext.Context, vars map[string]any, host dbcontext.ConnectionResolver) (*PreparedSetup, error) {
+	spec, err := d.rendered(vars)
+	if err != nil {
+		return nil, err
+	}
 	// The host answers references ahead of gavel's layered store, as it does
 	// for every step's connection, whenever the catalog is registered.
 	if StepConnectionCatalog == nil {
 		if setupReferencesConnection(&spec.Setup) {
-			return nil, fmt.Errorf("%s: setup: no step connection catalog is registered (import fixtures/kinds/dbconn)", mdPath)
+			return nil, fmt.Errorf("%s: setup: no step connection catalog is registered (import fixtures/kinds/dbconn)", d.mdPath)
 		}
-		return prepareSetup(ctx, mdPath, deferred.sourceDir, &spec, nil)
+		return prepareSetup(ctx, d.mdPath, d.sourceDir, spec, nil)
 	}
-	catalog, err := StepConnectionCatalog(ctx, deferred.sourceDir, host, set)
+	set, err := d.connections.Render(vars)
 	if err != nil {
-		return nil, fmt.Errorf("%s: setup: open connection catalog: %w", mdPath, err)
+		return nil, fmt.Errorf("%s: %w", d.mdPath, err)
 	}
-	return prepareSetup(ctx, mdPath, deferred.sourceDir, &spec, &catalog)
+	catalog, err := StepConnectionCatalog(ctx, CatalogRequest{WorkDir: d.sourceDir, Host: host, Set: set})
+	if err != nil {
+		return nil, fmt.Errorf("%s: setup: open connection catalog: %w", d.mdPath, err)
+	}
+	return prepareSetup(ctx, d.mdPath, d.sourceDir, spec, &catalog)
 }

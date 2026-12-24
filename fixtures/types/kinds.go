@@ -47,14 +47,21 @@ func (execKind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]an
 }
 
 // execCleanup runs the step's cleanup script at teardown with the step's env
-// and cwd; a non-zero exit is the teardown's error, naming its output.
+// and cwd, and connections of its own; a non-zero exit is the teardown's error, naming its output.
 func execCleanup(step *fixtures.StepContext, cfg execStepConfig) func(context.Context) error {
 	return func(ctx context.Context) error {
 		test, err := execStepConfig{Script: cfg.Cleanup, Env: cfg.Env, CWD: cfg.CWD}.apply(step.Test)
 		if err != nil {
 			return fmt.Errorf("exec step %q cleanup: %w", step.Spec.ID, err)
 		}
-		result := (&ExecFixture{}).Run(ctx, test, step.Opts)
+		opts, release, err := step.Reconnected(ctx)
+		if err != nil {
+			return fmt.Errorf("exec step %q cleanup: %w", step.Spec.ID, err)
+		}
+		result := (&ExecFixture{}).Run(ctx, test, opts)
+		if err := release(ctx); err != nil {
+			return fmt.Errorf("exec step %q cleanup: release connections: %w", step.Spec.ID, err)
+		}
 		if result.Status != task.StatusPASS {
 			return fmt.Errorf("exec step %q cleanup exited %d: %s\n%s%s", step.Spec.ID, result.ExitCode, result.Error, result.Stdout, result.Stderr)
 		}
@@ -107,7 +114,7 @@ func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		outcome = fixtures.StepOutcome{Result: result, Outputs: execOutputs(result)}
 	}
 	if cfg.Cleanup != "" {
-		outcome.Cleanup = execCleanup(step, cfg)
+		outcome.Cleanup, outcome.Reconnects = execCleanup(step, cfg), true
 	}
 	return outcome, nil
 }
