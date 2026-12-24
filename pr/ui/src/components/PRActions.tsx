@@ -1,9 +1,10 @@
-// A pull request's actions: approve, merge with a strategy or auto-merge (GitHub auto-merge or Azure
-// DevOps auto-complete), and update-branch, each confirmed in a dialog first.
+// A pull request's actions: mark ready for review or as a draft (GitHub only), approve, merge with
+// a strategy or auto-merge (GitHub auto-merge or Azure DevOps auto-complete), and update-branch,
+// each confirmed in a dialog first.
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { useIsMutating } from '@tanstack/react-query';
 import { Button, DropdownMenu, useModal, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
-import { UiCheck, UiEllipsis, UiGitMerge, UiSync } from '@flanksource/clicky-ui/icons';
+import { UiCheck, UiEllipsis, UiEye, UiGitMerge, UiGitPr, UiSync } from '@flanksource/clicky-ui/icons';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import type { ComponentType } from 'react';
 import type { PRItem, PRDetail } from '../types';
@@ -99,6 +100,31 @@ export function PRActions({
   // merge request's is a merge commit.
   const openMerge = () => open({ type: 'merge', method: defaultMethod, auto: false });
 
+  // draftToggle flips the draft state: it leads a draft's actions, where it is the next step, and
+  // follows the others on a PR already in review.
+  const draftToggle = isDraft
+    ? { icon: UiEye, label: 'Ready for review', title: 'Mark this draft ready for review', pending: { type: 'ready' as const } }
+    : { icon: UiGitPr, label: 'Mark as draft', title: 'Convert this PR to a draft', pending: { type: 'draft' as const } };
+  const draftItems: DropdownMenuItem[] = connection ? [] : [{
+    label: menuLabel(draftToggle.icon, draftToggle.label),
+    title: draftToggle.title,
+    disabled: loading,
+    onSelect: () => open(draftToggle.pending),
+  }];
+  const draftButton = !connection && (
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-7 shrink-0 gap-1 px-2 text-xs"
+      onClick={() => open(draftToggle.pending)}
+      disabled={loading}
+      title={draftToggle.title}
+    >
+      <draftToggle.icon className="text-xs" />
+      {draftToggle.label}
+    </Button>
+  );
+
   const extraItems: DropdownMenuItem[] = extras.map(x => ({
     label: menuLabel(x.icon, x.label),
     title: x.title,
@@ -110,6 +136,7 @@ export function PRActions({
   const menuItems: DropdownMenuItem[] = [
     ...(isOpen
       ? [
+          ...(isDraft ? draftItems : []),
           {
             label: menuLabel(UiCheck, 'Approve'),
             title: 'Submit an approving review',
@@ -132,6 +159,7 @@ export function PRActions({
                 },
               ]
             : []),
+          ...(isDraft ? [] : draftItems),
         ]
       : []),
     ...extraItems,
@@ -182,6 +210,7 @@ export function PRActions({
     <>
       {isOpen && (
         <>
+          {isDraft && draftButton}
           <Button
             variant="outline"
             size="sm"
@@ -220,6 +249,8 @@ export function PRActions({
               Update
             </Button>
           )}
+
+          {!isDraft && draftButton}
         </>
       )}
 

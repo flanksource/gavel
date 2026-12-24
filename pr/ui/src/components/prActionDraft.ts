@@ -5,6 +5,8 @@ export type MergeMethod = 'rebase' | 'squash' | 'merge';
 export type PendingPRAction =
   | { type: 'merge'; method: MergeMethod; auto: boolean }
   | { type: 'approve' }
+  | { type: 'ready' }
+  | { type: 'draft' }
   | { type: 'update-branch' };
 
 export const prActionFormKey = (type: PendingPRAction['type']) => `pr-action:${type}`;
@@ -70,7 +72,7 @@ export function readPRActionDraft(saved: unknown) {
 }
 
 function readPendingAction(saved: object & { type: unknown }): PendingPRAction {
-  if (saved.type === 'approve' || saved.type === 'update-branch') return { type: saved.type };
+  if (saved.type === 'approve' || saved.type === 'ready' || saved.type === 'draft' || saved.type === 'update-branch') return { type: saved.type };
   if (saved.type === 'merge' && 'method' in saved && 'auto' in saved &&
       (saved.method === 'rebase' || saved.method === 'squash' || saved.method === 'merge') && typeof saved.auto === 'boolean') {
     return { type: 'merge', method: saved.method, auto: saved.auto };

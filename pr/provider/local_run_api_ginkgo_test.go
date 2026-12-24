@@ -38,6 +38,7 @@ func (p *localPR) MergePR(context.Context, int, model.MergeInput) error { return
 func (p *localPR) ClosePR(context.Context, int, string) error           { return nil }
 func (p *localPR) ReopenPR(context.Context, int, string) error          { return nil }
 func (p *localPR) ApprovePR(context.Context, int, string) error         { return nil }
+func (p *localPR) SetDraft(context.Context, int, bool) error            { return nil }
 func (p *localPR) UpdateBranch(context.Context, int, string) error      { return nil }
 func (p *localPR) RerunJobs(context.Context, model.RerunInput) error    { return nil }
 func (p *localPR) Status(ctx context.Context, number int, _ model.StatusOptions) (*model.StatusSnapshot, error) {

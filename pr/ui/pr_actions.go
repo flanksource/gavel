@@ -25,6 +25,8 @@ type prActionRequest struct {
 	Body string `json:"body,omitempty"`
 	// Update-branch only: the head the UI saw, so GitHub refuses a moved branch.
 	HeadSHA string `json:"headSha,omitempty"`
+	// Draft only: true converts to a draft, false marks ready for review; nil is refused.
+	Draft *bool `json:"draft,omitempty"`
 }
 
 // decodePRAction decodes and validates the fields shared by every PR action
@@ -180,6 +182,40 @@ func (s *Server) handlePRApprove(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logger.Warnf("approve PR %s#%d: %v", body.Repo, body.Number, err)
 		writeJSONError(w, http.StatusBadGateway, err)
+		return
+	}
+
+	s.afterPRAction(r.Context(), body.Repo, body.Number)
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprint(w, `{"status":"ok"}`)
+}
+
+// handlePRDraft converts a GitHub PR to a draft or marks it ready for review.
+func (s *Server) handlePRDraft(w http.ResponseWriter, r *http.Request) {
+	body, ok := decodePRAction(w, r)
+	if !ok {
+		return
+	}
+	if body.Draft == nil {
+		writeJSONError(w, http.StatusBadRequest, errors.New("draft is required: true or false"))
+		return
+	}
+	if listed, ok := s.connectionPR(body.Repo, body.Number); ok {
+		writeJSONError(w, http.StatusUnprocessableEntity, fmt.Errorf("the draft state of %s pull requests can't be changed from the dashboard", listed.Provider))
+		return
+	}
+	client, err := s.repoPRClient(r.Context(), body.Repo)
+	if err == nil {
+		err = client.SetDraft(r.Context(), body.Number, *body.Draft)
+	}
+	if err != nil {
+		logger.Warnf("set PR %s#%d draft=%t: %v", body.Repo, body.Number, *body.Draft, err)
+		status := http.StatusBadGateway
+		var rejected *github.GraphQLError
+		if errors.As(err, &rejected) {
+			status = http.StatusUnprocessableEntity
+		}
+		writeJSONError(w, status, err)
 		return
 	}
 
