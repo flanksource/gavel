@@ -2,6 +2,7 @@ package slots
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,6 +20,29 @@ func EffectiveCPUs() (int, error) { return runtime.NumCPU(), nil }
 // every client samples through one persistent daemon and starts it on first use.
 func hostSampler(slotsDir string) func(context.Context) (pressureSample, error) {
 	return daemonClient{cache: filepath.Dir(slotsDir), command: selfCommand}.sample
+}
+
+func (c daemonClient) sample(ctx context.Context) (pressureSample, error) {
+	sample, err := c.ask(ctx)
+	if errors.Is(err, errDaemonProtocol) {
+		if _, err := StopDaemon(ctx, c.cache); err != nil {
+			return pressureSample{}, fmt.Errorf("replace slots daemon: %w", err)
+		}
+		sample, err = c.ask(ctx)
+	}
+	return sample, err
+}
+
+func (c daemonClient) ask(ctx context.Context) (pressureSample, error) {
+	conn, err := c.connect(ctx)
+	if err != nil {
+		return pressureSample{}, err
+	}
+	response, err := request(ctx, conn)
+	if err = errors.Join(err, conn.Close()); err != nil {
+		return pressureSample{}, err
+	}
+	return *response.Sample, nil
 }
 
 func probeHost(ctx context.Context) (pressureSample, error) {

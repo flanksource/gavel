@@ -159,11 +159,11 @@ func daemonPID(cache string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	pid, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 32)
 	if err != nil || pid <= 0 {
 		return 0, fmt.Errorf("%s holds no daemon PID: %q", DaemonLock(cache), data)
 	}
-	return pid, nil
+	return int(pid), nil
 }
 
 func daemonAbsent(err error) bool {
@@ -177,29 +177,6 @@ func (c daemonClient) dial(ctx context.Context) (net.Conn, error) {
 		return nil, fmt.Errorf("connect to slots daemon %s: %w", DaemonSocket(c.cache), err)
 	}
 	return conn, nil
-}
-
-func (c daemonClient) sample(ctx context.Context) (pressureSample, error) {
-	sample, err := c.ask(ctx)
-	if errors.Is(err, errDaemonProtocol) {
-		if _, err := StopDaemon(ctx, c.cache); err != nil {
-			return pressureSample{}, fmt.Errorf("replace slots daemon: %w", err)
-		}
-		sample, err = c.ask(ctx)
-	}
-	return sample, err
-}
-
-func (c daemonClient) ask(ctx context.Context) (pressureSample, error) {
-	conn, err := c.connect(ctx)
-	if err != nil {
-		return pressureSample{}, err
-	}
-	response, err := request(ctx, conn)
-	if err = errors.Join(err, conn.Close()); err != nil {
-		return pressureSample{}, err
-	}
-	return *response.Sample, nil
 }
 
 // request returns the response even when the daemon reports a probe error, so
