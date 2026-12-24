@@ -67,6 +67,13 @@ func assertSchemaCoversType(t *testing.T, typ reflect.Type, node map[string]any,
 
 	switch typ.Kind() {
 	case reflect.Struct:
+		// A struct with a short spelling (a connection's name) is one of several.
+		spellings, _ := node["oneOf"].([]any)
+		for _, spelling := range spellings {
+			if object, _ := spelling.(map[string]any); object["properties"] != nil {
+				node = object
+			}
+		}
 		props, ok := node["properties"].(map[string]any)
 		require.Truef(t, ok, "%s: schema node is missing object properties", path)
 		for i := 0; i < typ.NumField(); i++ {

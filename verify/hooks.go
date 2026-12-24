@@ -1,12 +1,26 @@
 package verify
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 
 	"github.com/flanksource/commons/logger"
 )
+
+// RunHookStep runs one step in workDir with its connections, writing what it
+// prints to out.
+func RunHookStep(workDir, name string, step HookStep, out io.Writer) error {
+	uses := HookUses{Hook: name, WorkDir: workDir, Uses: step.Connections}
+	return WithHookConnections(context.Background(), uses, func(env []string) error {
+		cmd := exec.Command("sh", "-c", step.Run)
+		cmd.Dir, cmd.Stdout, cmd.Stderr = workDir, out, out
+		cmd.Env = append(os.Environ(), env...)
+		return cmd.Run()
+	})
+}
 
 // RunPushHooks executes each HookStep sequentially as a shell command
 // rooted at workDir. Used by `gavel test` to run the `pre:` and `post:`
@@ -32,11 +46,7 @@ func RunPushHooks(workDir string, hooks []HookStep, phase string) error {
 			name = phase
 		}
 		logger.Infof("===== %s: %s =====", phase, name)
-		cmd := exec.Command("sh", "-c", step.Run)
-		cmd.Dir = workDir
-		cmd.Stdout = os.Stderr
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+		if err := RunHookStep(workDir, name, step, os.Stderr); err != nil {
 			return fmt.Errorf("%s hook %q failed: %w", phase, name, err)
 		}
 	}

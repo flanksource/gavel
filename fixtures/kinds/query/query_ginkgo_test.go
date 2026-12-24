@@ -480,7 +480,7 @@ steps:
 		},
 		Entry("one default", "connections: [lab]\n", task.StatusPASS, ""),
 		Entry("no defaults", "", task.StatusERR, "no default connection"),
-		Entry("a default per type", "connections: [lab, warehouse]\n", task.StatusERR, `2 default connections declared ("lab" (sqlite), "warehouse" (postgres))`),
+		Entry("a default per type", "connections: [lab, warehouse]\n", task.StatusERR, `2 connections declared that it could use ("lab" (sqlite), "warehouse" (postgres))`),
 	)
 
 	It("runs a markdown Query row against the retired front-matter connection: key", func() {

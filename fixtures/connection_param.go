@@ -24,6 +24,9 @@ type ConnectionParam struct {
 	Ref string
 	// Children are the connection's non-secret fields, by name.
 	Children map[string]any
+	// Load, when set, is asked for Children once one is read: a connection
+	// that is itself a child of another is only resolved then.
+	Load func() (map[string]any, error)
 	// Err is why the reference did not resolve: reading a child fails with it.
 	Err error
 }
@@ -47,6 +50,7 @@ func (c ConnectionParam) Get(key ref.Val) ref.Val {
 	if !ok {
 		return types.NewErr("connection %s: a child is read by name, got %v", c.Ref, key.Value())
 	}
+	c = c.loaded()
 	if c.Err != nil {
 		return types.NewErr("connection %s: %s is unavailable: %v", c.Ref, name, c.Err)
 	}
@@ -57,8 +61,16 @@ func (c ConnectionParam) Get(key ref.Val) ref.Val {
 	return types.DefaultTypeAdapter.NativeToValue(value)
 }
 
+func (c ConnectionParam) loaded() ConnectionParam {
+	if c.Load != nil {
+		c.Children, c.Err = c.Load()
+	}
+	return c
+}
+
 // IsSet is has(params.<name>.<child>): whether the resolved connection has it.
 func (c ConnectionParam) IsSet(key ref.Val) ref.Val {
+	c = c.loaded()
 	if c.Err != nil {
 		return types.NewErr("connection %s: %v", c.Ref, c.Err)
 	}

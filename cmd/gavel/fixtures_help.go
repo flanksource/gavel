@@ -327,7 +327,7 @@ func fixturesSetupHelp(t api.Text) api.Text {
 		Add(fixtureHelpOption("envVars", "Explicit name/value (or valueFrom) environment entries")).
 		Add(fixtureHelpOption("checkout", "Git checkout: mode none|local|remote, url, ref, path, connection, since")).
 		Add(fixtureHelpOption("checkout.worktree", "Disposable worktree: mode none|new|existing, base, uncommitted, ignored, prefix, keep")).
-		Add(fixtureHelpOption("connections", "Named cloud/Kubernetes connections; connection:// refs need a database")).NewLine().
+		Add(fixtureHelpOption("connections", "Connections every step is given: a list of them, or cloud/Kubernetes ones by kind")).NewLine().
 		Add(fixtureHelpSubheading("Guarantees")).
 		Append("    * ", "text-muted").Append("The source repository is never mutated — nothing is stashed, moved, or restored.").NewLine().
 		Append("    * ", "text-muted").Append("Ordering is setup → build → daemon → tests → daemon stop → setup cleanup, so").NewLine().

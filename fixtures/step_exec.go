@@ -256,7 +256,7 @@ func newStepContext(test FixtureTest, spec StepSpec, opts RunOptions) (*StepCont
 	if sourceDir == "" {
 		sourceDir = opts.WorkDir
 	}
-	step := &StepContext{Test: test, Spec: spec, Opts: opts, Scope: opts.Scope, WorkDir: opts.Setup.Dir(sourceDir)}
+	step := &StepContext{Test: test, Spec: spec, Opts: opts, Scope: opts.Scope, WorkDir: opts.Setup.Dir(sourceDir), given: &given{}}
 	// A hook keeps its per-attempt state (file commands) under the step's temp
 	// dir, so a hooked markdown row gets one as a typed step does.
 	if test.Step != nil || len(spec.Hooks) > 0 {
@@ -329,6 +329,9 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 			return StepOutcome{}, err
 		}
 		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+		if err := step.connect(ctx); err != nil {
+			return StepOutcome{}, err
+		}
 		return runHooked(ctx, step, func(ctx context.Context) (StepOutcome, error) {
 			outcome, err := kind.Execute(ctx, step)
 			outcome = step.landWorkflowOutputs(outcome)
@@ -338,6 +341,13 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 	})
 	finalStarted := time.Now()
 	result := normalizeResult(outcome.Result, step)
+	step.stampConnections(&result)
+	keepsConnections := outcome.Cleanup != nil && !outcome.Reconnects
+	if keepsConnections {
+		if err := scope.AddCleanup(stepLabel(step)+" connections", step.finish); err != nil {
+			result = result.Errorf(err, "release connections")
+		}
+	}
 	if outcome.Cleanup != nil {
 		if err := scope.AddCleanup(stepLabel(step), outcome.Cleanup); err != nil {
 			result = result.Errorf(err, "register cleanup")
@@ -353,6 +363,11 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 	}
 	if waited != nil {
 		waited.Outputs = reportOutputs(kind, waited.Outputs)
+	}
+	if !keepsConnections {
+		if err := step.finish(ctx); err != nil {
+			result = result.Errorf(err, "release connections")
+		}
 	}
 	if step.Test.Step != nil {
 		for i := range attempts {
@@ -548,6 +563,13 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 		return stepError(step, err)
 	}
 	step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+	if err := step.connect(ctx); err != nil {
+		return stepError(step, err)
+	}
+	// Teardown stops background steps before it runs cleanups.
+	if err := step.Scope.AddCleanup(stepLabel(step)+" connections", step.finish); err != nil {
+		return stepError(step, err)
+	}
 	handle, err := background.Start(ctx, step)
 	if err != nil {
 		return stepError(step, fmt.Errorf("start background step %s: %w", stepLabel(step), err))
@@ -556,6 +578,7 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 		return stepError(step, fmt.Errorf("background step %s started after fixture teardown: %s", stepLabel(step), stopped.Error))
 	}
 	result := normalizeResult(FixtureResult{Status: task.StatusPASS}, step)
+	step.stampConnections(&result)
 	// A wait holds the step until the running work is ready; teardown stops
 	// it whatever the wait concluded.
 	var waited *WaitReport

@@ -19,6 +19,7 @@ import (
 	"github.com/flanksource/commons-db/models"
 	cdbquery "github.com/flanksource/commons-db/query"
 	"github.com/flanksource/commons-db/query/profilestore"
+	cdbschema "github.com/flanksource/commons-db/query/schema"
 
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
@@ -125,13 +126,32 @@ func UseConnection(profile *cdbquery.Profile, resolved *dbconn.Resolved) error {
 
 // runsConnectionless is true for a profile whose non-SQL provider (exec, http,
 // …) names no connection of its own: its provider.type is set and is not one of
-// the providers a SQL connection type selects. Such a profile reads what its
-// options say, so the fixture's declared default connection — a SQL database,
-// in practice — is never forced on it.
+// the providers a SQL connection type selects. Such a profile can read what its
+// options say.
 func runsConnectionless(profile cdbquery.Profile) bool {
 	kind := profile.Provider.Type
 	return kind != "" && kind != "sql" && !slices.Contains(slices.Collect(maps.Values(providerForConnection)), kind)
 }
+
+// connectionTypes are the types of declared connection profile may be given
+// without naming one: none for a provider that takes no connection (exec), or
+// whose options already say what to read.
+func connectionTypes(profile cdbquery.Profile) []string {
+	kind := profile.Provider.Type
+	if kind == "" {
+		kind = "sql"
+	}
+	for _, address := range []string{"url", "address"} {
+		if value, set := profile.Provider.Options[address]; set && value != "" && runsConnectionless(profile) {
+			return nil
+		}
+	}
+	types, _ := cdbschema.ProviderConnectionTypes(kind)
+	return types
+}
+
+// SQLConnectionTypes are the connection types a SQL text can be read through.
+func SQLConnectionTypes() []string { return connectionTypes(cdbquery.Profile{}) }
 
 // buildProfile is the profile the step runs and the params it runs with: the
 // query text, an inline profile body, or a stored profile with its imports

@@ -3,6 +3,7 @@ package verify
 import (
 	"maps"
 
+	"github.com/flanksource/gavel/connectionuse"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/prompts"
@@ -129,6 +130,7 @@ func commitSchema() map[string]any {
 						"files": stringArray(
 							"Glob patterns; the hook runs only when staged files match one of them. Runs " +
 								"unconditionally when omitted."),
+						"connections": hookConnectionsSchema(),
 					},
 				),
 			),
@@ -569,20 +571,28 @@ func hookStepsSchema(desc string) map[string]any {
 	return arrayOf(desc, object(
 		"A hook step.",
 		map[string]any{
-			"name": stringProp("Optional display name for the step."),
-			"run":  stringProp("Shell command to execute."),
+			"name":        stringProp("Optional display name for the step."),
+			"run":         stringProp("Shell command to execute."),
+			"connections": hookConnectionsSchema(),
 		},
 	))
+}
+
+func hookConnectionsSchema() map[string]any {
+	schema := connectionuse.Schema()
+	schema["description"] = schema["description"].(string) + " A run for a pushed branch refuses them."
+	return schema
 }
 
 func prepareStepsSchema(kind string) map[string]any {
 	return arrayOf("Shell steps for the selected "+kind+" after toolchain provisioning. These replace the default build steps. An empty list disables those steps.",
 		object("A preparation command.", map[string]any{
-			"name":    stringProp("Optional display name for the step."),
-			"run":     stringProp("Shell command to execute in the selected project."),
-			"inputs":  arrayOf("Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.", map[string]any{"type": "string"}),
-			"outputs": arrayOf("Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.", map[string]any{"type": "string"}),
-			"env":     arrayOf("Names of environment variables that affect the prepared output.", map[string]any{"type": "string"}),
+			"name":        stringProp("Optional display name for the step."),
+			"run":         stringProp("Shell command to execute in the selected project."),
+			"inputs":      arrayOf("Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.", map[string]any{"type": "string"}),
+			"outputs":     arrayOf("Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.", map[string]any{"type": "string"}),
+			"env":         arrayOf("Names of environment variables that affect the prepared output.", map[string]any{"type": "string"}),
+			"connections": hookConnectionsSchema(),
 		}))
 }
 

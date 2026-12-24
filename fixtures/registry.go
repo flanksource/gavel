@@ -16,14 +16,15 @@ import (
 // ChildEnv is the environment every process a fixture starts inherits: the
 // fixture scope's Env (process, trace exports of file- and run-scope traces,
 // setup, front matter, step exports), with the fixture's test-scope trace
-// exports over every variable no step exported, and the running attempt's hook
-// env over both. Every kind that launches a child builds its environment here,
-// so an armed trace observes it and a hook's files reach it.
+// exports over every variable no step exported, the step's own `connections:`
+// over all of them, and the running attempt's hook env last. Every kind that
+// launches a child builds its environment here, so an armed trace observes it
+// and a hook's files reach it.
 func (o RunOptions) ChildEnv() (map[string]string, error) {
 	if o.Scope == nil {
 		return nil, fmt.Errorf("fixtures: no fixture scope to build a child environment from")
 	}
-	return childEnv(o.Scope, o.Traces, o.hookEnv), nil
+	return childEnv(o.Scope, o), nil
 }
 
 // HookEnv is the running attempt's merged hook env. A kind that layers its own
@@ -33,14 +34,15 @@ func (o RunOptions) HookEnv() map[string]string { return maps.Clone(o.hookEnv) }
 
 // childEnv layers the attempt's hook env last: a CI runner's own variables
 // (GITHUB_OUTPUT) must never reach a step a hook provides them for.
-func childEnv(scope *StepScope, armed *FixtureTraces, hooks map[string]string) map[string]string {
+func childEnv(scope *StepScope, opts RunOptions) map[string]string {
 	env := scope.Env.Map()
-	for key, value := range armed.Env() {
+	for key, value := range opts.Traces.Env() {
 		if scope.Env.Origin(key) == "" {
 			env[key] = value
 		}
 	}
-	maps.Copy(env, hooks)
+	maps.Copy(env, opts.ConnectionEnv)
+	maps.Copy(env, opts.hookEnv)
 	return env
 }
 
@@ -122,6 +124,12 @@ type RunOptions struct {
 	// Connections resolves connection references ahead of gavel's layered
 	// connection store, so a host (oipa-cli serve) can supply its catalog.
 	Connections dbcontext.ConnectionResolver `json:"-" yaml:"-"`
+	// ConnectionEnv is what the step's own `connections:` set, for its
+	// processes alone: no expression or template sees it.
+	ConnectionEnv map[string]string `json:"-" yaml:"-"`
+	// SentConnections are the connections a remote step's host resolved, as
+	// the environment of the step or of each of its foreach items.
+	SentConnections []map[string]string `json:"-" yaml:"-"`
 	// Profiles is the host's query-profile store, layered under the
 	// fixture directory's `.profiles/` and the user's gavel profiles.
 	Profiles profilestore.Store `json:"-" yaml:"-"`

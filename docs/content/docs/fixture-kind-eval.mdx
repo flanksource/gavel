@@ -1,0 +1,42 @@
+---
+title: Eval
+description: Compute a typed value or rows from earlier steps, params and files.
+parent: fixture-step-reference
+order: 16
+---
+
+import FixtureKindReference from "../../src/components/site/FixtureKindReference";
+import Prerequisites from "../../src/components/site/Prerequisites";
+
+Use the `eval` step to compute a value once and read it from later steps as `steps.<id>.value`. It runs no process and always evaluates on the host.
+
+## Example
+
+```yaml
+kind: Fixture
+name: Eval example
+steps:
+  - id: total
+    eval: "[1, 2, 3].sum()"
+  - id: orders
+    kind: eval
+    value:
+      - {region: north, total: {$cel: steps.total.value}}
+    cel: rows.size() == 1 && rows[0].total == 6
+```
+
+Save the document as `eval.fixture.yaml`. Inspect it with `gavel fixtures outline eval.fixture.yaml`, then run `gavel fixtures eval.fixture.yaml`.
+
+`eval` is a CEL expression. `value` is a literal in which `{$cel: …}` computes a value and `{$file: path, format: text|json|yaml}` reads one from a file. Give one of the two.
+
+## Configuration and prerequisites
+
+<Prerequisites>
+
+None beyond Gavel.
+
+</Prerequisites>
+
+A list of objects is also available as `rows` and `rowCount`. Once it reaches `records.threshold` rows it is written to the run's record store, where a `query` step can read it.
+
+<FixtureKindReference kind="eval" />

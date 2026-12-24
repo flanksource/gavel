@@ -154,6 +154,8 @@ type StepSpec struct {
 	Wait        *WaitPolicy  `yaml:"wait,omitempty" json:"wait,omitempty"`
 	Retry       *RetryPolicy `yaml:"retry,omitempty" json:"retry,omitempty"`
 	Timeout     *Duration    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	// Connections are given to the step's processes, over the setup's.
+	Connections *ConnectionUses `yaml:"connections,omitempty" json:"connections,omitempty"`
 	// Traces arms traces around this step, replacing the document's.
 	Traces *TraceSpecs     `yaml:"traces,omitempty" json:"traces,omitempty"`
 	Config json.RawMessage `yaml:"-" json:"config,omitempty"`
@@ -174,7 +176,7 @@ type StepDefaults struct {
 }
 
 // StepSpecKeys are the envelope keys; everything else on a step is Config.
-var StepSpecKeys = []string{"monitors", "id", "name", "icon", "kind", "if", "cel", "export", "override", "background", "runsOn", "sync", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces", "hooks"}
+var StepSpecKeys = []string{"monitors", "id", "name", "icon", "kind", "if", "cel", "export", "override", "background", "runsOn", "sync", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces", "connections", "hooks"}
 
 // EffectiveTimeout is the step's hard cap: its own `timeout:`, else the
 // document default; nil when neither declares one.
@@ -202,6 +204,10 @@ type StepOutcome struct {
 	// Cleanup, when set, runs at fixture teardown in reverse registration order
 	// (a started service, a browser process).
 	Cleanup func(context.Context) error
+	// Reconnects reports that Cleanup takes connections of its own
+	// (Reconnected). Otherwise the step's are kept for what it left running,
+	// until after Cleanup.
+	Reconnects bool
 }
 
 // StepContext is everything a kind sees when it runs, and where it records
@@ -224,6 +230,7 @@ type StepContext struct {
 	// runner is the remote runner a HostKind step's runsOn names; nil when it
 	// runs for the host.
 	runner runnerapi.Runner
+	given  *given
 }
 
 // Runner is the remote runner a HostKind step's runsOn resolved to; false
@@ -266,7 +273,7 @@ func (s *StepContext) Expand(text string) (string, error) {
 // fixture Env with its armed traces' exports and the attempt's hook env
 // (RunOptions.ChildEnv).
 func (s *StepContext) ChildEnv() map[string]string {
-	return childEnv(s.Scope, s.Opts.Traces, s.Opts.hookEnv)
+	return childEnv(s.Scope, s.Opts)
 }
 
 // Environ is ChildEnv as sorted KEY=VALUE pairs, for os/exec.

@@ -40,7 +40,7 @@ steps:
     query: SELECT 1
 `
 	parse := func(yaml string) *fixtures.FixtureNode {
-		tree, err := fixtures.ParseFixtureDocuments("purge.fixture.yaml", []byte(yaml))
+		tree, err := fixtures.ParseFixtureDocuments("purge.fixture.yaml", []byte(yaml), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		return tree
 	}
