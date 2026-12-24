@@ -76,8 +76,10 @@ kubernetes, and for substrate the one `--substrate-template`'s image template ru
 `flanksource/base-image-gavel-runner`, which holds Go, Node with pnpm, Python with uv, git, gh, yq,
 gavel's linters and the Claude Code, Codex and Gemini CLIs, all at pinned versions, and runs as uid 1000 in
 `/workspace` with `GAVEL_DB=off`. `remote/runner-checks.yaml` lists the binaries each release checks
-in it. Each release publishes it as `ghcr.io/flanksource/gavel-runner:<tag>`; on substrate, register it
-by digest as an image template (`ate-env manifest template --rootfs-image
+in it, and checks that its Claude Agent SDK is the version gavel's captain pins: captain installs any
+other from npm when a run starts, which fails where the sandbox can't reach npm. Each release
+publishes it as `ghcr.io/flanksource/gavel-runner:<tag>`; on substrate, register it by digest
+as an image template (`ate-env manifest template --rootfs-image
 ghcr.io/flanksource/gavel-runner@sha256:<digest>`) and name that template in the Helm chart's
 `sandbox.substrate.template`.
 

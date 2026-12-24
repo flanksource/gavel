@@ -1,5 +1,5 @@
 # Checks the gavel-runner image the release builds, run inside it by canary-checker with
-# `--data` holding `version: <release tag>`.
+# `--data` holding `version: <release tag>` and `claudeAgentSDK: <version gavel's captain pins>`.
 apiVersion: canaries.flanksource.com/v1
 kind: Canary
 metadata:
@@ -74,6 +74,14 @@ spec:
         expr: 'results.stdout'
       test:
         expr: 'results.exitCode == 0'
+
+    - name: claude-agent-sdk
+      description: "the Claude Agent SDK is the version captain pins, so agent runs start without npm"
+      script: jq -r .version "$HOME/.cache/captain/claude-agent/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
+      display:
+        expr: 'results.stderr + results.stdout'
+      test:
+        expr: 'results.exitCode == 0 && results.stdout.trim() == "{{ .claudeAgentSDK }}"'
 
     - name: linters
       description: "gavel's external linters are available"

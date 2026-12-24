@@ -378,8 +378,13 @@ jobs:
             org.opencontainers.image.version=${{ needs.tag.outputs.tag }}
           outputs: type=image,name=${{ env.RUNNER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
       # canary-checker runs remote/runner-checks.yaml inside the image: every binary jobs rely on,
-      # and gavel reporting the release tag.
+      # gavel reporting the release tag, and the Claude Agent SDK version gavel's captain pins.
       - name: Check the image's binaries
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -388,7 +393,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/runner-checks"
           cp remote/runner-checks.yaml "$RUNNER_TEMP/runner-checks/"
-          printf 'version: %s\n' "$TAG" > "$RUNNER_TEMP/runner-checks/data.yaml"
+          captain=$(go mod download -json github.com/flanksource/captain | jq -er .Dir)
+          sdk=$(jq -er '.dependencies["@anthropic-ai/claude-agent-sdk"]' "$captain/pkg/ai/provider/claudeagent/package.json")
+          printf 'version: %s\nclaudeAgentSDK: %s\n' "$TAG" "$sdk" > "$RUNNER_TEMP/runner-checks/data.yaml"
           docker run --rm --env GITHUB_TOKEN \
             --mount "type=bind,source=$RUNNER_TEMP/runner-checks,target=/checks,readonly" \
             --entrypoint sh "$RUNNER_IMAGE@$DIGEST" -ec '
