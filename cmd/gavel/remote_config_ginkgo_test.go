@@ -55,6 +55,18 @@ var _ = Describe("remote add, edit and rm", func() {
 			verify.RemoteRunner{HTTPS: &verify.HTTPSRunner{URL: httpsURL}, Env: verify.RemoteEnv{Forward: []string{"CI"}}}),
 	)
 
+	It("changes a dashboard port only to a valid one, and keeps it when none is given", func() {
+		Expect(verify.UpsertRunner(path, "builder", verify.RemoteRunner{SSH: &verify.SSHRunner{URL: "ssh://builder.example:2222/acme/app", DashboardPort: 58817}})).To(Succeed())
+		port := func(n int) *int { return &n }
+		for _, refused := range []int{-1, 0, 65536} {
+			Expect(edit(RemoteAddOptions{Args: []string{"builder"}, DashboardPort: port(refused)})).To(MatchError(ContainSubstring("want a port from 1 to 65535")))
+		}
+		Expect(edit(RemoteAddOptions{Args: []string{"builder"}, Identity: "~/.ssh/ci"})).To(Succeed())
+		Expect(read("builder").SSH.DashboardPort).To(BeEquivalentTo(58817))
+		Expect(edit(RemoteAddOptions{Args: []string{"builder"}, DashboardPort: port(58818)})).To(Succeed())
+		Expect(read("builder").SSH.DashboardPort).To(BeEquivalentTo(58818))
+	})
+
 	It("refuses to add over an existing runner unless --force replaces it", func() {
 		Expect(add(RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker", Image: image, Network: "host"})).To(Succeed())
 		Expect(add(RemoteAddOptions{Args: []string{"linux"}, Runtime: "https", URL: httpsURL})).
