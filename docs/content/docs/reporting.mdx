@@ -1,4 +1,3 @@
-| `GET /api/tests/detail/<id>` | A step detail left out of a snapshot requested with `?details=deferred` |
 ---
 title: Reporting
 description: Export test and lint evidence, inspect snapshots, summarize CI results, and browse live or saved runs.
@@ -95,6 +94,7 @@ Use the printed server URL. The live UI streams changes and supports rerunning s
 | --- | --- |
 | `GET /api/tests` | Current JSON snapshot |
 | `GET /api/tests/stream` | Server-sent events with test updates |
+| `GET /api/tests/detail/<id>` | A step detail left out of a snapshot requested with `?details=deferred` |
 | `/query/` | The run's trace store, served by the commons-db query explorer (see below) |
 | `POST /api/rerun` | Request selected tests or frameworks in an execution-capable server |
 | `GET /api/rerun/stream` | Rerun updates |

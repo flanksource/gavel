@@ -14,9 +14,12 @@ func (t *RunTarget) CacheEnvironment(link string, number int) []types.EnvVar {
 		return nil
 	}
 	n := strconv.Itoa(number)
-	repo, ok := strings.CutSuffix(strings.Trim(u.Path, "/"), "/pull/"+n)
-	if !ok {
-		repo, ok = strings.CutSuffix(strings.Trim(u.Path, "/"), "/pullrequest/"+n)
+	var repo string
+	var ok bool
+	for _, marker := range []string{"/pull/", "/pullrequest/", "/-/merge_requests/"} {
+		if repo, ok = strings.CutSuffix(strings.Trim(u.Path, "/"), marker+n); ok {
+			break
+		}
 	}
 	if !ok || !strings.Contains(repo, "/") {
 		return nil

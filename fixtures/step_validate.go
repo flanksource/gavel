@@ -1,6 +1,7 @@
 package fixtures
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -208,6 +209,13 @@ func stepTexts(spec StepSpec) ([]string, error) {
 	}
 	for _, value := range spec.Export {
 		texts = append(texts, value)
+	}
+	if spec.Connections != nil {
+		encoded, err := json.Marshal(spec.Connections)
+		if err != nil {
+			return nil, fmt.Errorf("connections: %w", err)
+		}
+		texts = append(texts, strings.ReplaceAll(string(encoded), `\"`, `"`))
 	}
 	if spec.Sync != nil {
 		texts = append(texts, spec.Sync.Up...)

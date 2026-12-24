@@ -25,7 +25,7 @@ var _ = Describe("Command slots", func() {
 		Expect(command("custom-check", "/bin/scanner").Pool).To(Equal("linters/custom-check"))
 		Expect(command("custom-check", "/bin/override").Pool).To(Equal("linters/custom-check"))
 		Expect(command("other", "/bin/scanner").Pool).To(Equal("tools/scanner"))
-		Expect(command("other", "/bin/override")).To(Equal(slots.Limits{Global: 4, Adaptive: true}))
+		Expect(command("other", "/bin/override")).To(Equal(slots.Limits{Global: 4, Adaptive: true, CPUTarget: slots.DefaultCPUTarget}))
 	})
 	It("releases both pools after a command timeout", func() {
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())

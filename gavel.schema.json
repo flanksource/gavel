@@ -2726,6 +2726,64 @@
             "additionalProperties": false,
             "description": "A commit hook.",
             "properties": {
+              "connections": {
+                "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                "items": {
+                  "oneOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "access": {
+                          "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                          "enum": [
+                            "stored",
+                            "temporary"
+                          ]
+                        },
+                        "connection": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "env": {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                          "type": "object"
+                        },
+                        "mode": {
+                          "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                          "enum": [
+                            "direct",
+                            "proxied"
+                          ]
+                        },
+                        "scope": {
+                          "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                          "type": "object"
+                        },
+                        "ttl": {
+                          "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "connection"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
               "files": {
                 "description": "Glob patterns; the hook runs only when staged files match one of them. Runs unconditionally when omitted.",
                 "items": {
@@ -3588,6 +3646,64 @@
                   "additionalProperties": false,
                   "description": "A preparation command.",
                   "properties": {
+                    "connections": {
+                      "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "access": {
+                                "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                "enum": [
+                                  "stored",
+                                  "temporary"
+                                ]
+                              },
+                              "connection": {
+                                "oneOf": [
+                                  {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "env": {
+                                "additionalProperties": {
+                                  "type": "string"
+                                },
+                                "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                "type": "object"
+                              },
+                              "mode": {
+                                "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                "enum": [
+                                  "direct",
+                                  "proxied"
+                                ]
+                              },
+                              "scope": {
+                                "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                "type": "object"
+                              },
+                              "ttl": {
+                                "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connection"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
                     "env": {
                       "description": "Names of environment variables that affect the prepared output.",
                       "items": {
@@ -3890,6 +4006,64 @@
                     "additionalProperties": false,
                     "description": "A preparation command.",
                     "properties": {
+                      "connections": {
+                        "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "access": {
+                                  "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                  "enum": [
+                                    "stored",
+                                    "temporary"
+                                  ]
+                                },
+                                "connection": {
+                                  "oneOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "env": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                  "type": "object"
+                                },
+                                "mode": {
+                                  "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                  "enum": [
+                                    "direct",
+                                    "proxied"
+                                  ]
+                                },
+                                "scope": {
+                                  "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                  "type": "object"
+                                },
+                                "ttl": {
+                                  "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "connection"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
                       "env": {
                         "description": "Names of environment variables that affect the prepared output.",
                         "items": {
@@ -4162,6 +4336,64 @@
                     "additionalProperties": false,
                     "description": "A preparation command.",
                     "properties": {
+                      "connections": {
+                        "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "access": {
+                                  "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                  "enum": [
+                                    "stored",
+                                    "temporary"
+                                  ]
+                                },
+                                "connection": {
+                                  "oneOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "env": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                  "type": "object"
+                                },
+                                "mode": {
+                                  "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                  "enum": [
+                                    "direct",
+                                    "proxied"
+                                  ]
+                                },
+                                "scope": {
+                                  "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                  "type": "object"
+                                },
+                                "ttl": {
+                                  "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "connection"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
                       "env": {
                         "description": "Names of environment variables that affect the prepared output.",
                         "items": {
@@ -4421,6 +4653,64 @@
         "additionalProperties": false,
         "description": "A hook step.",
         "properties": {
+          "connections": {
+            "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+            "items": {
+              "oneOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                      "enum": [
+                        "stored",
+                        "temporary"
+                      ]
+                    },
+                    "connection": {
+                      "oneOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "env": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                      "type": "object"
+                    },
+                    "mode": {
+                      "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                      "enum": [
+                        "direct",
+                        "proxied"
+                      ]
+                    },
+                    "scope": {
+                      "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                      "type": "object"
+                    },
+                    "ttl": {
+                      "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Optional display name for the step.",
             "type": "string"
@@ -5064,6 +5354,64 @@
         "additionalProperties": false,
         "description": "A hook step.",
         "properties": {
+          "connections": {
+            "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+            "items": {
+              "oneOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                      "enum": [
+                        "stored",
+                        "temporary"
+                      ]
+                    },
+                    "connection": {
+                      "oneOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "env": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                      "type": "object"
+                    },
+                    "mode": {
+                      "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                      "enum": [
+                        "direct",
+                        "proxied"
+                      ]
+                    },
+                    "scope": {
+                      "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                      "type": "object"
+                    },
+                    "ttl": {
+                      "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Optional display name for the step.",
             "type": "string"
@@ -6355,6 +6703,64 @@
                   "additionalProperties": false,
                   "description": "A preparation command.",
                   "properties": {
+                    "connections": {
+                      "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "access": {
+                                "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                "enum": [
+                                  "stored",
+                                  "temporary"
+                                ]
+                              },
+                              "connection": {
+                                "oneOf": [
+                                  {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "env": {
+                                "additionalProperties": {
+                                  "type": "string"
+                                },
+                                "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                "type": "object"
+                              },
+                              "mode": {
+                                "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                "enum": [
+                                  "direct",
+                                  "proxied"
+                                ]
+                              },
+                              "scope": {
+                                "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                "type": "object"
+                              },
+                              "ttl": {
+                                "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connection"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
                     "env": {
                       "description": "Names of environment variables that affect the prepared output.",
                       "items": {

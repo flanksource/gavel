@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -109,9 +108,7 @@ func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase stri
 			name = phase
 		}
 		err := reportStep(phase, name, step.Run, func(out io.Writer) error {
-			cmd := exec.Command("sh", "-c", step.Run)
-			cmd.Dir, cmd.Stdout, cmd.Stderr = workDir, out, out
-			return cmd.Run()
+			return verify.RunHookStep(workDir, name, step, out)
 		})
 		if err != nil {
 			return fmt.Errorf("%s hook %q failed: %w", phase, name, err)

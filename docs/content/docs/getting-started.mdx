@@ -17,7 +17,17 @@ The CLI is a single Go binary. The easiest install is through the Go toolchain:
 go install github.com/flanksource/gavel/cmd/gavel@latest
 ```
 
-Prefer a prebuilt binary? Download a release from [the releases page](https://github.com/flanksource/gavel/releases) and drop it in your `$PATH`.
+Prefer a prebuilt binary? Every [release](https://github.com/flanksource/gavel/releases) has an archive for each platform (`gavel_darwin_arm64.tar.gz`, `gavel_darwin_amd64.tar.gz`, `gavel_linux_arm64.tar.gz` and `gavel_linux_amd64.tar.gz`) and a `checksums.txt`. Download both, check the archive's digest, then extract the binary into a directory on your `$PATH`:
+
+```bash
+archive=gavel_darwin_arm64.tar.gz
+curl -fsSLO "https://github.com/flanksource/gavel/releases/latest/download/$archive"
+curl -fsSLO https://github.com/flanksource/gavel/releases/latest/download/checksums.txt
+shasum -a 256 --check --ignore-missing checksums.txt   # sha256sum on Linux
+tar -xzf "$archive"
+install -m 0755 gavel ~/.local/bin/gavel
+gavel version
+```
 
 Official release binaries include the dashboard, test-runner UI, and editor for offline use. A `go install` build fetches the pinned web bundle the first time it needs a UI. Set `NODE_AUTH_TOKEN` to a credential with GitHub Packages read access or configure your user-level npm credentials. Headless commands can run without fetching UI assets.
 

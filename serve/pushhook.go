@@ -207,7 +207,7 @@ func runPushUpdate(ctx context.Context, req HookRequest, push remote.PushRequest
 	if err != nil {
 		return reject(req.Out, err)
 	}
-	env := append(withoutGitEnv(req.Env), "CI=1", "GAVEL_PUSH_REF="+update.Name, "GAVEL_PUSH_SHA="+update.New)
+	env := append(withoutGitEnv(req.Env), "CI=1", "GAVEL_PUSH_REF="+update.Name, verify.PushedCommitEnv+"="+update.New)
 	code := 0
 	for i, step := range steps {
 		run := pushStepRun{Dir: dir, Env: env, Update: update, ResultFile: filepath.Join(root, fmt.Sprintf("result-%d.json", i))}

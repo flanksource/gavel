@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/models"
 
+	"github.com/flanksource/gavel/connectionuse"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/records"
 )
@@ -20,14 +22,21 @@ const refPrefix = "connection://"
 // catalog: named entries answer their name (or connection://<name>) ahead of
 // the host resolver and the gavel store, and each list entry is resolved once
 // as the default for its connection type.
+//
+// A declaration with access: temporary answers with a credential made for the
+// step on first use, which Lease gives back.
 type Connections struct {
-	context  dbcontext.Context
+	context dbcontext.Context
+	// stored is context answering every declaration with its own credential.
+	stored   dbcontext.Context
 	set      fixtures.ConnectionSet
 	defaults []declaredDefault
+	temporary
 }
 
 type declaredDefault struct {
 	ref      string
+	access   connectionuse.Access
 	resolved *Resolved
 }
 
@@ -45,7 +54,11 @@ type NamedConnection struct {
 // The reserved name `records` resolves, ahead of the host, to the fixture's
 // record store (StepContext.Records), opened only when a step names it.
 func StepConnections(ctx context.Context, step *fixtures.StepContext, opts Options) (*Connections, error) {
-	return OpenConnections(ctx, OpenOptions{WorkDir: step.WorkDir, Host: recordsLayer(step, step.Opts.Connections), Set: step.Test.Connections, Options: opts})
+	request, err := step.CatalogRequest()
+	if err != nil {
+		return nil, err
+	}
+	return OpenConnections(ctx, OpenOptions{WorkDir: request.WorkDir, Host: recordsLayer(step, request.Host), Set: request.Set, Lease: request.Lease, Options: opts})
 }
 
 // recordsLayer answers `records` and connection://records with the step's
@@ -67,11 +80,13 @@ func recordsLayer(step *fixtures.StepContext, next dbcontext.ConnectionResolver)
 }
 
 // OpenOptions are where OpenConnections resolves: the fixture directory, the
-// host resolver (nil for none) and the fixture's declaration (nil for none).
+// host resolver (nil for none), the fixture's declaration, rendered (nil for
+// none), and who its temporary credentials are for.
 type OpenOptions struct {
 	WorkDir string
 	Host    dbcontext.ConnectionResolver
 	Set     *fixtures.ConnectionSet
+	Lease   fixtures.ConnectionLease
 	Options
 }
 
@@ -83,7 +98,7 @@ func OpenConnections(ctx context.Context, open OpenOptions) (*Connections, error
 	if err != nil {
 		return nil, err
 	}
-	c := &Connections{context: dbctx}
+	c := &Connections{context: dbctx, stored: dbctx, temporary: temporary{base: dbctx, lease: open.Lease}}
 	if open.Set == nil {
 		return c, nil
 	}
@@ -92,7 +107,8 @@ func OpenConnections(ctx context.Context, open OpenOptions) (*Connections, error
 	if err != nil {
 		return nil, err
 	}
-	c.context = dbctx.WithConnectionResolver(namedLayer(c.set.Named, inline, dbctx.ConnectionResolver()))
+	c.stored = dbctx.WithConnectionResolver(namedLayer(c.set, inline, dbctx.ConnectionResolver()))
+	c.context = c.stored.WithConnectionResolver(c.temporaryLayer(c.set, c.stored.ConnectionResolver()))
 	return c, c.resolveDefaults()
 }
 
@@ -130,11 +146,14 @@ func mergedName(value map[string]any, name string) map[string]any {
 
 // namedLayer answers a named entry's name and connection://<name>: an inline
 // entry with its decoded connection, a string entry by resolving its
-// reference through next.
-func namedLayer(named map[string]any, inline map[string]*models.Connection, next dbcontext.ConnectionResolver) dbcontext.ConnectionResolver {
+// reference through next, and one that could not be rendered with why.
+func namedLayer(set fixtures.ConnectionSet, inline map[string]*models.Connection, next dbcontext.ConnectionResolver) dbcontext.ConnectionResolver {
 	return func(ctx dbcontext.Context, reference string) (*models.Connection, error) {
 		name := strings.TrimPrefix(reference, refPrefix)
-		entry, ok := named[name]
+		if err := set.Unusable[name]; err != nil {
+			return nil, fmt.Errorf("connections.%s: %w", name, err)
+		}
+		entry, ok := set.Named[name]
 		if !ok {
 			return next(ctx, reference)
 		}
@@ -173,7 +192,7 @@ func (c *Connections) resolveDefaults() error {
 			errs = append(errs, fmt.Errorf("connections %q and %q are both %s connections: a type has one default", prior.ref, ref, resolved.Connection.Type))
 			continue
 		}
-		c.defaults = append(c.defaults, declaredDefault{ref: ref, resolved: resolved})
+		c.defaults = append(c.defaults, declaredDefault{ref: ref, access: entry.Access, resolved: resolved})
 	}
 	return errors.Join(errs...)
 }
@@ -227,20 +246,41 @@ func (c *Connections) DefaultFor(connectionType string) (*Resolved, bool) {
 	return d.resolved, ok
 }
 
-// SingleDefault is the one declared default, for a step that names no
-// connection; none or several is an error listing what was declared.
-func (c *Connections) SingleDefault() (*Resolved, error) {
-	switch len(c.defaults) {
+// ErrNoDefault is wrapped when a step that names no connection declares none
+// it could use.
+var ErrNoDefault = errors.New("no default connection")
+
+// SingleDefault is the one declared connection of types, listed or named, for
+// a step that names none; none or several is an error listing what was
+// declared.
+func (c *Connections) SingleDefault(types ...string) (*Resolved, error) {
+	var declared []string
+	var resolve func() (*Resolved, error)
+	for _, d := range c.defaults {
+		if slices.Contains(types, d.resolved.Connection.Type) {
+			declared = append(declared, fmt.Sprintf("%q (%s)", d.ref, d.resolved.Connection.Type))
+			resolve = func() (*Resolved, error) { return c.use(d) }
+		}
+	}
+	named, err := c.NamedOfTypes(types)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range named {
+		declared = append(declared, fmt.Sprintf("%q (%s)", entry.Name, entry.Connection.Type))
+		resolve = func() (*Resolved, error) { return c.Resolve(entry.Name) }
+	}
+	switch len(declared) {
 	case 1:
-		return c.defaults[0].resolved, nil
+		return resolve()
 	case 0:
-		return nil, errors.New("no default connection: name the step's connection or declare one under the fixture's connections: [<ref>]")
+		err := fmt.Errorf("%w of type %s: name the step's connection or declare one under the fixture's connections: [<ref>]", ErrNoDefault, strings.Join(types, " or "))
+		for _, name := range slices.Sorted(maps.Keys(c.set.Unusable)) {
+			err = fmt.Errorf("%w; connections.%s: %w", err, name, c.set.Unusable[name])
+		}
+		return nil, err
 	}
-	declared := make([]string, len(c.defaults))
-	for i, d := range c.defaults {
-		declared[i] = fmt.Sprintf("%q (%s)", d.ref, d.resolved.Connection.Type)
-	}
-	return nil, fmt.Errorf("%d default connections declared (%s): name the step's connection", len(c.defaults), strings.Join(declared, ", "))
+	return nil, fmt.Errorf("%d connections declared that it could use (%s): name the step's connection", len(declared), strings.Join(declared, ", "))
 }
 
 // Named resolves the named entry name.
@@ -256,9 +296,12 @@ func (c *Connections) Named(name string) (*Resolved, error) {
 func (c *Connections) NamedOfTypes(types []string) ([]NamedConnection, error) {
 	var out []NamedConnection
 	for _, name := range c.set.NamedKeys() {
-		connection, err := c.context.ConnectionResolver()(c.context, name)
+		connection, err := c.stored.ConnectionResolver()(c.stored, name)
 		if err != nil {
 			return nil, err
+		}
+		if connection == nil {
+			return nil, fmt.Errorf("connections.%s: %w", name, ErrNotFound)
 		}
 		if len(types) > 0 && !slices.Contains(types, connection.Type) {
 			continue

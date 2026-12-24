@@ -29,7 +29,7 @@ type RemoteAddOptions struct {
 	Args    []string `json:"-" args:"true"`
 	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, docker, podman, kubernetes, proxy or https; default ssh when a host is given"`
 	// ssh: provisioning a new runner.
-	DashboardPort int    `json:"dashboardPort,omitempty" flag:"dashboard-port" help:"Private dashboard port served on the SSH runner host"`
+	DashboardPort *int   `json:"dashboardPort,omitempty" flag:"dashboard-port" help:"Private dashboard port served on the SSH runner host"`
 	Port          int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
 	System        bool   `json:"system,omitempty" flag:"system" help:"ssh: install a root systemd service via sudo instead of a user-level service"`
 	Identity      string `json:"identity,omitempty" flag:"identity" help:"ssh: private key to authorize; default ~/.ssh/id_ed25519, else the first ssh-agent key"`
@@ -260,8 +260,12 @@ func runnerConfigPath(project bool) (string, error) {
 
 // form is the flags as form values; an unset flag leaves its field empty.
 func (o RemoteAddOptions) form() (verify.RunnerForm, error) {
-	if o.DashboardPort < 0 || o.DashboardPort > 65535 {
-		return verify.RunnerForm{}, errors.New("--dashboard-port must be between 1 and 65535")
+	var dashboardPort uint16
+	if o.DashboardPort != nil {
+		if *o.DashboardPort < 1 || *o.DashboardPort > 65535 {
+			return verify.RunnerForm{}, fmt.Errorf("--dashboard-port %d: want a port from 1 to 65535", *o.DashboardPort)
+		}
+		dashboardPort = uint16(*o.DashboardPort)
 	}
 	if o.Context != "" && o.Connection != "" {
 		return verify.RunnerForm{}, errors.New("set one of --context and --connection")
@@ -281,7 +285,7 @@ func (o RemoteAddOptions) form() (verify.RunnerForm, error) {
 			return verify.RunnerForm{}, fmt.Errorf("--tool: %w", err)
 		}
 	}
-	return verify.RunnerForm{Tools: o.Tool, DashboardPort: uint16(o.DashboardPort), Workspace: o.Workspace, Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
+	return verify.RunnerForm{Tools: o.Tool, DashboardPort: dashboardPort, Workspace: o.Workspace, Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
 		Image: o.Image, Network: o.Network, Volumes: o.Volume, Cluster: o.Context + o.Connection,
 		Namespace: o.Namespace, WorkDir: o.Workdir, SyncMode: o.SyncMode, SyncDown: o.SyncDown, SyncExclude: o.SyncExclude,
 		EnvForward: o.EnvForward, EnvSet: set, CPURequest: o.CPURequest, CPULimit: o.CPULimit, MemoryRequest: o.MemoryRequest,
@@ -315,7 +319,7 @@ func (o RemoteAddOptions) flagScopes() []flagScope {
 		{"port", o.Port != 0, sshAdd}, {"system", o.System, sshAdd}, {"create-key", o.CreateKey, sshAdd},
 		{"dependencies", o.Dependencies, sshAdd}, {"binary", o.Binary != "", sshAdd}, {"version", o.Version != "", sshAdd},
 		{"ssh-config", o.SSHConfig != "", sshAdd}, {"dry-run", o.DryRun, sshAdd}, {"only", o.Only != "", sshAdd}, {"skip", o.Skip != "", sshAdd},
-		{"dashboard-port", o.DashboardPort != 0, []string{scopeSSHEdit, verify.RuntimeProxy}},
+		{"dashboard-port", o.DashboardPort != nil, []string{scopeSSHEdit, verify.RuntimeProxy}},
 		{"identity", o.Identity != "", []string{scopeSSHAdd, scopeSSHEdit, verify.RuntimeProxy}},
 		{"workspace", o.Workspace != "", []string{verify.RuntimeProxy}},
 		{"url", o.URL != "", []string{scopeSSHEdit, verify.RuntimeHTTPS, verify.RuntimeProxy}},

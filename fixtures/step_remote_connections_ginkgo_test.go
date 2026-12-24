@@ -59,7 +59,7 @@ var _ = Describe("remote step connections", func() {
 		seed := &ScopeSeed{Env: map[string]string{"KUBECONFIG": kubeconfig, "CLOUDSDK_CONFIG": gcloud,
 			"AWS_SHARED_CREDENTIALS_FILE": "/etc/runner/aws", "REGION": "eu-west-1"}}
 
-		cleanup, err := remote(FixtureTest{}, nil).copyCredentials(context.Background(), seed)
+		cleanup, err := remote(FixtureTest{}, nil).copyCredentials(context.Background(), &workerRequest{ScopeSeed: seed})
 		Expect(err).NotTo(HaveOccurred())
 
 		dir := path.Dir(path.Dir(seed.Env["KUBECONFIG"]))
@@ -103,7 +103,7 @@ var _ = Describe("remote step connections", func() {
 		step.syncPrivate = local
 		seed := &ScopeSeed{Env: map[string]string{}}
 
-		cleanup, err := step.copyCredentials(context.Background(), seed)
+		cleanup, err := step.copyCredentials(context.Background(), &workerRequest{ScopeSeed: seed})
 		Expect(err).NotTo(HaveOccurred())
 		staged := seed.Env["GAVEL_SYNC_PRIVATE"]
 		Expect(staged).To(MatchRegexp(`^/work/src/\.gavel/creds/[0-9a-f]{16}/private$`))
@@ -121,7 +121,7 @@ var _ = Describe("remote step connections", func() {
 		BeforeEach(func() {
 			previous := StepConnectionCatalog
 			DeferCleanup(func() { StepConnectionCatalog = previous })
-			StepConnectionCatalog = func(ctx context.Context, _ string, _ dbcontext.ConnectionResolver, _ *ConnectionSet) (dbcontext.Context, error) {
+			StepConnectionCatalog = func(ctx context.Context, _ CatalogRequest) (dbcontext.Context, error) {
 				return dbcontext.NewContext(ctx).WithConnectionResolver(func(_ dbcontext.Context, ref string) (*models.Connection, error) {
 					Expect(ref).To(Equal("warehouse"))
 					return &models.Connection{Name: "warehouse", Namespace: "pg", Type: models.ConnectionTypePostgres, URL: "postgres://db:5432/w", Username: "ada", Password: "s3cret"}, nil

@@ -157,7 +157,7 @@ func (l *lowering) bindConnection(binding *lookup.QueryBinding, conns *dbconn.Co
 		if binding.Profile != nil {
 			return "", nil
 		}
-		resolved, err := conns.SingleDefault()
+		resolved, err := conns.SingleDefault(query.SQLConnectionTypes()...)
 		binding.Connection = resolved
 		return "", err
 	}

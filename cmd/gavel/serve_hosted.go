@@ -30,6 +30,7 @@ import (
 	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/budget"
 	gavelctx "github.com/flanksource/gavel/context"
+	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/forge"
 	"github.com/flanksource/gavel/github"
 	ghcache "github.com/flanksource/gavel/github/cache"
@@ -241,6 +242,8 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		}
 	}
 	shell.SetHostedMode(true)
+	// A plugin answers as this server, not as the tenant asking.
+	fixtures.ConnectionPlugins = nil
 	shell.SetAuthConfig(authConfig)
 	if dispatcher != nil {
 		startSandboxWorkers(ctx, dispatcher)

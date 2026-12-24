@@ -14,6 +14,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 
+	"github.com/flanksource/gavel/connectionuse/prepare"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/remote/runnerapi"
 )
@@ -50,6 +51,8 @@ type remoteStep struct {
 	syncPrivate       string
 	copiedCredentials bool
 	foreachStarted    bool
+	// granted are the connections resolved here for the step's processes.
+	granted []prepare.Grant
 }
 
 // placeStep decides where the step runs from its effective runsOn: it returns
@@ -99,6 +102,7 @@ func runRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn str
 		return stepError(step, fmt.Errorf("runsOn: %s: %w", runsOn, err))
 	}
 	result.ResolvedSource = step.resolveSource(ctx)
+	remote.stampGranted(&result)
 	return result
 }
 
