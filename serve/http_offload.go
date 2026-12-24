@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/verify"
 )
 
 func runHTTPSOffload(ctx context.Context, req HookRequest, updates []RefUpdate, options []string) (int, error) {
@@ -55,7 +56,7 @@ func runHTTPSOffload(ctx context.Context, req HookRequest, updates []RefUpdate, 
 	}
 	update.New = j.SHA
 	args := job.ChildArgs(req.GavelPath, j, dir, failed)
-	runnerEnv := []string{"CI=1", "GAVEL_PUSH_REF=" + update.Name, "GAVEL_PUSH_SHA=" + j.SHA,
+	runnerEnv := []string{"CI=1", "GAVEL_PUSH_REF=" + update.Name, verify.PushedCommitEnv + "=" + j.SHA,
 		prepare.CacheScopeEnv + "=" + req.GitDir + ":" + envValue(req.Env, "GAVEL_PUSH_USER")}
 	return runHTTPPushStep(ctx, req.Out, pushStep{Kind: j.Kind, Label: "gavel " + j.Kind, Args: args, Native: true}, pushStepRun{
 		Dir: dir, Env: independentJobEnv(slices.Concat(withoutGitEnv(req.Env), env, runnerEnv)),

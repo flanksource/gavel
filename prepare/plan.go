@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/flanksource/gavel/connectionuse"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/verify"
 )
@@ -31,9 +32,24 @@ type Step struct {
 	family    string
 	inherits  bool
 	ready     func(context.Context, Step, []string) (bool, error)
+	// connections are given to the command when it runs, and are no part of
+	// what its cached output depends on.
+	connections []connectionuse.Use
 }
 
 func (s Step) run(ctx context.Context, environment []string, out io.Writer) error {
+	if len(s.connections) == 0 {
+		return s.runWith(ctx, environment, out)
+	}
+	return verify.WithHookConnections(ctx, verify.HookUses{Hook: s.Name, WorkDir: s.dir, Uses: s.connections}, func(env []string) error {
+		if environment == nil {
+			environment = os.Environ()
+		}
+		return s.runWith(ctx, slices.Concat(environment, env), out)
+	})
+}
+
+func (s Step) runWith(ctx context.Context, environment []string, out io.Writer) error {
 	if len(s.argv) == 0 || environment == nil {
 		return s.Run(ctx, out)
 	}
@@ -103,7 +119,7 @@ func shellStep(workDir, owner string, hook verify.PrepareStep) Step {
 		name = owner + " prepare"
 	}
 	step := commandStep(name, workDir, "sh", "-c", hook.Run)
-	step.Command = hook.Run
+	step.Command, step.connections = hook.Run, hook.Connections
 	if len(hook.Inputs) > 0 || len(hook.Outputs) > 0 || len(hook.Env) > 0 {
 		step.cache = &artifactSpec{Inputs: hook.Inputs, Outputs: hook.Outputs, Env: hook.Env}
 	}
