@@ -2,7 +2,10 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -147,6 +150,62 @@ func TestPRDraftEndpoint(t *testing.T) {
 				t.Errorf("refresh requested = %v with status %d", refreshed, rec.Code)
 			}
 		})
+	}
+}
+
+// TestHostedPRActionsStayWithinTheOrganizationsRepositories verifies a hosted action reaches GitHub
+// with the token of the source that grants the repository, though the organization has no GitHub App,
+// and that a repository no source grants is refused before any request.
+func TestHostedPRActionsStayWithinTheOrganizationsRepositories(t *testing.T) {
+	actions := []struct {
+		name, body string
+		handler    func(*Server) http.HandlerFunc
+	}{
+		{"approve", `{"repo":%q,"number":7}`, func(s *Server) http.HandlerFunc { return s.handlePRApprove }},
+		{"to draft", `{"repo":%q,"number":7,"draft":true}`, func(s *Server) http.HandlerFunc { return s.handlePRDraft }},
+		{"to ready", `{"repo":%q,"number":7,"draft":false}`, func(s *Server) http.HandlerFunc { return s.handlePRDraft }},
+		{"update branch", `{"repo":%q,"number":7}`, func(s *Server) http.HandlerFunc { return s.handlePRUpdateBranch }},
+	}
+	for _, action := range actions {
+		for repo, wantSts := range map[string]int{"acme/granted": http.StatusOK, "acme/excluded": http.StatusNotFound} {
+			t.Run(action.name+" "+repo, func(t *testing.T) {
+				var authorizations []string
+				gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					authorizations = append(authorizations, r.Header.Get("Authorization"))
+					_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"id":"PR_node_7","number":7,"state":"OPEN"}}}}`))
+				}))
+				t.Cleanup(gh.Close)
+				t.Setenv("GITHUB_API_URL", gh.URL)
+				t.Setenv("GITHUB_TOKEN", "host_token")
+
+				s := &Server{refreshCh: make(chan struct{}, 1), ghOpts: github.Options{
+					TokenSource: func() (string, error) { return "", errors.New("GitHub is not connected") },
+				}}
+				s.SetHostedMode(true)
+				syncer := NewDetailSyncer(s, nil, s.ghOpts)
+				syncer.SetSources(func(context.Context) ([]PRDetailSource, error) {
+					return []PRDetailSource{{Repos: []string{"acme/granted"}, Options: github.Options{
+						TokenSource: func() (string, error) { return "connection_token", nil },
+					}}}, nil
+				})
+				s.SetDetailSyncer(syncer)
+
+				rec := httptest.NewRecorder()
+				action.handler(s)(rec, httptest.NewRequest("POST", "/api/prs/action", strings.NewReader(fmt.Sprintf(action.body, repo))))
+
+				if rec.Code != wantSts {
+					t.Fatalf("status = %d, want %d; body = %q", rec.Code, wantSts, rec.Body.String())
+				}
+				if reached := len(authorizations) > 0; reached != (wantSts == http.StatusOK) {
+					t.Errorf("reached GitHub = %v with status %d", reached, rec.Code)
+				}
+				for _, got := range authorizations {
+					if got != "Bearer connection_token" {
+						t.Errorf("Authorization = %q, want the connection's token", got)
+					}
+				}
+			})
+		}
 	}
 }
 
