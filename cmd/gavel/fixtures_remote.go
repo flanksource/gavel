@@ -252,7 +252,7 @@ type detachedStart struct {
 // start syncs the workspace, ships the fixture's connections and params into
 // the run's private dir and starts the run's supervisor on the runner.
 func (d detachedRuns) start(ctx context.Context, s detachedStart) (fixturerun.Record, error) {
-	tree, err := fixtures.ParseFixtureFile(s.Fixture)
+	tree, err := fixtures.ParseFixtureFile(s.Fixture, fixtures.ParseOptions{})
 	if err != nil {
 		return fixturerun.Record{}, err
 	}

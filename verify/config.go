@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/collections"
+	"github.com/flanksource/gavel/connectionuse"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/runconfig"
@@ -235,6 +236,8 @@ type CommitHook struct {
 	Name  string   `yaml:"name" json:"name"`
 	Run   string   `yaml:"run" json:"run"`
 	Files []string `yaml:"files,omitempty" json:"files,omitempty"`
+	// Connections are given to Run, as a fixture step's are to its process.
+	Connections []connectionuse.Use `yaml:"connections,omitempty" json:"connections,omitempty"`
 }
 
 type CheckMode string
@@ -330,6 +333,8 @@ type PrecommitConfig struct {
 type HookStep struct {
 	Name string `yaml:"name,omitempty" json:"name,omitempty"`
 	Run  string `yaml:"run" json:"run"`
+	// Connections are given to Run, as a fixture step's are to its process.
+	Connections []connectionuse.Use `yaml:"connections,omitempty" json:"connections,omitempty"`
 }
 
 type PrepareStep struct {
@@ -338,6 +343,8 @@ type PrepareStep struct {
 	Inputs  []string `yaml:"inputs,omitempty" json:"inputs,omitempty"`
 	Outputs []string `yaml:"outputs,omitempty" json:"outputs,omitempty"`
 	Env     []string `yaml:"env,omitempty" json:"env,omitempty"`
+	// Connections are given to Run, as a fixture step's are to its process.
+	Connections []connectionuse.Use `yaml:"connections,omitempty" json:"connections,omitempty"`
 }
 
 // SSHConfig overrides the commands a push to `gavel ssh serve` runs. Cmd

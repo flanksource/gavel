@@ -48,6 +48,8 @@ type workerRequest struct {
 	// ScopeSeed is the parent's fixture scope a remote step runs in: the
 	// worker runs the nodes in a scope holding it and returns what they added.
 	ScopeSeed *ScopeSeed
+	// Connections is RunOptions.SentConnections, which it does not serialize.
+	Connections []map[string]string `json:",omitempty"`
 	// Traces are the test-scope traces the parent armed for a remote step:
 	// the worker arms them on its own trace host and returns their rows.
 	Traces *remoteTraceRequest
@@ -260,6 +262,7 @@ func runWorkerNodes(ctx context.Context, request workerRequest, send func(worker
 	opts.PageExporter = request.Options.PageExporter
 	opts.Params = request.NodeParams
 	opts.Prefill = request.NodePrefill
+	opts.SentConnections = request.Connections
 	if request.ScopeSeed == nil {
 		results, snapshot, runErr := RunNodes(WithProgressSink(ctx, request.Options.ProgressSink), request.Nodes, opts)
 		event := workerEvent{Version: workerProtocolVersion, Kind: "result", Results: results, Snapshot: snapshot}

@@ -35,7 +35,11 @@ func (s connectionShipment) ship(ctx context.Context) (map[string]string, error)
 	if err != nil || len(refs) == 0 {
 		return nil, err
 	}
-	catalog, err := fixtures.StepConnectionCatalog(ctx, s.WorkDir, nil, fixtureConnectionSet(s.Tree))
+	set, err := fixtureConnectionSet(s.Tree).Render(map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := fixtures.StepConnectionCatalog(ctx, fixtures.CatalogRequest{WorkDir: s.WorkDir, Set: set})
 	if err != nil {
 		return nil, fmt.Errorf("open the host's connection catalog: %w", err)
 	}

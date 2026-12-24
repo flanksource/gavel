@@ -37,7 +37,7 @@ steps:
       mkdir out
       cat "$GAVEL_SYNC_PRIVATE/key" > out/result
 `), 0600)).To(Succeed())
-		tree, err := fixtures.ParseFixtureFile(file)
+		tree, err := fixtures.ParseFixtureFile(file, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{tree}, fixtures.RunOptions{WorkDir: local, Runners: oneRunner{folderBox{copyRunner{root: box}}}})
 		Expect(err).NotTo(HaveOccurred())

@@ -30,6 +30,15 @@ steps:
     cel: rowCount == 2 && rows[0].name == 'a' && rows[1].name == 'b' && size(connection) == 0
 `
 
+// siteProfile prints $SITE as a row.
+const siteProfile = `profile: site
+provider:
+  type: exec
+  options:
+    command: sh
+    args: [-c, 'printf "{\"site\":\"%s\"}" "$SITE"']
+`
+
 var _ = Describe("query kind with a connection-less stored profile", func() {
 	It("runs an exec profile in a fixture that declares no connections", func() {
 		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
@@ -135,6 +144,67 @@ steps:
 		result := runYAML(dir, "connections: [lab]\n"+execRows, fixtures.RunOptions{})
 
 		Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
+	})
+
+	Describe("on a step with connections", func() {
+		// site prints $SITE, set to field of the connection hub.
+		site := func(field, query string) fixtures.FixtureResult {
+			GinkgoHelper()
+			dir, _ := fixtureDir()
+			writeFile(filepath.Join(dir, ".connections", "hub.yaml"), `apiVersion: mission-control.flanksource.com/v1
+kind: Connection
+metadata: {name: hub}
+spec: {type: http, url: {value: "https://hub.example.com"}, username: {value: ada}, password: {value: hunter2-example}}
+`)
+			writeFile(filepath.Join(dir, ".profiles", "site.yaml"), siteProfile)
+			return runYAML(dir, `
+kind: Fixture
+steps:
+  - id: site
+    kind: query
+    connections: [{connection: "connection://hub", env: {SITE: `+field+`}}]
+    query: `+query+`
+    cel: rows[0].site == 'https://hub.example.com'
+`, fixtures.RunOptions{})
+		}
+
+		It("gives the command their variables, and lets it print one that is no secret", func() {
+			result := site("url", "{profile: site}")
+			Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
+			Expect(result.Metadata).To(HaveKey("connections"))
+		})
+
+		It("gives it the file's connections too, and the step's own win", func() {
+			dir, _ := fixtureDir()
+			for _, name := range []string{"hub", "other"} {
+				writeFile(filepath.Join(dir, ".connections", name+".yaml"), "apiVersion: mission-control.flanksource.com/v1\nkind: Connection\n"+
+					"metadata: {name: "+name+"}\nspec: {type: http, url: {value: \"https://"+name+".example.com\"}}\n")
+			}
+			writeFile(filepath.Join(dir, ".profiles", "site.yaml"), siteProfile)
+			results := runFixture(dir, `
+kind: Fixture
+setup: {connections: [{connection: "connection://hub", env: {SITE: url}}]}
+steps:
+  - {id: file, kind: query, query: {profile: site}, cel: "rows[0].site == 'https://hub.example.com'"}
+  - {id: own, kind: query, query: {profile: site}, connections: [{connection: "connection://other", env: {SITE: url}}], cel: "rows[0].site == 'https://other.example.com'"}
+`, fixtures.RunOptions{})
+			Expect(results).To(HaveLen(2))
+			for _, result := range results {
+				Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
+			}
+		})
+
+		It("refuses rows holding a credential", func() {
+			result := site("password", "{profile: site}")
+			Expect(result.Status).To(Equal(task.StatusERR))
+			Expect(result.Error).To(And(ContainSubstring("redacted"), Not(ContainSubstring("hunter2"))))
+		})
+
+		It("refuses them for a query that runs no command", func() {
+			result := site("url", "{query: SELECT 1, provider: {type: sqlite, connection: \"connection://lab\"}}")
+			Expect(result.Status).To(Equal(task.StatusERR))
+			Expect(result.Error).To(ContainSubstring("connections: a sqlite query runs no command to give them to"))
+		})
 	})
 
 	It("still needs a connection for SQL text", func() {

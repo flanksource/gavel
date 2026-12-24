@@ -336,6 +336,15 @@ func (t *Remote) SourceDir() string            { return t.sourceDir }
 func (t *Remote) GavelPath() string            { return t.gavel }
 func (t *Remote) Syncer() string               { return t.syncer.Name() }
 
+// KubeContext is the Kubernetes context of the cluster the runner's pod is in,
+// as this host names it; "" for any other runner, or an unnamed one.
+func (t *Remote) KubeContext() string {
+	if t.cfg.Kubernetes == nil {
+		return ""
+	}
+	return t.cfg.Kubernetes.Context
+}
+
 // Key is the work dir's stable workspace on this runner, keyed on the first
 // call that succeeds.
 func (t *Remote) Key(ctx context.Context) (WorkspaceKey, error) {

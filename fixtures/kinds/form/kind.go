@@ -15,6 +15,7 @@ import (
 
 	"github.com/flanksource/clicky/prompt"
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons/logger"
 
 	"github.com/flanksource/gavel/fixtures"
 )
@@ -142,6 +143,13 @@ func newForm(step *fixtures.StepContext, cfg config, low *lowering) (*form, erro
 	if err != nil {
 		return nil, fmt.Errorf("form %q: %w", id, err)
 	}
+	if err := low.expandNames(shape, given); err != nil {
+		return nil, fmt.Errorf("form %q: %w", id, err)
+	}
+	// What an earlier run answered may be gone: the form then asks again.
+	if err := low.expandNames(shape, values); err != nil {
+		logger.Debugf("form %q: %v", id, err)
+	}
 	return &form{step: step, cfg: cfg, id: id, schema: schema, shape: shape, given: given, values: values, low: low}, nil
 }
 
@@ -217,6 +225,9 @@ func (f *form) ask(ctx context.Context) (prompt.Answer, error) {
 		return prompt.Answer{}, fmt.Errorf("form %q: answer does not match its schema: missing required %s", f.id, strings.Join(missing, ", "))
 	}
 	answer.Values = f.shape.prune(f.shape.integers(maps.Clone(answer.Values)))
+	if err := f.low.expandNames(f.shape, answer.Values); err != nil {
+		return prompt.Answer{}, fmt.Errorf("form %q: %w", f.id, err)
+	}
 	return answer, nil
 }
 
