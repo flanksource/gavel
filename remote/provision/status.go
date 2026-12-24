@@ -141,6 +141,9 @@ func (p *Provisioner) statusTask(name string, opts StatusOptions) func(flanksour
 		default:
 			row = opts.Container(ctx, name)
 			row.Name = name
+			if runner.Proxy != nil {
+				row.DashboardPort = runner.Proxy.DashboardPort
+			}
 		}
 		row.Kind = runner.Kind()
 		marker, label, detail := row.summary()
