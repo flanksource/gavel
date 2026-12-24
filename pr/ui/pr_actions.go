@@ -25,6 +25,8 @@ type prActionRequest struct {
 	Body string `json:"body,omitempty"`
 	// Update-branch only: the head the UI saw, so GitHub refuses a moved branch.
 	HeadSHA string `json:"headSha,omitempty"`
+	// Draft only: true converts to a draft, false marks ready for review; nil is refused.
+	Draft *bool `json:"draft,omitempty"`
 }
 
 // decodePRAction decodes and validates the fields shared by every PR action
@@ -47,11 +49,29 @@ func decodePRAction(w http.ResponseWriter, r *http.Request) (prActionRequest, bo
 	return body, true
 }
 
-// repoPRClient is the provider client of a GitHub repository the dashboard reaches with its own
-// credentials: the host's, or a hosted organization's token source and cache.
+// errPRRepoNotFound refuses a PR action on a repository the caller's organization isn't granted.
+var errPRRepoNotFound = errors.New("pull request repository not found")
+
+// repoPRClient is the provider client of a GitHub repository the caller may act on, with the
+// credentials that grant it: the host's, or the hosted organization's installation or git
+// connection. A repository outside the organization's is errPRRepoNotFound.
 func (s *Server) repoPRClient(ctx context.Context, repo string) (provider.Client, error) {
-	return provider.Resolve(provider.Options{Repo: repo, WorkDir: s.ghOpts.WorkDir, Token: s.ghOpts.Token,
-		TokenSource: s.ghOpts.TokenSource, Cache: s.ghOpts.Cache, Context: ctx})
+	opts, err := s.authorizedPRDetailOptions(ctx, repo)
+	if err != nil {
+		logger.Warnf("PR action on %s refused: %v", repo, err)
+		return nil, errPRRepoNotFound
+	}
+	return provider.Resolve(provider.Options{Repo: repo, WorkDir: opts.WorkDir, Token: opts.Token,
+		TokenSource: opts.TokenSource, Cache: opts.Cache, Context: ctx})
+}
+
+// prActionErrorStatus is the status a failed PR action answers with: 404 when it was refused before
+// reaching the provider, else 502.
+func prActionErrorStatus(err error) int {
+	if errors.Is(err, errPRRepoNotFound) {
+		return http.StatusNotFound
+	}
+	return http.StatusBadGateway
 }
 
 // afterPRAction revalidates mutable PR data and requests discovery to reconcile membership.
@@ -179,7 +199,41 @@ func (s *Server) handlePRApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		logger.Warnf("approve PR %s#%d: %v", body.Repo, body.Number, err)
-		writeJSONError(w, http.StatusBadGateway, err)
+		writeJSONError(w, prActionErrorStatus(err), err)
+		return
+	}
+
+	s.afterPRAction(r.Context(), body.Repo, body.Number)
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprint(w, `{"status":"ok"}`)
+}
+
+// handlePRDraft converts a GitHub PR to a draft or marks it ready for review.
+func (s *Server) handlePRDraft(w http.ResponseWriter, r *http.Request) {
+	body, ok := decodePRAction(w, r)
+	if !ok {
+		return
+	}
+	if body.Draft == nil {
+		writeJSONError(w, http.StatusBadRequest, errors.New("draft is required: true or false"))
+		return
+	}
+	if listed, ok := s.connectionPR(body.Repo, body.Number); ok {
+		writeJSONError(w, http.StatusUnprocessableEntity, fmt.Errorf("the draft state of %s pull requests can't be changed from the dashboard", listed.Provider))
+		return
+	}
+	client, err := s.repoPRClient(r.Context(), body.Repo)
+	if err == nil {
+		err = client.SetDraft(r.Context(), body.Number, *body.Draft)
+	}
+	if err != nil {
+		logger.Warnf("set PR %s#%d draft=%t: %v", body.Repo, body.Number, *body.Draft, err)
+		status := prActionErrorStatus(err)
+		var rejected *github.GraphQLError
+		if errors.As(err, &rejected) {
+			status = http.StatusUnprocessableEntity
+		}
+		writeJSONError(w, status, err)
 		return
 	}
 
@@ -238,7 +292,7 @@ func (s *Server) handlePRUpdateBranch(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(conflict) //nolint:errcheck
 	case err != nil:
 		logger.Warnf("update branch PR %s#%d: %v", body.Repo, body.Number, err)
-		writeJSONError(w, http.StatusBadGateway, err)
+		writeJSONError(w, prActionErrorStatus(err), err)
 	default:
 		s.afterPRAction(r.Context(), body.Repo, body.Number)
 		fmt.Fprint(w, `{"status":"ok"}`)
