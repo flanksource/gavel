@@ -175,10 +175,12 @@ var _ = Describe("Status tasks", func() {
 			"hosted":  {HTTPS: &verify.HTTPSRunner{URL: httpsURL}},
 			"linux":   {Docker: &verify.DockerRunner{Image: "golang:1.24"}},
 			"pods":    {Kubernetes: &verify.KubernetesRunner{Image: "golang:1.24"}},
+			"proxied": {Proxy: &verify.ProxyRunner{DashboardPort: 58817}},
 		}
 		container := map[string]StatusRow{
-			"linux": {State: StateRunning, Ref: "gavel-runner-linux", Platform: "linux/arm64", Sync: "rsync"},
-			"pods":  {State: StateError, Error: "context kind-dev not found"},
+			"linux":   {State: StateRunning, Ref: "gavel-runner-linux", Platform: "linux/arm64", Sync: "rsync"},
+			"pods":    {State: StateError, Error: "context kind-dev not found"},
+			"proxied": {State: StateError, Error: "a proxy runner has no container"},
 		}
 		rows, err := f.p.Status(ctx(), StatusOptions{Runners: runners, Container: func(_ context.Context, name string) StatusRow { return container[name] }})
 		Expect(err).NotTo(HaveOccurred())
@@ -188,9 +190,10 @@ var _ = Describe("Status tasks", func() {
 			{Name: "hosted", Kind: verify.RunnerHTTPS, URL: httpsURL, State: StateConfigured},
 			{Name: "linux", Kind: verify.RunnerDocker, State: StateRunning, Ref: "gavel-runner-linux", Platform: "linux/arm64", Sync: "rsync"},
 			{Name: "pods", Kind: verify.RunnerKubernetes, State: StateError, Error: "context kind-dev not found"},
+			{Name: "proxied", Kind: verify.RunnerProxy, State: StateError, Error: "a proxy runner has no container", DashboardPort: 58817},
 		}))
 		Expect(groupTasks("remote status")).To(Equal([]taskLine{
-			{"builder ✓ match", success}, {"hosted ✓ configured", success}, {"linux ✓ running", success}, {"pods ✗ error", warning},
+			{"builder ✓ match", success}, {"hosted ✓ configured", success}, {"linux ✓ running", success}, {"pods ✗ error", warning}, {"proxied ✗ error", warning},
 		}))
 	})
 
