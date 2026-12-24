@@ -23,8 +23,8 @@ Browse [gavel.flanksource.com/docs](https://gavel.flanksource.com/docs) or read 
 
 - [CLI usage](docs/content/docs/cli-usage.mdx) and [GitHub Action](docs/content/docs/github-action.mdx)
 - [Testing](docs/content/docs/test-execution.mdx), [linting](docs/content/docs/lint-execution.mdx), and [reporting](docs/content/docs/reporting.mdx)
-- [Remote runners and Gavel Cloud](docs/content/docs/remote-runners.mdx) and [test slots](docs/content/docs/test-slots.mdx)
-- [Chrome extension](docs/content/docs/chrome-extension.mdx) and [independent TODO verification](docs/content/docs/verify-todo.mdx)
+- [Remote runners](docs/content/docs/infrastructure.mdx#remote-runners) and [machine-wide slots](docs/content/docs/configuration-reference.mdx#machine-wide-slots)
+- [Chrome extension](extension/README.md) and [independent TODO verification](docs/content/docs/verification.mdx)
 - [Fixtures](docs/content/docs/fixtures-overview.mdx) and [worked service guides](docs/content/docs/fixture-kind-services.mdx)
 - [TODO workflows](docs/content/docs/todo-engine.mdx), [PR-linked TODOs](docs/content/docs/pr-todos.mdx), and [pull requests](docs/content/docs/pull-requests.mdx)
 - [Configuration](docs/content/docs/configuration-reference.mdx), [JSON Schema](gavel.schema.json), and [annotated example](gavel.yaml.example)
