@@ -170,6 +170,21 @@ jobs:
               comments/** editor/** launch/** workspaceaccess/** workspacefiles/**
               todos/** ai/** prompts/** projects/** settings/** workflows/** lifecycle/** filters/** todosync/** externalissues/**
               cmd/**
+    # Migrations compare functions, views and triggers in a shadow PostgreSQL.
+    # Without this server every migrating test downloads and starts its own.
+    # The major version must match the one the tests run on (commons-db's dbtest).
+    services:
+      shadow:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: shadow
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -303,6 +318,16 @@ jobs:
             exit 0
           fi
           echo "args=$args" >> "$GITHUB_OUTPUT"
+
+      # Test packages run in parallel, and each needs a shadow database of its own.
+      - name: Give each Go test binary a shadow database
+        env:
+          PORT: ${{ job.services.shadow.ports[5432] }}
+        run: |
+          {
+            echo "SHADOW_SERVER_URL=postgres://postgres:shadow@127.0.0.1:${PORT}"
+            echo "GOFLAGS=-exec=${GITHUB_WORKSPACE}/.github/scripts/go-test-shadow.sh"
+          } >> "$GITHUB_ENV"
 
       # The shard runs through the repository's own composite action, so every
       # run exercises it: each shard uploads its results artifact and keeps its
