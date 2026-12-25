@@ -1,0 +1,184 @@
+package testrunner
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/flanksource/gavel/testrunner/parsers"
+	"github.com/flanksource/gavel/workspace"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("test cells", func() {
+	var repo string
+
+	write := func(name, content string) {
+		GinkgoHelper()
+		path := filepath.Join(repo, name)
+		Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(Succeed())
+		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+	}
+	pkg := func(dir, test, body string) {
+		GinkgoHelper()
+		write(dir+"/x_test.go", fmt.Sprintf("package %s\nimport (\"testing\"; \"os\")\nfunc %s(t *testing.T) { _ = os.Args; %s }\n", filepath.Base(dir), test, body))
+	}
+	BeforeEach(func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("GOWORK", "off")
+		GinkgoT().Setenv("GOFLAGS", "-mod=mod")
+		repo = GinkgoT().TempDir()
+		write("go.mod", "module example.com/cells\n\ngo 1.22\n")
+		out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+	})
+
+	run := func(opts RunOptions) ([]parsers.Test, error) {
+		GinkgoHelper()
+		dirs, err := workspace.Resolve(repo)
+		Expect(err).NotTo(HaveOccurred())
+		opts.WorkDir, opts.Dirs, opts.Recursive = repo, dirs, true
+		result, err := Run(opts)
+		tests, _ := result.([]parsers.Test)
+		return tests, err
+	}
+	// leaves are the tests below nodes, as "TestName", or "TestName!" when it failed.
+	leaves := func(nodes []parsers.Test) []string {
+		var names []string
+		var walk func([]parsers.Test)
+		walk = func(tests []parsers.Test) {
+			for _, test := range tests {
+				if len(test.Children) > 0 {
+					walk(test.Children)
+					continue
+				}
+				name := test.Name
+				if test.Failed {
+					name += "!"
+				}
+				names = append(names, name)
+			}
+		}
+		walk(nodes)
+		slices.Sort(names)
+		return names
+	}
+
+	It("repeats the suite in every combination, each with its own environment", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [postgres, sqlite]}}}\n")
+		pkg("a", "TestDB", `if os.Getenv("DB") != "postgres" { t.Fatal(os.Getenv("DB")) }`)
+		tests, err := run(RunOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tests).To(HaveExactElements(HaveField("Name", "DB=postgres"), HaveField("Name", "DB=sqlite")))
+		Expect(leaves(tests[:1])).To(Equal([]string{"TestDB"}))
+		Expect(leaves(tests[1:])).To(Equal([]string{"TestDB!"}))
+		Expect(tests[0].Failed).To(BeFalse())
+		Expect(tests[1].Failed).To(BeTrue(), "a combination's node rolls its tests up")
+	})
+
+	It("counts and streams the tests of every cell", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [postgres, sqlite]}}, parallel: 2}\n")
+		pkg("a", "TestDB", "")
+		var summary parsers.TestSummary
+		updates := make(chan []parsers.Test, 64)
+		_, err := run(RunOptions{SummaryOut: &summary, Updates: updates})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(summary.Passed).To(Equal(2))
+		var last []parsers.Test
+		for update := range updates {
+			last = update
+		}
+		Expect(leaves(last)).To(Equal([]string{"TestDB", "TestDB"}))
+	})
+
+	It("gives each partition its paths and one without paths the rest, nested modules included", func() {
+		write(".gavel.yaml", "test:\n  partitions:\n    - {name: slow, paths: [./e2e, ./tools], env: {SLOW: \"1\"}}\n    - {name: rest}\n")
+		pkg("e2e", "TestE2E", `if os.Getenv("SLOW") != "1" { t.Fatal("not slow") }`)
+		pkg("unit", "TestUnit", `if os.Getenv("SLOW") != "" { t.Fatal("slow") }`)
+		write("tools/go.mod", "module example.com/tools\n\ngo 1.22\n")
+		pkg("tools/gen", "TestTool", "")
+		tests, err := run(RunOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tests).To(HaveExactElements(HaveField("Name", "partition=slow"), HaveField("Name", "partition=rest")))
+		Expect(leaves(tests[:1])).To(Equal([]string{"TestE2E", "TestTool"}))
+		Expect(leaves(tests[1:])).To(Equal([]string{"TestUnit"}))
+	})
+
+	It("runs every package in exactly one shard, and all of them in a local run", func() {
+		write(".gavel.yaml", "test: {shards: 3}\n")
+		var want []string
+		for i := range 7 {
+			name := fmt.Sprintf("p%d", i)
+			pkg(name, "Test"+strings.ToUpper(name), "")
+			want = append(want, "Test"+strings.ToUpper(name))
+		}
+		write("tools/go.mod", "module example.com/tools\n\ngo 1.22\n")
+		pkg("tools/gen", "TestTool", "")
+		want = append(want, "TestTool")
+
+		var got []string
+		for shard := 1; shard <= 3; shard++ {
+			tests, err := run(RunOptions{Cell: fmt.Sprintf("shard=%d/3", shard)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(len(leaves(tests))).To(BeNumerically(">=", 2))
+			got = append(got, leaves(tests)...)
+		}
+		slices.Sort(got)
+		Expect(got).To(Equal(want))
+
+		tests, err := run(RunOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(tests)).To(Equal(want))
+	})
+
+	It("passes a shard that drew no packages", func() {
+		pkg("only", "TestOnly", "")
+		var ran []string
+		for _, shard := range []string{"1/2", "2/2"} {
+			tests, err := run(RunOptions{Shard: shard})
+			Expect(err).NotTo(HaveOccurred())
+			ran = append(ran, leaves(tests)...)
+		}
+		Expect(ran).To(Equal([]string{"TestOnly"}))
+	})
+
+	It("still fails when no cell ran a test", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a, b]}}}\n")
+		_, err := run(RunOptions{})
+		Expect(err).To(MatchError(ErrNoTestsExecuted))
+	})
+
+	It("repeats chosen paths in each combination without partitioning them", func() {
+		write(".gavel.yaml", "test:\n  matrix: {axes: {DB: [a, b]}}\n  partitions: [{name: one, paths: [./one]}, {name: rest}]\n")
+		pkg("one", "TestOne", "")
+		pkg("two", "TestTwo", "")
+		tests, err := run(RunOptions{StartingPaths: []string{"./two"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tests).To(HaveExactElements(HaveField("Name", "DB=a"), HaveField("Name", "DB=b")))
+		Expect(leaves(tests)).To(Equal([]string{"TestTwo", "TestTwo"}))
+	})
+
+	It("runs the suite once with --no-matrix", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a, b]}}}\n")
+		pkg("one", "TestOne", `if os.Getenv("DB") != "" { t.Fatal() }`)
+		tests, err := run(RunOptions{NoMatrix: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(tests)).To(Equal([]string{"TestOne"}))
+	})
+
+	DescribeTable("refuses", func(opts RunOptions, message string) {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a]}}}\n")
+		_, err := run(opts)
+		Expect(err).To(MatchError(ContainSubstring(message)))
+	},
+		Entry("an unknown cell", RunOptions{Cell: "DB=b"}, `no test cell "DB=b"`),
+		Entry("a cell with --no-matrix", RunOptions{Cell: "DB=a", NoMatrix: true}, "--no-matrix"),
+		Entry("a cell with a shard", RunOptions{Cell: "DB=a", Shard: "1/2"}, "--shard"),
+		Entry("a shard past the last", RunOptions{Shard: "3/2"}, "want <shard>/<shards>"),
+		Entry("a malformed shard", RunOptions{Shard: "2"}, "want <shard>/<shards>"),
+	)
+})

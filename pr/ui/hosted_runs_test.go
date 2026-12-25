@@ -221,8 +221,10 @@ type hostedRuns struct {
 	db              *gorm.DB
 	workspace, base string
 	org, ada, grace uuid.UUID
-	executor        *inProcessExecutor
-	substrate       *inProcessSubstrate
+	// server is the organization's dashboard, which base serves as the member a request names.
+	server    *Server
+	executor  *inProcessExecutor
+	substrate *inProcessSubstrate
 	// logs is the store the dispatcher keeps the organization's run logs in.
 	logs blob.Store
 	// dataDir is serve's data directory, which keeps the runs' transcripts.
@@ -274,6 +276,7 @@ func serveHostedRuns(t *testing.T, backend map[string]any, configure func(*sandb
 		Dispatcher: dispatcher, Sources: sources, Transcripts: RunTranscripts{DB: db, DataDir: dataDir},
 		Substrate: backend,
 	})
+	h.server = srv
 	h.base = serveActingAs(t, srv, org)
 	t.Cleanup(func() { settleRuns(t, db) })
 	return h

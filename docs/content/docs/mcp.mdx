@@ -1,0 +1,60 @@
+---
+title: "MCP server"
+description: "Let an agent test, lint and verify git refs through Gavel, on your machine or on hosted Gavel."
+parent: cli-usage
+order: 21
+---
+
+Gavel serves its commands to agents over the [Model Context Protocol](https://modelcontextprotocol.io). There are two servers:
+
+| | Local | Hosted |
+| --- | --- | --- |
+| Runs on | Your machine, in your checkout | Sandbox jobs of your organization |
+| Can test | The working tree, or a git ref | Pushed commits only |
+| Offers | Most Gavel commands | Testing, linting and following those runs |
+| Signs in | No | With your Clerk account |
+
+## Local server
+
+Register the server in an agent's configuration, from the repository it works in:
+
+```bash
+gavel mcp install                             # Claude Code, this project
+gavel mcp install --client codex --global     # Codex, every project
+gavel mcp tools                               # what it offers
+```
+
+| Tool | What it does |
+| --- | --- |
+| `test` | Tests the working tree, or `ref` |
+| `lint` | Lints the working tree, or `ref` |
+| `verify` | Tests and lints `ref`, or `HEAD` without the uncommitted changes |
+
+They take the options of the [commands](/docs/test-execution) of the same name, such as `cell` for one part of a [test matrix](/docs/test-execution#test-matrixes-and-partitions).
+
+A ref's code runs on your machine as you. When a commit outside your current branch changes the files that decide what Gavel executes, such as `.gavel.yaml`, the server refuses it and asks for a person to run the command.
+
+## Hosted server
+
+Hosted Gavel serves MCP at `/mcp` of its address, such as `https://gavel.example.com/mcp`, once its operator turns it on. Add that address as a custom connector or remote MCP server, and sign in when the client asks. If you belong to several organizations, name one in the address: `https://gavel.example.com/mcp/acme`.
+
+| Tool | What it does |
+| --- | --- |
+| `projects`, `branches` | List the organization's repositories and their branches |
+| `test`, `lint`, `verify` | Start sandbox jobs for a branch, tag, commit or `pull/<number>/head`, one per test cell, and return at once |
+| `run_status` | Says whether runs are done and passed, with each failed test and lint error; waits up to 50 seconds |
+| `run_log` | Reads the end of a finished run's log |
+
+No tool deploys, pushes, commits or deletes. Runs count toward the organization's budgets and appear on its dashboard under your name. The commit must be on a branch or tag of the repository, so a pull request from a fork is refused: its code would run with the organization's credentials.
+
+### Turn it on
+
+The server is off until the operator names the OAuth clients it accepts.
+
+1. In Clerk, create an OAuth application for the MCP client: public, with PKCE, the scopes `openid`, `profile`, `email` and `offline_access`, and the redirect URL that the client documents.
+2. Pass its client ID to `gavel serve --auth clerk`, with `--mcp-clients <id>` once for each, `GAVEL_MCP_CLIENTS` with commas between them, or `mcp.clients` in the Helm chart.
+3. Give users the address and the client ID, which they enter with the connector.
+
+`--mcp-clients '*'` accepts every OAuth client of the Clerk instance, for clients that register themselves through Clerk's dynamic client registration. Anyone can then register an app that asks your users to sign in, and an app they approve can run jobs as them, so prefer naming clients.
+
+An MCP client's token opens only `/mcp`, not the rest of Gavel's API.

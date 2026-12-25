@@ -324,6 +324,10 @@ func testSchema() map[string]any {
 				"args":    stringArray("Native runner arguments. Nonempty lists replace inherited arguments. Fixture arguments are passed to exec steps."),
 				"prepare": prepareStepsSchema("framework"),
 			})),
+			"matrix":     testMatrixSchema(),
+			"partitions": testPartitionsSchema(),
+			"shards":     intProp("Split the suite's packages and fixture files into this many shards. Hosted gavel runs each as a sandbox job; a local run covers them all in one process."),
+			"parallel":   intProp("Most cells a local run has in progress at once. 0 picks by CPU count. Hosted gavel queues cells by the organization's budgets instead."),
 			"outlineSummary": promptSpecSchema(prompts.TestOutlineSummary,
 				"AI spec for the per-test summary prompt (`gavel test outline --ai-summary`). Variables: "+
 					"{{ids}} (the test ids), {{file}}, {{source}}. The output schema (tests[]) is fixed."),

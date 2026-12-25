@@ -6268,6 +6268,48 @@
           "description": "Deadline for each linter subprocess when --lint is set, as a Go duration. Overridden by --lint-timeout.",
           "type": "string"
         },
+        "matrix": {
+          "additionalProperties": false,
+          "description": "Environments the whole suite is repeated in. Each axis is an environment variable of the test processes.",
+          "properties": {
+            "axes": {
+              "additionalProperties": {
+                "description": "Values of the environment variable.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "description": "Axis name to its values; the matrix is the product of all axes.",
+              "type": "object"
+            },
+            "exclude": {
+              "description": "Combinations to drop: every one that has all the values an entry lists.",
+              "items": {
+                "additionalProperties": {
+                  "description": "Axis value.",
+                  "type": "string"
+                },
+                "description": "One combination of axis values.",
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "include": {
+              "description": "Combinations to add to the product.",
+              "items": {
+                "additionalProperties": {
+                  "description": "Axis value.",
+                  "type": "string"
+                },
+                "description": "One combination of axis values.",
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
         "options": {
           "additionalProperties": false,
           "properties": {
@@ -6537,6 +6579,61 @@
           ],
           "x-prompt-id": "test.outlineSummary"
         },
+        "parallel": {
+          "description": "Most cells a local run has in progress at once. 0 picks by CPU count. Hosted gavel queues cells by the organization's budgets instead.",
+          "type": "integer"
+        },
+        "partitions": {
+          "description": "Named parts of the suite. Hosted gavel runs each as a sandbox job of its own.",
+          "items": {
+            "additionalProperties": false,
+            "description": "A named part of the suite that runs apart from the rest.",
+            "properties": {
+              "env": {
+                "additionalProperties": {
+                  "description": "Environment value.",
+                  "type": "string"
+                },
+                "description": "Environment of the partition's test processes. The matrix wins over it.",
+                "type": "object"
+              },
+              "framework": {
+                "description": "Only these test frameworks.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Name of the partition, used in its cells' names.",
+                "type": "string"
+              },
+              "paths": {
+                "description": "Packages and files the partition takes, relative to this file. Omit them in one partition to give it everything the others don't name.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "shards": {
+                "description": "Split this partition into this many shards, in place of test.shards.",
+                "type": "integer"
+              },
+              "tags": {
+                "description": "Go build tags.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "runtime": {
           "additionalProperties": false,
           "description": "Process settings inherited by all linter and test types. Within each config file, global defaults precede category and type overrides; later files and explicit caller options win.",
@@ -6570,6 +6667,10 @@
             }
           },
           "type": "object"
+        },
+        "shards": {
+          "description": "Split the suite's packages and fixture files into this many shards. Hosted gavel runs each as a sandbox job; a local run covers them all in one process.",
+          "type": "integer"
         },
         "testTimeout": {
           "default": "5m",

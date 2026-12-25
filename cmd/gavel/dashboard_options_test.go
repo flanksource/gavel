@@ -57,6 +57,10 @@ func dashboardAuthCases() []dashboardValidationCase {
 			"--auth clerk requires the CLERK_SECRET_KEY environment variable",
 			"--auth clerk requires the GAVEL_SECRET_KEY environment variable",
 		}},
+		{"MCP clients with clerk", func(o *DashboardOptions) { o.MCPClients = []string{"claude"} }, nil},
+		{"MCP clients without clerk", func(o *DashboardOptions) { *o = DashboardOptions{Auth: "none", MCPClients: []string{"claude"}} }, []string{
+			"--mcp-clients serves hosted organizations over MCP and needs --auth clerk; gavel mcp serve is the local MCP server",
+		}},
 		{"menu bar with clerk", func(o *DashboardOptions) { o.MenuBar = true }, []string{"--menu-bar is local-only and can't be used with --auth clerk"}},
 		{"dev mode with clerk", func(o *DashboardOptions) { o.Dev = true }, []string{"--dev is local-only and can't be used with --auth clerk"}},
 		{"gh CLI account with named repositories", func(o *DashboardOptions) {

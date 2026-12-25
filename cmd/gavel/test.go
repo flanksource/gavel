@@ -157,7 +157,12 @@ func printTestRunDetails(tests []parsers.Test, showStdout, showStderr testrunner
 			return
 		}
 		fmt.Println(clicky.MustFormat(clicky.Text(fmt.Sprintf("%s (%d)", title, len(items)), "bold "+style)))
+		cell := ""
 		for _, t := range items {
+			if t.Cell != cell {
+				cell = t.Cell
+				fmt.Println(clicky.MustFormat(clicky.Text("in "+cell, "text-muted")))
+			}
 			if applyOutputMask {
 				if !showStdout.ShouldShow(true) {
 					t.Stdout = ""
@@ -288,11 +293,14 @@ func formatTestRunSummary(summary parsers.TestSummary, lintResults []*linters.Li
 // collectLeaves returns every leaf node (no children) that satisfies pred,
 // walking the tree depth-first. Container nodes are skipped; state surfaces
 // via their descendants so callers see individual test identities, not
-// suite-level rollups.
+// suite-level rollups. A leaf of a test cell names it.
 func collectLeaves(tests []parsers.Test, pred func(parsers.Test) bool) []parsers.Test {
 	var out []parsers.Test
-	var walk func(t parsers.Test)
-	walk = func(t parsers.Test) {
+	var walk func(t parsers.Test, cell string)
+	walk = func(t parsers.Test, cell string) {
+		if t.Cell == "" {
+			t.Cell = cell
+		}
 		if len(t.Children) == 0 {
 			if pred(t) {
 				out = append(out, t)
@@ -300,11 +308,11 @@ func collectLeaves(tests []parsers.Test, pred func(parsers.Test) bool) []parsers
 			return
 		}
 		for _, c := range t.Children {
-			walk(c)
+			walk(c, t.Cell)
 		}
 	}
 	for _, t := range tests {
-		walk(t)
+		walk(t, "")
 	}
 	return out
 }
@@ -572,15 +580,39 @@ func splitTestPassThroughArgs(cmd *cobra.Command, opts *testrunner.RunOptions) e
 	return nil
 }
 
-func init() {
-	var flags testCommandFlags
-	testCmd = clicky.AddNamedCommandWithContext("test", rootCmd, testrunner.RunOptions{}, func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
-		opts.Context = ctx
-		opts, detach, err := finalizeTestCommandOptions(ctx, testCmd, opts, flags)
+// runTestCommand runs a command with `gavel test`'s flags on the working tree, or on --ref.
+func runTestCommand(ctx context.Context, cmd *cobra.Command, opts testrunner.RunOptions, flags testCommandFlags) (any, error) {
+	opts.Context = ctx
+	run := func(opts testrunner.RunOptions) (any, error) {
+		opts, detach, err := finalizeTestCommandOptions(ctx, cmd, opts, flags)
 		if err != nil {
 			return nil, err
 		}
 		return runTests(opts, detach)
+	}
+	if opts.Ref == "" {
+		return run(opts)
+	}
+	return runOnRef(ctx, refRun{
+		Command: cmd.Name(), Ref: opts.Ref, WorkDir: opts.WorkDir,
+		Conflicts: conflictsWithRef(map[string]bool{
+			"changed": opts.Changed, "since": opts.Since != "", "changed-files": len(opts.ChangedFiles) > 0, "failed": opts.Failed != "",
+			"pr": opts.PR != "", "ui": opts.UI, "detach": flags.Detach, "uir-export": opts.UIRExport != "", "remote": opts.Remote != "",
+		}),
+		Run: func(dir string) (any, error) {
+			opts.WorkDir = dir
+			if !cmd.Flags().Changed("prepare") {
+				opts.Prepare = true
+			}
+			return run(opts)
+		},
+	})
+}
+
+func init() {
+	var flags testCommandFlags
+	testCmd = clicky.AddNamedCommandWithContext("test", rootCmd, testrunner.RunOptions{}, func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
+		return isolated(ctx, testCmd, opts.StartingPaths, func() (any, error) { return runTestCommand(ctx, testCmd, opts, flags) })
 	})
 	testCmd.Use = "test [flags] [path...] [-- runner args...]"
 	testCmd.Short = "Discover and run project tests"

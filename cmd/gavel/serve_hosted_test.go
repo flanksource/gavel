@@ -186,6 +186,40 @@ func TestHostedDashboard(t *testing.T) {
 	assert.Equal(t, []string{"acme/app"}, saved.Repos)
 }
 
+func TestHostedMCPIsServedToConfiguredClientsOnly(t *testing.T) {
+	post := func(t *testing.T, f hostedFixture, token string) (int, string, http.Header) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, f.server.URL+"/mcp/alpha", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"projects","arguments":{}}}`))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("X-Gavel-Org", "alpha")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(data), resp.Header
+	}
+	t.Run("off by default", func(t *testing.T) {
+		f := newHostedFixture(t)
+		status, body, _ := post(t, f, f.clerk.AccessToken(time.Now().Add(time.Hour)))
+		assert.Equal(t, http.StatusNotFound, status, body)
+	})
+	t.Run("on for its clients", func(t *testing.T) {
+		f := newHostedFixture(t, func(o *DashboardOptions) { o.MCPClients = []string{"cli"} })
+		status, body, header := post(t, f, "")
+		assert.Equal(t, http.StatusUnauthorized, status, body)
+		assert.Contains(t, header.Get("WWW-Authenticate"), hostedPublicURL+"/.well-known/oauth-protected-resource/mcp/alpha")
+		status, body, _ = post(t, f, f.clerk.AccessToken(time.Now().Add(time.Hour)))
+		require.Equal(t, http.StatusOK, status, body)
+		assert.Contains(t, body, `{\"projects\":[]}`)
+	})
+}
+
 // The platform dashboard is served behind the Clerk middleware, across organizations,
 // to a user whose Clerk public metadata marks them a platform admin.
 func TestHostedPlatformAPI(t *testing.T) {

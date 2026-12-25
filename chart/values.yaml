@@ -29,6 +29,12 @@ clerk:
   # Secret key (sk_...) for Clerk's Backend API; written into the Secret below when it is created.
   secretKey: ""
 
+mcp:
+  # Clerk OAuth client IDs whose users may test, lint and verify their organizations' repositories
+  # over MCP at <publicURL>/mcp, such as the one registered for Claude; "*" is every client of the
+  # Clerk instance. Empty serves no MCP.
+  clients: []
+
 secret:
   # Create the Secret holding CLERK_SECRET_KEY and GAVEL_SECRET_KEY, and with billing.enabled
   # CLERK_WEBHOOK_SIGNING_SECRET. GAVEL_SECRET_KEY signs run tokens and GitHub install state; it is

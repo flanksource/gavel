@@ -45,6 +45,10 @@ type projectActionRequest struct {
 	Worktree string `json:"worktree,omitempty"`
 	// Branch is the branch a hosted project's test or lint runs on.
 	Branch string `json:"branch,omitempty"`
+	// Ref is a branch, tag, commit or pull/<number>/head it runs on instead.
+	Ref string `json:"ref,omitempty"`
+	// Cells are the test cells of the commit's .gavel.yaml to run; empty runs them all.
+	Cells []string `json:"cells,omitempty"`
 	// indexPatch replays a queued commit's staged snapshot on retry. It is
 	// never read from a request body.
 	indexPatch string
@@ -74,7 +78,19 @@ type projectActionStatus struct {
 	EndedAt   time.Time     `json:"endedAt,omitempty"`
 	ExitCode  int           `json:"exitCode,omitempty"`
 	Output    string        `json:"output,omitempty"`
-	Error     string        `json:"error,omitempty"`
+	// Group and Runs are set when a hosted action started several sandbox runs; RunID is the first.
+	Group string             `json:"group,omitempty"`
+	Runs  []projectActionRun `json:"runs,omitempty"`
+	Error string             `json:"error,omitempty"`
+}
+
+// projectActionRun is one sandbox run a hosted action started.
+type projectActionRun struct {
+	RunID string `json:"runId"`
+	Kind  string `json:"kind"`
+	// Cell is the test cell the run covers.
+	Cell string `json:"cell,omitempty"`
+	Href string `json:"href"`
 }
 
 type projectFileProblem struct {

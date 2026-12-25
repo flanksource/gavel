@@ -32,11 +32,15 @@ var runKinds = []string{"test", "lint", "push-check", "agent"}
 
 // RunSpec is what a sandbox job runs; the run API serves it to the job.
 type RunSpec struct {
-	Kind   string     `json:"kind"` // test, lint, push-check or agent
-	Args   []string   `json:"args,omitempty"`
-	RepoID uuid.UUID  `json:"repoId"`
-	Ref    string     `json:"ref,omitempty"`
-	SHA    string     `json:"sha,omitempty"`
+	Kind   string    `json:"kind"` // test, lint, push-check or agent
+	Args   []string  `json:"args,omitempty"`
+	RepoID uuid.UUID `json:"repoId"`
+	Ref    string    `json:"ref,omitempty"`
+	SHA    string    `json:"sha,omitempty"`
+	// Group ties together the runs one request started: a test per cell, and a verify's lint.
+	Group *uuid.UUID `json:"group,omitempty"`
+	// Cell is the test cell of the repository's .gavel.yaml that a test run covers; empty is all.
+	Cell   string     `json:"cell,omitempty"`
 	TodoID *uuid.UUID `json:"todoId,omitempty"`
 	Step   string     `json:"step,omitempty"`
 	// PR is the URL of the PR an agent run works on, the one PR serve acts on for it.

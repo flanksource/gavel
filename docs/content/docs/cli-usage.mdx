@@ -22,6 +22,8 @@ gavel --cwd ../service config --json
 | `gavel fixtures` | Execute named YAML, Markdown, or JSON fixture files |
 | `gavel config [path]` | Inspect merged project settings and their sources |
 | `gavel configure` | Write AI model selections to project configuration |
+| `gavel verify` | Test and lint one commit, `HEAD` by default, in a temporary checkout |
+| `gavel test cells` | List the cells of `test.matrix`, `test.partitions` and `test.shards` |
 | `gavel test outline` / `history` | Inspect test structure and previous execution statistics |
 | `gavel summary` | Produce a compact Markdown summary from test JSON |
 | `gavel ui serve` | Browse a saved test report |
@@ -36,7 +38,7 @@ gavel --cwd ../service config --json
 | `gavel repomap` | Inspect repository mapping configuration |
 | `gavel ssh` / `system` | Configure the push backend and background service |
 | `gavel remote` | Install, update, check, and remove offload runners; `add` and `update` converge each step (`binary`, `authorize`, `host-key`, `install`, `config`), changing only what differs, with `--only`/`--skip` to pick steps and `--dry-run` to run only the read-only checks |
-| `gavel mcp` | Manage MCP server integration |
+| `gavel mcp` | Serve Gavel to agents over [MCP](/docs/mcp) |
 | `gavel completion` | Generate shell completion scripts |
 
 Use the installed command's help for its complete flag list:

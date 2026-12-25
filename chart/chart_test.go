@@ -237,6 +237,18 @@ func TestChartRunsOneHostedServerInClerkMode(t *testing.T) {
 	assert.NotContains(t, m["Service"], "gavel-ssh", "the push server is off unless enabled")
 }
 
+func TestChartServesMCPToTheClientsItNames(t *testing.T) {
+	requireHelm(t)
+	args := serveContainer(t, render(t, "mcp.clients={claude,*}")).Args
+	var clients []string
+	for i, arg := range args {
+		if arg == "--mcp-clients" {
+			clients = append(clients, args[i+1])
+		}
+	}
+	assert.Equal(t, []string{"claude", "*"}, clients)
+}
+
 func TestChartRunsItsOwnPostgres(t *testing.T) {
 	requireHelm(t)
 	m := render(t)
