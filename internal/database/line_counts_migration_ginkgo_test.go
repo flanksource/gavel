@@ -10,7 +10,7 @@ import (
 
 var _ = Describe("line count cache migration", func() {
 	It("invalidates derived counts without deleting repositories or worktrees", func() {
-		script, err := fs.ReadFile(schemaFS, "schema/182_reset_line_count_caches.sql")
+		script, err := fs.ReadFile(schemaFS, "schema/scripts/182_reset_line_count_caches.sql")
 		Expect(err).NotTo(HaveOccurred())
 		db := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_line_count_cache_migration"}).Gorm()
 		Expect(db.Exec(`

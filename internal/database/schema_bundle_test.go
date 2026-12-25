@@ -1,12 +1,17 @@
 package database
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/flanksource/sqlglot-go/database/migrate/scripts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,50 +20,86 @@ import (
 // value: `step_kind = 'run'`, `step_kind <> 'verify'`, `step_kind IN (...)`.
 var stepKindComparisons = regexp.MustCompile(`step_kind\s*(=|<>|!=|IN\s*\()`)
 
-func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
+// recordedScripts are the names Gavel's scripts are recorded under in
+// schema_migration_scripts. Removing one is fine. Renaming one runs it again on
+// every existing database.
+var recordedScripts = []string{
+	"089_drop_captain_table_hooks.sql",
+	"090_prepare_runtime_state.sql",
+	"095_tenancy_prepare.sql",
+	"096_workflow_cache_prepare.sql",
+	"102_todo_prompt_run_step_kind.sql",
+	"115_backfill_todo_activity.sql",
+	"116_backfill_triage_step_kind.sql",
+	"120_backfill_todo_labels.sql",
+	"130_task_history_storage_params.sql",
+	"131_todo_storage_params.sql",
+	"140_todo_prompt_run_step_open.sql",
+	"141_deselect_rejected_plans.sql",
+	"150_drop_commit_stat_caches.sql",
+	"150_local/150_seed_local_org.sql",
+	"151_tenancy_local_org.sql",
+	"160_backfill_todo_pr_links.sql",
+	"170_git_worktree_overview.sql",
+	"171_git_repo_overview.sql",
+	"180_drop_editor_file_threads.sql",
+	"182_reset_line_count_caches.sql",
+	"183_drop_comment_routes.sql",
+	"184_comment_agent_sessions_per_session.sql",
+	"185_backfill_todo_archived_at.sql",
+	"186_artifact_tenant.sql",
+	"186_named_model_keys.sql",
+	"186_reroll_usage_hours_for_run_seconds.sql",
+	"187_merge_anthropic_key_kinds.sql",
+}
+
+func loadGavelScripts(t *testing.T, hosted bool) map[string]scripts.Script {
+	t.Helper()
+	files, sources, err := gavelSchema(hosted)
+	require.NoError(t, err)
+	loaded, err := scripts.Load(scripts.LoadOptions{FS: files, Skip: []string{"definitions"}, Sources: sources})
+	require.NoError(t, err)
+	byID := map[string]scripts.Script{}
+	for _, script := range loaded {
+		byID[script.ID] = script
+	}
+	return byID
+}
+
+func TestSchemaScriptsKeepTheirRecordedNames(t *testing.T) {
+	t.Parallel()
+	assert.ElementsMatch(t, recordedScripts, slices.Collect(maps.Keys(loadGavelScripts(t, false))))
+	hosted := slices.DeleteFunc(slices.Clone(recordedScripts), func(name string) bool { return strings.HasPrefix(name, "150_local/") })
+	assert.ElementsMatch(t, hosted, slices.Collect(maps.Keys(loadGavelScripts(t, true))))
+}
+
+// 116, 120, 140 and 141 follow 115, and a script with new text takes its
+// dependents with it: 120 would bring back labels people deleted. 115 must keep
+// the text it has always had, retired dependency name included.
+func TestActivityBackfillIsNotRerun(t *testing.T) {
+	t.Parallel()
+	backfill := loadGavelScripts(t, false)["115_backfill_todo_activity.sql"]
+	assert.Contains(t, backfill.SQL, "-- dependsOn: 110_todo_projection_functions.sql")
+	assert.Equal(t, []string{"090_prepare_runtime_state.sql"}, backfill.DependsOn)
+	assert.Equal(t, "6971722f2b44fe4884314a39c4f80169733420467ca3235b87d9b2c02cf7f541", fmt.Sprintf("%x", sha256.Sum256([]byte(backfill.SQL))))
+}
+
+func TestSchemaBundleIncludesCaptainProjectionSQL(t *testing.T) {
 	t.Parallel()
 
-	entries, err := fs.ReadDir(schemaFS, "schema")
-	require.NoError(t, err)
-	var names []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			names = append(names, entry.Name())
-		}
+	loaded := loadGavelScripts(t, false)
+	for id, script := range loaded {
+		assert.False(t, script.Always, "%s: objects to restore on every migration belong in schema/definitions", id)
 	}
-	assert.Contains(t, names, "089_drop_captain_table_hooks.sql")
-	assert.Contains(t, names, "090_prepare_runtime_state.sql")
-	assert.Contains(t, names, "102_todo_prompt_run_step_kind.sql")
-	assert.Contains(t, names, "105_view_todo_plan_revisions.sql")
-	assert.Contains(t, names, "110_todo_projection_functions.sql")
-	assert.Contains(t, names, "112_view_todo_issue_runtime.sql")
-	// Gavel installs no DDL on Captain's tables: the triggers became Captain's
-	// captain_row_change feed and the foreign keys Captain delete guards.
-	assert.NotContains(t, names, "100_todo_captain_constraints.sql")
-	assert.NotContains(t, names, "111_todo_projection_triggers.sql")
-	assert.Contains(t, names, "115_backfill_todo_activity.sql")
-	assert.Contains(t, names, "116_backfill_triage_step_kind.sql")
-	assert.Contains(t, names, "120_backfill_todo_labels.sql")
-	assert.Contains(t, names, "130_task_history_storage_params.sql")
-	assert.Contains(t, names, "140_todo_prompt_run_step_open.sql")
 
-	prepareSQL := readEmbeddedSchemaFile(t, "schema/090_prepare_runtime_state.sql")
+	prepareSQL := readEmbeddedSchemaFile(t, "schema/scripts/090_prepare_runtime_state.sql")
 	assert.Contains(t, prepareSQL, "-- phase: pre")
 	assert.Contains(t, prepareSQL, "-- dependsOn: 089_drop_captain_table_hooks.sql",
 		"090 drops the trigger functions, so the triggers using them must already be gone")
 	assert.Contains(t, prepareSQL, "DROP VIEW IF EXISTS public.todo_issue_runtime")
 	assert.NotContains(t, prepareSQL, "DROP TRIGGER")
 
-	// The overview and its runtime dependency must recover together after a cascade.
-	var alwaysRun []string
-	for _, name := range names {
-		if strings.HasSuffix(name, ".sql") && strings.Contains(readEmbeddedSchemaFile(t, "schema/"+name), "-- runs: always") {
-			alwaysRun = append(alwaysRun, name)
-		}
-	}
-	assert.Equal(t, []string{"112_view_todo_issue_runtime.sql", "113_view_todo_issue_overview.sql"}, alwaysRun)
-
-	dropHooksSQL := readEmbeddedSchemaFile(t, "schema/089_drop_captain_table_hooks.sql")
+	dropHooksSQL := readEmbeddedSchemaFile(t, "schema/scripts/089_drop_captain_table_hooks.sql")
 	assert.Contains(t, dropHooksSQL, "-- phase: pre")
 	for _, trigger := range []string{
 		"gavel_todo_prompt_run_projection ON public.captain_prompt_runs",
@@ -73,16 +114,22 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	assert.Contains(t, dropHooksSQL, "DROP CONSTRAINT IF EXISTS todo_issue_plans_captain_plan_fkey;")
 	assert.NotContains(t, dropHooksSQL, "CREATE")
 
-	revisionsViewSQL := readEmbeddedSchemaFile(t, "schema/105_view_todo_plan_revisions.sql")
-	assert.Contains(t, revisionsViewSQL, "-- phase: post")
-	assert.Contains(t, revisionsViewSQL, "CREATE OR REPLACE VIEW public.todo_issue_plan_revision_details")
+	assert.Contains(t, readEmbeddedSchemaFile(t, "schema/definitions/todo_issue_plan_revision_details.sql"),
+		"CREATE OR REPLACE VIEW public.todo_issue_plan_revision_details")
 
-	functionsSQL := readEmbeddedSchemaFile(t, "schema/110_todo_projection_functions.sql")
-	assert.Contains(t, functionsSQL, "-- phase: post")
-	assert.Contains(t, functionsSQL, "-- dependsOn: 090_prepare_runtime_state.sql",
-		"090 drops these functions whenever it re-runs, so they must be recreated with it")
-	assert.Contains(t, functionsSQL, "gavel_project_todo_prompt_run")
-	assert.Contains(t, functionsSQL, "gavel_todo_issue_execution_state")
+	// Every function the row-change projection (todoprojection/steps.go) calls.
+	var functionsSQL string
+	for _, fn := range []string{
+		"gavel_todo_issue_execution_state",
+		"gavel_touch_todo_issue", "gavel_project_todo_prompt_run",
+		"gavel_touch_todo_prompt_run", "gavel_project_todo_session",
+		"gavel_project_todo_turn_request", "gavel_project_todo_root_session",
+		"gavel_resync_todo_activity",
+	} {
+		body := readEmbeddedSchemaFile(t, "schema/definitions/"+fn+".sql")
+		assert.Contains(t, body, "CREATE OR REPLACE FUNCTION public."+fn+"(")
+		functionsSQL += body
+	}
 	assert.Contains(t, functionsSQL, "GREATEST(updated_at, p_activity_at)")
 	assert.GreaterOrEqual(t, strings.Count(functionsSQL, "SET search_path = pg_catalog, public"), 7)
 
@@ -104,29 +151,16 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	assert.NotContains(t, functionsSQL, "verification_succeeded")
 	assert.NotContains(t, functionsSQL, "verification_required")
 	assert.NotContains(t, functionsSQL, "{workflow,autoVerifyWithoutFixture}")
-	assert.Contains(t, functionsSQL, "DROP FUNCTION IF EXISTS public.gavel_project_todo_issue(uuid);")
-	assert.NotContains(t, functionsSQL, "CREATE OR REPLACE FUNCTION public.gavel_project_todo_issue")
-	// Every function the row-change projection (todoprojection/steps.go) calls.
-	for _, fn := range []string{
-		"gavel_touch_todo_issue", "gavel_project_todo_prompt_run",
-		"gavel_touch_todo_prompt_run", "gavel_project_todo_session",
-		"gavel_project_todo_turn_request", "gavel_project_todo_root_session",
-		"gavel_resync_todo_activity",
-	} {
-		assert.Contains(t, functionsSQL, "FUNCTION public."+fn+"(", "%s must survive", fn)
-	}
-	assert.NotContains(t, functionsSQL, "TRIGGER",
-		"the projection is driven by Captain's row-change feed, not triggers on Captain tables")
-	assert.NotContains(t, functionsSQL, "RETURNS trigger")
-	assert.NotContains(t, functionsSQL, "CREATE OR REPLACE VIEW",
-		"the runtime view moved to its own dependency-scoped file")
+	// Gavel installs no DDL on Captain's tables: the triggers became Captain's
+	// captain_row_change feed and the foreign keys Captain delete guards.
+	require.NoError(t, fs.WalkDir(schemaFS, "schema/definitions", func(name string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			assert.NotRegexp(t, `(?s)CREATE TRIGGER[^;]* ON public\.captain_`, readEmbeddedSchemaFile(t, name), name)
+		}
+		return err
+	}))
 
-	runtimeViewSQL := readEmbeddedSchemaFile(t, "schema/112_view_todo_issue_runtime.sql")
-	assert.Contains(t, runtimeViewSQL, "-- dependsOn: 110_todo_projection_functions.sql")
-	assert.Contains(t, runtimeViewSQL, "CREATE OR REPLACE VIEW public.todo_issue_runtime")
-
-	backfillSQL := readEmbeddedSchemaFile(t, "schema/115_backfill_todo_activity.sql")
-	assert.Contains(t, backfillSQL, "-- dependsOn: 110_todo_projection_functions.sql")
+	backfillSQL := readEmbeddedSchemaFile(t, "schema/scripts/115_backfill_todo_activity.sql")
 	assert.Contains(t, backfillSQL, "GREATEST(issue.updated_at, activity.activity_at)")
 
 	// Atlas leaves a renamed-nothing CHECK alone even when its expression
@@ -135,20 +169,20 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	// one: it exists solely to admit 'triage' so the 116 backfill can write it,
 	// and it is superseded by 140. Its literal is deliberately frozen rather
 	// than compared against todos.hcl, which now declares the open domain.
-	stepKindSQL := readEmbeddedSchemaFile(t, "schema/102_todo_prompt_run_step_kind.sql")
+	stepKindSQL := readEmbeddedSchemaFile(t, "schema/scripts/102_todo_prompt_run_step_kind.sql")
 	assert.Contains(t, stepKindSQL, "-- phase: post")
 	assert.Contains(t, stepKindSQL,
 		"CHECK (step_kind = ANY (ARRAY['plan'::text, 'run'::text, 'verify'::text, 'triage'::text]))",
 		"102 must keep admitting exactly the kinds the 116 backfill writes")
 
-	triageSQL := readEmbeddedSchemaFile(t, "schema/116_backfill_triage_step_kind.sql")
+	triageSQL := readEmbeddedSchemaFile(t, "schema/scripts/116_backfill_triage_step_kind.sql")
 	assert.Contains(t, triageSQL, "102_todo_prompt_run_step_kind.sql")
 
 	// Lifecycle steps are project-defined data, so step_kind is an open string
 	// column: 140 replaces the closed enum with a shape constraint. It has to
 	// land after the triage backfill, and — because Atlas will never plan the
 	// ModifyCheck itself — has to spell the declaration in todos.hcl exactly.
-	stepOpenSQL := readEmbeddedSchemaFile(t, "schema/140_todo_prompt_run_step_open.sql")
+	stepOpenSQL := readEmbeddedSchemaFile(t, "schema/scripts/140_todo_prompt_run_step_open.sql")
 	assert.Contains(t, stepOpenSQL, "-- phase: post")
 	assert.Contains(t, stepOpenSQL, "-- dependsOn: 116_backfill_triage_step_kind.sql")
 	assert.Contains(t, stepOpenSQL, declaredCheckExpr(t, "todo_issue_prompt_runs_step_kind_check"),
@@ -156,14 +190,14 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	assert.NotContains(t, stepOpenSQL, "'triage'::text",
 		"140 opens the domain rather than extending the closed enum")
 
-	taskHistorySchema := readEmbeddedSchemaFile(t, "schema/task_history.hcl")
+	taskHistorySchema := readEmbeddedSchemaFile(t, "schema/tables/task_history.hcl")
 	assert.Contains(t, taskHistorySchema, `table "task_run_history"`)
 	assert.Contains(t, taskHistorySchema, `type = jsonb`)
 	assert.Contains(t, taskHistorySchema, `index "idx_task_run_history_expires_at"`)
 
 	// Atlas OSS cannot express storage parameters, so the update-in-place churn
 	// settings for task_run_history live in post-phase SQL rather than the HCL.
-	storageParamsSQL := readEmbeddedSchemaFile(t, "schema/130_task_history_storage_params.sql")
+	storageParamsSQL := readEmbeddedSchemaFile(t, "schema/scripts/130_task_history_storage_params.sql")
 	assert.Contains(t, storageParamsSQL, "-- phase: post")
 	assert.Contains(t, storageParamsSQL, "ALTER TABLE public.task_run_history SET (")
 	assert.Contains(t, storageParamsSQL, "fillfactor = 70")
@@ -175,7 +209,7 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 // than against a second hand-copied literal.
 func declaredCheckExpr(t *testing.T, constraint string) string {
 	t.Helper()
-	lines := strings.Split(readEmbeddedSchemaFile(t, "schema/todos.hcl"), "\n")
+	lines := strings.Split(readEmbeddedSchemaFile(t, "schema/tables/todos.hcl"), "\n")
 	for i, line := range lines {
 		if strings.TrimSpace(line) != `check "`+constraint+`" {` {
 			continue

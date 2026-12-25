@@ -1,9 +1,3 @@
--- phase: post
--- dependsOn: 110_todo_projection_functions.sql
--- runs: always
-
--- Rebuilding the TODO tables can drop both views. Restore runtime before
--- the overview runs even when this script's hash is unchanged.
 CREATE OR REPLACE VIEW public.todo_issue_runtime AS
 WITH active AS NOT MATERIALIZED (
   SELECT issue.id AS issue_id, issue.active_prompt_run_id,

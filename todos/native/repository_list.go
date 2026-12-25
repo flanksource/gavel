@@ -62,7 +62,7 @@ func (r *Repository) CountIssuesByStatus(ctx context.Context, workspaceIDs []uui
 //     the rare case; most verification happens as phase='verify' INSIDE a
 //     step_kind='run' run, which is why the second arm of the UNION re-emits
 //     those runs as verify. gavel_todo_issue_execution_state already folds the
-//     same two sources (110_todo_projection_functions.sql), and a verify column
+//     same two sources (schema/definitions/gavel_resync_todo_activity.sql), and a verify column
 //     that skipped this would read empty for almost every todo.
 //   - It reads captain_prompt_run_overview rather than captain_prompt_runs. The
 //     view already computes duration, iteration counts and cost that

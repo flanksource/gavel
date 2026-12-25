@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"os"
@@ -16,9 +15,7 @@ import (
 	"github.com/flanksource/commons-db/migrate"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/service"
-	"github.com/flanksource/gavel/tenant"
 	"github.com/spf13/pflag"
-	"github.com/zclconf/go-cty/cty"
 	"gorm.io/gorm"
 )
 
@@ -47,12 +44,6 @@ var databaseURL string
 func BindDatabaseURLFlag(flags *pflag.FlagSet) {
 	flags.StringVar(&databaseURL, databaseURLFlag, "", "PostgreSQL database URL (overrides environment and db.json)")
 }
-
-//go:embed schema/*.hcl schema/*.sql schema/150_local/*.sql
-var schemaFS embed.FS
-
-//go:embed schema/*.hcl schema/*.sql
-var hostedSchemaFS embed.FS
 
 // DB owns one application database pool and the metadata used by status views.
 // A disabled DB is a valid handle with no underlying connection.
@@ -176,57 +167,6 @@ func migrateDatabase(ctx context.Context, dsn string) error {
 		}
 		return sweepOwnershipOrphans(ctx, dsn)
 	})
-}
-
-// schemaExclusions are objects Atlas must not inspect: Captain's tables, and
-// constraints and views installed by the SQL scripts instead of the HCL.
-var schemaExclusions = []string{
-	"captain_*",
-	"artifacts", // Managed by commons-db/artifact/schema.
-	// Installed by 151_tenancy_local_org.sql.
-	"todo_workspaces.todo_workspaces_org_id_fkey",
-	"todo_labels.todo_labels_org_id_fkey",
-	"session_owners.session_owners_org_id_fkey",
-	"api_token_owners.api_token_owners_org_id_fkey",
-	"runtime_profile_owners.runtime_profile_owners_org_id_fkey",
-	"runtime_preset_owners.runtime_preset_owners_org_id_fkey",
-	"git_agent_task_owners.git_agent_task_owners_org_id_fkey",
-	"http_cache_entries", // Retired response cache. Leave existing installations untouched.
-	"workflow_run_caches.workflow_run_caches_org_id_fkey",
-	"job_log_caches.job_log_caches_org_id_fkey",
-	"workflow_def_caches.workflow_def_caches_org_id_fkey",
-	"seen_prs.seen_prs_org_id_fkey",
-	"pull_requests.pull_requests_org_id_fkey",
-	"test_run_caches.test_run_caches_org_id_fkey",
-	"test_run_cursors.test_run_cursors_org_id_fkey",
-	"file_scans.file_scans_org_id_fkey",
-	"violations.violations_org_id_fkey",
-	"linter_executions.linter_executions_org_id_fkey",
-	"debounce_metadata.debounce_metadata_org_id_fkey",
-	"task_run_history.task_run_history_org_id_fkey",
-	"git_repos.git_repos_org_id_fkey",
-	"todo_issue_plan_revision_details",
-	"todo_issue_runtime",
-	// Installed by 170_git_worktree_overview.sql and 171_git_repo_overview.sql.
-	"git_repo_generation_seq",
-	"git_repo_overview",
-	"git_worktree_overview",
-}
-
-func applyGavelSchema(ctx context.Context, dsn string) error {
-	bundle := schemaFS
-	if tenant.Hosted() {
-		bundle = hostedSchemaFS
-	}
-	if err := migrate.Apply(ctx, dsn, bundle,
-		migrate.WithVariables(map[string]cty.Value{"hosted": cty.BoolVal(tenant.Hosted())}),
-		migrate.WithDir("schema"),
-		migrate.WithName("gavel"),
-		migrate.WithExclude(schemaExclusions...),
-	); err != nil {
-		return fmt.Errorf("migrate gavel database: %w", err)
-	}
-	return nil
 }
 
 // captainDeleteGuards are the Gavel link columns that hold Captain row ids.

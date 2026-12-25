@@ -9,7 +9,7 @@ import (
 )
 
 func TestIdentitySchemaBundle(t *testing.T) {
-	identity := readEmbeddedSchemaFile(t, "schema/identity.hcl")
+	identity := readEmbeddedSchemaFile(t, "schema/tables/identity.hcl")
 	for _, name := range []string{"users", "orgs", "session_owners", "api_token_owners", "runtime_profile_owners", "runtime_preset_owners"} {
 		assert.Contains(t, identity, `table "`+name+`"`)
 	}
@@ -19,7 +19,7 @@ func TestIdentitySchemaBundle(t *testing.T) {
 	// Gavel installs no DDL on Captain's tables: ownership sidecars hold Captain
 	// IDs without foreign keys, and every migration sweeps rows whose Captain
 	// resource is gone.
-	for _, file := range []string{"schema/identity.hcl", "schema/git_agent_ownership.hcl"} {
+	for _, file := range []string{"schema/tables/identity.hcl", "schema/tables/git_agent_ownership.hcl"} {
 		assert.NotContains(t, readEmbeddedSchemaFile(t, file), "table.captain_", file)
 	}
 	for _, exclusion := range schemaExclusions {
@@ -34,20 +34,20 @@ func TestIdentitySchemaBundle(t *testing.T) {
 		"runtime_profile_owners": "captain_runtime_profiles", "runtime_preset_owners": "captain_runtime_presets",
 	}, swept)
 	// Public favicon data has no authentication identity and remains shared.
-	cache := readEmbeddedSchemaFile(t, "schema/github_cache.hcl")
+	cache := readEmbeddedSchemaFile(t, "schema/tables/github_cache.hcl")
 	assert.NotContains(t, cache, "http_cache_entries")
 	assert.Contains(t, cache, "workflow_run_caches_user_id_fkey")
 	assert.NotContains(t, cache, "_org_id_fkey", "org FKs on existing tables are installed by 151_tenancy_local_org.sql")
 }
 
 func TestTenancySchemaBundle(t *testing.T) {
-	prepare := readEmbeddedSchemaFile(t, "schema/095_tenancy_prepare.sql")
+	prepare := readEmbeddedSchemaFile(t, "schema/scripts/095_tenancy_prepare.sql")
 	assert.Contains(t, prepare, "-- phase: pre")
 	assert.Contains(t, prepare, "violations_file_path_fkey")
 
-	localOrg := readEmbeddedSchemaFile(t, "schema/151_tenancy_local_org.sql")
+	localOrg := readEmbeddedSchemaFile(t, "schema/scripts/151_tenancy_local_org.sql")
 	assert.Contains(t, localOrg, "-- phase: post")
-	seed := readEmbeddedSchemaFile(t, "schema/150_local/150_seed_local_org.sql")
+	seed := readEmbeddedSchemaFile(t, "schema/scripts/150_local/150_seed_local_org.sql")
 	assert.Contains(t, seed, "'00000000-0000-0000-0000-000000000001', 'local', 'local', 'local', 'Local'")
 
 	list := regexp.MustCompile(`(?s)FOREACH tbl IN ARRAY ARRAY\[(.*?)\]`).FindStringSubmatch(localOrg)
@@ -60,7 +60,7 @@ func TestTenancySchemaBundle(t *testing.T) {
 		assert.Contains(t, schemaExclusions, table[1]+"."+table[1]+"_org_id_fkey")
 	}
 
-	tenancy := readEmbeddedSchemaFile(t, "schema/tenancy.hcl")
+	tenancy := readEmbeddedSchemaFile(t, "schema/tables/tenancy.hcl")
 	for _, name := range []string{"org_memberships", "user_ssh_keys", "repos", "github_installations", "org_settings", "org_model_keys", "org_budgets", "sandbox_runs"} {
 		assert.Contains(t, tenancy, `table "`+name+`"`)
 	}

@@ -1,9 +1,3 @@
--- phase: post
--- dependsOn: 112_view_todo_issue_runtime.sql
--- runs: always
-
--- Captain can drop this view when it rebuilds captain_session_overview
--- in a separate migration scope, without changing any Gavel script.
 CREATE OR REPLACE VIEW public.todo_issue_overview AS
 SELECT issue.id AS issue_id,
        runtime.execution_state,

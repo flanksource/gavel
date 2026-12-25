@@ -6,7 +6,7 @@ Gavel owns outcome-oriented comments for DOM anchors, Markdown/templates, captur
 
 ## Storage
 
-Construct `postgres.New(db)` from a host-owned GORM Postgres connection. The tables are part of Gavel's database schema (`internal/database/schema/comment*.hcl`): `gavel serve` migrates them with every other Gavel table, and in-module hosts and tests call `database.Migrate(ctx, dsn)`.
+Construct `postgres.New(db)` from a host-owned GORM Postgres connection. The tables are part of Gavel's database schema (`internal/database/schema/tables/comment*.hcl`): `gavel serve` migrates them with every other Gavel table, and in-module hosts and tests call `database.Migrate(ctx, dsn)`.
 
 Every `Access.Principal` must return a tenant and stable actor. `Access.Authorize` runs on resolved targets and each action. Target resolvers must validate supported selectors, resource ownership and source revisions. Return `comments.ErrForbidden` for access rejection.
 
