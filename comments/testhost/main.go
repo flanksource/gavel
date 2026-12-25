@@ -170,7 +170,7 @@ func fixtures(db *gorm.DB) http.Handler {
 }
 
 func replaceFixtures(ctx context.Context, tx *gorm.DB, tenant string, rows []comments.Comment) error {
-	for _, table := range []string{"comment_operations", "comment_bindings", "comment_reads", "comment_attachments", "comment_events", "comment_messages", "comments", "comment_sequences", "comment_blobs", "comment_lint_runs", "comment_agent_sessions"} {
+	for _, table := range []string{"comment_operations", "comment_bindings", "comment_reads", "comment_attachments", "comment_events", "comment_messages", "comment_todo_links", "comments", "comment_sequences", "comment_blobs", "comment_lint_runs", "comment_agent_sessions"} {
 		if err := tx.Exec("DELETE FROM "+table+" WHERE tenant_id=?", tenant).Error; err != nil {
 			return err
 		}

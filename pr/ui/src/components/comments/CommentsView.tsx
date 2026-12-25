@@ -65,7 +65,8 @@ function SelectedComment({ item, local, project }: { item: InboxItem; local: boo
           <h1 className="truncate font-mono text-sm font-medium" title={target}>{target}</h1>
         </div>
         {todo && <a className="text-sm text-primary underline" href={`/todos/${encodeURIComponent(todo)}`}>In todo</a>}
-        {todo && project && canSendToTodo(item) && <Button size="sm" variant="outline" onClick={() => setResendVersion(item.thread.version)}>Send again</Button>}
+        {todo && project && canSendToTodo(item) &&
+          <Button size="sm" variant="outline" onClick={() => setResendVersion(item.thread.version)}>Send again</Button>}
         {url ? <Button asChild variant="outline" size="sm">
           <a href={url.href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${target}`}>Open target</a>
         </Button> : local && filePath(item) ? (

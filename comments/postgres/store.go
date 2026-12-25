@@ -71,7 +71,11 @@ func get(ctx context.Context, db *gorm.DB, tenant, id string, lock bool) (commen
 		}
 		c.Attachments = append(c.Attachments, a)
 	}
-	return c, nil
+	items := []comments.Comment{c}
+	if err := withTodoLinks(ctx, db, tenant, items); err != nil {
+		return c, err
+	}
+	return items[0], nil
 }
 func (s *Store) Get(ctx context.Context, tenant, id string) (comments.Comment, error) {
 	return get(ctx, s.db, tenant, id, false)
@@ -167,6 +171,7 @@ func (s *Store) Mutate(ctx context.Context, tenant, id string, expected int64, f
 		stored := out
 		stored.Messages = nil
 		stored.Attachments = nil
+		stored.TodoID = "" // comment_todo_links holds it
 		data, err := json.Marshal(stored)
 		if err != nil {
 			return err
@@ -242,7 +247,7 @@ func (s *Store) List(ctx context.Context, tenant string, f comments.Filter) ([]c
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out, withTodoLinks(ctx, s.db, tenant, out)
 }
 func (s *Store) Events(ctx context.Context, tenant, scope string, after int64, limit int) ([]comments.Event, error) {
 	var rows []struct{ Payload json.RawMessage }

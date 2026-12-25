@@ -22,11 +22,15 @@ const targetKey = ({ scope, uri }: { scope: string; uri: string }) => `${scope}\
 const phaseLabels = new Map(INBOX_PHASE_OPTIONS.map(({ value, label }) => [value, label]));
 const statuses = new Map(DEFAULT_COMMENT_STATUSES.map(status => [status.value, status]));
 
+// The server refuses larger sends.
+const maxCommentsPerSend = 100;
+
 function CommentRow({ item, selected, onSelect, checked, onToggle }: {
   item: InboxItem; selected: boolean; onSelect: () => void; checked: boolean; onToggle: () => void;
 }) {
   const { thread, anchor, line, activity } = item;
   const todo = linkedTodo(item);
+  const sendable = canSendToTodo(item);
   const title = thread.bodyMarkdown.trim().split('\n', 1)[0] || `Comment on ${item.label}`;
   const status = statuses.get(thread.status);
   const phase = phaseLabels.get(thread.phase) ?? thread.phase;
@@ -35,9 +39,12 @@ function CommentRow({ item, selected, onSelect, checked, onToggle }: {
   const statusBadge = <Badge tone={status?.tone === 'default' ? undefined : status?.tone} variant="soft" size="xs" clickToCopy={false} className="whitespace-nowrap">{status?.label ?? thread.status}</Badge>;
   return (
     <li className={cn('flex items-center border-b border-border/50', checked && 'bg-accent/60')}>
-      {todo ? <a className="shrink-0 px-3 py-2 text-xs font-medium text-primary underline" href={`/todos/${encodeURIComponent(todo)}`} aria-label={`Open todo for ${title}`}>In todo</a> :
+      {todo ?
+        <a className="shrink-0 px-3 py-2 text-xs font-medium text-primary underline"
+          href={`/todos/${encodeURIComponent(todo)}`} aria-label={`Open todo for ${title}`}>In todo</a> :
         <label className="flex cursor-pointer self-stretch items-center pl-3 pr-1">
-          <input type="checkbox" aria-label={`Select ${title}`} disabled={!canSendToTodo(item)} title={!canSendToTodo(item) ? 'Only active comments without an ongoing agent delivery can be sent' : undefined} checked={checked} onChange={onToggle} />
+          <input type="checkbox" aria-label={`Select ${title}`} checked={checked} onChange={onToggle} disabled={!sendable}
+            title={sendable ? undefined : 'Only active comments without an ongoing agent delivery can be sent'} />
         </label>}
       <Button type="button" variant="ghost" aria-current={selected || undefined} aria-label={`View ${title}`}
         aria-description={[thread.unread && 'Unread', status?.label ?? thread.status, meta].filter(Boolean).join(' · ')} onClick={onSelect}
@@ -121,6 +128,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
   const available = visible.filter(item => !linkedTodo(item) && canSendToTodo(item));
   const selection = available.filter(item => checked.has(item.thread.id));
   const project = projects.find(p => p.name === selection[0]?.project);
+  const tooMany = selection.length > maxCommentsPerSend;
   const mixed = selection.some(item => item.scope !== selection[0]?.scope);
   const filtered = filters.q.trim() !== '' || filters.unread || filters.review ||
     [filters.project, filters.status, filters.phase, filters.author, filters.kind].some(facet => Object.keys(facet).length > 0);
@@ -162,12 +170,17 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
         {selection.length > 0 && <>
           <span className="text-muted-foreground">{selection.length} selected</span>
           <Button size="sm" variant="ghost" onClick={() => setChecked(new Set())}>Clear</Button>
-          <Button className="ml-auto" size="sm" disabled={mixed || !project || selection.length > 100} onClick={() => project && setSending({ project, ids: selection.map(item => item.thread.id) })}>Send to todo</Button>
-          {selection.length > 100 && <p role="status" className="basis-full">Send up to 100 comments at a time.</p>}
+          <Button className="ml-auto" size="sm" disabled={mixed || !project || tooMany}
+            onClick={() => project && setSending({ project, ids: selection.map(item => item.thread.id) })}>Send to todo</Button>
+          {tooMany && <p role="status" className="basis-full">Send up to {maxCommentsPerSend} comments at a time.</p>}
           {mixed && <p role="status" className="basis-full">Select comments from one project to send them to a todo.</p>}
         </>}
       </div>}
-      {sending && <SendToTodoDialog {...sending} onClose={() => setSending(undefined)} onSent={() => { setSending(undefined); setChecked(new Set()); }} />}
+      {sending && <SendToTodoDialog {...sending} onClose={() => setSending(undefined)}
+        onSent={() => {
+          setSending(undefined);
+          setChecked(new Set());
+        }} />}
       {error && <p role="alert" className="shrink-0 break-words px-3 py-2 text-xs text-destructive">{listings.length ? 'Refreshing comments failed' : 'Could not load comments'}. {error}</p>}
       {readError && <p role="alert" className="shrink-0 break-words px-3 py-2 text-xs text-destructive">{readError}</p>}
       <div className="min-h-0 flex-1 overflow-y-auto">
