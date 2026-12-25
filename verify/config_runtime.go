@@ -112,6 +112,9 @@ func (c GavelConfig) validateRuntime() error {
 	if err := runconfig.Validate(c.Test.Options, false); err != nil {
 		return fmt.Errorf("test.options: %w", err)
 	}
+	if err := c.Test.validateCells(); err != nil {
+		return err
+	}
 	if n := c.Commit.Lint.AIFixMaxIterations; n != nil && *n < 1 {
 		return fmt.Errorf("commit.lint.aiFixMaxIterations must be positive")
 	}

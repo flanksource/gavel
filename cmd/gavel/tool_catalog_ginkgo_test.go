@@ -131,13 +131,13 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(toolNames(chatSet)).To(Equal(names))
 	})
 
-	It("publishes the same tool names gavel mcp does, less the in-process test and lint", func() {
+	It("publishes the same tool names gavel mcp does, less the in-process test, lint and verify", func() {
 		catalogSet, err := catalog.ToolSet(GinkgoT().Context())
 		Expect(err).NotTo(HaveOccurred())
 		mcpNames, catalogNames := gavelMCPToolNames(), toolNames(catalogSet)
 		Expect(mcpNames).NotTo(BeEmpty())
-		Expect(missingFrom(catalogNames, mcpNames)).To(ConsistOf("test", "lint"),
-			"gavel mcp runs in its own process; the in-process catalog leaves test and lint to git_worktree_test and git_worktree_lint")
+		Expect(missingFrom(catalogNames, mcpNames)).To(ConsistOf("test", "lint", "verify"),
+			"gavel mcp runs in its own process; the in-process catalog leaves them to git_worktree_test and git_worktree_lint")
 		Expect(missingFrom(mcpNames, catalogNames)).To(BeEmpty(), "only the catalog publishes these")
 	})
 

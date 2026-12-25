@@ -114,7 +114,7 @@ func runCommit(ctx context.Context, id, expectedBranch string, opts commitpkg.Op
 	if opts.Push {
 		command = "commit --push"
 	}
-	if err := requireHumanForHostConfig(ctx, wt.Path, command); err != nil {
+	if err := RequireHumanForHostConfig(ctx, wt.Path, command); err != nil {
 		return nil, err
 	}
 	cfg, err := verify.LoadGavelConfig(wt.Path)
