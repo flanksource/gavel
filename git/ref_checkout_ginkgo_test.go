@@ -54,6 +54,14 @@ var _ = Describe("CheckoutRef", func() {
 		Expect(os.ReadFile(filepath.Join(clone, "pkg/file"))).To(BeEquivalentTo("uncommitted"))
 	})
 
+	It("unregisters a checkout even when its directory has disappeared", func() {
+		worktrees := runGit(clone, "worktree", "list")
+		c := checkout("HEAD")
+		Expect(safefs.SafeRemove(c.Dir, safefs.RemoveContext{AllowedRoot: filepath.Dir(clone)})).To(Succeed())
+		Expect(c.Close()).To(Succeed())
+		Expect(runGit(clone, "worktree", "list")).To(Equal(worktrees))
+	})
+
 	DescribeTable("fetches what the repository doesn't have without keeping a ref to it", func(ref string) {
 		commit := commitIn(upstream, "pkg/file", "second", "second")
 		runGit(upstream, "branch", "later")
