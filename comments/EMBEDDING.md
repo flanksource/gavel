@@ -17,7 +17,7 @@ Import `github.com/flanksource/gavel/comments` for the core, `comments/postgres`
 
 `CodeSelector` validates version 1, relative paths, inclusive line ranges, code revisions, and both diff commits plus the selected side. Other selector kinds are host-defined JSON. Structured root/reply content and capture metadata round-trip without a Gavel-specific presentation schema.
 
-The comments tables are part of Gavel's database schema (`internal/database/schema/tables/comment*.hcl`). `gavel serve` migrates them with every other Gavel table, and in-module hosts call `database.Migrate(ctx, dsn)`. The playground consumes the comments API through its host projection without importing old JSON comments.
+The comments tables are part of Gavel's database schema (`internal/database/schema/tables/comment*.hcl`). `gavel serve` migrates them with every other Gavel table, and in-module hosts call `database.Migrate(ctx, dsn)`. It drops functions, views and triggers in the `public` schema that Gavel does not declare, so a host keeps its own in another schema. The playground consumes the comments API through its host projection without importing old JSON comments.
 
 ## Gavel host
 

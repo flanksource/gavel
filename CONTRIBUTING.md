@@ -114,6 +114,12 @@ A migration takes seconds, so a test that only needs the schema should not run o
 
 Application-owned embedded PostgreSQL startup is separate from these leases. Test cleanup releases only its database; it must never stop the shared server or change its configuration.
 
+## Database schema
+
+Gavel's schema is in `internal/database/schema`. `tables/` (HCL) and `definitions/` (functions, views and triggers, one per file) say what the database should hold: edit them in place and a migration works out the change. `scripts/` holds SQL that runs once, such as backfills. A script is recorded by file name and content, so renaming or editing one runs it, and every script that depends on it, again on existing databases.
+
+A migration drops any function, view or trigger in the `public` schema that is not declared, including ones created by hand. Keep your own in another schema.
+
 ## Schema generation
 
 `gavel.schema.json` is generated; do not hand-edit it. After changing the config
