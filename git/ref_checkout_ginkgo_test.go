@@ -158,6 +158,23 @@ var _ = Describe("CheckoutRef", func() {
 		}
 	})
 
+	It("follows a symlink below one that leads into a subdirectory", func() {
+		Expect(os.Symlink("file", filepath.Join(upstream, "pkg/alias"))).To(Succeed())
+		runGit(upstream, "add", "-A")
+		runGit(upstream, "commit", "-q", "-m", "alias")
+		runGit(upstream, "branch", "aliased")
+		Expect(os.WriteFile(filepath.Join(clone, "pkg/other"), nil, 0o644)).To(Succeed())
+		Expect(os.Symlink("other", filepath.Join(clone, "pkg/alias"))).To(Succeed())
+		linked := filepath.Join(filepath.Dir(clone), "linked")
+		Expect(os.Symlink(filepath.Join(clone, "pkg"), linked)).To(Succeed())
+
+		c := checkout("aliased")
+		defer func() { Expect(c.Close()).To(Succeed()) }()
+		path, err := c.Path(filepath.Join(linked, "alias"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.ReadFile(path)).To(BeEquivalentTo("first"))
+	})
+
 	It("refuses a symlink that leads out of the commit", func() {
 		Expect(os.Symlink(clone, filepath.Join(upstream, "out"))).To(Succeed())
 		runGit(upstream, "add", "-A")
