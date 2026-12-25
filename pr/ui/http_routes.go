@@ -160,6 +160,7 @@ func (s *Server) registerDashboardRoutes(mux *http.ServeMux) {
 
 func (s *Server) registerTodoRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/todos", s.handleTodos)
+	mux.HandleFunc("POST /api/todos/from-comments", s.handleCommentTodo)
 	mux.HandleFunc("POST /api/todos/labels/batch", s.handleTodoLabelsBatch)
 	mux.HandleFunc("POST /api/todos/new", s.handleTodoNew)
 	mux.HandleFunc("POST /todos/new", s.handleTodoNew)

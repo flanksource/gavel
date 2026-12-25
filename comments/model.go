@@ -59,6 +59,7 @@ type Comment struct {
 	Outcome     *Outcome        `json:"outcome,omitempty"`
 	Content     json.RawMessage `json:"content,omitempty"`
 	Links       []Link          `json:"links,omitempty"`
+	TodoID      string          `json:"todoId,omitempty"` // Never embed private todo details in a shared thread.
 	Version     int64           `json:"version"`
 	CreatedAt   time.Time       `json:"createdAt"`
 	UpdatedAt   time.Time       `json:"updatedAt"`
