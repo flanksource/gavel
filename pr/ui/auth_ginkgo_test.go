@@ -62,7 +62,7 @@ func newAuthFixture() authFixture {
 		if r.Header.Get("Accept") == eventStreamAccept {
 			streams <- r.Context()
 		}
-		scopes <- tenant.FromContext(r.Context())
+		scopes <- tenant.Current(r.Context())
 		w.WriteHeader(http.StatusOK)
 	})
 	public := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })

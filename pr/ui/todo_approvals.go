@@ -284,7 +284,7 @@ func (s *Server) requireSessionAccess(ctx context.Context, session uuid.UUID, ch
 	if change {
 		return native.RequireChangeable(ctx, issue.ID, issue.CreatedByUserID)
 	}
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	if scope.UserID != nil && issue.Visibility != string(native.VisibilityPublic) &&
 		(issue.CreatedByUserID == nil || *issue.CreatedByUserID != *scope.UserID) {
 		return fmt.Errorf("%w: session %s isn't a run of this organization's todos", native.ErrNotFound, session)

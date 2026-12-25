@@ -75,9 +75,14 @@ func TestOrgServersBuildsOneServerPerOrg(t *testing.T) {
 	}
 	assert.Len(t, f.builds(a), 1)
 	assert.Len(t, f.builds(b), 1)
+	scope, err := tenant.FromContext(f.builds(a)[0])
+	require.NoError(t, err)
+	assert.Equal(t, tenant.Scope{OrgID: a}, scope)
 }
 
 func TestOrgServersRefusesARequestWithoutAnOrg(t *testing.T) {
+	tenant.SetHosted(true)
+	t.Cleanup(func() { tenant.SetHosted(false) })
 	f := newOrgServersFixture(t)
 	rec := httptest.NewRecorder()
 	f.servers.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))

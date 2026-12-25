@@ -21,7 +21,7 @@ import (
 // modelKeyOrg returns the request's organization and its key store, or answers why there isn't
 // one. admin requires the user to be an organization admin.
 func (s *Server) modelKeyOrg(w http.ResponseWriter, r *http.Request, admin bool) (tenant.Scope, modelkeys.Store, bool) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if scope.IsLocal() || s.orgDB == nil {
 		writeJSONError(w, http.StatusNotFound, errors.New("model keys are only used by hosted sandbox runs (gavel serve --auth clerk); local runs use serve's environment"))
 		return scope, modelkeys.Store{}, false

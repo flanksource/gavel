@@ -1,11 +1,5 @@
 -- phase: post
 
--- The local organization owns every row written without authentication.
--- Tenant tables default org_id to it, so it must exist before their FKs.
-INSERT INTO public.orgs (id, issuer, clerk_org_id, slug, name)
-VALUES ('00000000-0000-0000-0000-000000000001', 'local', 'local', 'local', 'Local')
-ON CONFLICT (id) DO NOTHING;
-
 -- Installed here rather than in HCL: Atlas adds a column and its FK in one
 -- ALTER TABLE, which fails on existing rows before the local org exists.
 DO $$

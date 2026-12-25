@@ -8,7 +8,7 @@ table "file_scans" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "file_scans_user_id_fkey" {
     columns = [column.user_id]
@@ -44,7 +44,7 @@ table "violations" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   column "id" {
     null = false
@@ -119,7 +119,7 @@ table "linter_executions" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "linter_executions_user_id_fkey" {
     columns = [column.user_id]
@@ -177,7 +177,7 @@ table "debounce_metadata" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "debounce_metadata_user_id_fkey" {
     columns = [column.user_id]

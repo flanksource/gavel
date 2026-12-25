@@ -159,7 +159,7 @@ table "session_owners" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   # The sandbox run whose transcript the session is, so its calls spend the model keys the run
   # started with; NULL for sessions not of a run.
@@ -198,7 +198,7 @@ table "api_token_owners" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   primary_key { columns = [column.token_id] }
   foreign_key "api_token_owners_user_id_fkey" {
@@ -224,7 +224,7 @@ table "runtime_profile_owners" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   primary_key { columns = [column.profile_id] }
   foreign_key "runtime_profile_owners_user_id_fkey" {
@@ -250,7 +250,7 @@ table "runtime_preset_owners" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   primary_key { columns = [column.preset_id] }
   foreign_key "runtime_preset_owners_user_id_fkey" {

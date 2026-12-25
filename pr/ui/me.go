@@ -62,7 +62,7 @@ type MeResponse struct {
 var localMeOrg = MeOrg{ID: tenant.LocalOrgID.String(), Slug: "local", Name: "Local"}
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if scope.IsLocal() {
 		writeJSON(w, MeResponse{User: localLogin(), Org: localMeOrg, Orgs: []MeOrg{localMeOrg}})
 		return

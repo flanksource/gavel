@@ -39,7 +39,7 @@ func openTodoListing(ctx context.Context, store *listcache.Store, l *Listings) (
 			{Name: "parentId", Values: func(row TodoRow) []string { return filed(row.ParentID) }},
 		},
 		View: func(ctx context.Context) (func(TodoRow) TodoRow, error) {
-			s, err := l.server(tenant.FromContext(ctx).OrgID)
+			s, err := l.server(tenant.Current(ctx).OrgID)
 			if err != nil {
 				return nil, err
 			}

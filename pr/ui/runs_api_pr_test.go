@@ -22,6 +22,7 @@ import (
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,7 +98,10 @@ func TestRunsAPIProxiesARunsPR(t *testing.T) {
 	api := &RunsAPI{
 		DB: db, TokenKey: key,
 		Sources: &sandbox.Sources{DataDir: dataDir, GitHubURL: "file://" + remotes, Token: func(context.Context, int64) (string, error) { return "installation-token", nil }},
-		PRs: func(_ context.Context, gotOrg uuid.UUID, url string) (provider.Client, int, error) {
+		PRs: func(ctx context.Context, gotOrg uuid.UUID, url string) (provider.Client, int, error) {
+			scope, err := tenant.FromContext(ctx)
+			assert.NoError(t, err)
+			assert.Equal(t, tenant.Scope{OrgID: org}, scope)
 			require.Equal(t, org, gotOrg)
 			require.Equal(t, prURL, url)
 			return github, 7, nil

@@ -81,7 +81,11 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		provider, close, err := catalog.OpenStore(ctx, catalog.Options{DB: db, Scope: tenant.FromContext(ctx), Interactive: true})
+		scope, err := tenant.FromContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		provider, close, err := catalog.OpenStore(ctx, catalog.Options{DB: db, Scope: scope, Interactive: true})
 		if err != nil {
 			return nil, err
 		}

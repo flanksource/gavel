@@ -26,7 +26,7 @@ import (
 // Only the initiating member may inspect or stop the sandbox. The thread's
 // sessionId is display metadata, not proof of ownership.
 func (s *Server) commentRunID(ctx context.Context, session uuid.UUID) (uuid.UUID, error) {
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	if !s.hosted || scope.UserID == nil || scope.OrgID != s.orgID() || s.orgDB == nil {
 		return uuid.Nil, nil
 	}
@@ -102,7 +102,7 @@ func (s *Server) cancelCommentRun(ctx context.Context, id uuid.UUID) error {
 // prompt path, setup commands, session, tools or a publication destination.
 func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prompt api.Prompt, tools []api.ToolDefinition, model string) (*agent.Runner, promptrun.Input, error) {
 	var in promptrun.Input
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	if scope.UserID == nil || scope.OrgID != s.orgID() || c.TenantID != scope.OrgID.String() {
 		return nil, in, comments.ErrForbidden
 	}

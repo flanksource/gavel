@@ -180,7 +180,11 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 		_, err = claimForAgent(ctx, d.service, c.ID, actor)
 		return err
 	}
-	user := tenant.WithScope(h.Server, tenant.FromContext(ctx))
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return AgentRun{}, err
+	}
+	user := tenant.WithScope(h.Server, scope)
 	server := context.WithValue(user, hostedClaimKey{}, hostedClaim{thread: c.ID, actor: actor})
 	_, err = agent.Start(ctx, server, in, func(runCtx context.Context, input promptrun.Input) (promptrun.Result, error) {
 		input.Record.Link = nil

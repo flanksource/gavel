@@ -288,7 +288,7 @@ func (l *Listing[T]) options() collection.ResourceOptions[T] {
 			if err := tenant.CheckMembership(ctx); err != nil {
 				return "", err
 			}
-			scope := tenant.FromContext(ctx)
+			scope := tenant.Current(ctx)
 			var authorization string
 			if scope.UserID != nil {
 				authorization = scope.UserID.String() + "/" + scope.Role
@@ -315,7 +315,7 @@ func (l *Listing[T]) readScopes(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	if l.private && !scope.IsLocal() && scope.UserID != nil {
 		scopes = append(scopes, scopes[0]+"/user/"+scope.UserID.String())
 	}
@@ -341,7 +341,11 @@ func (l *Listing[T]) storedScopes(ctx context.Context, org uuid.UUID) ([]string,
 
 // OrgScopes is the request's organization: the only scope it may read.
 func OrgScopes(ctx context.Context) ([]string, error) {
-	org := tenant.FromContext(ctx).OrgID
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	org := scope.OrgID
 	if org == uuid.Nil {
 		return nil, fmt.Errorf("listing: the request acts for no organization: %w", fs.ErrPermission)
 	}

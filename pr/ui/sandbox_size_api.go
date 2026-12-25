@@ -31,7 +31,7 @@ func (s *Server) sandboxSizeFor(w http.ResponseWriter, r *http.Request, admin bo
 		writeJSONError(w, http.StatusNotFound, errNoSandboxSizes)
 		return tenant.Scope{}, nil, false
 	}
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	switch {
 	case admin && !scope.IsAdmin():
 		writeJSONError(w, http.StatusForbidden, errors.New("only an organization admin can change its sandbox size"))
