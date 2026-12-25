@@ -75,6 +75,35 @@ func parseShard(value string) (shard, shards int, err error) {
 	return shard, shards, nil
 }
 
+// runSuite runs the options' suite: one cell, every cell, or the whole of it once. mayBeEmpty
+// reports a run of one shard, which can draw no tests.
+func runSuite(opts RunOptions) (result any, mayBeEmpty bool, err error) {
+	if opts.Shard != "" {
+		shard, shards, err := parseShard(opts.Shard)
+		if err != nil {
+			return nil, false, err
+		}
+		opts.scope = cellScope{shard: shard, shards: shards}
+	}
+	cells, err := opts.cells()
+	if err != nil {
+		return nil, false, err
+	}
+	switch {
+	case opts.Cell != "":
+		// A run of one cell is that cell's machine: its results aren't put under a node, since
+		// whoever runs the cells labels them.
+		result, err = runPaths(opts.forCell(cells[0]))
+		return result, cells[0].Shards > 1, err
+	case len(cells) > 0:
+		result, err = runCells(opts, cells)
+		return result, opts.scope.shards > 1, err
+	default:
+		result, err = runPaths(opts)
+		return result, opts.scope.shards > 1, err
+	}
+}
+
 // cells are the cells of .gavel.yaml this run is made of; nil runs the suite once, whole.
 //
 // A run of the whole repository covers every matrix combination and partition. One narrowed to
@@ -128,7 +157,10 @@ func (opts RunOptions) forCell(cell verify.TestCell) RunOptions {
 	if opts.OptionFields == nil {
 		opts.OptionFields = map[string]bool{}
 	}
-	opts.scope = cellScope{claimed: cell.Claimed, shard: cell.Shard, shards: cell.Shards}
+	opts.scope.claimed = cell.Claimed
+	if cell.Shards > 0 {
+		opts.scope.shard, opts.scope.shards = cell.Shard, cell.Shards
+	}
 	if env := cell.Env(); len(env) > 0 {
 		opts.Runtime = processruntime.Options{Env: env}.Merge(opts.Runtime)
 		// The run cache knows a package by its content, not by the environment it passed in.
@@ -249,15 +281,17 @@ func cellNode(name string, tests []parsers.Test) parsers.Test {
 	return node
 }
 
-// ownPackages drops the packages other cells run.
-func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]string) error {
+// ownPackages drops the packages other cells run. failedElsewhere reports a --failed run that this
+// cell has none of the failed packages of.
+func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]string) (failedElsewhere bool, err error) {
 	if !o.scope.narrows() {
-		return nil
+		return false, nil
 	}
 	root, err := o.scopeRoot()
 	if err != nil {
-		return err
+		return false, err
 	}
+	all := maps.Clone(packagesByFramework)
 	for framework, packages := range packagesByFramework {
 		own := slices.DeleteFunc(slices.Clone(packages), func(pkg string) bool {
 			return o.scope.claims(o.absolute(pkg))
@@ -272,7 +306,25 @@ func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]strin
 			delete(packagesByFramework, framework)
 		}
 	}
-	return nil
+	return o.failedElsewhere(all, packagesByFramework)
+}
+
+// failedElsewhere reports a --failed run of a cell that owns none of the packages that failed. all
+// are the packages of every cell, which must have one of them, and own this cell's.
+func (o *TestOrchestrator) failedElsewhere(all, own map[Framework][]string) (bool, error) {
+	if o.Failed == "" {
+		return false, nil
+	}
+	failed, _, err := applyFailedFilter(all, o.Dirs.StateRoot, o.Failed, o.remoteFrameworks)
+	if err != nil {
+		return false, err
+	}
+	for framework, packages := range failed {
+		if slices.ContainsFunc(packages, func(pkg string) bool { return slices.Contains(own[framework], pkg) }) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // ownFixtures drops the fixture files other cells run.

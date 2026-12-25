@@ -232,6 +232,7 @@ func TestHostedActionsOnARef(t *testing.T) {
 	matrix := pushFiles(t, bare, "matrix", map[string]string{".gavel.yaml": matrixConfig})
 	pushFiles(t, bare, "invalid", map[string]string{".gavel.yaml": "test: {matrix: {DB: [a]}}\n"})
 	pushFiles(t, bare, "many", map[string]string{".gavel.yaml": "test: {shards: 51}\n"})
+	pushFiles(t, bare, "most", map[string]string{".gavel.yaml": "test: {shards: 50}\n"})
 	main, err := exec.Command("git", "-C", bare, "rev-parse", "main").Output()
 	require.NoError(t, err)
 
@@ -265,7 +266,8 @@ func TestHostedActionsOnARef(t *testing.T) {
 		{map[string]any{"action": "test", "ref": "matrix", "cells": []string{"DB=mysql"}}, `no test cell "DB=mysql"`},
 		{map[string]any{"action": "lint", "ref": "matrix", "cells": []string{"DB=sqlite,partition=unit"}}, "lint has no test cells"},
 		{map[string]any{"action": "verify", "ref": "invalid"}, "axes go under test.matrix.axes"},
-		{map[string]any{"action": "test", "ref": "many"}, "51 test cells are more than the 50 sandbox jobs one action starts"},
+		{map[string]any{"action": "test", "ref": "many"}, "it takes 51 sandbox jobs, more than the 50 one action starts"},
+		{map[string]any{"action": "verify", "ref": "most"}, "it takes 51 sandbox jobs, more than the 50 one action starts"},
 	} {
 		status, body := hostedCall(t, h.base, http.MethodPost, "/api/projects/app/actions", h.ada, "org:member", c.body)
 		assert.Equal(t, http.StatusBadRequest, status, body)

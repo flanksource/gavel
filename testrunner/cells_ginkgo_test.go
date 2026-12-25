@@ -1,6 +1,7 @@
 package testrunner
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -144,6 +145,38 @@ var _ = Describe("test cells", func() {
 			ran = append(ran, leaves(tests)...)
 		}
 		Expect(ran).To(Equal([]string{"TestOnly"}))
+	})
+
+	It("shards every combination with --shard", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a, b]}}}\n")
+		pkg("one", "TestOne", "")
+		pkg("two", "TestTwo", "")
+		var ran []string
+		for _, shard := range []string{"1/2", "2/2"} {
+			tests, err := run(RunOptions{Shard: shard})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(leaves(tests)).To(HaveLen(2))
+			ran = append(ran, leaves(tests)...)
+		}
+		Expect(ran).To(ConsistOf("TestOne", "TestOne", "TestTwo", "TestTwo"))
+	})
+
+	It("reruns failures in the shard that has them and passes the other", func() {
+		pkg("one", "TestOne", "t.Fatal()")
+		pkg("two", "TestTwo", "")
+		failed, err := run(RunOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		data, err := json.Marshal(map[string]any{"tests": failed})
+		Expect(err).NotTo(HaveOccurred())
+		saved := filepath.Join(GinkgoT().TempDir(), "failed.json")
+		Expect(os.WriteFile(saved, data, 0o600)).To(Succeed())
+		var ran []string
+		for _, shard := range []string{"1/2", "2/2"} {
+			tests, err := run(RunOptions{Shard: shard, Failed: saved})
+			Expect(err).NotTo(HaveOccurred())
+			ran = append(ran, leaves(tests)...)
+		}
+		Expect(ran).To(Equal([]string{"TestOne!"}))
 	})
 
 	It("accepts a shard count past 32 bits", func() {

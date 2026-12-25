@@ -521,31 +521,8 @@ func Run(opts RunOptions) (any, error) {
 	if configDirErr != nil {
 		return nil, configDirErr
 	}
-	if opts.Shard != "" {
-		shard, shards, err := parseShard(opts.Shard)
-		if err != nil {
-			return nil, err
-		}
-		opts.scope = cellScope{shard: shard, shards: shards}
-	}
-	cells, err := opts.cells()
-	if err != nil {
-		return nil, err
-	}
-	allowEmpty := opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty
-	var result any
-	switch {
-	case opts.Cell != "":
-		// A run of one cell is that cell's machine: its results aren't put under a node, since
-		// whoever runs the cells labels them.
-		result, err = runPaths(opts.forCell(cells[0]))
-		allowEmpty = allowEmpty || cells[0].Shards > 1
-	case len(cells) > 0:
-		result, err = runCells(opts, cells)
-	default:
-		result, err = runPaths(opts)
-		allowEmpty = allowEmpty || opts.scope.shards > 1
-	}
+	result, allowEmpty, err := runSuite(opts)
+	allowEmpty = allowEmpty || opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty
 	return requireExecutedTests(result, err, allowEmpty)
 }
 
@@ -1111,7 +1088,7 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 		return nil, nil
 	}
 
-	if err := o.ownPackages(packagesByFramework); err != nil {
+	if failedElsewhere, err := o.ownPackages(packagesByFramework); err != nil || failedElsewhere {
 		return nil, err
 	}
 	if err := o.selectChanges(packagesByFramework); err != nil {

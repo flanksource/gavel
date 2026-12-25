@@ -318,6 +318,9 @@ func rebaseRemotePaths(snapshot *testui.Snapshot, localRoot string) {
 	from := snapshot.Git.Root
 	rebaseTestPaths(snapshot.Tests, from, localRoot)
 	for _, result := range snapshot.Lint {
+		if result == nil {
+			continue
+		}
 		result.WorkDir = runnerapi.RebasePath(result.WorkDir, from, localRoot)
 		for i := range result.Violations {
 			result.Violations[i].File = runnerapi.RebasePath(result.Violations[i].File, from, localRoot)

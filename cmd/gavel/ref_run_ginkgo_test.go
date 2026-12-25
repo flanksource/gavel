@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/models"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -128,6 +131,51 @@ var _ = Describe("runs on a git ref", func() {
 		repo.expectNothingLeft()
 	})
 
+	DescribeTable("runs the ref's files when a path is absolute", func(pattern string) {
+		_, stderr, code := repo.run(nil, "test", "--ref", "broken", repo.clone+pattern)
+		Expect(code).To(Equal(1), stderr)
+		repo.expectNothingLeft()
+	}, Entry("a directory", ""), Entry("a pattern", "/..."))
+
+	It("checks the host configuration of a commit that a later one reverted", func() {
+		config := filepath.Join(repo.clone, ".gavel.yaml")
+		original, err := os.ReadFile(config)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(config, []byte("test: {hooks: {pre: [{run: 'true'}]}}\n"), 0o644)).To(Succeed())
+		repo.git(repo.clone, "commit", "-qam", "add a hook")
+		Expect(os.WriteFile(config, original, 0o644)).To(Succeed())
+		repo.git(repo.clone, "commit", "-qam", "drop the hook")
+		_, stderr, code := repo.run([]string{operationSurfaceEnv + "=mcp"}, "verify", "--ref", "HEAD~1")
+		Expect(code).NotTo(Equal(0))
+		Expect(stderr).To(ContainSubstring("a human must run `gavel verify`"))
+		repo.expectNothingLeft()
+	})
+
+	It("points lint results into the caller's checkout", func() {
+		value, err := runOnRef(context.Background(), refRun{Command: "lint", Ref: "HEAD", WorkDir: repo.clone,
+			Run: func(_ context.Context, dir string, _ []string) (any, error) {
+				return []*linters.LinterResult{{WorkDir: dir, Violations: []models.Violation{{File: filepath.Join(dir, "one_test.go")}}}}, nil
+			}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(value).To(HaveExactElements(And(
+			HaveField("WorkDir", repo.clone),
+			HaveField("Violations", HaveExactElements(HaveField("File", filepath.Join(repo.clone, "one_test.go")))),
+		)))
+	})
+
+	It("removes the checkout when it is stopped before the run starts", func() {
+		hook := filepath.Join(repo.clone, ".git", "hooks", "post-checkout")
+		Expect(os.WriteFile(hook, []byte("#!/bin/sh\ntouch checking-out\nsleep 60\n"), 0o755)).To(Succeed())
+		cmd := repo.gavel(nil, "verify")
+		Expect(cmd.Start()).To(Succeed())
+		Eventually(func() ([]string, error) {
+			return filepath.Glob(filepath.Join(filepath.Dir(repo.clone), ".clone-*", "checking-out"))
+		}, "20s").Should(HaveLen(1))
+		Expect(cmd.Process.Signal(os.Interrupt)).To(Succeed())
+		Expect(cmd.Wait()).NotTo(Succeed())
+		repo.expectNothingLeft()
+	})
+
 	DescribeTable("refuses", func(env []string, message string, args ...string) {
 		_, stderr, code := repo.run(env, args...)
 		Expect(code).NotTo(Equal(0))
@@ -137,6 +185,8 @@ var _ = Describe("runs on a git ref", func() {
 		Entry("options about the working tree", nil, "can't be combined with --changed, --failed", "test", "--ref", "HEAD", "--changed", "--failed"),
 		Entry("a fix nobody could keep", nil, "can't be combined with --fix", "lint", "--ref", "HEAD", "--fix"),
 		Entry("a ref nobody has", nil, "fetching it from origin failed too", "verify", "--ref", "nowhere"),
+		Entry("a path outside the repository", nil, "is outside the repository", "test", "--ref", "HEAD", "../upstream"),
+		Entry("an absolute path outside the repository", nil, "is outside the repository", "lint", "--ref", "HEAD", os.TempDir()),
 		Entry("an agent's run of a ref with its own host configuration", []string{operationSurfaceEnv + "=mcp"}, "a human must run `gavel verify`", "verify", "--ref", "reconfigured"),
 	)
 

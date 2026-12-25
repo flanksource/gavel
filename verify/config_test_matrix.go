@@ -194,30 +194,32 @@ func (m TestMatrixConfig) combinations() ([]map[string]string, error) {
 		var next []map[string]string
 		for _, combination := range combinations {
 			for _, value := range m.Axes[axis] {
+				if len(next) == MaxTestCells*10 {
+					return nil, fmt.Errorf("test.matrix.axes make more than %d combinations", MaxTestCells*10)
+				}
 				extended := maps.Clone(combination)
 				extended[axis] = value
 				next = append(next, extended)
 			}
 		}
-		if len(next) > MaxTestCells*10 {
-			return nil, fmt.Errorf("test.matrix.axes make more than %d combinations", MaxTestCells*10)
-		}
 		combinations = next
 	}
-	for i, excluded := range m.Exclude {
-		kept := slices.DeleteFunc(slices.Clone(combinations), func(combination map[string]string) bool {
-			for axis, value := range excluded {
-				if combination[axis] != value {
-					return false
-				}
+	matches := func(excluded, combination map[string]string) bool {
+		for axis, value := range excluded {
+			if combination[axis] != value {
+				return false
 			}
-			return true
-		})
-		if len(kept) == len(combinations) {
+		}
+		return true
+	}
+	for i, excluded := range m.Exclude {
+		if !slices.ContainsFunc(combinations, func(combination map[string]string) bool { return matches(excluded, combination) }) {
 			return nil, fmt.Errorf("test.matrix.exclude[%d] matches no combination", i)
 		}
-		combinations = kept
 	}
+	combinations = slices.DeleteFunc(combinations, func(combination map[string]string) bool {
+		return slices.ContainsFunc(m.Exclude, func(excluded map[string]string) bool { return matches(excluded, combination) })
+	})
 	combinations = append(combinations, m.Include...)
 	if len(axes) > 0 && len(combinations) == 0 {
 		return nil, fmt.Errorf("test.matrix.exclude leaves no combination to run")

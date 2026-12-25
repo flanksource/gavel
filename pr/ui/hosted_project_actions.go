@@ -75,9 +75,9 @@ func (s *Server) handleProjectBranches(w http.ResponseWriter, r *http.Request) {
 // hostedActionVerify tests and lints a commit, as a push check without an ssh.cmd does.
 const hostedActionVerify projectAction = "verify"
 
-// maxHostedCells caps the sandbox jobs one action starts; an organization's budgets decide how many
+// maxHostedJobs caps the sandbox jobs one action starts; an organization's budgets decide how many
 // of them run at once.
-const maxHostedCells = 50
+const maxHostedJobs = 50
 
 // startHostedProjectAction runs a hosted project's test, lint or verify as sandbox jobs on the
 // branch or ref the request picks, as the request's user: one job per test cell the commit's
@@ -224,6 +224,10 @@ func (s *Server) hostedActionSpecs(ctx context.Context, repo sandbox.Repo, reque
 		run.Kind = string(projectActionLint)
 		specs = append(specs, run)
 	}
+	if len(specs) > maxHostedJobs {
+		return nil, fmt.Errorf("%w: it takes %d sandbox jobs, more than the %d one action starts; pick some of the test cells or make fewer in %s",
+			errHostedActionRequest, len(specs), maxHostedJobs, verify.GavelConfigFileName)
+	}
 	return specs, nil
 }
 
@@ -255,10 +259,6 @@ func commitCells(ctx context.Context, sources *sandbox.Sources, repo sandbox.Rep
 		for _, cell := range cells {
 			names = append(names, cell.Name)
 		}
-	}
-	if len(names) > maxHostedCells {
-		return nil, fmt.Errorf("%w: %d test cells are more than the %d sandbox jobs one action starts; pick some of them or make fewer in %s",
-			errHostedActionRequest, len(names), maxHostedCells, verify.GavelConfigFileName)
 	}
 	return names, nil
 }

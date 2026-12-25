@@ -582,8 +582,8 @@ func splitTestPassThroughArgs(cmd *cobra.Command, opts *testrunner.RunOptions) e
 
 // runTestCommand runs a command with `gavel test`'s flags on the working tree, or on --ref.
 func runTestCommand(ctx context.Context, cmd *cobra.Command, opts testrunner.RunOptions, flags testCommandFlags) (any, error) {
-	opts.Context = ctx
-	run := func(opts testrunner.RunOptions) (any, error) {
+	run := func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
+		opts.Context = ctx
 		opts, detach, err := finalizeTestCommandOptions(ctx, cmd, opts, flags)
 		if err != nil {
 			return nil, err
@@ -591,20 +591,24 @@ func runTestCommand(ctx context.Context, cmd *cobra.Command, opts testrunner.Run
 		return runTests(opts, detach)
 	}
 	if opts.Ref == "" {
-		return run(opts)
+		return run(ctx, opts)
+	}
+	paths, through, err := splitAtDash(cmd, opts.StartingPaths)
+	if err != nil {
+		return nil, err
 	}
 	return runOnRef(ctx, refRun{
-		Command: cmd.Name(), Ref: opts.Ref, WorkDir: opts.WorkDir,
+		Command: cmd.Name(), Ref: opts.Ref, WorkDir: opts.WorkDir, Paths: paths,
 		Conflicts: conflictsWithRef(map[string]bool{
 			"changed": opts.Changed, "since": opts.Since != "", "changed-files": len(opts.ChangedFiles) > 0, "failed": opts.Failed != "",
 			"pr": opts.PR != "", "ui": opts.UI, "detach": flags.Detach, "uir-export": opts.UIRExport != "", "remote": opts.Remote != "",
 		}),
-		Run: func(dir string) (any, error) {
-			opts.WorkDir = dir
+		Run: func(ctx context.Context, dir string, paths []string) (any, error) {
+			opts.WorkDir, opts.StartingPaths = dir, append(paths, through...)
 			if !cmd.Flags().Changed("prepare") {
 				opts.Prepare = true
 			}
-			return run(opts)
+			return run(ctx, opts)
 		},
 	})
 }

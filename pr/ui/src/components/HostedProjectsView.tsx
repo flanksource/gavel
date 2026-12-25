@@ -19,6 +19,8 @@ interface Branches {
 
 interface StartedAction {
   runId: string;
+  /** Every job of an action that started one per test cell; runId is only the first. */
+  runs?: { runId: string }[];
 }
 
 type Action = 'test' | 'lint';
@@ -94,7 +96,8 @@ function ProjectActions({ project, onSelectRun, onSelectCIRun }: {
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.stickySandboxes() }),
     onSuccess: started => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.sandboxRuns() });
-      onSelectRun(started.runId);
+      // One of several jobs would pass for them all; the recent runs show each.
+      if (!started.runs || started.runs.length < 2) onSelectRun(started.runId);
     },
   });
   const runs = useSandboxRuns();
@@ -135,6 +138,7 @@ function ProjectActions({ project, onSelectRun, onSelectCIRun }: {
         ))}
       </div>
       {branches.error && <p role="alert" className="text-red-600">{branches.error.message}</p>}
+      {start.data?.runs && start.data.runs.length > 1 && <p role="status">Started {start.data.runs.length} jobs, one for each test cell.</p>}
       {start.error && <p role="alert" className="text-red-600">{start.error.message}</p>}
       <section className="flex flex-col gap-1">
         <h3 className="text-xs font-semibold uppercase text-muted-foreground">Recent runs</h3>

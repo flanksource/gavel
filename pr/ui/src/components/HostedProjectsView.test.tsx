@@ -39,6 +39,7 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body));
       if (body.branch === 'feat/x' && body.action === 'lint') return respond(400, { error: 'unknown branch "feat/x": acme/app has no such branch' });
       started.push(body);
+      if (body.branch === 'feat/x') return respond(202, { action: body.action, runId: 'run-a', href: '/runs/run-a', running: true, runs: [{ runId: 'run-a' }, { runId: 'run-b' }] });
       return respond(202, { action: body.action, runId: 'run-new', href: '/runs/run-new', running: true });
     }
     throw new Error(`unexpected fetch ${init?.method ?? 'GET'} ${url}`);
@@ -84,6 +85,19 @@ describe('HostedProjectPane', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('unknown branch "feat/x": acme/app has no such branch');
     expect(started).toEqual([]);
+  });
+
+  it('stays on the project when a job started for each test cell', async () => {
+    const onSelectRun = vi.fn();
+    render(<HostedProjectPane project={app} onSelectRun={onSelectRun} />, { wrapper: queryTestWrapper() });
+
+    const branch = await screen.findByRole('combobox', { name: 'Branch' });
+    await within(branch).findByRole('option', { name: 'feat/x' });
+    fireEvent.change(branch, { target: { value: 'feat/x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Test' }));
+
+    expect((await screen.findByRole('status')).textContent).toBe('Started 2 jobs, one for each test cell.');
+    expect(onSelectRun).not.toHaveBeenCalled();
   });
 
   it('lists the repository\'s test and lint runs, newest first, each opening its run', async () => {
