@@ -18,6 +18,7 @@ import (
 
 	commonsgit "github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/comments"
+	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
@@ -103,8 +104,37 @@ func listedTitles(response map[string]any) []string {
 	return titles
 }
 
+func TestLocalCommentTodo(t *testing.T) {
+	db, _, _ := openOrgDB(t)
+	dir := t.TempDir()
+	useProjectsFileT(t, filepath.Join(t.TempDir(), "projects.json"))
+	require.NoError(t, seedProjects([]projects.Project{{Name: "api", Dir: dir, Repos: []string{"acme/api"}}}))
+	s := &Server{}
+	s.SetOrg(tenant.LocalOrgID, db)
+	require.NoError(t, s.StartWorkspaceData(t.Context(), db))
+	server := httptest.NewServer(s.Handler())
+	defer server.Close()
+	const pr = "https://github.com/acme/api/pull/23"
+	status, root := hostedCall(t, server.URL, http.MethodPost, "/api/v1/comments", uuid.Nil, "", comments.CreateRequest{
+		Target: comments.Target{ScopeURI: "gavel://project/api", URI: pr, Kind: "code", Revision: "abc123",
+			Selector: json.RawMessage(`{"kind":"diff-range","version":1,"path":"src/a.go","baseCommit":"def456","headCommit":"abc123","side":"new","startLine":2,"endLine":4,"quote":"save()"}`)},
+		Body: "Review this diff", RequestID: uuid.NewString(), WorkflowID: "human-review",
+	})
+	require.Less(t, status, 300, root)
+	status, sent := hostedCall(t, server.URL, http.MethodPost, "/api/todos/from-comments", uuid.Nil, "", commentTodoRequest{IDs: []string{root["id"].(string)}, Title: "Review"})
+	require.Equal(t, 200, status, sent)
+	status, item := hostedCall(t, server.URL, http.MethodGet, "/api/todos/item?dir="+dir+"&ref="+sent["todoId"].(string), uuid.Nil, "", nil)
+	require.Equal(t, 200, status, item)
+	assert.Contains(t, fmt.Sprint(item["pr"]), pr)
+	for _, text := range []string{pr, "abc123", "def456", "src/a.go", "lines 2-4", "save()", "open"} {
+		assert.Contains(t, item["body"], text)
+	}
+}
+
 func TestHostedCommentTodo(t *testing.T) {
 	h := newHostedRuns(t, nil)
+	require.NoError(t, h.db.Exec(`UPDATE users SET name = 'Grace' WHERE id = ?`, h.grace).Error)
+	require.NoError(t, h.db.Exec(`INSERT INTO org_memberships (user_id, org_id, role) VALUES (?, ?, 'org:member')`, h.grace, h.org).Error)
 	pushedRepo(t, h.db, h.org, h.dataDir, "site")
 	create := func(project, body string) string {
 		t.Helper()
@@ -120,7 +150,7 @@ func TestHostedCommentTodo(t *testing.T) {
 	a, b, c := create("app", "Change colour"), create("app", "Increase margin"), create("app", "Larger text")
 	other := create("site", "Other project")
 	const path = "/api/todos/from-comments"
-	request := commentTodoRequest{IDs: []string{a, other}, Title: "Private design fixes"}
+	request := commentTodoRequest{IDs: []string{a, other}, Title: "Private design fixes", RequestID: uuid.NewString()}
 	status, result := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", request)
 	require.Equal(t, 400, status, result)
 	_, root := hostedCall(t, h.base, http.MethodGet, "/api/v1/comments/"+a, h.ada, "org:member", nil)
@@ -142,6 +172,9 @@ func TestHostedCommentTodo(t *testing.T) {
 	id := result["todoId"].(string)
 	_, retry := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", request)
 	require.Equal(t, result, retry)
+	status, stale := hostedCall(t, h.base, http.MethodPost, path, h.grace, "org:member", request)
+	require.Equal(t, 409, status, stale)
+	assert.NotContains(t, fmt.Sprint(stale), id)
 	status, result = hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", commentTodoRequest{IDs: []string{other}, TodoID: id})
 	require.Equal(t, 404, status, result)
 	appendRequest := commentTodoRequest{IDs: []string{c}, TodoID: id}
@@ -151,11 +184,14 @@ func TestHostedCommentTodo(t *testing.T) {
 		status, result = hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", appendRequest)
 		require.Equal(t, 200, status, result)
 		require.Equal(t, id, result["todoId"])
+		appendRequest.TodoID = strings.ToUpper(id)
 	}
 	item := "/api/todos/item?dir=" + h.workspace + "&ref=" + id
 	_, todo := hostedCall(t, h.base, http.MethodGet, item, h.ada, "org:member", nil)
 	require.Equal(t, request.Title, todo["title"], todo)
 	body := todo["body"].(string)
+	assert.Contains(t, body, "**Grace**")
+	assert.Equal(t, 1, strings.Count(body, "## Review comments"))
 	for _, text := range []string{"Change colour", "Increase margin", "Larger text", "Use navy", "This is a comment"} {
 		assert.Equal(t, 1, strings.Count(body, text), body)
 	}
@@ -173,6 +209,46 @@ func TestHostedCommentTodo(t *testing.T) {
 	assert.NotEqual(t, 200, status)
 	assert.NotContains(t, hidden, request.Title)
 	assert.NotContains(t, hidden, "Increase margin")
+	_, public := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.ada, "org:member", map[string]any{"dir": h.workspace, "title": "Shared", "visibility": "public"})
+	appendPublic := commentTodoRequest{IDs: []string{create("app", "Another edit")}, TodoID: public["id"].(string)}
+	status, refused := hostedCall(t, h.base, http.MethodPost, path, h.grace, "org:member", appendPublic)
+	assert.Equal(t, 403, status, refused)
+	require.NoError(t, h.db.Exec(`UPDATE todo_issues SET status = 'closed' WHERE id = ?`, appendPublic.TodoID).Error)
+	status, refused = hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", appendPublic)
+	assert.Equal(t, 400, status, refused)
+	require.NoError(t, h.db.Exec(`UPDATE todo_issues SET archived_at = now() WHERE id = ?`, id).Error)
+	status, replacement := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", request)
+	require.Equal(t, 200, status, replacement)
+	require.NotEqual(t, id, replacement["todoId"])
+	require.NoError(t, h.db.Exec(`DELETE FROM todo_issues WHERE id = ?`, replacement["todoId"]).Error)
+	status, restored := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", request)
+	require.Equal(t, 200, status, restored)
+	require.NotEqual(t, replacement["todoId"], restored["todoId"])
+	resend := commentTodoRequest{IDs: []string{a}, Title: "Follow-up", RequestID: uuid.NewString(), ResendVersion: int64(restored["versions"].(map[string]any)[a].(float64))}
+	status, follow := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", resend)
+	require.Equal(t, 200, status, follow)
+	assert.NotEqual(t, restored["todoId"], follow["todoId"])
+	_, replay := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", resend)
+	assert.Equal(t, follow, replay)
+	closed := create("app", "Already closed")
+	_, root = hostedCall(t, h.base, http.MethodGet, "/api/v1/comments/"+closed, h.ada, "org:member", nil)
+	status, result = hostedCall(t, h.base, http.MethodPost, "/api/v1/comments/"+closed+"/close", h.ada, "org:member", map[string]any{"expectedVersion": root["version"], "summary": "Finished"})
+	require.Equal(t, 200, status, result)
+	status, result = hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", commentTodoRequest{IDs: []string{closed}, Title: "Duplicate"})
+	assert.Equal(t, 400, status, result)
+	race := create("app", "Concurrent send")
+	statuses := make(chan int, 2)
+	t.Run("competing sends", func(t *testing.T) {
+		for _, user := range []uuid.UUID{h.ada, h.grace} {
+			t.Run(user.String(), func(t *testing.T) {
+				t.Parallel()
+				code, _ := hostedCall(t, h.base, http.MethodPost, path, user, "org:member", commentTodoRequest{IDs: []string{race}, Title: "Concurrent", RequestID: uuid.NewString()})
+				statuses <- code
+			})
+		}
+	})
+	close(statuses)
+	assert.ElementsMatch(t, []int{200, 409}, []int{<-statuses, <-statuses})
 	foreign := uuid.New()
 	require.NoError(t, h.db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Foreign')`, foreign, foreign.String()).Error)
 	pushedRepo(t, h.db, foreign, h.dataDir, "app")

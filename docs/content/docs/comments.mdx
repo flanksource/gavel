@@ -15,11 +15,15 @@ Choose **Maximise** from a thread’s actions to see its screenshot, source and 
 
 ## Send comments to one todo
 
-In the local or hosted dashboard, open **Comments** and check individual threads or choose **Select all** to include every unsent thread matching the current filters. If the selection spans projects, narrow it to one project first.
+In the local or hosted dashboard, open **Comments** and check individual threads or choose **Select all**. It selects active, unsent threads matching the current filters and skips queued or ongoing agent deliveries. Choose up to 100 threads from one project. The resulting todo body must fit within 1 MiB.
 
-Choose **Send to todo**. Enter a title under **New todo** and choose **Create todo**, or choose **Existing todo**, select a todo you can edit and choose **Add to todo**. Gavel copies the discussion, location and captured context into the todo, with links to screenshots and the original threads. The entire selection saves together. You can retry a failed send without duplicating comments.
+Choose **Send to todo**. Enter a title under **New todo** and choose **Create todo**, or choose **Existing todo**, select an unfinished todo you can edit and choose **Add to todo**. Gavel copies the discussion, status, location and captured context into the todo, with links to screenshots and the original threads. If every thread targets the same pull request, Gavel links the new todo to it. The entire selection saves together. You can retry a failed send without duplicating comments.
+
+Hosted screenshot links require a signed-in viewer. A sandbox does not inherit your dashboard session, so describe any important visual details in the comment before sending.
 
 Follow **In todo** to review the result and start a run when you're ready. Sending never starts a run. Hosted todos are private by default: other members can see that a thread was sent, but the link does not grant access. Completing the todo leaves the original threads open for you to resolve.
+
+To include later replies or follow up on completed work, open an active thread and choose **Send again**. This copies the latest discussion and updates the link without removing the previous snapshot. If someone archives or deletes the todo, refresh **Comments** to select the thread normally again.
 
 ## List comments for a file or directory
 

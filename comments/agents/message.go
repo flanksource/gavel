@@ -43,7 +43,7 @@ type elementContext struct {
 // Every field is optional; a known field of the wrong shape is an error.
 type threadContext struct {
 	selector threadSelector
-	codePath string
+	code     comments.CodeSelector
 	page     struct {
 		URL   string `json:"url,omitempty"`
 		Title string `json:"title,omitempty"`
@@ -59,13 +59,11 @@ func readContext(c comments.Comment) (threadContext, error) {
 			Element elementContext `json:"element"`
 		} `json:"playground"`
 	}
-	if c.Target.Kind == "code" && len(c.Target.Selector) > 0 {
+	if c.Target.Kind == "code" {
+		tc.code, _ = comments.ParseCodeSelector(c.Target.Selector)
+	}
+	if code := tc.code; code.Path != "" {
 		// Code ranges have a string quote, unlike a page's TextQuote.
-		code, err := comments.ParseCodeSelector(c.Target.Selector)
-		if err != nil {
-			return tc, err
-		}
-		tc.codePath = code.Path
 		tc.selector.View = code.Side
 		tc.selector.Patch = &comments.PatchAnchor{StartLine: code.StartLine, EndLine: code.EndLine}
 		if code.Quote != "" {
@@ -200,8 +198,8 @@ func proposeRule(dir, via string) string {
 func location(comment comments.Comment, tc threadContext) string {
 	t := comment.Target
 	switch file, isFile := strings.CutPrefix(t.URI, t.ScopeURI+"/files/"); {
-	case tc.codePath != "":
-		return tc.codePath
+	case tc.code.Path != "":
+		return tc.code.Path
 	case tc.page.URL != "":
 		return tc.page.URL
 	case tc.element.PageURL != "":
@@ -234,16 +232,25 @@ func threadsMarkdown(threads []comments.Comment, baseURL string) (string, error)
 
 // TodoMarkdown quotes the snapshot so headings in a comment cannot become
 // executable Verification sections in the destination todo.
-func TodoMarkdown(threads []comments.Comment, baseURL string) (string, error) {
+func TodoMarkdown(threads []comments.Comment, baseURL, existing string) (string, error) {
 	var body strings.Builder
-	body.WriteString("## Review comments")
-	for i, c := range threads {
+	body.WriteString(existing)
+	if !strings.Contains("\n"+existing+"\n", "\n## Review comments\n") {
+		if existing != "" {
+			body.WriteString("\n\n")
+		}
+		body.WriteString("## Review comments")
+	}
+	for _, c := range threads {
 		text, err := threadMarkdown(c, baseURL)
 		if err != nil {
 			return "", err
 		}
 		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-		fmt.Fprintf(&body, "\n\n[Comment %d](%s/comments?thread=%s)\n\n> %s", i+1, baseURL, url.QueryEscape(c.ID), strings.ReplaceAll(text, "\n", "\n> "))
+		fmt.Fprintf(&body, "\n\n[View comment](%s/comments?thread=%s) · %s\n\n> %s", baseURL, url.QueryEscape(c.ID), c.Status, strings.ReplaceAll(text, "\n", "\n> "))
+		if body.Len() > 1<<20 {
+			return "", fmt.Errorf("todo body exceeds 1 MiB; send fewer comments or choose a shorter todo")
+		}
 	}
 	return body.String(), nil
 }
@@ -256,6 +263,11 @@ func threadMarkdown(comment comments.Comment, baseURL string) (string, error) {
 		return "", err
 	}
 	sections := []string{"## " + location(comment, tc) + anchorLabel(tc.selector)}
+	if code := tc.code; code.Kind == "diff-range" {
+		sections = append(sections, fmt.Sprintf("%s\n\nBase: `%s` · Head: `%s`", comment.Target.URI, code.BaseCommit, code.HeadCommit))
+	} else if code.Revision != "" {
+		sections = append(sections, fmt.Sprintf("%s\n\nRevision: `%s`", comment.Target.URI, code.Revision))
+	}
 	if patch := tc.selector.Patch; patch != nil && len(patch.Lines) > 0 {
 		sections = append(sections, "```\n"+strings.Join(patch.Lines, "\n")+"\n```")
 	}

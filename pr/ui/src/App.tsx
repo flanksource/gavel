@@ -946,7 +946,7 @@ export function App() {
             </div>
           </div>
         ) : activeTab === 'comments' ? (
-          <CommentsDetailPane query={comments} selectedId={selectedPath} local={hostControls} projectsLoaded={projectsLoaded} projectError={projectError} />
+          <CommentsDetailPane query={comments} projects={visibleProjects} selectedId={selectedPath} local={hostControls} projectsLoaded={projectsLoaded} projectError={projectError} />
         ) : activeTab === 'sessions' ? (
           <SessionsDetailPane query={agentSessions} selectedId={selectedPath} onOpenTodo={navigateTodo} onOpenProject={navigateSessionProject} />
         ) : activeTab === 'tasks' ? (
