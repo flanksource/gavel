@@ -76,18 +76,35 @@ func (r *Runner) addFixtureTasks(group task.TypedGroup[FixtureResult], parent co
 func (r *Runner) addDocumentTasks(group task.TypedGroup[FixtureResult], parent context.Context, file *FixtureNode, docs []*documentRun) ([]fileScope, []queuedFixture) {
 	var scopes []fileScope
 	byNode := map[*FixtureNode]queuedFixture{}
+	rebuild := map[*documentRun]bool{}
 	for _, doc := range docs {
 		doc.scope = NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{doc.node}), r.fileTraceEnv(file)))
 		doc.scope.recordsFile = nodeFile(file) + "#" + doc.name
+		if resume := r.options.Resume; resume != nil {
+			for _, need := range doc.needs {
+				doc.scope.resumed = doc.scope.resumed || rebuild[need]
+			}
+			rebuild[doc] = doc.scope.resumed
+			doc.node.Walk(func(node *FixtureNode) {
+				if step := node.Test.Step; step != nil && step.ID == resume.FromStep {
+					rebuild[doc] = true
+				}
+			})
+		}
 		scopes = append(scopes, fileScope{file: doc.node, scope: doc.scope, doc: doc})
+	}
+	for _, doc := range docs {
 		var nodes []*FixtureNode
 		doc.node.Walk(func(node *FixtureNode) { nodes = append(nodes, node) })
 		deps := doc.waitsFor()
-		for _, node := range nodes {
+		for i, node := range nodes {
 			env := r.envForNode(node)
 			env.scope = doc.scope
-			q := r.queueFixture(group, parent, node, doc.scope, documentStep(doc, node, r.fixtureTask(node, env)), deps)
+			run := documentStep(doc, node, r.fixtureTask(node, env), i == len(nodes)-1)
+			q := r.queueFixture(group, parent, node, doc.scope, run, deps)
+			doc.mu.Lock()
 			doc.tasks = append(doc.tasks, q.task.Task)
+			doc.mu.Unlock()
 			byNode[node] = q
 			deps = []*task.Task{q.task.Task}
 		}
@@ -100,12 +117,24 @@ func (r *Runner) addDocumentTasks(group task.TypedGroup[FixtureResult], parent c
 // documentStep runs one step of a DAG document: the document's needs and gate
 // are settled before its first step, and a failure in a failFast group
 // cancels the group's other documents.
-func documentStep(doc *documentRun, node *FixtureNode, run fixtureRun) fixtureRun {
+func documentStep(doc *documentRun, node *FixtureNode, run fixtureRun, last bool) fixtureRun {
 	return func(ctx flanksourceContext.Context, t *task.Task) (FixtureResult, error) {
 		doc.start()
 		result, err := run(ctx, t)
 		continues := node.Test.Step != nil && node.Test.Step.ContinueOnError
-		if doc.group != nil && doc.group.spec.FailFast && isFailureStatus(result.Status) && !continues {
+		failed := err != nil || (isFailureStatus(result.Status) && !continues)
+		if failed {
+			name := node.Name
+			if node.Test.Step != nil {
+				name = stepID(*node.Test)
+			}
+			doc.scope.MarkFailed(name)
+		}
+		if last {
+			doc.end()
+			failed = doc.result == "failure"
+		}
+		if doc.group != nil && doc.group.spec.FailFast && (failed || len(doc.errors()) > 0) {
 			doc.group.cancelOthers(doc)
 		}
 		return result, err

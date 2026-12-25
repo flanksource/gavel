@@ -20,12 +20,13 @@ type documentRun struct {
 	group *documentGroupRun
 	tasks []*task.Task
 
-	started sync.Once
-	ended   sync.Once
-	mu      sync.Mutex
-	errs    []error
-	result  string
-	outputs map[string]any
+	started  sync.Once
+	ended    sync.Once
+	mu       sync.Mutex
+	finished bool
+	errs     []error
+	result   string
+	outputs  map[string]any
 }
 
 // documentGroupRun is the documents of one DocumentGroup.
@@ -137,8 +138,12 @@ func (d *documentRun) start() {
 	d.started.Do(func() {
 		needs := map[string]any{}
 		var blocked []string
+		var status RunStatus
 		for _, need := range d.needs {
 			need.end()
+			status.Skipped = status.Skipped || need.result == "skipped"
+			status.Failed = status.Failed || need.result == "failure"
+			status.Cancelled = status.Cancelled || need.result == "cancelled"
 			needs[need.spec.ID] = map[string]any{"result": need.result, "outputs": need.outputs}
 			if need.result != "success" {
 				blocked = append(blocked, need.spec.ID+": "+need.result)
@@ -147,7 +152,7 @@ func (d *documentRun) start() {
 		if len(d.needs) > 0 {
 			d.scope.SetNeeds(needs)
 		}
-		if reason := d.gate(blocked); reason != "" {
+		if reason := d.gate(blocked, status); reason != "" {
 			d.scope.skipDocument(reason)
 		}
 	})
@@ -155,7 +160,7 @@ func (d *documentRun) start() {
 
 // gate is why the document is skipped, empty when it runs. A failed need
 // skips it unless its if: is status-aware; its if: then decides.
-func (d *documentRun) gate(blocked []string) string {
+func (d *documentRun) gate(blocked []string, status RunStatus) string {
 	needsFailed := "needs " + strings.Join(blocked, ", ")
 	if d.spec.If == "" {
 		if len(blocked) > 0 {
@@ -166,7 +171,7 @@ func (d *documentRun) gate(blocked []string) string {
 	if len(blocked) > 0 && !statusAwareIf(d.spec.If) {
 		return needsFailed
 	}
-	run, _, err := evalGate(d.spec.If, stepCELVars(nil, d.scope), RunStatus{Failed: len(blocked) > 0})
+	run, _, err := evalGate(d.spec.If, stepCELVars(nil, d.scope), status)
 	if err != nil {
 		d.fail(fmt.Errorf("document if: %s: %w", d.spec.If, err))
 		return "document if: " + d.spec.If + " did not evaluate"
@@ -195,7 +200,7 @@ func (d *documentRun) end() {
 	d.ended.Do(func() {
 		d.outputs = map[string]any{}
 		d.result = d.settle()
-		if d.result == "skipped" {
+		if d.scope.documentSkipped() || d.result == "cancelled" {
 			return
 		}
 		for name, text := range d.spec.Outputs {
@@ -213,12 +218,17 @@ func (d *documentRun) end() {
 // settle is the document's result as GitHub names a job's: skipped, cancelled,
 // failure or success.
 func (d *documentRun) settle() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.finished = true
 	switch {
+	case len(d.errs) > 0:
+		return "failure"
 	case d.scope.documentSkipped():
 		return "skipped"
 	case d.scope.RunStatus().Cancelled:
 		return "cancelled"
-	case d.scope.FailedStep() != "" || len(d.errors()) > 0:
+	case d.scope.FailedStep() != "":
 		return "failure"
 	}
 	for _, t := range d.tasks {
@@ -245,7 +255,11 @@ func (d *documentRun) renderOutput(text string) (string, error) {
 func (g *documentGroupRun) cancelOthers(d *documentRun) {
 	for _, member := range g.members {
 		if member != d {
-			member.scope.MarkCancelled(d.name + " failed")
+			member.mu.Lock()
+			if !member.finished {
+				member.scope.MarkCancelled(d.name + " failed")
+			}
+			member.mu.Unlock()
 		}
 	}
 }

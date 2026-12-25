@@ -131,14 +131,19 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		}
 		return nil, nil
 	}
-	// Narrow --failed before planning the offload, so the selection reaches the
-	// runner as explicit linters and files.
+	// Resolve --failed to explicit linters and files before planning the offload.
 	if opts.Failed != "" {
 		opts, err = lint.NarrowToFailed(opts)
 		if err != nil {
 			return nil, err
 		}
 	}
+	return executeLintCommand(lintResultOptions{Options: opts, Started: runStarted, ResultPipe: resultPipe, Stop: stop}, cancelRun)
+}
+
+func executeLintCommand(finished lintResultOptions, cancelRun context.CancelFunc) (value any, runErr error) {
+	opts := finished.Options
+	runCtx, runStarted := opts.Context, finished.Started
 	offload, err := planLintOffload(opts)
 	if err != nil {
 		return nil, err
@@ -180,12 +185,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		}
 	}
 
-	// Establish the effective git root the same way lint.Run does
-	// internally, so the post-run triage and snapshot blocks below operate
-	// on the git root of the (narrowed) first file.
-	// runOpts keeps the full (un-collapsed) file set so lint.Run fans out
-	// across every git root; opts collapses to the first group for the log line
-	// and the post-run bookkeeping.
+	// Run across all roots. Use the first group for logging, triage and snapshots.
 	runOpts := opts
 	groups := lint.GroupFilesByGitRoot(opts)
 	opts.WorkDir = groups[0].GitRoot
@@ -195,7 +195,13 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	}
 	logger.Infof("Running linters %s", opts.Pretty().ANSI())
 
-	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop, Trace: trace, Offload: offload}
+	finished.Server, finished.Options, finished.Files = uiServer, opts, lintScope(groups)
+	finished.Trace, finished.Offload = trace, offload
+	return runLintSelection(runOpts, finished)
+}
+
+func runLintSelection(runOpts LintOptions, finished lintResultOptions) (any, error) {
+	opts, offload, runCtx := finished.Options, finished.Offload, runOpts.Context
 	if runOpts.Prepare {
 		runOpts.Preparation = preparationSession()
 	}
@@ -211,7 +217,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		// document, so `--format json=FILE` never silently produces nothing.
 		return nil, testRunFailureValue(
 			testrunner.RunOptions{WorkDir: opts.WorkDir, Lint: true},
-			nil, nil, runStarted, err,
+			nil, nil, finished.Started, err,
 		)
 	}
 

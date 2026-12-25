@@ -158,15 +158,11 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 			group.Cancel()
 		}
 	}()
-	var allResults []*linters.LinterResult
-	var lintTasks []clickytask.TypedTask[*linters.LinterResult]
-	var schedule []func()
+	plan := lintPlan{progress: &lintProgress{report: opts.Progress}, root: lintGitRoot(opts.WorkDir), explicit: explicit, single: len(requestedLinters) == 1}
 	ctx := opts.Context
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	groupGitRoot := lintGitRoot(opts.WorkDir)
-	progress := &lintProgress{report: opts.Progress}
 	if opts.Prepare && opts.Preparation == nil {
 		opts.Preparation = prepare.NewSession(nil)
 	}
@@ -188,111 +184,132 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 			continue
 		}
 
-		anyScheduled := false
-		skipReason := ""
-		var scheduledRoots []string
-		for _, inv := range invocations {
-			if len(opts.Files) == 0 && isInvocationCovered(inv, scheduledRoots) {
-				logger.V(2).Infof("Skipping %s at %s: covered by scheduled ancestor", linter.Name(), inv.projectRoot)
-				continue
-			}
-			opts, projectCfg, exclusions, timeout, err := inv.configuration(opts)
-			if err != nil {
-				return nil, err
-			}
-			if ok, reason := shouldSelectLinter(inv.projectRoot, projectCfg, linter, explicit); !ok {
-				logger.V(2).Infof("Skipping %s at %s: %s", linter.Name(), inv.projectRoot, reason)
-				if linter.Name() == "betterleaks" && !anyScheduled {
-					allResults = append(allResults, &linters.LinterResult{
-						Linter:  linter.Name(),
-						Skipped: true,
-						Error:   reason,
-					})
-				}
-				continue
-			}
-			inv, scopes, err := scopeInvocation(inv, opts)
-			if err != nil {
-				return nil, err
-			}
-			if inv.skip {
-				logger.V(2).Infof("Skipping %s at %s: no requested file matches its includes", linter.Name(), inv.projectRoot)
-				continue
-			}
-			if opts.Prepare {
-				inv.environment, err = opts.Preparation.Ensure(ctx, prepare.Target{Category: "lint", Name: linter.Name(), WorkDir: inv.projectRoot, Root: groupGitRoot, Config: projectCfg})
-				if err != nil {
-					return nil, err
-				}
-			}
-			executable, reason, err := inv.resolveExecutable(ctx, groupGitRoot, projectCfg, false)
-			if err != nil {
-				allResults = append(allResults, &linters.LinterResult{Linter: linter.Name(), WorkDir: inv.projectRoot, Error: err.Error()})
-				anyScheduled = true
-				continue
-			}
-			if reason != "" {
-				logger.V(2).Infof("Skipping %s at %s: %s", linter.Name(), inv.projectRoot, reason)
-				if skipReason == "" {
-					skipReason = reason
-				}
-				continue
-			}
+		if err := plan.schedule(ctx, opts, linter, invocations); err != nil {
+			return nil, err
+		}
+	}
+	return plan.run(group, opts)
+}
 
-			runOpts := linters.RunOptions{Schema: opts.Schema, RemoteSchemas: opts.RemoteSchemas, SchemaExplicit: opts.OptionFields["schema"],
-				Scopes:               scopes,
-				RuleExclusions:       exclusions,
-				NativeRuleExclusions: exclusions.NativeFor(linter.Name(), len(requestedLinters) == 1),
-				WorkDir:              inv.projectRoot, ConfigDir: opts.ConfigDir,
-				Executable: executable,
-				Files:      inv.files,
-				Ignores:    opts.Ignore, Generated: opts.Generated, Tags: opts.Tags,
-				Fix:     opts.Fix,
-				NoCache: opts.NoCache,
-				Timeout: timeout, Runtime: (processruntime.Options{Env: inv.environment.Variables()}).Merge(opts.Runtime),
-				ForceJSON: true,
-				ExtraArgs: opts.PassThroughArgs,
-				OutputTee: opts.OutputTee,
-			}
+type lintPlan struct {
+	progress         *lintProgress
+	root             string
+	explicit, single bool
+	results          []*linters.LinterResult
+	jobs             []lintJob
+}
 
-			invCopy := inv
-			optsCopy := runOpts
-			parentCtx := opts.Context
-			progress.scheduled()
-			schedule = append(schedule, func() {
-				lintTasks = append(lintTasks, group.Add(linter.Name(), func(ctx commonsContext.Context, t *clickytask.Task) (*linters.LinterResult, error) {
-					runCtx := mergeContexts(ctx, parentCtx)
-					result := linters.RunLinterWithTask(runCtx, t, invCopy.linter, optsCopy)
-					result.WorkDir = invCopy.projectRoot
-					if invCopy.configDir != "" {
-						linters.FilterViolationsByUserScope([]*linters.LinterResult{result}, invCopy.projectRoot, configScopes(invCopy, nil))
-					}
-					progress.finished()
-					return result, nil
-				}))
-			})
-			scheduledRoots = append(scheduledRoots, inv.projectRoot)
+type lintJob struct {
+	inv    linterInvocation
+	opts   linters.RunOptions
+	parent context.Context
+}
+
+func (p *lintPlan) schedule(ctx context.Context, opts Options, linter linters.Linter, invocations []linterInvocation) error {
+	anyScheduled := false
+	skipReason := ""
+	var scheduledRoots []string
+	for _, inv := range invocations {
+		if len(opts.Files) == 0 && isInvocationCovered(inv, scheduledRoots) {
+			logger.V(2).Infof("Skipping %s at %s: covered by scheduled ancestor", linter.Name(), inv.projectRoot)
+			continue
+		}
+		opts, projectCfg, exclusions, timeout, err := inv.configuration(opts)
+		if err != nil {
+			return err
+		}
+		if ok, reason := shouldSelectLinter(inv.projectRoot, projectCfg, linter, p.explicit); !ok {
+			logger.V(2).Infof("Skipping %s at %s: %s", linter.Name(), inv.projectRoot, reason)
+			if linter.Name() == "betterleaks" && !anyScheduled {
+				p.results = append(p.results, &linters.LinterResult{
+					Linter:  linter.Name(),
+					Skipped: true,
+					Error:   reason,
+				})
+			}
+			continue
+		}
+		inv, scopes, err := scopeInvocation(inv, opts)
+		if err != nil {
+			return err
+		}
+		if inv.skip {
+			logger.V(2).Infof("Skipping %s at %s: no requested file matches its includes", linter.Name(), inv.projectRoot)
+			continue
+		}
+		if opts.Prepare {
+			inv.environment, err = opts.Preparation.Ensure(ctx, prepare.Target{Category: "lint", Name: linter.Name(), WorkDir: inv.projectRoot, Root: p.root, Config: projectCfg})
+			if err != nil {
+				return err
+			}
+		}
+		executable, reason, err := inv.resolveExecutable(ctx, p.root, projectCfg, false)
+		if err != nil {
+			p.results = append(p.results, &linters.LinterResult{Linter: linter.Name(), WorkDir: inv.projectRoot, Error: err.Error()})
 			anyScheduled = true
+			continue
 		}
-		if !anyScheduled && skipReason != "" {
-			allResults = append(allResults, &linters.LinterResult{
-				Linter:  linter.Name(),
-				Skipped: true,
-				Error:   skipReason,
-			})
+		if reason != "" {
+			logger.V(2).Infof("Skipping %s at %s: %s", linter.Name(), inv.projectRoot, reason)
+			if skipReason == "" {
+				skipReason = reason
+			}
+			continue
 		}
-	}
 
-	for _, start := range schedule {
-		start()
+		runOpts := linters.RunOptions{Schema: opts.Schema, RemoteSchemas: opts.RemoteSchemas, SchemaExplicit: opts.OptionFields["schema"],
+			Scopes:               scopes,
+			RuleExclusions:       exclusions,
+			NativeRuleExclusions: exclusions.NativeFor(linter.Name(), p.single),
+			WorkDir:              inv.projectRoot, ConfigDir: opts.ConfigDir,
+			Executable: executable,
+			Files:      inv.files,
+			Ignores:    opts.Ignore, Generated: opts.Generated, Tags: opts.Tags,
+			Fix:     opts.Fix,
+			NoCache: opts.NoCache,
+			Timeout: timeout, Runtime: (processruntime.Options{Env: inv.environment.Variables()}).Merge(opts.Runtime),
+			ForceJSON: true,
+			ExtraArgs: opts.PassThroughArgs,
+			OutputTee: opts.OutputTee,
+		}
+
+		p.progress.scheduled()
+		p.jobs = append(p.jobs, lintJob{inv: inv, opts: runOpts, parent: opts.Context})
+		scheduledRoots = append(scheduledRoots, inv.projectRoot)
+		anyScheduled = true
 	}
+	if !anyScheduled && skipReason != "" {
+		p.results = append(p.results, &linters.LinterResult{
+			Linter:  linter.Name(),
+			Skipped: true,
+			Error:   skipReason,
+		})
+	}
+	return nil
+}
+
+func (p *lintPlan) run(group clickytask.TypedGroup[*linters.LinterResult], opts Options) ([]*linters.LinterResult, error) {
+	var lintTasks []clickytask.TypedTask[*linters.LinterResult]
+	for _, job := range p.jobs {
+		lintTasks = append(lintTasks, group.Add(job.inv.linter.Name(), func(ctx commonsContext.Context, t *clickytask.Task) (*linters.LinterResult, error) {
+			runCtx := mergeContexts(ctx, job.parent)
+			result := linters.RunLinterWithTask(runCtx, t, job.inv.linter, job.opts)
+			result.WorkDir = job.inv.projectRoot
+			if job.inv.configDir != "" {
+				linters.FilterViolationsByUserScope([]*linters.LinterResult{result}, job.inv.projectRoot, configScopes(job.inv, nil))
+			}
+			p.progress.finished()
+			return result, nil
+		}))
+	}
+	allResults := p.results
 	if len(lintTasks) == 0 && len(allResults) == 0 && opts.Selection.Active() {
 		logger.Infof("Change selection: no applicable lint work")
 	}
 	// Wait for the entire group (handles dynamically queued tasks and the
 	// concurrency semaphore correctly) before harvesting individual results.
 	group.WaitFor()
-	if err := progress.done(); err != nil {
+	if err := p.progress.done(); err != nil {
 		return nil, err
 	}
 	for _, task := range lintTasks {

@@ -3,6 +3,7 @@ package fixtures
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"time"
@@ -102,6 +103,101 @@ func runDAGFile(body string) map[string]FixtureResult {
 }
 
 var _ = Describe("fixture documents as a DAG", func() {
+	const serial = "group: { name: matrix, failFast: true, maxParallel: 1 }\n"
+	It("initializes every sibling before an immediate failure", func() {
+		recorder := useDAGKind()
+		body := "kind: Fixture\nid: first\n" + serial + "steps: [{id: fail, kind: dag-step, fail: true}]\n"
+		for i := range 100 {
+			body += fmt.Sprintf("---\nkind: Fixture\nid: cell%d\n%ssteps: [{id: step%d, kind: dag-step}]\n", i, serial, i)
+		}
+		Expect(runDAGFile(body)["step99"].Status).To(Equal(task.StatusSKIP))
+		Expect(recorder.executed()).To(Equal([]string{"fail"}))
+	})
+
+	DescribeTable("fails a document before releasing the next member", func(extra string) {
+		useDAGKind()
+		results := runDAGFile("kind: Fixture\nid: first\n" + serial + extra + "steps: [{id: one, kind: dag-step}]\n---\nkind: Fixture\nid: second\n" + serial + `steps: [{id: two, kind: dag-step}]
+---
+kind: Fixture
+id: report
+needs: [first]
+if: failure()
+steps: [{id: notify, kind: dag-step}]
+`)
+		Expect(results["two"].Status).To(Equal(task.StatusSKIP))
+		Expect(results["notify"].Status).To(Equal(task.StatusPASS))
+	}, Entry("invalid gate", "if: 'invalid('\n"), Entry("invalid output", "outputs: {bad: '{{'}\n"))
+
+	It("preserves completed results and distinguishes cancelled and skipped needs", func() {
+		recorder := useDAGKind()
+		runDAGFile(`kind: Fixture
+id: a
+` + serial + `steps: [{id: one, kind: dag-step}]
+---
+kind: Fixture
+id: b
+` + serial + `steps: [{id: two, kind: dag-step, fail: true}]
+---
+kind: Fixture
+id: c
+` + serial + `steps: [{id: three, kind: dag-step}]
+---
+kind: Fixture
+id: report
+needs: [a,b]
+if: always()
+steps: [{id: check, kind: dag-step, if: "needs.a.result == 'success' && needs.b.result == 'failure'"}]
+---
+kind: Fixture
+id: cleanup
+needs: [c]
+if: cancelled()
+steps: [{id: tidy, kind: dag-step}]
+---
+kind: Fixture
+id: blocked
+needs: [b]
+steps: [{id: skip, kind: dag-step}]
+---
+kind: Fixture
+id: alert
+needs: [blocked]
+if: failure()
+steps: [{id: notify, kind: dag-step}]
+---
+kind: Fixture
+id: celebrate
+needs: [blocked]
+if: success()
+steps: [{id: publish, kind: dag-step}]
+`)
+		Expect(recorder.executed()).To(ConsistOf("one", "two", "check", "tidy"))
+	})
+
+	It("reruns transitive dependents on resume", func() {
+		recorder := useDAGKind()
+		path := writeDocument("dag.fixture.yaml", `kind: Fixture
+id: build
+steps: [{id: compile, kind: dag-step}]
+---
+kind: Fixture
+id: test
+needs: [build]
+steps: [{id: unit, kind: dag-step}]
+---
+kind: Fixture
+id: deploy
+needs: [test]
+steps: [{id: ship, kind: dag-step}]
+`)
+		runner, err := NewRunner(RunnerOptions{Paths: []string{path}, WorkDir: filepath.Dir(path), MaxWorkers: 4,
+			Resume: &Resume{FromStep: "compile", Prior: map[string]PriorStep{"unit": {}, "ship": {}}}})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = runner.Run()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.executed()).To(Equal([]string{"compile", "unit", "ship"}))
+	})
+
 	It("runs a document after the ones it needs, reading their result and outputs", func() {
 		recorder := useDAGKind()
 		results := runDAGFile(`kind: Fixture
