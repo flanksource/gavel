@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/testrunner/runners"
@@ -38,7 +39,10 @@ func (t Target) planProject(family, dir string) ([]Step, error) {
 		if err != nil {
 			return nil, err
 		}
-	} else if family != "" || len(configured) > 0 {
+	} else if len(configured) > 0 {
+		// Configured commands can use any of the project's toolchains.
+		steps = append(steps, t.toolchain(dir, ""))
+	} else if family != "" {
 		steps = append(steps, t.toolchain(dir, family))
 	}
 	if set && len(configured) == 0 {
@@ -53,11 +57,14 @@ func (t Target) planProject(family, dir string) ([]Step, error) {
 				return nil, err
 			}
 		}
-		tools, err := t.goTools(dir, g.commands)
-		if err != nil {
-			return nil, err
+		// A module's tools are for its generators and configured commands. Tests and linters call none.
+		if set || len(g.commands) > 0 {
+			tools, err := t.goTools(dir, g.commands)
+			if err != nil {
+				return nil, err
+			}
+			steps = append(steps, tools...)
 		}
-		steps = append(steps, tools...)
 		if !set {
 			return t.goGenerateSteps(dir, g, steps)
 		}
@@ -100,7 +107,7 @@ func (t Target) nodeToolchainSteps(dir string) ([]Step, error) {
 }
 
 func (t Target) toolchain(dir, family string) Step {
-	return Step{Name: t.label("toolchains", dir), Command: "deps use " + dir, dir: dir, provision: true, family: family}
+	return Step{Name: t.label("toolchains", dir), Command: strings.TrimSpace("deps use " + dir + " " + family), dir: dir, provision: true, family: family}
 }
 
 func (t Target) label(name, dir string) string {

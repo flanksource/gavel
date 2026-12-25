@@ -30,6 +30,17 @@ var _ = Describe("proxyWorkspaceRequest", func() {
 		}))
 	})
 
+	It("forwards what a job runs, and refuses it on another operation or with an invalid name", func() {
+		req, err := proxyWorkspaceRequest([]string{"job", "acme/app", ref, "--target", "go test", "--target", "golangci-lint", "--toolchain", "go"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req).To(Equal(proxyRequest{Op: "job", Repo: "acme/app", Ref: ref,
+			Select: &job.Selection{Targets: []string{"go test", "golangci-lint"}, Toolchains: []string{"go"}}}))
+		_, err = proxyWorkspaceRequest([]string{"sync", "acme/app", "main-0d6e40", ref, "--target", "ginkgo"})
+		Expect(err).To(MatchError(ContainSubstring("takes no --target")))
+		_, err = proxyWorkspaceRequest([]string{"job", "acme/app", ref, "--target", "../ginkgo"})
+		Expect(err).To(MatchError(ContainSubstring("invalid framework")))
+	})
+
 	It("refuses links on an operation that checks nothing out", func() {
 		_, err := proxyWorkspaceRequest([]string{"rm", "acme/app", "main-0d6e40", "--link", "../lib=acme/lib@" + sha})
 		Expect(err).To(HaveOccurred())

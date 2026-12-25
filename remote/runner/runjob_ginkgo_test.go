@@ -43,6 +43,7 @@ func (dialExecer) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, err
 // in this process, with a child that writes result and serves its UI on the
 // pre-bound listener until it is stopped.
 type jobRunner struct {
+	selection *job.Selection
 	runnerapi.Runner
 	result     testui.Snapshot
 	synced     string
@@ -75,10 +76,26 @@ func (r *jobRunner) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, e
 }
 
 // Job syncs local into the runner's one workspace, counting releases.
-func (r *jobRunner) Job(_ context.Context, local string) (JobWorkspace, error) {
-	r.synced = local
+func (r *jobRunner) Job(_ context.Context, local string, selection *job.Selection) (JobWorkspace, error) {
+	r.synced, r.selection = local, selection
 	return JobWorkspace{Runner: r, Release: func(context.Context) error { r.released++; return r.releaseErr }, NodeLinks: r.nodeLinks}, nil
 }
+
+var _ = Describe("Job selection", func() {
+	DescribeTable("names the targets and the toolchains they run on", func(j job.Job, want *job.Selection, args []string) {
+		selection := selectionOf(j)
+		Expect(selection).To(Equal(want))
+		Expect(selection.Args()).To(Equal(args))
+	},
+		Entry("a lint", job.Job{Linters: []string{"golangci-lint", "betterleaks"}},
+			&job.Selection{Targets: []string{"golangci-lint", "betterleaks"}, Toolchains: []string{"go"}},
+			[]string{"--target", "golangci-lint", "--target", "betterleaks", "--toolchain", "go"}),
+		Entry("tests of two languages", job.Job{Frameworks: []string{"go test", "ginkgo", "vitest"}},
+			&job.Selection{Targets: []string{"go test", "ginkgo", "vitest"}, Toolchains: []string{"go", "node"}},
+			[]string{"--target", "go test", "--target", "ginkgo", "--target", "vitest", "--toolchain", "go", "--toolchain", "node"}),
+		Entry("a job that lets the runner detect them", job.Job{}, nil, nil),
+	)
+})
 
 // jobResolver resolves its one runner, or refuses to when there is none.
 type jobResolver struct {

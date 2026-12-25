@@ -37,10 +37,13 @@ type proxyRequest struct {
 	Base        *job.SourceBase   `json:",omitempty"`
 	// Links are a job or sync request's linked checkouts, which gavel-proxy
 	// checks out beside the source as `__workspace --link` does.
-	Links   []job.Link `json:",omitempty"`
-	Success bool       `json:",omitempty"`
-	Apply   bool       `json:",omitempty"`
-	Force   bool       `json:",omitempty"`
+	Links []job.Link `json:",omitempty"`
+	// Select names what a job request runs. gavel-proxy prepares only that; one that does not read it
+	// prepares everything.
+	Select  *job.Selection `json:",omitempty"`
+	Success bool           `json:",omitempty"`
+	Apply   bool           `json:",omitempty"`
+	Force   bool           `json:",omitempty"`
 }
 
 type proxyFrame struct {

@@ -43,7 +43,7 @@ var _ = DescribeTable("Git sync progress", func(stable, ssh bool) {
 		} else {
 			r = containerGitRemote(GinkgoT().TempDir())
 		}
-		ws, err := r.Job(ctx, local)
+		ws, err := r.Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(ws.Release, ctx)
 	}

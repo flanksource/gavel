@@ -135,7 +135,7 @@ var _ = Describe("a container runner's git workspaces", func() {
 		var srcs []string
 		var releases []func(context.Context) error
 		for range 2 {
-			ws, err := r.Job(ctx, local)
+			ws, err := r.Job(ctx, local, nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(filepath.Join(ws.Runner.SourceDir(), "main.go")).To(BeAnExistingFile())
 			srcs, releases = append(srcs, ws.Runner.SourceDir()), append(releases, ws.Release)
@@ -169,7 +169,7 @@ var _ = Describe("a container runner's git workspaces", func() {
 		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
 		r := containerGitRemote(root)
 		bare := filepath.Join(root, "repos", "acme", "app.git")
-		_, err := r.Job(ctx, local)
+		_, err := r.Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		stale := filepath.Join(bare, "index.lock")
 		writeFiles(bare, map[string]string{"index.lock": ""})
@@ -177,7 +177,7 @@ var _ = Describe("a container runner's git workspaces", func() {
 
 		Expect(os.Chmod(filepath.Join(root, "jobs", "acme", "app"), 0o555)).To(Succeed())
 		DeferCleanup(os.Chmod, filepath.Join(root, "jobs", "acme", "app"), os.FileMode(0o755))
-		_, err = r.Job(ctx, local)
+		_, err = r.Job(ctx, local, nil)
 		Expect(err).To(MatchError(ContainSubstring("add job workspace")))
 		Expect(gitOut(bare, "for-each-ref", "refs/gavel/")).To(BeEmpty(), "the failed job's offload ref is dropped")
 		Expect(stale).NotTo(BeAnExistingFile())
@@ -186,12 +186,12 @@ var _ = Describe("a container runner's git workspaces", func() {
 	It("sweeps job workspaces unused for 48h before the next job", func() {
 		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
 		r := containerGitRemote(root)
-		old, err := r.Job(ctx, local)
+		old, err := r.Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		abandoned := filepath.Dir(old.Runner.SourceDir())
 		Expect(os.Chtimes(abandoned, time.Now().Add(-49*time.Hour), time.Now().Add(-49*time.Hour))).To(Succeed())
 
-		current, err := r.Job(ctx, local)
+		current, err := r.Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(abandoned).NotTo(BeADirectory())
 		worktrees := gitOut(filepath.Join(root, "repos", "acme", "app.git"), "worktree", "list")
@@ -282,7 +282,7 @@ var _ = Describe("an rsync runner's jobs", func() {
 		for range 2 {
 			jobs.Go(func() {
 				defer GinkgoRecover()
-				ws, err := r.Job(context.Background(), "/work/app")
+				ws, err := r.Job(context.Background(), "/work/app", nil)
 				Expect(err).NotTo(HaveOccurred())
 				record("done " + ws.Runner.SourceDir())
 				Expect(ws.Release(context.Background())).To(Succeed())
@@ -299,7 +299,7 @@ var _ = Describe("an rsync runner's jobs", func() {
 		r.jobs <- struct{}{}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
-		_, err := r.Job(ctx, "/work/app")
+		_, err := r.Job(ctx, "/work/app", nil)
 		Expect(err).To(MatchError(ContainSubstring("remote runner linux: wait for the job running on it: context deadline exceeded")))
 	})
 })

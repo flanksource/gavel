@@ -105,7 +105,7 @@ func proxyWorkspaceRequest(args []string) (proxyRequest, error) {
 		return proxyRequest{}, err
 	}
 	verb, pos, base := a.verb, a.positional, a.base
-	req := proxyRequest{Op: verb, Base: base, Links: a.links}
+	req := proxyRequest{Op: verb, Base: base, Links: a.links, Select: a.selection}
 	n := len(pos)
 	switch {
 	case verb == "list" && n <= 1 && base == nil:

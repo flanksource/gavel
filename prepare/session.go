@@ -27,8 +27,8 @@ type Session struct {
 	ReportPlan func(context.Context, []Step, Execute) error
 	report     StepReporter
 	mu         sync.Mutex
-	tools      map[string]projectenv.Result
-	done       map[string]string // completed step to the installed bin directory, if any
+	tools      map[string]projectenv.Result // by the provisioning step's key
+	done       map[string]string            // completed step to the installed bin directory, if any
 	plans      map[string][]Step
 }
 
@@ -157,8 +157,8 @@ func (s *Session) plan(target Target) ([]Step, error) {
 		step := &steps[i]
 		step.Project = target.projectLabel(step.dir)
 		if step.provision {
-			step.key = step.dir
-			sources = append(sources, step.dir)
+			step.key = step.dir + "\x00" + step.family
+			sources = append(sources, step.key)
 			continue
 		}
 		id, err := json.Marshal([]any{step.dir, step.Command, step.cache, sources})
@@ -172,7 +172,7 @@ func (s *Session) plan(target Target) ([]Step, error) {
 }
 
 func (s *batch) provision(ctx context.Context, target Target, step Step, inherited projectenv.Result) (projectenv.Result, error) {
-	if result, ok := s.tools[step.dir]; ok {
+	if result, ok := s.tools[step.key]; ok {
 		return result, nil
 	}
 	var result projectenv.Result
@@ -181,7 +181,7 @@ func (s *batch) provision(ctx context.Context, target Target, step Step, inherit
 		return status, err
 	})
 	if err == nil {
-		s.tools[step.dir] = result
+		s.tools[step.key] = result
 		s.done[step.key] = ""
 	}
 	return result, err

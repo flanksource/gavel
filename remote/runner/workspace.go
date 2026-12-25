@@ -173,6 +173,8 @@ type WorkspaceRequest struct {
 	// Links are the linked checkouts a job workspace checks out beside its
 	// src, already pushed.
 	Links []LinkedSnapshot
+	// Select names what a job workspace is for; nil prepares it for everything.
+	Select *job.Selection
 	// Alias is the main checkout's directory name, linked to src beside the
 	// Links so their own ../<Alias> refs resolve; a container runner's job
 	// workspace with Links needs it (an ssh runner's server names its own).

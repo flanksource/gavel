@@ -43,7 +43,7 @@ func prepareToolchain(ctx context.Context, target Target, cache string, step Ste
 		if step.inherits {
 			return installWithInheritedTools(ctx, step.dir, inherited, out)
 		}
-		return useToolchains(ctx, step.dir, out)
+		return useToolchains(ctx, step.dir, step.family, out)
 	}
 	if spec == nil {
 		result, err := install(out)

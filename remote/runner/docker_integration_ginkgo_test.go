@@ -110,7 +110,7 @@ var _ = Describe("docker runners", Label("docker"), Ordered, func() {
 		r := &Remote{cfg: cfg, driver: driver, transport: transport, syncer: gitSyncer{transport}, caps: caps,
 			keys: knownKeys(WorkspaceKey{Repo: "acme/widgets", Name: "main-0d6e40"}), up: &sync.Mutex{}}
 
-		ws, err := r.Job(ctx, goLinkedCheckouts(absolute))
+		ws, err := r.Job(ctx, goLinkedCheckouts(absolute), nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(ws.Release, ctx)
 		code, err := ws.Runner.Exec(ctx, runnerapi.ExecRequest{Argv: []string{"go", "test", "./..."}, Env: map[string]string{"GOTOOLCHAIN": "local"},
