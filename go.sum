@@ -70,8 +70,8 @@ github.com/Masterminds/squirrel v1.5.4/go.mod h1:NNaOrjSoIDfDA40n7sr2tPNZRfjzjA4
 github.com/Microsoft/go-winio v0.5.2/go.mod h1:WpS1mjBmmwHBEWmogvA2mj8546UReBk4v8QkMxJ6pZY=
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
-github.com/ProtonMail/go-crypto v1.3.0 h1:ILq8+Sf5If5DCpHQp4PbZdS1J7HDFRXz/+xKBiRGFrw=
-github.com/ProtonMail/go-crypto v1.3.0/go.mod h1:9whxjD8Rbs29b4XWbB8irEcE8KHMqaR2e7GWU1R+/PE=
+github.com/ProtonMail/go-crypto v1.5.2 h1:cucYnvqcY7UOXVD//mSyjeaPY0SSN3v5cDkYPxumINk=
+github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7AhUIduq5sjzzCo=
 github.com/TomOnTime/utfutil v1.0.0 h1:/0Ivgo2OjXJxo8i7zgvs7ewSFZMLwCRGm3P5Umowb90=
 github.com/TomOnTime/utfutil v1.0.0/go.mod h1:l9lZmOniizVSuIliSkEf87qivMRlSNzbdBFKjuLRg1c=
 github.com/agext/levenshtein v1.2.3 h1:YB2fHEn0UJagG8T1rrWknE3ZQzWM06O8AMAatNn7lmo=
@@ -345,8 +345,8 @@ github.com/flanksource/commons-db/recordstore v0.1.138 h1:cYeqO2uruwISo2VTB0YhzE
 github.com/flanksource/commons-db/recordstore v0.1.138/go.mod h1:ukkSkPD5t33LS/g+CLin5tsQXrhFMCGvq06zhc35a28=
 github.com/flanksource/commons-db/tracing v0.1.129 h1:6Svqh1n/jH4SO47MPvNmO1g4o2P54xg3TqcWVbpCzlE=
 github.com/flanksource/commons-db/tracing v0.1.129/go.mod h1:ZkaN9SRC49/w3LXm5NKp7XAWTjQ2N46J1RxB947i9Co=
-github.com/flanksource/deps v1.0.63 h1:w1rLjOyyKSmQ150ip4hXQJPYZYvLboiKEkal/Co9Ujk=
-github.com/flanksource/deps v1.0.63/go.mod h1:MOp0FlKEtZwQrBfbQAM+LHViOOGjHs1LCGs0d3BWzAc=
+github.com/flanksource/deps v1.0.69-0.20261225003136-c948f930f871 h1:vHqUEbyr2sSnvIBOiqxN+AwnSYsKMzTAoqqZd241bc4=
+github.com/flanksource/deps v1.0.69-0.20261225003136-c948f930f871/go.mod h1:rBBNxlqDrrPW9K/YKIHp0FVa4il8ump9L3L5De4LsbY=
 github.com/flanksource/deps/start v1.0.58 h1:Y3IgaKns221HUzWoycGa6ve2xFuMv5oNVnzRnjoD9yI=
 github.com/flanksource/deps/start v1.0.58/go.mod h1:RmxKn2SLY7dOPRBSCpArWSh5QcImkdYzcDW9FsSqjfU=
 github.com/flanksource/gomplate/v4 v4.0.15 h1:Nu1dLz/U7ebq3WJ9qjsqZNma3KZWjWCQFahWgeWp8Ng=
