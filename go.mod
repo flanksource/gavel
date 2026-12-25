@@ -28,7 +28,7 @@ require (
 	github.com/flanksource/commons-db/cmd/query v0.1.129
 	github.com/flanksource/commons-db/recordstore v0.1.138
 	github.com/flanksource/commons-db/tracing v0.1.129
-	github.com/flanksource/deps v1.0.63
+	github.com/flanksource/deps v1.0.69-0.20261225003136-c948f930f871
 	github.com/flanksource/deps/start v1.0.58
 	github.com/flanksource/gavel/sdk v0.1.1
 	github.com/flanksource/gomplate/v4 v4.0.15
@@ -116,7 +116,7 @@ require (
 	github.com/Masterminds/goutils v1.1.1 // indirect
 	github.com/Masterminds/squirrel v1.5.4 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
-	github.com/ProtonMail/go-crypto v1.3.0 // indirect
+	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/TomOnTime/utfutil v1.0.0 // indirect
 	github.com/agext/levenshtein v1.2.3 // indirect
 	github.com/agnivade/levenshtein v1.2.1 // indirect
