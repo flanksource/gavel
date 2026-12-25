@@ -4,10 +4,15 @@ import (
 	"cmp"
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
+	"testing/fstest"
 
+	"github.com/flanksource/captain/migrations"
+	commonsdb "github.com/flanksource/commons-db/db"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/sqlglot-go/database/migrate"
 	"github.com/flanksource/sqlglot-go/database/migrate/scripts"
@@ -23,15 +28,13 @@ var schemaFS embed.FS
 //go:embed schema/tables/*.hcl schema/definitions/*.sql schema/scripts/*.sql
 var hostedSchemaFS embed.FS
 
-// schemaExclusions are objects Gavel's schema must neither compare nor drop:
-// those Captain and the artifact store own, and constraints and sequences
-// installed by scripts because HCL cannot declare them.
+// schemaExclusions are objects the shared apply must neither compare nor drop,
+// besides those Captain's bundle names: what the artifact store owns, and
+// constraints and sequences installed by scripts because HCL cannot declare them.
 //
-// Functions, views and triggers in the schema that match no exclusion and are
-// not declared in schema/definitions are dropped. captain_* also covers every
-// trigger on a Captain table, whatever its name.
+// Functions, views and triggers in the schema that match no exclusion and that
+// neither Captain nor schema/definitions declares are dropped.
 var schemaExclusions = []string{
-	"captain_*",
 	"artifacts", // Managed by commons-db/artifact/schema.
 	// Installed by 151_tenancy_local_org.sql.
 	"todo_workspaces.todo_workspaces_org_id_fkey",
@@ -68,6 +71,62 @@ var scriptAliases = map[string]string{
 	"090_prepare_runtime_state.sql": "110_todo_projection_functions.sql",
 }
 
+// schemaScope is the name schema_migration_scripts records Captain's and Gavel's
+// scripts under since they share one apply. Before that Captain's had their own.
+const schemaScope = "gavel"
+
+// schemaBundle is what one migrate.Apply needs to bring Captain's and Gavel's
+// tables, definitions and scripts up to date together.
+type schemaBundle struct {
+	Files   fstest.MapFS
+	Sources map[string]scripts.Source
+	Exclude []string
+}
+
+// newSchemaBundle merges Captain's schema files with Gavel's. Neither may hold a
+// path or a script name of the other, which would replace or skip a file.
+func newSchemaBundle(hosted bool) (schemaBundle, error) {
+	captain, err := migrations.Bundle(migrations.DefaultSchema)
+	if err != nil {
+		return schemaBundle{}, fmt.Errorf("read Captain schema: %w", err)
+	}
+	gavel, sources, err := gavelSchema(hosted)
+	if err != nil {
+		return schemaBundle{}, fmt.Errorf("read Gavel schema: %w", err)
+	}
+	bundle := schemaBundle{
+		Files:   fstest.MapFS{},
+		Sources: map[string]scripts.Source{},
+		Exclude: slices.Concat(captain.Exclude, schemaExclusions),
+	}
+	for _, files := range []fs.FS{captain.FS, gavel} {
+		if err := fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			if _, taken := bundle.Files[path]; taken {
+				return fmt.Errorf("both Captain and Gavel have a schema file %s", path)
+			}
+			data, err := fs.ReadFile(files, path)
+			bundle.Files[path] = &fstest.MapFile{Data: data}
+			return err
+		}); err != nil {
+			return schemaBundle{}, err
+		}
+	}
+	ids := map[string]string{}
+	for _, part := range []map[string]scripts.Source{captain.ScriptSources, sources} {
+		for path, source := range part {
+			if other, taken := ids[source.ID]; taken {
+				return schemaBundle{}, fmt.Errorf("schema scripts %s and %s are both recorded as %s", other, path, source.ID)
+			}
+			ids[source.ID] = path
+			bundle.Sources[path] = source
+		}
+	}
+	return bundle, nil
+}
+
 // gavelSchema returns the files of Gavel's schema (tables, definitions and
 // scripts) and the name each script is recorded under in
 // schema_migration_scripts: its path below scripts/, as before the scripts moved
@@ -87,25 +146,80 @@ func gavelSchema(hosted bool) (fs.FS, map[string]scripts.Source, error) {
 			return err
 		}
 		id := strings.TrimPrefix(path, "scripts/")
-		sources[path] = scripts.Source{ID: id, Name: cmp.Or(scriptAliases[id], id), Path: id}
+		// Scripts run in name order. The prefix keeps Gavel's after Captain's,
+		// whose backfills some of them read: "102_" sorts before "50_".
+		sources[path] = scripts.Source{ID: id, Name: cmp.Or(scriptAliases[id], "gavel/"+id), Path: id}
 		return nil
 	})
 	return files, sources, err
 }
 
-func applyGavelSchema(ctx context.Context, dsn string) error {
-	files, sources, err := gavelSchema(tenant.Hosted())
+// applySchema brings Captain's and Gavel's schema up to date in one apply, so
+// that a change to a Captain table rebuilds the Gavel views reading it. It holds
+// Captain's own migration lock, against a Captain migrating the same database by
+// itself, and ends with the check Captain makes after its own migrations.
+func applySchema(ctx context.Context, dsn string) (returnErr error) {
+	bundle, err := newSchemaBundle(tenant.Hosted())
 	if err != nil {
-		return fmt.Errorf("read gavel schema: %w", err)
+		return err
 	}
-	if err := migrate.Apply(ctx, dsn, files,
+	request := migrations.ApplyRequest{Connection: dsn, Schema: migrations.DefaultSchema}
+	lock, err := migrations.AcquireMigrationLock(ctx, request)
+	if err != nil {
+		return fmt.Errorf("acquire Captain migration lock: %w", err)
+	}
+	defer func() {
+		if err := lock.Close(); err != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("release Captain migration lock: %w", err))
+		}
+	}()
+	if err := adoptCaptainScriptHistory(ctx, dsn); err != nil {
+		return err
+	}
+	if err := migrate.Apply(ctx, dsn, bundle.Files,
 		migrate.WithVariables(map[string]cty.Value{"hosted": cty.BoolVal(tenant.Hosted())}),
-		migrate.WithName("gavel"),
+		migrate.WithName(schemaScope),
 		migrate.WithDefinitions("definitions"),
-		migrate.WithScriptSources(sources),
-		migrate.WithExclude(schemaExclusions...),
+		migrate.WithScriptSources(bundle.Sources),
+		migrate.WithExclude(bundle.Exclude...),
 	); err != nil {
-		return fmt.Errorf("migrate gavel database: %w", err)
+		return fmt.Errorf("migrate Captain and Gavel database: %w", err)
+	}
+	if err := migrations.VerifyToolApprovalIdentity(ctx, request); err != nil {
+		return fmt.Errorf("verify Captain database: %w", err)
+	}
+	return nil
+}
+
+// adoptCaptainScriptHistory records the scripts Captain has run on this database
+// under schemaScope too, so the shared apply does not run them again.
+//
+// It copies rather than moves: a Captain that migrates this database by itself,
+// and an older Gavel after a rollback, still find what they ran under Captain's
+// name. A script schemaScope already has keeps that record, which makes this safe
+// to repeat on every migration.
+func adoptCaptainScriptHistory(ctx context.Context, dsn string) (returnErr error) {
+	pool, err := commonsdb.NewDB(dsn)
+	if err != nil {
+		return fmt.Errorf("open database to adopt Captain's script history: %w", err)
+	}
+	defer func() {
+		if err := pool.Close(); err != nil {
+			returnErr = errors.Join(returnErr, err)
+		}
+	}()
+	var exists bool
+	if err := pool.QueryRowContext(ctx, `SELECT to_regclass('public.schema_migration_scripts') IS NOT NULL`).Scan(&exists); err != nil {
+		return fmt.Errorf("look for the script history: %w", err)
+	}
+	if !exists {
+		return nil
+	}
+	if _, err := pool.ExecContext(ctx, `
+		INSERT INTO public.schema_migration_scripts (scope, path, hash, updated_at)
+		SELECT $1, path, hash, updated_at FROM public.schema_migration_scripts WHERE scope = $2
+		ON CONFLICT (scope, path) DO NOTHING`, schemaScope, migrations.Scope); err != nil {
+		return fmt.Errorf("adopt Captain's script history: %w", err)
 	}
 	return nil
 }

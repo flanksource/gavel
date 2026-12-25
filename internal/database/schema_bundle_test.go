@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/flanksource/captain/migrations"
 	"github.com/flanksource/sqlglot-go/database/migrate/scripts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,6 +65,34 @@ func loadGavelScripts(t *testing.T, hosted bool) map[string]scripts.Script {
 		byID[script.ID] = script
 	}
 	return byID
+}
+
+// Both variants load as one bundle, with Captain's scripts under the names Captain
+// records them by and all of them ahead of Gavel's.
+func TestSchemaBundleHoldsCaptainAndGavel(t *testing.T) {
+	t.Parallel()
+	captain, err := migrations.Bundle(migrations.DefaultSchema)
+	require.NoError(t, err)
+	for _, hosted := range []bool{false, true} {
+		bundle, err := newSchemaBundle(hosted)
+		require.NoError(t, err)
+		loaded, err := scripts.Load(scripts.LoadOptions{FS: bundle.Files, Skip: []string{"definitions"}, Sources: bundle.Sources})
+		require.NoError(t, err)
+		gavel := loadGavelScripts(t, hosted)
+		assert.Len(t, loaded, len(captain.ScriptSources)+len(gavel))
+		for _, phase := range []scripts.Phase{scripts.Pre, scripts.Post} {
+			var gavelStarted bool
+			for _, script := range loaded {
+				if script.Phase != phase {
+					continue
+				}
+				_, isGavel := gavel[script.ID]
+				assert.False(t, gavelStarted && !isGavel, "Captain's %s runs after a Gavel script", script.ID)
+				gavelStarted = gavelStarted || isGavel
+			}
+		}
+		assert.Subset(t, bundle.Exclude, captain.Exclude)
+	}
 }
 
 func TestSchemaScriptsKeepTheirRecordedNames(t *testing.T) {

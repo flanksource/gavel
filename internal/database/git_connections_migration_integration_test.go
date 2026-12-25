@@ -20,8 +20,8 @@ func applySchemaBeforeGitConnections(t *testing.T, dsn string) {
 	index := slices.Index(exclusions, "http_cache_entries")
 	require.GreaterOrEqual(t, index, 0)
 	exclusions[index] = "http_cache_entries.http_cache_entries_org_id_fkey"
-	// It also creates its views and its git overview tables in SQL.
-	exclusions = append(exclusions, "todo_issue_plan_revision_details", "todo_issue_runtime", "git_repo_overview", "git_worktree_overview")
+	// It is applied without Captain's schema, and creates its views and its git overview tables in SQL.
+	exclusions = append(exclusions, "captain_*", "todo_issue_plan_revision_details", "todo_issue_runtime", "git_repo_overview", "git_worktree_overview")
 	ctx := t.Context()
 	require.NoError(t, captaindb.Migrate(ctx, dsn))
 	require.NoError(t, migrate.Apply(ctx, dsn, os.DirFS("testdata"),
