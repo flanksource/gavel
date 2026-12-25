@@ -118,6 +118,24 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadGateway, err)
 		return
 	}
+	p := hostedPRAction{number: number, request: request, workspace: workspace, snapshot: snapshot, detail: detail, db: db, runs: runs, session: session, scope: scope}
+	s.resolveHostedPRAction(w, r, p)
+}
+
+type hostedPRAction struct {
+	number    int
+	request   prLifecycleRequest
+	workspace HostedWorkspace
+	snapshot  prlifecycle.Snapshot
+	detail    prDetail
+	db        *captaindb.DB
+	runs      []captaindb.PromptRun
+	session   uuid.UUID
+	scope     tenant.Scope
+}
+
+func (s *Server) resolveHostedPRAction(w http.ResponseWriter, r *http.Request, p hostedPRAction) {
+	ctx, workspace, snapshot, detail := r.Context(), p.workspace, p.snapshot, p.detail
 	// The configuration, lifecycle and prompt are read from the shared checkout. Hold it at
 	// workspace.SHA until the action's spec is resolved, so they all come from that commit.
 	release, err := s.workspaces.Sources.HoldCheckout(ctx, workspace.Repo, workspace.SHA)
@@ -151,7 +169,7 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
 	}
-	steps := prlifecycle.StepRuns(runs)
+	steps := prlifecycle.StepRuns(p.runs)
 	actions, err := prlifecycle.Actions(engine, snapshot, steps)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
@@ -172,14 +190,14 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		for i := range actions {
 			actions[i].Step.Spec = nil
 		}
-		writePRRunHistory(w, ctx, db, scope, runs, map[string]any{
+		writePRRunHistory(w, ctx, p.db, p.scope, p.runs, map[string]any{
 			"headSha": snapshot.PR.HeadSHA, "definition": revision, "actions": actions,
 			"ciIncomplete":       detail.problem() != "" || detail.artifactsIncomplete,
 			"sandboxUnavailable": s.agentRuns == nil || s.agentRuns.Substrate == nil || s.agentRuns.Dispatcher == nil,
 		})
 		return
 	}
-	action, err := prlifecycle.SelectAction(snapshot, actions, revision, request.Selection)
+	action, err := prlifecycle.SelectAction(snapshot, actions, revision, p.request.Selection)
 	if err != nil {
 		respondError(w, http.StatusConflict, "The PR or repository settings changed. Choose an action again.")
 		return
@@ -191,6 +209,24 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusBadRequest, "Check the repository's prompt and model settings: "+strings.ReplaceAll(err.Error(), dir, "."))
 		return
 	}
+	s.runHostedPRAction(w, r, resolvedPRAction{
+		hostedPRAction: p, host: prlifecycle.Host{DB: p.db, Definition: definition},
+		action: action, resolved: resolved, revision: revision,
+	})
+}
+
+type resolvedPRAction struct {
+	hostedPRAction
+	host     prlifecycle.Host
+	action   prlifecycle.Action
+	resolved api.ResolvedSpec
+	revision string
+}
+
+func (s *Server) runHostedPRAction(w http.ResponseWriter, r *http.Request, p resolvedPRAction) {
+	ctx, workspace, snapshot := r.Context(), p.workspace, p.snapshot
+	action, resolved := p.action, p.resolved
+	var err error
 	input := promptrun.Input{
 		Resolved: resolved,
 		Config: captainai.Config{Budget: resolved.Spec.Budget,
@@ -214,9 +250,9 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 			warning = "Cannot verify the repository's default branch."
 		}
 	}
-	target, err := provider.TargetOf(detail.PR)
+	target, err := provider.TargetOf(p.detail.PR)
 	switch {
-	case db == nil:
+	case p.db == nil:
 		warning = "The run database is unavailable."
 	case err != nil || len(snapshot.Metadata.BaseSHA) != 40:
 		warning = "GitHub did not return both commits for this pull request."
@@ -234,13 +270,13 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 	if warning == "" {
 		warning = s.lifecycleModel(ctx, &input)
 	}
-	encoded, err := json.Marshal([]any{revision, action.Step.Name, action.Event, spec})
+	encoded, err := json.Marshal([]any{p.revision, action.Step.Name, action.Event, spec})
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256(encoded))
-	if request.Operation == "preview" {
+	if p.request.Operation == "preview" {
 		respondJSON(w, http.StatusOK, map[string]any{
 			"model": spec.Name, "mode": spec.Mode, "branch": snapshot.PR.Head, "base": snapshot.PR.Base,
 			"readOnly": readOnly, "specHash": fingerprint,
@@ -253,7 +289,7 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusConflict, warning)
 		return
 	}
-	if request.SpecHash != fingerprint {
+	if p.request.SpecHash != fingerprint {
 		respondError(w, http.StatusConflict, "The action changed. Preview it again before starting.")
 		return
 	}
@@ -262,14 +298,13 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusConflict, err)
 		return
 	}
-	host := prlifecycle.Host{DB: db, Definition: definition}
-	input.Record = host.HostedRecord(snapshot, action, runs, session, *scope.UserID, workspace.Repo.Name)
+	input.Record = p.host.HostedRecord(snapshot, action, p.runs, p.session, *p.scope.UserID, workspace.Repo.Name)
 	// The dispatcher installs the event stream used by the approval broker.
-	input.Approvals = &promptrun.ApprovalOptions{RequestedBy: scope.UserID.String()}
+	input.Approvals = &promptrun.ApprovalOptions{RequestedBy: p.scope.UserID.String()}
 	// The sandbox rebuilds the PR hooks a todo step on a linked PR runs: they check the PR head
 	// before the run, and a fix's turns are committed, pushed through the run API and verified.
 	hooks := todolifecycle.RunHooks{PR: &todolifecycle.PRHooks{
-		URL: snapshot.PR.URL, Number: number, Target: *target, Write: !readOnly, WorkDir: spec.Setup.Cwd, Events: action.Step.Events,
+		URL: snapshot.PR.URL, Number: p.number, Target: *target, Write: !readOnly, WorkDir: spec.Setup.Cwd, Events: action.Step.Events,
 	}}
 	if spec.Workflow != nil {
 		hooks.Commits = spec.Workflow.Commits

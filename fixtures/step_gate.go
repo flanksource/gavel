@@ -62,6 +62,7 @@ func evalGate(expression string, vars map[string]any, status RunStatus) (bool, s
 type RunStatus struct {
 	Failed    bool
 	Cancelled bool
+	Skipped   bool
 }
 
 // Result is the status as GitHub names a job's or step's outcome so far.
@@ -71,6 +72,8 @@ func (s RunStatus) Result() string {
 		return "cancelled"
 	case s.Failed:
 		return "failure"
+	case s.Skipped:
+		return "skipped"
 	}
 	return "success"
 }
@@ -79,7 +82,7 @@ func (s RunStatus) Result() string {
 // status for one evaluation.
 func statusCELFunctions(status RunStatus) []cel.EnvOption {
 	values := map[string]bool{
-		"success":   !status.Failed && !status.Cancelled,
+		"success":   status.Result() == "success",
 		"failure":   status.Failed && !status.Cancelled,
 		"always":    true,
 		"cancelled": status.Cancelled,
