@@ -136,6 +136,23 @@ var _ = Describe("test cells", func() {
 		Expect(leaves(tests)).To(Equal(want))
 	})
 
+	It("runs a package with ordinary and Ginkgo tests in one shard", func() {
+		scoped := func(shard int) map[Framework][]string {
+			o := &TestOrchestrator{RunOptions: RunOptions{WorkDir: repo, scope: cellScope{shard: shard, shards: 2}}}
+			packages := map[Framework][]string{parsers.GoTest: {"./a", "./b", "./c", "./d"}, parsers.Ginkgo: {"./b", "./d"}}
+			_, err := o.ownPackages(packages)
+			Expect(err).NotTo(HaveOccurred())
+			return packages
+		}
+		first, second := scoped(1), scoped(2)
+		Expect(slices.Concat(first[parsers.GoTest], second[parsers.GoTest])).To(ConsistOf("./a", "./b", "./c", "./d"))
+		for _, shard := range []map[Framework][]string{first, second} {
+			for _, pkg := range []string{"./b", "./d"} {
+				Expect(slices.Contains(shard[parsers.Ginkgo], pkg)).To(Equal(slices.Contains(shard[parsers.GoTest], pkg)))
+			}
+		}
+	})
+
 	It("passes a shard that drew no packages", func() {
 		pkg("only", "TestOnly", "")
 		var ran []string

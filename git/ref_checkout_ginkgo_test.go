@@ -7,6 +7,7 @@ import (
 	"time"
 
 	gavelgit "github.com/flanksource/gavel/git"
+	"github.com/flanksource/gavel/internal/safefs"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -103,7 +104,7 @@ var _ = Describe("CheckoutRef", func() {
 	})
 
 	It("finds a file that only the commit has", func() {
-		Expect(os.RemoveAll(filepath.Join(clone, "pkg"))).To(Succeed())
+		Expect(safefs.SafeRemove(filepath.Join(clone, "pkg"), safefs.RemoveContext{AllowedRoot: clone})).To(Succeed())
 		c, err := gavelgit.CheckoutRef(context.Background(), clone, "HEAD")
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { Expect(c.Close()).To(Succeed()) }()

@@ -208,7 +208,7 @@ func TestHostedVerifyRunsAJobPerTestCellAndALint(t *testing.T) {
 	require.Len(t, body["runs"], 5)
 	assert.Equal(t, body["runs"].([]any)[0].(map[string]any)["runId"], body["runId"])
 	test := func(cell string) startedRun {
-		return startedRun{Kind: "test", Ref: "refs/heads/feat/matrix", SHA: sha, Cell: cell, Args: `["--cell", "` + cell + `"]`, Grouped: true}
+		return startedRun{Kind: "test", Ref: "refs/heads/feat/matrix", SHA: sha, Cell: cell, Args: `["--cell", "` + cell + `", "--lint=false"]`, Grouped: true}
 	}
 	assert.Equal(t, []startedRun{
 		test("DB=postgres,partition=rest"), test("DB=postgres,partition=unit"), test("DB=sqlite,partition=rest"), test("DB=sqlite,partition=unit"),

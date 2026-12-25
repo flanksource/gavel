@@ -17,6 +17,7 @@ import (
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -224,4 +225,30 @@ func TestSnapshotFailuresTellWhatToFix(t *testing.T) {
 	assert.True(t, strings.HasSuffix(failures[0].Message, "the reason"))
 	assert.LessOrEqual(t, len(failures[0].Message), mcpMaxMessage+len("…"))
 	assert.Equal(t, mcpFailure{Name: "TestSlow", Message: "still running"}, failures[1])
+}
+
+func TestHostedMCPReadsOnlyTheEndOfALog(t *testing.T) {
+	read := func(log string, lines int) []string {
+		t.Helper()
+		m := &MCP{Dashboard: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.Copy(w, strings.NewReader(log)) })}
+		text, err := m.runLog(t.Context(), mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: map[string]any{"run": uuid.NewString(), "lines": lines}}})
+		require.NoError(t, err)
+		return strings.Split(text.(string), "\n")
+	}
+	assert.Equal(t, []string{"one", "two"}, read("one\ntwo\n", 5))
+	assert.Equal(t, []string{"(1 earlier lines left out)", "two"}, read("one\ntwo\n", 1))
+	assert.Equal(t, []string{"(400000 earlier lines left out)", "last"}, read(strings.Repeat("line\n", 400_000)+"last\n", 1))
+
+	long := read("first\n"+strings.Repeat("é", mcpMaxLogBytes)+"end\n", 5)
+	require.Len(t, long, 2)
+	assert.Equal(t, "(1 earlier lines left out)", long[0])
+	assert.True(t, strings.HasSuffix(long[1], "éend"))
+	assert.LessOrEqual(t, len(long[1]), mcpMaxLogBytes)
+
+	response := &bufferedResponse{header: http.Header{}, tail: 10}
+	for range 100 {
+		_, err := response.Write([]byte("four"))
+		require.NoError(t, err)
+		assert.LessOrEqual(t, response.body.Len(), 20)
+	}
 }
