@@ -251,4 +251,10 @@ func TestHostedMCPReadsOnlyTheEndOfALog(t *testing.T) {
 		require.NoError(t, err)
 		assert.LessOrEqual(t, response.body.Len(), 20)
 	}
+	written, err := response.Write([]byte(strings.Repeat("a\n", 1<<20)))
+	require.NoError(t, err)
+	assert.Equal(t, 2<<20, written)
+	assert.Equal(t, 10, response.body.Len())
+	assert.Less(t, response.body.Cap(), 1024, "only the end of one large write is kept")
+	assert.Equal(t, 1<<20-5, response.dropped)
 }
