@@ -615,6 +615,22 @@ func storageSchema() map[string]any {
 	)
 }
 
+func approvalsSchema() map[string]any {
+	return object(
+		"Where, besides the dashboard, a person may answer an agent that waits for approval. Read from "+
+			"~/.gavel.yaml only: a repository's .gavel.yaml can't choose who approves.",
+		map[string]any{
+			"duo": object("Ask on a phone with a Duo Push.",
+				map[string]any{
+					"host":           stringProp("API hostname of the Duo Auth API application, e.g. api-1234abcd.duosecurity.com. Required."),
+					"integrationKey": stringProp("Integration key of the application. Required."),
+					"secretKey":      envVarSchema("Secret key of the application. Required."),
+					"user":           stringProp("Duo username of the person to ask. Required."),
+				}),
+		},
+	)
+}
+
 // envVarSchema documents a commons-db EnvVar: a literal value, or a reference resolved at startup.
 func envVarSchema(desc string) map[string]any {
 	keyRef := func(desc string) map[string]any {

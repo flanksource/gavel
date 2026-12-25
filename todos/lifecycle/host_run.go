@@ -452,6 +452,7 @@ func (h *Host) dispatch(exec *todos.ExecutorContext, todo *types.TODO, step life
 	input.start(exec, todo, prepared)
 	runCtx, cancel := context.WithTimeout(exec, prepared.timeout)
 	defer cancel()
+	input.runCtx = runCtx
 	if input.input.Record != nil {
 		input.input.Record.Outcome = h.recordedOutcome(runCtx, step, prepared, input, start)
 	}

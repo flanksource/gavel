@@ -70,6 +70,33 @@ A step changes TODOs only through the tools it declares, and each tool writes wh
 `gavel todo run --preview` runs the agent, but `todo_merge` and `todo_close` report what they would do and write nothing. Each finished run records one `lifecycle_outcome` event: its body is the comment plus a verification line, and its payload carries `envelope: {success, event}` and `tools: [{name, ref}]`, every write the run's tools made. Todo prompts deny the native `AskUserQuestion`; a question goes through `todo_ask`, which blocks inside the run until the answer arrives. `gavel todo run` from a terminal answers approvals and `todo_ask` questions at that terminal; with stdin redirected, or from the dashboard, they go to Captain's durable broker and are answered on the dashboard. Caller tools are exposed on the `agent`, `api`, `cli` and `cmux` runtimes (claude and codex); preflight refuses a step that declares tools on a runtime that cannot expose them.
 
 
+## Approve from a phone
+
+A dashboard run can also ask for its approvals with a [Duo](https://duo.com) Push. On an iPhone, you can approve or deny it from the lock screen. The dashboard keeps showing the request, and the first answer counts.
+
+1. In the Duo Admin Panel, add an **Auth API** application and enroll the person to ask in Duo Mobile.
+2. Add the application to `~/.gavel.yaml`:
+
+```yaml
+approvals:
+  duo:
+    host: api-1234abcd.duosecurity.com
+    integrationKey: DIXXXXXXXXXXXXXXXXXX
+    secretKey: {valueFrom: {onePassword: "op://vault/gavel-duo/secret-key"}}
+    user: ada # [!code highlight] [!code note:Duo username]
+```
+
+Gavel reads this section from `~/.gavel.yaml` only, never from a repository's `.gavel.yaml`. [SCHEMA.md](https://github.com/flanksource/gavel/blob/main/SCHEMA.md#approvals) lists where else `secretKey` can come from.
+
+The notification shows the tool and the start of its command or path. Opening it in Duo Mobile shows the whole request. This text passes through Duo's service.
+
+- A push lasts 60 seconds. Without an answer, Gavel sends it again after 5 minutes, up to 3 times in all, and then leaves the request on the dashboard.
+- Requests for the same person are sent one at a time.
+- Questions, forms, plans, requests for a set of permissions, and requests too long for a push stay on the dashboard alone.
+- Only a press on the phone counts. A user whom Duo's policy lets through without a push is not asked.
+
+Runs started from a terminal keep asking there. Runs of a linked PR's lifecycle and of hosted repositories ask on the dashboard.
+
 ## Checks
 
 `.gavel.yaml` `checks.enabled: true` enables the post-completion test/lint loop inside the `run` step; a todo's front matter `checks:` block can override the project defaults. There is no per-run flag: the suite is part of the todo's definition of done, and a run either has it or does not.

@@ -448,6 +448,19 @@ storage:
     secretKey: {valueFrom: {secretKeyRef: {name: gavel-s3, key: secret-key}}}
 ```
 
+## `approvals`
+
+Where, besides the dashboard, a person may answer an agent that waits for
+approval. It is read from `~/.gavel.yaml` only: a repository's `.gavel.yaml`
+can't choose who approves.
+
+| Key | Type | Default | Merge | Description |
+| --- | --- | --- | --- | --- |
+| `approvals.duo.host` | string | — | home config only | API hostname of a Duo Auth API application. Required. |
+| `approvals.duo.integrationKey` | string | — | home config only | Integration key of the application. Required. |
+| `approvals.duo.secretKey` | EnvVar | — | home config only | Secret key of the application. Required. |
+| `approvals.duo.user` | string | — | home config only | Duo username of the person to ask. Required. |
+
 ---
 
 ## Minimal example
