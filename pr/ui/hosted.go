@@ -286,11 +286,17 @@ func (b *bufferedResponse) Header() http.Header    { return b.header }
 func (b *bufferedResponse) WriteHeader(status int) { b.status = status }
 
 func (b *bufferedResponse) Write(p []byte) (int, error) {
-	n, err := b.body.Write(p)
+	written := len(p)
+	if left := len(p) - b.tail; b.tail > 0 && left > 0 {
+		b.dropped += bytes.Count(b.body.Bytes(), []byte("\n")) + bytes.Count(p[:left], []byte("\n"))
+		b.body.Reset()
+		p = p[left:]
+	}
+	b.body.Write(p)
 	if b.tail > 0 && b.body.Len() > 2*b.tail {
 		b.trim()
 	}
-	return n, err
+	return written, nil
 }
 
 // trim drops all but the last tail bytes.
