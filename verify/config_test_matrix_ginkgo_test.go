@@ -44,6 +44,16 @@ test:
 		Expect(names(config)).To(Equal([]string{"DB=postgres,RACE=0", "DB=postgres,RACE=1", "DB=sqlite,RACE=0", "DB=mysql"}))
 	})
 
+	It("lets exclusions overlap", func() {
+		config, err := load(`
+test:
+  matrix:
+    axes: {DB: [postgres, sqlite], RACE: ["0", "1"]}
+    exclude: [{DB: sqlite}, {DB: sqlite, RACE: "1"}]`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(names(config)).To(Equal([]string{"DB=postgres,RACE=0", "DB=postgres,RACE=1"}))
+	})
+
 	It("splits each combination into partitions and shards", func() {
 		config, err := load(`
 test:

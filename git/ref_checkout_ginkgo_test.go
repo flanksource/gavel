@@ -38,7 +38,7 @@ var _ = Describe("CheckoutRef", func() {
 
 		c := checkout("HEAD")
 		Expect(c.SHA).To(Equal(first))
-		Expect(c.InHead(context.Background())).To(BeTrue())
+		Expect(c.IsHead()).To(BeTrue())
 		Expect(filepath.Dir(c.Dir)).To(Equal(filepath.Dir(clone)))
 		dir, err := c.Path(filepath.Join(clone, "pkg"))
 		Expect(err).NotTo(HaveOccurred())
@@ -60,7 +60,7 @@ var _ = Describe("CheckoutRef", func() {
 
 		c := checkout(ref)
 		Expect(c.SHA).To(Equal(commit))
-		Expect(c.InHead(context.Background())).To(BeFalse())
+		Expect(c.IsHead()).To(BeFalse())
 		Expect(c.Close()).To(Succeed())
 		Expect(runGit(clone, "for-each-ref")).To(Equal(refs))
 		Expect(filepath.Join(clone, ".git", "FETCH_HEAD")).NotTo(BeAnExistingFile())
@@ -68,6 +68,21 @@ var _ = Describe("CheckoutRef", func() {
 		Entry("a branch", "later"),
 		Entry("a pull request's head", "pull/12/head"),
 	)
+
+	It("leaves the index a git hook names alone", func() {
+		commitIn(upstream, "pkg/file", "second", "second")
+		runGit(clone, "pull", "-q")
+		Expect(os.WriteFile(filepath.Join(clone, "pkg/file"), []byte("staged"), 0o644)).To(Succeed())
+		runGit(clone, "add", "pkg/file")
+		staged := runGit(clone, "diff", "--cached")
+		GinkgoT().Setenv("GIT_INDEX_FILE", filepath.Join(clone, ".git", "index"))
+
+		c := checkout(first)
+		Expect(os.ReadFile(filepath.Join(c.Dir, "pkg/file"))).To(BeEquivalentTo("first"))
+		Expect(c.Close()).To(Succeed())
+		Expect(os.Unsetenv("GIT_INDEX_FILE")).To(Succeed())
+		Expect(runGit(clone, "diff", "--cached")).To(Equal(staged))
+	})
 
 	DescribeTable("refuses", func(ref, message string) {
 		_, err := gavelgit.CheckoutRef(context.Background(), clone, ref)
@@ -77,6 +92,16 @@ var _ = Describe("CheckoutRef", func() {
 		Entry("a ref nobody has", "nowhere", "fetching it from origin failed too"),
 		Entry("an option", "--upload-pack=touch", "--upload-pack"),
 	)
+
+	It("finds a file that only the commit has", func() {
+		Expect(os.RemoveAll(filepath.Join(clone, "pkg"))).To(Succeed())
+		c, err := gavelgit.CheckoutRef(context.Background(), clone, "HEAD")
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(c.Close()).To(Succeed()) }()
+		path, err := c.Path(filepath.Join(clone, "pkg/file"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(path).To(Equal(filepath.Join(c.Dir, "pkg/file")))
+	})
 
 	It("says when the directory isn't in the commit", func() {
 		Expect(os.Mkdir(filepath.Join(clone, "new"), 0o755)).To(Succeed())

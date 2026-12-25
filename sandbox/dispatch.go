@@ -228,6 +228,8 @@ type Run struct {
 	// organization's line while it waits for room.
 	handle      Handle
 	stopWaiting context.CancelFunc
+	// cancelled is a Cancel that came before handle, for the launch under way to act on.
+	cancelled bool
 
 	result Result
 	err    error
@@ -247,6 +249,7 @@ func (r *Run) Wait(ctx context.Context) (Result, error) {
 func (r *Run) Cancel(ctx context.Context) error {
 	r.mu.Lock()
 	handle, stopWaiting := r.handle, r.stopWaiting
+	r.cancelled = true
 	r.mu.Unlock()
 	if handle != nil {
 		return handle.Cancel(ctx)
@@ -475,6 +478,7 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	}
 	run.mu.Lock()
 	run.handle = handle
+	cancelled := run.cancelled
 	run.mu.Unlock()
 	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
@@ -505,6 +509,12 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 			}
 			<-run.done
 		}()
+	}
+
+	if cancelled {
+		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
+			logger.Warnf("cancel sandbox run %s: %v", run.ID, err)
+		}
 	}
 
 	follow := func(taskCtx commonscontext.Context, task *clickytask.Task) (Result, error) {
