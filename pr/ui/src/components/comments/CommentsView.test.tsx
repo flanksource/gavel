@@ -15,7 +15,7 @@ vi.mock('@flanksource/clicky-ui/ai', async importOriginal => ({
   SessionInspector: ({ src }: { src: string }) => <div data-testid="comment-session" data-src={src} />,
 }));
 
-const projects = [{ name: 'Acme UI', dir: '/work/ui', repos: [] }, { name: 'API', dir: '/work/api', repos: [] }];
+const projects = [{ name: 'Acme UI', dir: 'repo:acme', repos: [] }, { name: 'API', dir: '/work/api', repos: [] }];
 const uiScope = projectScope('Acme UI');
 const apiScope = projectScope('API');
 
@@ -43,7 +43,7 @@ function show({ local = false, selectedId = '', initialFilters = EMPTY_INBOX_FIL
     return <>
       <CommentsSidebar query={comments} projects={projects} projectsLoaded projectError=""
         filters={filters} selectedId={selection} onSelect={setSelection} onFiltersChange={setFilters} />
-      <CommentsDetailPane query={comments} selectedId={selection} local={local} projectsLoaded projectError="" />
+      <CommentsDetailPane query={comments} projects={projects} selectedId={selection} local={local} projectsLoaded projectError="" />
     </>;
   }
   return render(<QueryClientProvider client={query}><EventSourceProvider value={openEventStream}><DashboardComments /></EventSourceProvider></QueryClientProvider>);
@@ -58,11 +58,20 @@ describe('dashboard comments', () => {
       const url = new URL(input, 'http://localhost');
       if (url.pathname === '/api/todos/from-comments') {
         sends.push(JSON.parse(String(init?.body)));
-        return Response.json({ todoId: 'design' });
+        return Response.json({ todoId: 'design', versions: { 'font-a': 8, 'font-b': 8 } });
       }
-      if (url.pathname === '/api/cache-data/todos') return listingResponse([{ id: 'design', ref: 'design', title: 'Layout', status: 'open' }]);
+      if (url.pathname === '/api/me') return Response.json({ user: { id: 'ada' }, org: { role: 'org:member' } });
+      if (url.pathname === '/api/cache-data/todos') return listingResponse([
+        { id: 'design', ref: 'design', title: 'Layout', status: 'pending', createdBy: 'ada' },
+        { id: 'other', ref: 'other', title: 'Layout shared', status: 'pending', visibility: 'public', createdBy: 'grace' },
+        { id: 'done', ref: 'done', title: 'Layout done', status: 'completed', createdBy: 'ada' },
+      ]);
       const linked = { ...thread('font-linked', uiScope), todoId: 'previous' };
-      return commentRows(url, { [uiScope]: [thread('font-a', uiScope), thread('font-b', uiScope), linked], [apiScope]: [thread('api', apiScope)] });
+      return commentRows(url, { [uiScope]: [thread('font-a', uiScope), thread('font-b', uiScope), linked,
+        { ...thread('font-closed', uiScope), phase: 'final', status: 'closed' },
+        { ...thread('font-resolved', uiScope), phase: 'awaiting_outcome', status: 'resolved' },
+        { ...thread('font-busy', uiScope), content: { agentRun: { state: 'sent', sessionId: 'busy', requestedAt: '2026-11-01T10:00:00Z' } } },
+      ], [apiScope]: [thread('api', apiScope)] });
     });
     show();
     const all = await screen.findByLabelText('Select all matching comments');
@@ -84,7 +93,24 @@ describe('dashboard comments', () => {
     expect(sends).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Add to todo' }));
     expect((await screen.findByRole('link', { name: 'Open todo for Review font-a' })).getAttribute('href')).toBe('/todos/design');
-    expect(sends).toEqual([{ ids: ['font-a', 'font-b'], todoId: 'design' }]);
+    expect(sends).toEqual([{ ids: ['font-a', 'font-b'], todoId: 'design', requestId: expect.any(String) }]);
+  });
+
+  it('keeps the resend dialog open after a conflict and preserves the original link', async () => {
+    vi.stubGlobal('fetch', (input: string) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
+      if (url.pathname === '/api/todos/from-comments') return Response.json({ error: 'A comment changed' }, { status: 409 });
+      const linked = { ...thread('linked', uiScope), todoId: 'previous' };
+      return commentRows(url, { [uiScope]: [linked] });
+    });
+    show({ selectedId: 'linked' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Send again' }));
+    fireEvent.change(screen.getByLabelText('Todo title'), { target: { value: 'Follow-up' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create todo' }));
+    expect(await screen.findByText('Send comments to todo: A comment changed')).toBeTruthy();
+    expect(screen.getByDisplayValue('Follow-up')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open todo for Review linked', hidden: true }).getAttribute('href')).toBe('/todos/previous');
   });
 
   it('opens the selected thread in a separate pane and keeps it open when filtered out', async () => {
