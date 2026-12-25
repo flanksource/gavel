@@ -93,6 +93,7 @@ catalog:
   strip-ansi: ^7.2.0
   tailwind-merge: ^2.6.0
   tailwindcss: ^4.3.3
+  tsrs: 7.1.0
   typescript: ^5.7.2
   vite: ^8.3.5
   vite-plugin-dts: ^4.3.0
@@ -108,6 +109,16 @@ preferWorkspacePackages: true
 # Link through the global virtual store, like testrunner/ui and clicky-ui, so
 # both workspaces resolve testrunner/ui and clicky-ui to the same package copies.
 enableGlobalVirtualStore: true
+
+packageExtensions:
+  # The extension member type-checks @flanksource/page-runtime's TypeScript
+  # sources, which import react but declare no dependency on @types/react.
+  "@flanksource/page-runtime":
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
 
 minimumReleaseAgeExclude:
   - '@flanksource/*'
