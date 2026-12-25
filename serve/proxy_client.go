@@ -21,6 +21,9 @@ type runnerProxy struct {
 }
 
 type proxyRequest struct {
+	// Version is gavel-proxy's workspace protocol: 0 for requests every
+	// broker reads, proxyLinksVersion for one carrying Links.
+	Version     int `json:",omitempty"`
 	Op          string
 	Fingerprint string
 	Repo        string            `json:",omitempty"`
@@ -32,9 +35,12 @@ type proxyRequest struct {
 	Argv        []string          `json:",omitempty"`
 	Env         map[string]string `json:",omitempty"`
 	Base        *job.SourceBase   `json:",omitempty"`
-	Success     bool              `json:",omitempty"`
-	Apply       bool              `json:",omitempty"`
-	Force       bool              `json:",omitempty"`
+	// Links are a job or sync request's linked checkouts, which gavel-proxy
+	// checks out beside the source as `__workspace --link` does.
+	Links   []job.Link `json:",omitempty"`
+	Success bool       `json:",omitempty"`
+	Apply   bool       `json:",omitempty"`
+	Force   bool       `json:",omitempty"`
 }
 
 type proxyFrame struct {

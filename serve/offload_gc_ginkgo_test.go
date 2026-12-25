@@ -39,7 +39,7 @@ var _ = Describe("Offload repository maintenance", func() {
 		repo, main := committedRepo("package main\n")
 		Expect(os.WriteFile(filepath.Join(repo, "local.go"), []byte("package main\n"), 0o600)).To(Succeed())
 		ctx := GinkgoT().Context()
-		snapshot, err := remote.SnapshotCommit(ctx, repo)
+		snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: repo})
 		Expect(err).NotTo(HaveOccurred())
 		gitDir := strings.TrimSpace(gitIn(repo, "rev-parse", "--absolute-git-dir"))
 		now := time.Now().UTC()

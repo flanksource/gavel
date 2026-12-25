@@ -16,6 +16,8 @@ import (
 	flanksourceContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
 
+	"github.com/flanksource/gavel/linkeddeps"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/provision"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/utils"
@@ -289,8 +291,9 @@ type Remote struct {
 	jobs chan struct{}
 	// up serializes SyncUp into one workspace.
 	up *sync.Mutex
-	// syncedTree is the tree of the last snapshot a git syncer synced into
-	// the bound workspace, under up; an unchanged tree is not synced again.
+	// syncedTree names the trees of the last snapshots a git syncer synced
+	// into the bound workspace, the main one and its linked checkouts'
+	// (syncedTreeKey), under up; unchanged trees are not synced again.
 	syncedTree string
 }
 
@@ -335,7 +338,17 @@ func (t *Remote) unbound() error {
 	return nil
 }
 
+// SyncUp syncs localRoot, with its linked checkouts (sync.links), into the
+// bound workspace, then uploads extra.
 func (t *Remote) SyncUp(ctx context.Context, localRoot string, extra []string) error {
+	links, err := discoverLinks(t.Name(), t.cfg, localRoot, t.env)
+	if err != nil {
+		return err
+	}
+	return t.syncUp(ctx, localRoot, links, extra)
+}
+
+func (t *Remote) syncUp(ctx context.Context, localRoot string, links linkeddeps.Links, extra []string) error {
 	if err := t.unbound(); err != nil {
 		return err
 	}
@@ -344,33 +357,39 @@ func (t *Remote) SyncUp(ctx context.Context, localRoot string, extra []string) e
 	}
 	t.up.Lock()
 	defer t.up.Unlock()
-	if err := t.syncTree(ctx, localRoot); err != nil || len(extra) == 0 {
+	if err := t.syncTree(ctx, localRoot, links); err != nil || len(extra) == 0 {
 		return err
 	}
 	return uploadExtra(ctx, extraUpload{exec: t.transport.Exec, local: localRoot, remote: t.SourceDir(), gavel: t.GavelPath(), paths: extra})
 }
 
-// syncTree syncs localRoot into the bound workspace. A git syncer snapshots
-// it first and skips the push and checkout when the snapshot's tree is the
-// one it last synced there.
-func (t *Remote) syncTree(ctx context.Context, localRoot string) error {
-	up := SyncUp{LocalRoot: localRoot, RemoteRoot: t.SourceDir(), Key: t.key, Exclude: t.cfg.Sync.Exclude}
+// syncTree syncs localRoot and its linked checkouts into the bound
+// workspace. A git syncer snapshots them first and skips the push and
+// checkout when every snapshot's tree is the one it last synced there.
+func (t *Remote) syncTree(ctx context.Context, localRoot string, links linkeddeps.Links) error {
+	up := SyncUp{LocalRoot: localRoot, RemoteRoot: t.SourceDir(), Key: t.key, Exclude: t.cfg.Sync.Exclude, Links: links}
 	if _, ok := t.syncer.(snapshotPusher); !ok {
 		return t.syncer.Up(ctx, up)
 	}
-	snapshot, tree, err := snapshotWithTree(ctx, localRoot)
+	snapshot, tree, err := snapshotWithTree(ctx, remote.SnapshotOptions{GitRoot: localRoot, Include: links.Include, Rewrite: links.Rewrite})
 	if err != nil {
 		return fmt.Errorf("remote runner %s: %w", t.Name(), err)
 	}
-	if tree == t.syncedTree {
-		logger.Debugf("remote runner %s: %s already holds tree %s, skipping the sync", t.Name(), t.key, tree)
+	checkouts, err := snapshotLinks(ctx, t.Name(), links.Repos)
+	if err != nil {
+		return err
+	}
+	synced := syncedTreeKey(tree, checkouts)
+	if synced == t.syncedTree {
+		logger.Debugf("remote runner %s: %s already holds trees %s, skipping the sync", t.Name(), t.key, synced)
 		return nil
 	}
-	up.Snapshot = &snapshot
+	up.Snapshot, up.LinkSnapshots = &snapshot, checkouts
+	planGitPushes(ctx, up.Key.Repo, checkouts)
 	if err := t.syncer.Up(ctx, up); err != nil {
 		return err
 	}
-	t.syncedTree = tree
+	t.syncedTree = synced
 	return nil
 }
 

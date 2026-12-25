@@ -178,7 +178,7 @@ func (o *remoteOffload) start(ctx context.Context, ui *testui.Server) error {
 	if o.gitRoot == "" {
 		return errors.New("remote offload needs a git work tree to snapshot; run inside one or pass --no-remote")
 	}
-	snapshot, err := remote.SnapshotCommit(ctx, o.gitRoot)
+	snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: o.gitRoot})
 	if err != nil {
 		return fmt.Errorf("remote offload: %w", err)
 	}

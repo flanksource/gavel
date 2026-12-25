@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/flanksource/gavel/commit"
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/status"
 )
 
@@ -22,7 +23,7 @@ func enrichProjectLinkedDeps(workDir string, files []projectFileStatus) error {
 			(file.StagedKind == status.KindDeleted && file.WorkKind == status.KindUnknown) {
 			continue
 		}
-		var violations []commit.LinkedDepViolation
+		var violations []linkeddeps.Ref
 		var err error
 		if file.State == status.StateStaged {
 			violations, err = commit.EvaluateLinkedDeps(workDir, workDir, []string{file.Path}, nil)
@@ -30,7 +31,7 @@ func enrichProjectLinkedDeps(workDir string, files []projectFileStatus) error {
 			var blob []byte
 			blob, err = os.ReadFile(filepath.Join(workDir, file.Path))
 			if err == nil {
-				violations, err = commit.EvaluateManifestLinkedDeps(workDir, file.Path, blob)
+				violations, err = linkeddeps.ParseManifest(workDir, file.Path, blob)
 			}
 		}
 		if err != nil {

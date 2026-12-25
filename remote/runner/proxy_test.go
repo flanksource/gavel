@@ -21,7 +21,7 @@ var _ = It("closes a hosted run scope without provisioning unused runners", func
 })
 var _ = It("seeds a hosted run with a pinned snapshot including uncommitted files and rejects a different SHA", func(ctx SpecContext) {
 	dir := localRepo()
-	snapshot, err := remote.SnapshotCommit(ctx, dir)
+	snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: dir})
 	Expect(err).NotTo(HaveOccurred())
 	var buf bytes.Buffer
 	Expect(writeSnapshot(ctx, dir, snapshot.SHA, &buf)).To(Succeed())

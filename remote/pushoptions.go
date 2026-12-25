@@ -30,6 +30,12 @@ const (
 	// PushOptionGate runs the push's jobs before the push is accepted and
 	// rejects it when one fails: gavel.gate=true.
 	PushOptionGate = "gavel.gate"
+	// PushOptionStore stores a linked checkout's snapshot under an offload
+	// ref and runs nothing, for a later push to link: gavel.store=true.
+	PushOptionStore = "gavel.store"
+	// PushOptionLink checks a stored snapshot out beside the pushed source,
+	// once per linked checkout: gavel.link=<path>=<repo>@<sha> (job.Link).
+	PushOptionLink = "gavel.link"
 )
 
 // PushKinds are the job kinds a push server runs: the ones a push may name
@@ -55,6 +61,10 @@ type PushRequest struct {
 	Gate bool
 	// Steered is whether any option chose kinds or selectors.
 	Steered bool
+	// Store keeps the pushed offload refs for a later push to link and runs nothing.
+	Store bool
+	// Links are the stored snapshots to check out beside the pushed source.
+	Links []job.Link
 	// selectors holds every selector option; Jobs splits them by kind.
 	selectors job.Job
 }
@@ -110,14 +120,25 @@ func ParsePushOptions(options []string, kinds PushKinds) (PushRequest, error) {
 			err = setOnce(name, &s.Timeout, value)
 		case PushOptionBench:
 			err = setOnce(name, &s.Bench, value)
-		case PushOptionGate:
-			var gate string
-			if err = setOnce(name, &gate, value); err == nil {
-				req.Gate, err = parsePushBool(name, gate)
+		case PushOptionGate, PushOptionStore:
+			var raw string
+			target := map[string]*bool{PushOptionGate: &req.Gate, PushOptionStore: &req.Store}[name]
+			if err = setOnce(name, &raw, value); err == nil {
+				*target, err = parsePushBool(name, raw)
 			}
 			if err != nil {
 				return PushRequest{}, err
 			}
+			continue
+		case PushOptionLink:
+			link, err := job.ParseLink(value)
+			if err != nil {
+				return PushRequest{}, fmt.Errorf("push option %s: %w", name, err)
+			}
+			if slices.ContainsFunc(req.Links, func(l job.Link) bool { return l.Path == link.Path }) {
+				return PushRequest{}, fmt.Errorf("push option %s links %s more than once", name, link.Path)
+			}
+			req.Links = append(req.Links, link)
 			continue
 		default:
 			return PushRequest{}, fmt.Errorf("unknown push option %s (known: %s)", name, strings.Join(knownPushOptions, ", "))
@@ -126,6 +147,12 @@ func ParsePushOptions(options []string, kinds PushKinds) (PushRequest, error) {
 			return PushRequest{}, err
 		}
 		req.Steered = true
+	}
+	if req.Store {
+		if req.Steered || req.Gate || len(req.Links) > 0 {
+			return PushRequest{}, fmt.Errorf("push option %s=true stores a snapshot and runs nothing: it takes no kinds, selectors, %s or %s", PushOptionStore, PushOptionGate, PushOptionLink)
+		}
+		return req, nil
 	}
 	if len(req.Kinds) == 0 {
 		if len(kinds.Default) == 0 {
@@ -147,7 +174,7 @@ func ParsePushOptions(options []string, kinds PushKinds) (PushRequest, error) {
 
 var knownPushOptions = []string{
 	PushOptionKind, PushOptionFrameworks, PushOptionLinters, PushOptionTags, PushOptionChangedFiles, PushOptionPaths,
-	PushOptionFocus, PushOptionTimeout, PushOptionExtraArgs, PushOptionBench, PushOptionGate,
+	PushOptionFocus, PushOptionTimeout, PushOptionExtraArgs, PushOptionBench, PushOptionGate, PushOptionStore, PushOptionLink,
 }
 
 func parsePushBool(name, value string) (bool, error) {

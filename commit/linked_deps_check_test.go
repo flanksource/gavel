@@ -7,48 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestClassifyPkgDep(t *testing.T) {
-	cases := []struct {
-		raw      string
-		kind     LinkedDepKind
-		path     string
-		local    bool
-		scenario string
-	}{
-		{"^1.2.3", "", "", false, "semver"},
-		{"workspace:*", "", "", false, "pnpm workspace"},
-		{"git+ssh://git@example.com/x.git", "", "", false, "git URL"},
-		{"file:../foo", LinkedDepKindPkgJSONFile, "../foo", true, "file:"},
-		{"link:./packages/x", LinkedDepKindPkgJSONLink, "./packages/x", true, "link:"},
-		{"portal:../../pkg", LinkedDepKindPkgJSONPortal, "../../pkg", true, "portal:"},
-		{"./local/pkg", LinkedDepKindPkgJSONRelPath, "./local/pkg", true, "relative ./"},
-		{"../outside", LinkedDepKindPkgJSONRelPath, "../outside", true, "relative ../"},
-		{"/abs/path", LinkedDepKindPkgJSONRelPath, "/abs/path", true, "absolute"},
-	}
-	for _, c := range cases {
-		t.Run(c.scenario, func(t *testing.T) {
-			kind, path, ok := classifyPkgDep(c.raw)
-			assert.Equal(t, c.local, ok)
-			if c.local {
-				assert.Equal(t, c.kind, kind)
-				assert.Equal(t, c.path, path)
-			}
-		})
-	}
-}
-
-func TestIsLocalReplaceTarget(t *testing.T) {
-	assert.True(t, isLocalReplaceTarget("./fork"))
-	assert.True(t, isLocalReplaceTarget("../fork"))
-	assert.True(t, isLocalReplaceTarget("/abs/path"))
-	assert.False(t, isLocalReplaceTarget("example.com/fork"))
-	assert.False(t, isLocalReplaceTarget(""))
-	assert.False(t, isLocalReplaceTarget("example.com/fork v1.2.3"))
-}
 
 func TestEvaluateLinkedDeps_GoModReplace(t *testing.T) {
 	t.Run("escaping relative replace is a violation", func(t *testing.T) {
@@ -67,7 +29,7 @@ replace github.com/flanksource/commons => ../../commons
 		require.NoError(t, err)
 		require.Len(t, vs, 1)
 		assert.Equal(t, "go.mod", vs[0].File)
-		assert.Equal(t, LinkedDepKindGoModReplace, vs[0].Kind)
+		assert.Equal(t, linkeddeps.KindGoModReplace, vs[0].Kind)
 		assert.Equal(t, "github.com/flanksource/commons", vs[0].Name)
 		assert.Equal(t, "../../commons", vs[0].Target)
 	})
@@ -161,7 +123,7 @@ use ../outside
 	vs, err := EvaluateLinkedDeps(repo, repo, []string{"go.work"}, nil)
 	require.NoError(t, err)
 	require.Len(t, vs, 1)
-	assert.Equal(t, LinkedDepKindGoWorkUse, vs[0].Kind)
+	assert.Equal(t, linkeddeps.KindGoWorkUse, vs[0].Kind)
 	assert.Equal(t, "../outside", vs[0].Target)
 }
 
@@ -180,7 +142,7 @@ func TestEvaluateLinkedDeps_PackageJSON(t *testing.T) {
 		vs, err := EvaluateLinkedDeps(repo, repo, []string{"package.json"}, nil)
 		require.NoError(t, err)
 		require.Len(t, vs, 1)
-		assert.Equal(t, LinkedDepKindPkgJSONFile, vs[0].Kind)
+		assert.Equal(t, linkeddeps.KindPkgJSONFile, vs[0].Kind)
 		assert.Equal(t, "sibling", vs[0].Name)
 	})
 
@@ -254,7 +216,7 @@ importers:
 		require.NoError(t, err)
 		require.Len(t, vs, 1)
 		assert.Equal(t, "pnpm-lock.yaml", vs[0].File)
-		assert.Equal(t, LinkedDepKindPnpmLockFile, vs[0].Kind)
+		assert.Equal(t, linkeddeps.KindPnpmLockFile, vs[0].Kind)
 		assert.Equal(t, "@flanksource/clicky-ui", vs[0].Name)
 		assert.Equal(t, "file:../clicky-ui/packages/ui", vs[0].Target)
 		assert.NotContains(t, vs[0].Resolved, "react@19.2.5", "peer suffix must not be treated as part of the path")
@@ -275,7 +237,7 @@ packages:
 		vs, err := EvaluateLinkedDeps(repo, repo, []string{"pnpm-lock.yaml"}, nil)
 		require.NoError(t, err)
 		require.Len(t, vs, 1)
-		assert.Equal(t, LinkedDepKindPnpmLockFile, vs[0].Kind)
+		assert.Equal(t, linkeddeps.KindPnpmLockFile, vs[0].Kind)
 		assert.Equal(t, "@flanksource/gavel", vs[0].Name)
 		assert.Equal(t, "file:../gavel/testrunner/ui", vs[0].Target)
 	})
@@ -338,7 +300,7 @@ importers:
 		vs, err := EvaluateLinkedDeps(repo, repo, []string{"web/pnpm-lock.yaml"}, nil)
 		require.NoError(t, err)
 		require.Len(t, vs, 1)
-		assert.Equal(t, LinkedDepKindPnpmLockLink, vs[0].Kind)
+		assert.Equal(t, linkeddeps.KindPnpmLockLink, vs[0].Kind)
 		assert.Equal(t, "@acme/lang", vs[0].Name)
 		assert.Equal(t, filepath.Join(filepath.Dir(repo), "sibling/lang"), vs[0].Resolved)
 	})
@@ -388,7 +350,7 @@ importers:
 		require.NotEmpty(t, vs)
 		want := filepath.Join(filepath.Dir(repo), "outsidedep")
 		for _, v := range vs {
-			assert.Equal(t, LinkedDepKindPnpmLockFile, v.Kind)
+			assert.Equal(t, linkeddeps.KindPnpmLockFile, v.Kind)
 			assert.Equal(t, "outside", v.Name)
 			assert.Equal(t, want, v.Resolved)
 		}
@@ -418,7 +380,7 @@ packages:
 }
 
 func staticLinkedDepDecider(d LinkedDepDecision) LinkedDepDecider {
-	return func(context.Context, LinkedDepViolation) (LinkedDepChoice, error) {
+	return func(context.Context, linkeddeps.Ref) (LinkedDepChoice, error) {
 		return LinkedDepChoice{Decision: d}, nil
 	}
 }
@@ -448,7 +410,7 @@ func TestRunLinkedDepsCheck_Unstage(t *testing.T) {
 }
 
 func TestAutoUnstageLinkedDepDecider(t *testing.T) {
-	choice, err := autoUnstageLinkedDepDecider(context.Background(), LinkedDepViolation{})
+	choice, err := autoUnstageLinkedDepDecider(context.Background(), linkeddeps.Ref{})
 	require.NoError(t, err)
 	assert.Equal(t, LinkedDepDecisionUnstage, choice.Decision)
 }
@@ -459,7 +421,7 @@ func TestAutoUnstageLinkedDepDecider(t *testing.T) {
 func TestApplyLinkedDepsCheck_AssumeYesUnstagesWithoutPrompt(t *testing.T) {
 	prev := interactiveLinkedDepDecider
 	t.Cleanup(func() { interactiveLinkedDepDecider = prev })
-	interactiveLinkedDepDecider = func(_ context.Context, _ LinkedDepViolation) (LinkedDepChoice, error) {
+	interactiveLinkedDepDecider = func(_ context.Context, _ linkeddeps.Ref) (LinkedDepChoice, error) {
 		t.Fatal("interactive decider must not run when AssumeYes is set")
 		return LinkedDepChoice{}, nil
 	}
@@ -546,7 +508,7 @@ replace github.com/flanksource/foo => ../../foo
 		WorkDir:     repo,
 		GitRoot:     repo,
 		StagedFiles: []string{"go.mod"},
-		Decider: func(_ context.Context, v LinkedDepViolation) (LinkedDepChoice, error) {
+		Decider: func(_ context.Context, v linkeddeps.Ref) (LinkedDepChoice, error) {
 			return LinkedDepChoice{Decision: LinkedDepDecisionUpgrade, UpgradeVersion: "v1.4.2"}, nil
 		},
 		Mode: IgnoreCheckModePrompt,
@@ -595,7 +557,7 @@ replace github.com/flanksource/bar => ../../bar
 		WorkDir:     repo,
 		GitRoot:     repo,
 		StagedFiles: []string{"go.mod"},
-		Decider: func(_ context.Context, v LinkedDepViolation) (LinkedDepChoice, error) {
+		Decider: func(_ context.Context, v linkeddeps.Ref) (LinkedDepChoice, error) {
 			return LinkedDepChoice{Decision: LinkedDepDecisionUpgrade, UpgradeVersion: "v2.0.0"}, nil
 		},
 		Mode: IgnoreCheckModePrompt,
@@ -660,9 +622,9 @@ func TestRunLinkedDepsCheck_UpgradeNoTaggedVersionsRePrompts(t *testing.T) {
 }
 
 func TestBuildLinkedDepMenu_HidesUpgradeForGoWork(t *testing.T) {
-	v := LinkedDepViolation{
+	v := linkeddeps.Ref{
 		File:     "go.work",
-		Kind:     LinkedDepKindGoWorkUse,
+		Kind:     linkeddeps.KindGoWorkUse,
 		Name:     "../outside",
 		Target:   "../outside",
 		Resolved: "/somewhere/outside",
@@ -674,9 +636,9 @@ func TestBuildLinkedDepMenu_HidesUpgradeForGoWork(t *testing.T) {
 }
 
 func TestBuildLinkedDepMenu_HidesUpgradeForPackageJSON(t *testing.T) {
-	v := LinkedDepViolation{
+	v := linkeddeps.Ref{
 		File: "package.json",
-		Kind: LinkedDepKindPkgJSONFile,
+		Kind: linkeddeps.KindPkgJSONFile,
 		Name: "sibling",
 	}
 	items, _ := buildLinkedDepMenu(v)
@@ -686,9 +648,9 @@ func TestBuildLinkedDepMenu_HidesUpgradeForPackageJSON(t *testing.T) {
 }
 
 func TestBuildLinkedDepMenu_ShowsUpgradeForGoModReplace(t *testing.T) {
-	v := LinkedDepViolation{
+	v := linkeddeps.Ref{
 		File: "go.mod",
-		Kind: LinkedDepKindGoModReplace,
+		Kind: linkeddeps.KindGoModReplace,
 		Name: "github.com/flanksource/foo",
 	}
 	items, decisions := buildLinkedDepMenu(v)
@@ -860,7 +822,7 @@ replace github.com/flanksource/commons => ../../commons
 		GitRoot:     repo,
 		StagedFiles: source.Files,
 		Changes:     source.Changes,
-		Decider: func(context.Context, LinkedDepViolation) (LinkedDepChoice, error) {
+		Decider: func(context.Context, linkeddeps.Ref) (LinkedDepChoice, error) {
 			t.Fatal("pre-existing HEAD violation should not prompt")
 			return LinkedDepChoice{Decision: LinkedDepDecisionCancel}, nil
 		},
@@ -907,7 +869,7 @@ importers:
 		GitRoot:     repo,
 		StagedFiles: source.Files,
 		Changes:     source.Changes,
-		Decider: func(context.Context, LinkedDepViolation) (LinkedDepChoice, error) {
+		Decider: func(context.Context, linkeddeps.Ref) (LinkedDepChoice, error) {
 			t.Fatal("pre-existing HEAD pnpm-lock violation should not prompt")
 			return LinkedDepChoice{Decision: LinkedDepDecisionCancel}, nil
 		},

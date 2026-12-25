@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
@@ -35,6 +36,12 @@ type SyncUp struct {
 	// Snapshot is LocalRoot's snapshot commit, which the git syncers push;
 	// rsync mirrors LocalRoot itself.
 	Snapshot *remote.WorkingTreeSnapshot
+	// Links are LocalRoot's linked checkouts, synced beside RemoteRoot at
+	// their relative paths: rsync mirrors each Repos root and carries
+	// Include despite .gitignore.
+	Links linkeddeps.Links
+	// LinkSnapshots are the Links' snapshots, which the git syncers push.
+	LinkSnapshots []linkedCheckout
 }
 
 // SyncDown copies Paths, relative to RemoteRoot, into LocalRoot. Paths are

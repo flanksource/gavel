@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -28,7 +29,7 @@ var _ = Describe("docker runners", Label("docker"), Ordered, func() {
 		if filter := GinkgoLabelFilter(); filter == "" || !Label("docker").MatchesLabelFilter(filter) {
 			Skip("docker runners run with --label-filter docker")
 		}
-		for _, image := range []string{"rsync", "git"} {
+		for _, image := range []string{"rsync", "git", "golang"} {
 			out, err := exec.Command("docker", "build", "-q", "-t", "gavel-runner-test:"+image, "-f", filepath.Join("testdata", "Dockerfile."+image), "testdata").CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), "docker build: %s", out)
 		}
@@ -93,7 +94,63 @@ var _ = Describe("docker runners", Label("docker"), Ordered, func() {
 		Entry("rsync on both ends", "rsync", "rsync"),
 		Entry("git and tar only", "git", "git"),
 	)
+
+	DescribeTable("builds a job against the linked checkouts' working trees, unless sync.links is off", func(links, absolute bool, wantCode int) {
+		ctx := context.Background()
+		name := "gtest-links-" + randomSuffix()
+		cfg := verify.RemoteRunner{Docker: &verify.DockerRunner{Image: "gavel-runner-test:golang"}, Sync: verify.RemoteRunnerSync{Links: &links}}
+		driver, err := Open(ctx, name, cfg, Options{})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = exec.Command("docker", "rm", "-f", ResourceName(name)).Run() })
+		_, err = driver.Ensure(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		caps, err := Probe(ctx, driver)
+		Expect(err).NotTo(HaveOccurred())
+		transport := Transport{Runner: name, Exec: driver, RSH: testRSH("docker"), Root: cfg.Root()}
+		r := &Remote{cfg: cfg, driver: driver, transport: transport, syncer: gitSyncer{transport}, caps: caps,
+			keys: knownKeys(WorkspaceKey{Repo: "acme/widgets", Name: "main-0d6e40"}), up: &sync.Mutex{}}
+
+		ws, err := r.Job(ctx, goLinkedCheckouts(absolute))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(ws.Release, ctx)
+		code, err := ws.Runner.Exec(ctx, runnerapi.ExecRequest{Argv: []string{"go", "test", "./..."}, Env: map[string]string{"GOTOOLCHAIN": "local"},
+			Stdout: GinkgoWriter, Stderr: GinkgoWriter})
+		Expect([]any{code != 0, err}).To(Equal([]any{wantCode != 0, nil}))
+	},
+		Entry("with the dirty sibling beside src", true, false, 0),
+		Entry("with go.work naming the sibling by its absolute local path", true, true, 0),
+		Entry("with sync.links false, the sibling is missing", false, false, 1),
+	)
 })
+
+// goLinkedCheckouts is a committed Go module "widgets" whose ignored go.work
+// uses its sibling module "lib" (by its absolute, unresolved temp path when
+// absolute is set), and a test asserting lib's uncommitted edit.
+func goLinkedCheckouts(absolute bool) string {
+	GinkgoHelper()
+	parent := GinkgoT().TempDir()
+	local, lib := filepath.Join(parent, "widgets"), filepath.Join(parent, "lib")
+	writeFiles(lib, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.22\n", "lib.go": "package lib\n\nconst Version = \"committed\"\n"})
+	git(lib, "init", "-q", "-b", "main")
+	git(lib, "add", "-A")
+	git(lib, "commit", "-qm", "init")
+	writeFiles(lib, map[string]string{"lib.go": "package lib\n\nconst Version = \"dirty\"\n"})
+	writeFiles(local, map[string]string{
+		".gitignore": "go.work*\n",
+		"go.mod":     "module example.com/widgets\n\ngo 1.22\n\nrequire example.com/lib v0.0.0\n",
+		"widgets_test.go": "package widgets\n\nimport (\n\t\"testing\"\n\n\t\"example.com/lib\"\n)\n\n" +
+			"func TestLinkedVersion(t *testing.T) {\n\tif lib.Version != \"dirty\" {\n\t\tt.Fatalf(\"lib.Version = %q\", lib.Version)\n\t}\n}\n",
+	})
+	git(local, "init", "-q", "-b", "main")
+	git(local, "add", "-A")
+	git(local, "commit", "-qm", "init")
+	use := "../lib"
+	if absolute {
+		use = lib
+	}
+	writeFiles(local, map[string]string{"go.work": "go 1.22\n\nuse (\n\t.\n\t" + use + "\n)\n"})
+	return local
+}
 
 func randomSuffix() string {
 	b := make([]byte, 4)

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,35 +19,77 @@ import (
 )
 
 type StepReporter func(Step, func(io.Writer) error) error
+type Execute func(context.Context, StepReporter) error
 
 // Session shares preparation among the selected tests and linters of one run.
 type Session struct {
-	report StepReporter
-	mu     sync.Mutex
-	tools  map[string]projectenv.Result
-	done   map[string]bool
-	plans  map[string][]Step
+	// ReportPlan receives the distinct pending steps in execution order.
+	ReportPlan func(context.Context, []Step, Execute) error
+	report     StepReporter
+	mu         sync.Mutex
+	tools      map[string]projectenv.Result
+	done       map[string]string // completed step to the installed bin directory, if any
+	plans      map[string][]Step
 }
 
 func NewSession(report StepReporter) *Session {
-	return &Session{report: report, tools: map[string]projectenv.Result{}, done: map[string]bool{}, plans: map[string][]Step{}}
+	return &Session{report: report, tools: map[string]projectenv.Result{}, done: map[string]string{}, plans: map[string][]Step{}}
 }
 
 func (s *Session) Ensure(ctx context.Context, target Target) (Environment, error) {
-	cache, err := xdg.CacheDir()
+	envs, err := s.EnsureAll(ctx, []Target{target})
 	if err != nil {
 		return Environment{}, err
+	}
+	return envs[0], nil
+}
+
+// EnsureAll plans the selection up front and returns an environment per target.
+func (s *Session) EnsureAll(ctx context.Context, targets []Target) ([]Environment, error) {
+	cache, err := xdg.CacheDir()
+	if err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	steps, err := s.plan(target)
+	plans, pending, err := s.pending(targets)
 	if err != nil {
-		return Environment{}, err
+		return nil, err
 	}
+	envs := make([]Environment, len(targets))
+	run := func(ctx context.Context, report StepReporter) error {
+		b := batch{Session: s, report: report, cache: filepath.Join(cache, "gavel", "prepare")}
+		for i, target := range targets {
+			env, err := b.execute(ctx, target, plans[i])
+			if err != nil {
+				return err
+			}
+			envs[i] = env
+		}
+		return nil
+	}
+	if s.ReportPlan != nil && len(pending) > 0 {
+		err = s.ReportPlan(ctx, pending, run)
+	} else {
+		err = run(ctx, s.report)
+	}
+	return envs, err
+}
+
+type batch struct {
+	*Session
+	report StepReporter
+	cache  string
+}
+
+func (s *batch) execute(ctx context.Context, target Target, steps []Step) (Environment, error) {
 	var tools projectenv.Result
 	for _, step := range steps {
+		if err := ctx.Err(); err != nil {
+			return Environment{}, err
+		}
 		if step.provision {
-			prepared, err := s.provision(ctx, target, filepath.Join(cache, "gavel", "prepare"), step, tools)
+			prepared, err := s.provision(ctx, target, step, tools)
 			if err != nil {
 				return Environment{}, err
 			}
@@ -54,11 +97,35 @@ func (s *Session) Ensure(ctx context.Context, target Target) (Environment, error
 			tools.Tools = append(tools.Tools, prepared.Tools...)
 			continue
 		}
-		if err := s.runStep(ctx, target, filepath.Join(cache, "gavel", "prepare"), step, tools); err != nil {
+		if err := s.runStep(ctx, target, step, tools); err != nil {
 			return Environment{}, err
+		}
+		if bin := s.done[step.key]; bin != "" && !slices.Contains(tools.Environment.PathPrepend, bin) {
+			tools.Environment.PathPrepend = append([]string{bin}, tools.Environment.PathPrepend...)
 		}
 	}
 	return Environment{project: tools.Environment}, nil
+}
+
+func (s *Session) pending(targets []Target) ([][]Step, []Step, error) {
+	plans := make([][]Step, len(targets))
+	var pending []Step
+	seen := make(map[string]bool)
+	for i, target := range targets {
+		steps, err := s.plan(target)
+		if err != nil {
+			return nil, nil, err
+		}
+		plans[i] = steps
+		for _, step := range steps {
+			if _, done := s.done[step.key]; done || seen[step.key] {
+				continue
+			}
+			seen[step.key] = true
+			pending = append(pending, step)
+		}
+	}
+	return plans, pending, nil
 }
 
 func (s *Session) plan(target Target) ([]Step, error) {
@@ -80,47 +147,66 @@ func (s *Session) plan(target Target) ([]Step, error) {
 		return steps, nil
 	}
 	steps, err := target.planProject(family, dir)
-	if err == nil {
-		s.plans[key] = steps
+	if err != nil {
+		return nil, err
 	}
-	return steps, err
+	// A provisioned directory has one immutable toolchain per session. Use
+	// its identity here, before the actual tool versions are available.
+	var sources []string
+	for i := range steps {
+		step := &steps[i]
+		step.Project = target.projectLabel(step.dir)
+		if step.provision {
+			step.key = step.dir
+			sources = append(sources, step.dir)
+			continue
+		}
+		id, err := json.Marshal([]any{step.dir, step.Command, step.cache, sources})
+		if err != nil {
+			return nil, err
+		}
+		step.key = string(id)
+	}
+	s.plans[key] = steps
+	return steps, nil
 }
 
-func (s *Session) provision(ctx context.Context, target Target, cache string, step Step, inherited projectenv.Result) (projectenv.Result, error) {
+func (s *batch) provision(ctx context.Context, target Target, step Step, inherited projectenv.Result) (projectenv.Result, error) {
 	if result, ok := s.tools[step.dir]; ok {
 		return result, nil
 	}
 	var result projectenv.Result
 	err := s.perform(step, func(out io.Writer) (status string, err error) {
-		result, status, err = prepareToolchain(ctx, target, cache, step, inherited, out)
+		result, status, err = prepareToolchain(ctx, target, s.cache, step, inherited, out)
 		return status, err
 	})
 	if err == nil {
 		s.tools[step.dir] = result
+		s.done[step.key] = ""
 	}
 	return result, err
 }
 
-func (s *Session) runStep(ctx context.Context, target Target, cache string, step Step, tools projectenv.Result) error {
-	step.toolID = toolVersions(tools.Tools)
-	identity, err := json.Marshal([]any{step.dir, step.Command, step.cache, step.toolID})
-	if err != nil {
-		return err
-	}
-	key := string(identity)
-	if s.done[key] {
+func (s *batch) runStep(ctx context.Context, target Target, step Step, tools projectenv.Result) error {
+	if _, done := s.done[step.key]; done {
 		return nil
 	}
+	step.toolID = toolVersions(tools.Tools)
+	var binDir string
 	if err := s.perform(step, func(out io.Writer) (string, error) {
-		return runArtifact(ctx, cache, target.cacheScope(step.dir), step, tools.Environment.Apply(os.Environ()), out)
+		status, err := runArtifact(ctx, s.cache, target.cacheScope(step.dir), step, tools.Environment.Apply(os.Environ()), out)
+		if status == "ran" {
+			binDir = step.binDir
+		}
+		return status, err
 	}); err != nil {
 		return err
 	}
-	s.done[key] = true
+	s.done[step.key] = binDir
 	return nil
 }
 
-func (s *Session) perform(step Step, run func(io.Writer) (string, error)) error {
+func (s *batch) perform(step Step, run func(io.Writer) (string, error)) error {
 	fn := func(out io.Writer) error {
 		start := time.Now()
 		status, err := run(out)

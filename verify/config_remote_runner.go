@@ -79,6 +79,10 @@ func (r RemoteRunner) DownPaths() []string {
 	return r.Sync.Down
 }
 
+// SyncLinks reports whether the workspace's linked sibling checkouts sync
+// beside it: true unless sync.links is false.
+func (r RemoteRunner) SyncLinks() bool { return r.Sync.Links == nil || *r.Sync.Links }
+
 // Validate refuses a runner gavel cannot reach, start or sync.
 func (r RemoteRunner) Validate() error {
 	switch kinds := r.kinds(); len(kinds) {

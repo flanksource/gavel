@@ -197,7 +197,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 
 	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop, Trace: trace, Offload: offload}
 	if runOpts.Prepare {
-		runOpts.Preparation = preparationSession()
+		runOpts.Preparation = preparationSession(runnerStderr(opts.ResultFD))
 	}
 	if err := offload.start(runCtx, uiServer); err != nil {
 		return nil, recordLintError(finished, err)
@@ -230,7 +230,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 				rerunOpts.Context = rctx
 				rerunOpts.AIFix = false
 				if rerunOpts.Prepare {
-					rerunOpts.Preparation = preparationSession()
+					rerunOpts.Preparation = preparationSession(runnerStderr(opts.ResultFD))
 				}
 				return lint.Run(rctx, rerunOpts)
 			},
@@ -477,9 +477,10 @@ func executeLintRerun(base LintOptions, req testui.RerunRequest) ([]*linters.Lin
 		OutputTee:    base.OutputTee,
 		Context:      base.Context,
 		Prepare:      base.Prepare,
+		NodeLinks:    base.NodeLinks,
 	}
 	if rerunOpts.Prepare {
-		rerunOpts.Preparation = preparationSession()
+		rerunOpts.Preparation = preparationSession(nil)
 	}
 	if len(req.LintLinters) > 0 {
 		rerunOpts.Linters = append([]string(nil), req.LintLinters...)

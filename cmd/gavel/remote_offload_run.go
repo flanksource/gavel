@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons/logger"
@@ -35,9 +37,14 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 	watchCtx, stopWatch := context.WithCancel(runCtx)
 	defer stopWatch()
 	var watching sync.WaitGroup
-	log := newRemoteLog(t, j.runner)
+	log := progress.runnerLog()
 	gitLog := &remote.LineWriter{Emit: func(line string) {
-		if !progress.updatePush(line) {
+		if progress.updatePush(line) {
+			return
+		}
+		if strings.HasPrefix(line, "remote: ") {
+			log.Emit(line)
+		} else {
 			writeRunnerLog(j.runner, line)
 		}
 	}}
@@ -57,7 +64,12 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 			o.watch(watchCtx, progress, ui)
 		}()
 	}
-	snapshot, code, err := runner.RunJob(runCtx, o.runners, j.runner, j.job, runner.RunJobOptions{
+	gitSync := &gitSyncProgress{runner: j.runner, cancel: cancelRun}
+	if !clicky.Flags.NoProgress && !clickytask.IsNoRender() {
+		gitSync.group = progress.group
+	}
+	defer gitSync.cancelPending()
+	snapshot, code, err := runner.RunJob(runner.WithGitProgress(runCtx, gitSync), o.runners, j.runner, j.job, runner.RunJobOptions{
 		GitRoot: o.gitRoot, Stderr: log, GitOutput: gitLog, OnUI: onUI,
 		OnPushDone: func(err error) {
 			gitLog.Flush()
@@ -75,9 +87,10 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 		OnPhase: func(phase remote.Phase) { progress.onPhase(phase, cancelRun) },
 	})
 	log.Flush()
+	progress.finishPreparation(context.Canceled)
 	stopWatch()
 	watching.Wait()
-	progress.finishRemoteTasks(err == nil && code == 0)
+	defer progress.cancelTesters()
 	if err != nil && j.view.ID != "" && o.ui != nil {
 		o.ui.SetRemoteRun(j.view, progress.token, nil)
 	}
@@ -90,6 +103,9 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 	progress.finish(snapshot)
 	if err := checkRemoteResult(j.job, result); err != nil {
 		return result, j.failure(err)
+	}
+	if code != 0 {
+		t.Failed()
 	}
 	return result, nil
 }
@@ -114,18 +130,24 @@ type jobProgress struct {
 	mu                   sync.Mutex
 	phase                remote.Phase
 	token                string
-	children             map[string]*clickytask.ManagedRun
+	testers              map[string]*clickytask.Step
+	preparing            *preparationTree
+	prepareTotal         *clickytask.Step
 }
 
 func (p *jobProgress) updatePush(line string) bool {
-	if p.push == nil {
+	return updateGitPush(p.push, line)
+}
+
+func updateGitPush(push *clickytask.Step, line string) bool {
+	if push == nil {
 		return false
 	}
 	progress, ok := git.ParseTransferProgress(line)
 	if !ok {
 		return false
 	}
-	step := p.push.Task()
+	step := push.Task()
 	step.SetDescription(progress.Description)
 	step.SetProgress(progress.Done, progress.Total)
 	return true
@@ -136,14 +158,27 @@ func (p *jobProgress) finishPush(err error) {
 		return
 	}
 	p.stopPushCancellation()
+	finishGitPush(p.push, err)
+}
+
+func finishGitPush(step *clickytask.Step, err error) {
 	if err == nil {
-		p.push.Task().SetDescription("")
-		p.push.Task().SetProgress(0, 0)
+		step.Task().SetDescription("")
+		step.Task().SetProgress(0, 0)
 	}
-	p.push.Finish(err)
+	step.Finish(err)
 }
 
 func (p *jobProgress) onPhase(phase remote.Phase, cancelRun context.CancelFunc) {
+	if phase.Name == remote.PhaseRunning && !clicky.Flags.NoProgress {
+		p.testers = make(map[string]*clickytask.Step)
+		for _, names := range [][]string{p.job.job.Frameworks, p.job.job.Linters} {
+			for _, name := range names {
+				p.tester(name)
+			}
+		}
+		p.task.SetName(p.taskLabel())
+	}
 	switch {
 	case phase.Name == remote.PhasePush && !clicky.Flags.NoProgress:
 		p.push = p.group.StartStep(fmt.Sprintf("git push · %s (%s)", p.job.runner, p.job.job.Kind))
@@ -171,6 +206,13 @@ func (p *jobProgress) running(done, total int) {
 	}
 }
 
+func (p *jobProgress) taskLabel() string {
+	if len(p.testers) > 1 {
+		return fmt.Sprintf("%s (%s)", remoteNodeName(p.job.runner), p.job.job.Kind)
+	}
+	return p.job.label()
+}
+
 // failedName is the task name of a job that failed, e.g. "remote:builder (go test) ✗ push failed".
 func (p *jobProgress) failedName() string {
 	p.mu.Lock()
@@ -179,22 +221,24 @@ func (p *jobProgress) failedName() string {
 	if phase == "" {
 		phase = "start"
 	}
-	return p.job.label() + " ✗ " + phase + " failed"
+	return p.taskLabel() + " ✗ " + phase + " failed"
 }
 
 // outcomeName is the task name of a finished job: passed/total tests and
 // the failures, e.g. "remote:builder (go test) 12/14 ✗2", or the lint violations.
 func (p *jobProgress) outcomeName(snapshot *testui.Snapshot) string {
+	if step, _, ok := strings.Cut(snapshot.Error, ": "); ok && strings.HasPrefix(step, "prepare ") {
+		return p.taskLabel() + " ✗ " + step + " failed"
+	}
 	if p.job.job.Kind == job.KindLint {
 		violations := 0
 		for _, result := range snapshot.Lint {
 			violations += len(result.Violations)
 		}
-		return fmt.Sprintf("%s %d violations", p.job.label(), violations)
+		return fmt.Sprintf("%s %d violations", p.taskLabel(), violations)
 	}
-	node := remoteTestTree(p.job.runner, snapshot.Tests)
-	sum := parsers.Tests(collectLeaves(node.Children, func(parsers.Test) bool { return true })).Sum()
-	name := fmt.Sprintf("%s %d/%d", p.job.label(), sum.Passed, sum.Total)
+	sum := summarizeTesters(snapshot.Tests, nil)
+	name := fmt.Sprintf("%s %d/%d", p.taskLabel(), sum.Passed, sum.Total)
 	if sum.Failed > 0 {
 		name += fmt.Sprintf(" ✗%d", sum.Failed)
 	}
@@ -203,6 +247,7 @@ func (p *jobProgress) outcomeName(snapshot *testui.Snapshot) string {
 
 // finish leaves the outcome as the task's whole line.
 func (p *jobProgress) finish(snapshot *testui.Snapshot) {
+	p.updateTesters(snapshot, true)
 	p.task.SetName(p.outcomeName(snapshot))
 	p.task.SetDescription("")
 	p.task.SetProgress(0, 0)
@@ -249,6 +294,7 @@ func (o *remoteOffload) watch(ctx context.Context, progress *jobProgress, ui run
 func (o *remoteOffload) publish(progress *jobProgress, snapshot *testui.Snapshot) {
 	rebaseRemotePaths(snapshot, o.gitRoot)
 	j := progress.job
+	sum := progress.updateTesters(snapshot, false)
 	if j.job.Kind == job.KindLint {
 		progress.running(lintProgress(snapshot.Lint))
 		if o.ui != nil {
@@ -259,7 +305,6 @@ func (o *remoteOffload) publish(progress *jobProgress, snapshot *testui.Snapshot
 		return
 	}
 	node := remoteTestTree(j.runner, snapshot.Tests)
-	sum := parsers.Tests(collectLeaves(node.Children, func(parsers.Test) bool { return true })).Sum()
 	progress.running(sum.Total-sum.Pending-sum.Running, sum.Total)
 	extraTests.setRemote(node)
 	select {
@@ -330,13 +375,40 @@ func (o *remoteOffload) runLocalLint(ctx context.Context, opts LintOptions) ([]*
 	return lint.Run(ctx, opts)
 }
 
+// The job multiplexes child stdout, stderr and Gavel logs on one stream.
+// Respect explicit log levels before checking unlevelled tool diagnostics.
+var (
+	remoteLogPrefix = regexp.MustCompile(`^(?:\d\d:\d\d:\d\d(?:\.\d+)?\s+)?(INF|DBG|TRC|WRN|ERR|FTL)\b`)
+	remoteWarning   = regexp.MustCompile(`(?i)(?:^|: )warn(?:ing)?:`)
+	remoteError     = regexp.MustCompile(`(?i)(?:^|: )(?:error:|fatal:|panic:|exit status [1-9]\d*\b|executable file not found|command not found|permission denied|no such file or directory)`)
+	remoteGoFailure = regexp.MustCompile(`^(?:--- )?FAIL\b|\.go:\d+:(?:\d+: | running ")`)
+)
+
 // newRemoteLog writes a runner's log line by line to its task, or to the log
 // output prefixed [<runner>] when progress display is off.
 func newRemoteLog(t *clickytask.Task, runner string) *remote.LineWriter {
 	if clicky.Flags.NoProgress {
 		return newRunnerLog(runner)
 	}
-	return &remote.LineWriter{Emit: func(line string) { t.Infof("%s", line) }}
+	return &remote.LineWriter{Emit: func(line string) { writeTaskLine(t, line) }}
+}
+
+func writeTaskLine(t *clickytask.Task, line string) {
+	plain := strings.TrimSpace(ansi.Strip(line))
+	write := t.Infof
+	if match := remoteLogPrefix.FindStringSubmatch(plain); match != nil {
+		switch match[1] {
+		case "ERR", "FTL":
+			write = t.Errorf
+		case "WRN":
+			write = t.Warnf
+		}
+	} else if remoteWarning.MatchString(plain) {
+		write = t.Warnf
+	} else if remoteError.MatchString(plain) || remoteGoFailure.MatchString(plain) {
+		write = t.Errorf
+	}
+	write("%s", line)
 }
 
 func newRunnerLog(runner string) *remote.LineWriter {

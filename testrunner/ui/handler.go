@@ -253,6 +253,14 @@ func (s *Server) SetResults(tests []parsers.Test) {
 	s.notify()
 }
 
+// SetProgress shows the tests so far without ending the run.
+func (s *Server) SetProgress(tests []parsers.Test) {
+	s.mu.Lock()
+	s.tests = tests
+	s.mu.Unlock()
+	s.notify()
+}
+
 // SetLintResults stores lint results so they appear in the next snapshot.
 func (s *Server) SetLintResults(results []*linters.LinterResult) {
 	s.mu.Lock()

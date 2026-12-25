@@ -85,12 +85,12 @@ func (s *extraTestSlot) reset() {
 	s.hooks, s.remote = nil, nil
 }
 
-// publishHookSnapshotToUI flushes the extra tests to the UI directly via
-// SetResults. Used before testrunner.Run starts streaming (when no real tests
-// have arrived yet) and as a last-ditch flush on hook failure.
+// publishHookSnapshotToUI flushes the extra tests to the UI directly, for
+// steps that run while testrunner.Run is not streaming. The run stays as it
+// was: a finished step does not finish the run.
 func publishHookSnapshotToUI() {
 	if uiServer == nil {
 		return
 	}
-	uiServer.SetResults(extraTests.merge(nil))
+	uiServer.SetProgress(extraTests.merge(nil))
 }

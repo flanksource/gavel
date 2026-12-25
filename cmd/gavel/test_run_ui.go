@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -69,7 +70,7 @@ func rerunMergeOptions(req testui.RerunRequest, opts testrunner.RunOptions, orig
 	}
 }
 
-func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
+func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace, prepareOutput io.Writer) {
 	uiServer.SetRerunFunc(func(req testui.RerunRequest, output *testui.RerunOutputBuffer) error {
 		// Refused before anything runs, so the last run stays on screen.
 		before := uiServer.Snapshot()
@@ -104,6 +105,7 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 				Context:   rerunCtx,
 				OutputTee: output.StdoutWriter(),
 				Prepare:   opts.Prepare,
+				NodeLinks: opts.NodeLinks,
 			}, req)
 			if err != nil {
 				return err
@@ -118,7 +120,7 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 		rerunOpts.Context = rerunCtx
 		rerunOpts.OutputTee = output.StdoutWriter()
 		if rerunOpts.Prepare {
-			rerunOpts.Preparation = preparationSession()
+			rerunOpts.Preparation = preparationSession(prepareOutput)
 		}
 		result, err := testrunner.Run(rerunOpts)
 		<-streamed
