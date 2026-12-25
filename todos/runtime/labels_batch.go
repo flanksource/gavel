@@ -31,7 +31,11 @@ func ReadLabelIndexes(ctx context.Context, db *gorm.DB, projects []WorkspaceOpti
 	if err != nil {
 		return nil, err
 	}
-	repository = repository.ForOrg(tenant.FromContext(ctx).OrgID)
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repository = repository.ForOrg(scope.OrgID)
 	result := make([]LabelIndex, len(projects))
 	normalized := make([]WorkspaceOptions, len(projects))
 	var paths, keys []string

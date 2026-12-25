@@ -38,7 +38,7 @@ func openProjectListing(ctx context.Context, store *listcache.Store, l *Listings
 			{Name: "todoBackend", Values: func(row ProjectRow) []string { return filed(row.TodoBackend) }},
 		},
 		View: func(ctx context.Context) (func(ProjectRow) ProjectRow, error) {
-			s, err := l.server(tenant.FromContext(ctx).OrgID)
+			s, err := l.server(tenant.Current(ctx).OrgID)
 			if err != nil {
 				return nil, err
 			}
@@ -58,7 +58,7 @@ func (s *Server) projectView(ctx context.Context) (func(ProjectRow) ProjectRow, 
 	}
 	var counts map[string]*todoCounts
 	if s.hosted {
-		if tenant.FromContext(ctx).UserID == nil {
+		if tenant.Current(ctx).UserID == nil {
 			return nil, errors.New("project listing: hosted counts require a user")
 		}
 		projects, err := s.catalogProjectCounts(ctx, hidden)

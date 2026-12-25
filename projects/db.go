@@ -136,7 +136,11 @@ func (d *DB) Delete(ctx context.Context, name string) error {
 
 // tenant is the calling tenant's id, its projects.json imported first.
 func (d *DB) tenant(ctx context.Context) (string, error) {
-	tenantID := tenant.FromContext(ctx).OrgID.String()
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	tenantID := scope.OrgID.String()
 	if _, done := d.imported.Load(tenantID); done {
 		return tenantID, nil
 	}

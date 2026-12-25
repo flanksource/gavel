@@ -14,7 +14,7 @@ import (
 
 // personalKeyUser returns the key store and the signed-in user, or answers why there isn't one.
 func (s *Server) personalKeyUser(w http.ResponseWriter, r *http.Request) (modelkeys.Store, uuid.UUID, bool) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if scope.IsLocal() || scope.UserID == nil || s.orgDB == nil {
 		writeJSONError(w, http.StatusNotFound, errors.New("personal model keys are only used by hosted sandbox runs (gavel serve --auth clerk); local runs use serve's environment"))
 		return modelkeys.Store{}, uuid.Nil, false

@@ -273,6 +273,7 @@ func TestHostedCommentTodo(t *testing.T) {
 }
 
 func TestHostedTodosLiveInTheOrgsRepositories(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	creator, member := uuid.New(), uuid.New()
 	for name, id := range map[string]uuid.UUID{"ada": creator, "grace": member} {
@@ -315,6 +316,7 @@ func TestHostedTodosLiveInTheOrgsRepositories(t *testing.T) {
 }
 
 func TestHostedWorkspacesRunInSandboxes(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	dataDir := t.TempDir()
 	repo := pushedRepo(t, db, org, dataDir, "app")
@@ -326,6 +328,7 @@ func TestHostedWorkspacesRunInSandboxes(t *testing.T) {
 }
 
 func TestAHostedWorkspaceOfAConnectionsRepositoryChecksOutThroughIt(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	dataDir := t.TempDir()
 	pushed := pushedRepo(t, db, org, dataDir, "api")
@@ -351,6 +354,7 @@ func TestAHostedWorkspaceOfAConnectionsRepositoryChecksOutThroughIt(t *testing.T
 }
 
 func TestHostedTodoListExcludesOnlyTheCallersHiddenProjects(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	creator, member := uuid.New(), uuid.New()
 	for name, id := range map[string]uuid.UUID{"ada": creator, "grace": member} {
@@ -385,6 +389,7 @@ func TestHostedTodoListExcludesOnlyTheCallersHiddenProjects(t *testing.T) {
 }
 
 func TestAHostedDashboardWithoutWorkspacesReadsNoSessions(t *testing.T) {
+	useHostedTenancy(t)
 	t.Setenv("HOME", t.TempDir())
 	srv := &Server{}
 	srv.SetHostedMode(true)
@@ -410,6 +415,7 @@ func TestAHostedDashboardWithoutWorkspacesReadsNoSessions(t *testing.T) {
 // The new todo form's "Run after creation" lists the steps POST /api/todos/new accepts for the
 // workspace, which is one of the organization's repositories.
 func TestHostedTodoFormListsTheStepsANewTodoCanRun(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	creator := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, creator).Error)
@@ -427,6 +433,7 @@ func TestHostedTodoFormListsTheStepsANewTodoCanRun(t *testing.T) {
 }
 
 func TestHostedTodoFormCreatesTodosWithTheirVisibility(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	creator := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, creator).Error)
@@ -459,6 +466,7 @@ func TestHostedTodoFormCreatesTodosWithTheirVisibility(t *testing.T) {
 }
 
 func TestHostedTodosMoveAndTakeFixturesForTheirOwner(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	creator, member := uuid.New(), uuid.New()
 	for name, id := range map[string]uuid.UUID{"ada": creator, "grace": member} {
@@ -487,6 +495,7 @@ func TestHostedTodosMoveAndTakeFixturesForTheirOwner(t *testing.T) {
 }
 
 func TestHostedRunCommitsAreReadFromTheOrgsRepository(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	member := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_grace')`, member).Error)

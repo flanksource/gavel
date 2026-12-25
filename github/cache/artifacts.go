@@ -35,7 +35,10 @@ func openStore(db *database.DB) (*Store, error) {
 	}
 	artifacts, err := artifact.New(artifact.Options{
 		DB: db.Gorm(), Backend: artifactBackend{blob.WithPrivateLocalWrites(backend)},
-		Tenant: func(ctx context.Context) (uuid.UUID, error) { return tenant.FromContext(ctx).OrgID, nil },
+		Tenant: func(ctx context.Context) (uuid.UUID, error) {
+			scope, err := tenant.FromContext(ctx)
+			return scope.OrgID, err
+		},
 		WithTenant: func(ctx context.Context, id uuid.UUID) context.Context {
 			return tenant.WithScope(ctx, tenant.Scope{OrgID: id})
 		},

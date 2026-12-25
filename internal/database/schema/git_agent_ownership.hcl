@@ -13,7 +13,7 @@ table "git_agent_task_owners" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   primary_key { columns = [column.task_id] }
   foreign_key "git_agent_task_owners_user_id_fkey" {

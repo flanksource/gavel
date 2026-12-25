@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Server) handleConnectionStorage(w http.ResponseWriter, r *http.Request) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if scope.OrgID != s.orgID() {
 		writeJSONError(w, http.StatusForbidden, fmt.Errorf("organization mismatch"))
 		return

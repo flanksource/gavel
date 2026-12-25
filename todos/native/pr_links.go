@@ -198,10 +198,14 @@ func (r *Repository) ListPRLinkedIssues(ctx context.Context, query PRLinkedIssue
 	for _, record := range records {
 		issues[record.ID] = record.issue()
 	}
+	scope, err := viewer(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]PRLinkedIssue, 0, len(links))
 	for _, link := range links {
 		issue, ok := issues[link.IssueID]
-		if !ok && viewer(ctx) != nil {
+		if !ok && scope != nil {
 			continue
 		}
 		if !ok {

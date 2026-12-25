@@ -61,12 +61,16 @@ var hiddenProjects = func(ctx context.Context, s *Server) (workspaceSet, error) 
 	if err != nil {
 		return nil, err
 	}
-	filter, err := store.Get(ctx, tenant.FromContext(ctx), filters.HiddenProjects)
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	filter, err := store.Get(ctx, scope, filters.HiddenProjects)
 	if err != nil {
 		return nil, err
 	}
 	set := newWorkspaceSet(filter.Values)
-	byOwner, err := s.ownerHiddenWorkspaces(ctx, tenant.FromContext(ctx))
+	byOwner, err := s.ownerHiddenWorkspaces(ctx, scope)
 	for _, dir := range byOwner {
 		set[dir] = true
 	}
@@ -123,7 +127,7 @@ func (s *Server) excludedValues(r *http.Request, kind string) (map[string]bool, 
 		return nil, err
 	}
 	for _, name := range names {
-		filter, err := store.Get(r.Context(), tenant.FromContext(r.Context()), name)
+		filter, err := store.Get(r.Context(), tenant.Current(r.Context()), name)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +155,7 @@ func (s *Server) handleFilterList(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
-	list, err := store.List(r.Context(), tenant.FromContext(r.Context()))
+	list, err := store.List(r.Context(), tenant.Current(r.Context()))
 	if err != nil {
 		writeJSONError(w, filterErrorStatus(err), err)
 		return
@@ -165,7 +169,7 @@ func (s *Server) handleFilterGet(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
-	filter, err := store.Get(r.Context(), tenant.FromContext(r.Context()), r.PathValue("name"))
+	filter, err := store.Get(r.Context(), tenant.Current(r.Context()), r.PathValue("name"))
 	if err != nil {
 		writeJSONError(w, filterErrorStatus(err), err)
 		return
@@ -200,7 +204,7 @@ func (s *Server) editFilter(w http.ResponseWriter, r *http.Request, edit filterE
 		return
 	}
 	name := r.PathValue("name")
-	filter, err := edit(store, r.Context(), tenant.FromContext(r.Context()), name, body.Value)
+	filter, err := edit(store, r.Context(), tenant.Current(r.Context()), name, body.Value)
 	if err != nil {
 		writeJSONError(w, filterErrorStatus(err), err)
 		return

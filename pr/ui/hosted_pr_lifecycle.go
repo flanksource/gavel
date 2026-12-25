@@ -69,7 +69,7 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusNotFound, "This organization has no connected GitHub repository with that name.")
 		return
 	}
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	if scope.OrgID != s.orgID() || scope.UserID == nil {
 		respondError(w, http.StatusForbidden, "Sign in to this organization to use PR actions.")
 		return
@@ -366,7 +366,7 @@ func (s *Server) lifecycleModel(ctx context.Context, input *promptrun.Input) str
 			}
 			key, checked := keys[provider]
 			if !checked {
-				key, err = d.Keys.RunKey(ctx, s.orgID(), tenant.FromContext(ctx).UserID, provider)
+				key, err = d.Keys.RunKey(ctx, s.orgID(), tenant.Current(ctx).UserID, provider)
 				if err != nil {
 					return "Could not check model keys. Try again."
 				}

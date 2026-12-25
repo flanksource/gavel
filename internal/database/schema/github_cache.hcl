@@ -8,7 +8,7 @@ table "workflow_run_caches" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "workflow_run_caches_user_id_fkey" {
     columns = [column.user_id]
@@ -64,7 +64,7 @@ table "job_log_caches" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "job_log_caches_user_id_fkey" {
     columns = [column.user_id]
@@ -106,7 +106,7 @@ table "workflow_def_caches" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "workflow_def_caches_user_id_fkey" {
     columns = [column.user_id]
@@ -159,7 +159,7 @@ table "seen_prs" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "seen_prs_user_id_fkey" {
     columns = [column.user_id]
@@ -202,7 +202,7 @@ table "pull_requests" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "pull_requests_user_id_fkey" {
     columns = [column.user_id]
@@ -319,7 +319,7 @@ table "test_run_caches" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "test_run_caches_user_id_fkey" {
     columns = [column.user_id]
@@ -426,7 +426,7 @@ table "test_run_cursors" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "test_run_cursors_user_id_fkey" {
     columns = [column.user_id]

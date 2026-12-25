@@ -217,7 +217,10 @@ func todoRunContext(ctx context.Context, workDir string) (todoRunContextResponse
 // from any repository: its presets, the tools, and captain's runtimes of the providers it has LLM
 // tokens of, as a sandbox runs them.
 func (s *Server) organizationRunContext(ctx context.Context) (todoRunContextResponse, error) {
-	scope := tenant.FromContext(ctx)
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return todoRunContextResponse{}, err
+	}
 	catalog, err := s.organizationPresets(scope)
 	if err != nil {
 		return todoRunContextResponse{}, err
@@ -251,11 +254,15 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
-	host, err := lifecycle1.NewRepositoryHost(provider, source.Dir, lifecycle1.HostDashboard, tenant.FromContext(ctx).OrgID.String())
+	scope, err := tenant.FromContext(ctx)
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
-	host.ModelDefault = s.tokenStepModel(tenant.FromContext(ctx))
+	host, err := lifecycle1.NewRepositoryHost(provider, source.Dir, lifecycle1.HostDashboard, scope.OrgID.String())
+	if err != nil {
+		return todoRunContextResponse{}, err
+	}
+	host.ModelDefault = s.tokenStepModel(scope)
 	definition := host.Def.Definition()
 	presets, err := todoRunPresetOptions(ctx, host)
 	if err != nil {

@@ -16,7 +16,7 @@ import (
 // commitIdentityUser returns the signed-in user's commit identity store, or answers why there
 // isn't one.
 func (s *Server) commitIdentityUser(w http.ResponseWriter, r *http.Request) (commitauthor.Store, uuid.UUID, bool) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if scope.IsLocal() || scope.UserID == nil || s.orgDB == nil {
 		writeJSONError(w, http.StatusNotFound, errors.New("a commit identity is only used by hosted runs (gavel serve --auth clerk); local commits use git's own"))
 		return commitauthor.Store{}, uuid.Nil, false

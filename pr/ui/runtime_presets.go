@@ -65,7 +65,7 @@ func (s *Server) handleSettingsRuntimePresets(w http.ResponseWriter, r *http.Req
 // calls an OpenRouter model alone, as its runs must. Deleting a preset forgets the LLM tokens it
 // names.
 func (s *Server) handleOrganizationRuntimePresets(w http.ResponseWriter, r *http.Request) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if r.Method != http.MethodGet && !scope.IsAdmin() {
 		writeJSONError(w, http.StatusForbidden, errors.New("only an organization admin can change its runtime presets"))
 		return

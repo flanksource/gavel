@@ -66,7 +66,7 @@ func bind[T any](ctx context.Context, req Request) (*collection.Collection[snaps
 	if err := tenant.CheckMembership(ctx); err != nil {
 		return nil, empty, err
 	}
-	caller := tenant.FromContext(ctx)
+	caller := tenant.Current(ctx)
 	if caller.OrgID != id && (!caller.IsLocal() || caller.UserID != nil) {
 		return nil, empty, fmt.Errorf("GitHub resource organization mismatch: %w", fs.ErrPermission)
 	}

@@ -52,7 +52,7 @@ func (s *Server) SetMeasuredUsage(measured MeasuredUsage) {
 }
 
 func (s *Server) handleMeasuredUsage(w http.ResponseWriter, r *http.Request) {
-	if !tenant.FromContext(r.Context()).IsAdmin() {
+	if !tenant.Current(r.Context()).IsAdmin() {
 		writeJSONError(w, http.StatusForbidden, errors.New("only an organization admin sees its measured CPU and memory"))
 		return
 	}

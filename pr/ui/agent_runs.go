@@ -84,7 +84,7 @@ func (s *Server) attachRemote(ctx context.Context, source todoSource, req *run.R
 	if err != nil {
 		return err
 	}
-	req.Remote, req.PRs, req.Scope = runner, s.organizationPRs, tenant.FromContext(ctx)
+	req.Remote, req.PRs, req.Scope = runner, s.organizationPRs, tenant.Current(ctx)
 	req.ModelDefault = s.tokenStepModel(req.Scope)
 	return nil
 }
@@ -183,7 +183,7 @@ func (s *Server) substrateRunner(ctx context.Context, workspace HostedWorkspace)
 	if !s.hasAgentSandbox() {
 		return nil, errAgentRunsNeedSubstrate
 	}
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	if scope.IsLocal() || scope.OrgID != s.orgID() || scope.OrgID != workspace.Repo.Org {
 		return nil, native.ErrForbidden
 	}

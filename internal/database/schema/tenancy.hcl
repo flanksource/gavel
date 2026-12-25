@@ -1,3 +1,13 @@
+variable "hosted" {
+  type = bool
+  default = false
+}
+
+# Omit the default in SaaS even on upgrades that retain the old local row.
+locals {
+  org_default = var.hosted ? null : sql("'00000000-0000-0000-0000-000000000001'::uuid")
+}
+
 # Organization-scoped tables for hosted mode: memberships, SSH keys, repositories,
 # GitHub App installations, per-org settings and sandboxed runs.
 table "org_memberships" {

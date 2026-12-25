@@ -91,7 +91,7 @@ func (emit detailEmitter) emitGavel(results []*GavelResultsSummary) {
 
 func (s *Server) prDetailReader(ctx context.Context, repo string, number int) (func(prDetailFetch) prDetail, error) {
 	if listed, ok := s.connectionPR(repo, number); ok {
-		if tenant.FromContext(ctx).OrgID != s.orgID() {
+		if tenant.Current(ctx).OrgID != s.orgID() {
 			return nil, collection.ErrNotFound
 		}
 		if err := tenant.CheckMembership(ctx); err != nil {

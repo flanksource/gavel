@@ -49,7 +49,7 @@ func openCommentListing(ctx context.Context, store *listcache.Store, l *Listings
 		},
 		Indexes: commentIndexes,
 		View: func(ctx context.Context) (func(CommentRow) CommentRow, error) {
-			s, err := l.server(tenant.FromContext(ctx).OrgID)
+			s, err := l.server(tenant.Current(ctx).OrgID)
 			if err != nil {
 				return nil, err
 			}

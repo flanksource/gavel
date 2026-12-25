@@ -33,7 +33,7 @@ func (s *Server) handleOrgTodosList(w http.ResponseWriter, r *http.Request) {
 	}
 	if slices.Contains(r.URL.Query()["exclude"], filters.HiddenProjects) {
 		// A hosted caller's hidden owners hide their repositories' todos too.
-		byOwner, err := s.ownerHiddenWorkspaces(r.Context(), tenant.FromContext(r.Context()))
+		byOwner, err := s.ownerHiddenWorkspaces(r.Context(), tenant.Current(r.Context()))
 		if err != nil {
 			writeTodoError(w, http.StatusInternalServerError, err)
 			return

@@ -121,7 +121,7 @@ func (s *Server) startHostedProjectAction(w http.ResponseWriter, r *http.Request
 		spec.Sandbox = &id
 	}
 	// The job outlives the request that starts it.
-	run, err := s.agentRuns.Dispatcher.Start(context.WithoutCancel(r.Context()), tenant.FromContext(r.Context()), spec, nil)
+	run, err := s.agentRuns.Dispatcher.Start(context.WithoutCancel(r.Context()), tenant.Current(r.Context()), spec, nil)
 	switch {
 	case errors.Is(err, sandbox.ErrBudgetUsedUp):
 		writeJSONError(w, http.StatusTooManyRequests, err)

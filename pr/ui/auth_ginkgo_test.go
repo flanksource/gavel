@@ -35,6 +35,7 @@ type authFixture struct {
 }
 
 func newAuthFixture() authFixture {
+	useHostedTenancy(GinkgoT())
 	GinkgoHelper()
 	handle := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_prui_auth"})
 	GinkgoT().Setenv(database.EnvDSN, handle.DSN())
@@ -62,7 +63,7 @@ func newAuthFixture() authFixture {
 		if r.Header.Get("Accept") == eventStreamAccept {
 			streams <- r.Context()
 		}
-		scopes <- tenant.FromContext(r.Context())
+		scopes <- tenant.Current(r.Context())
 		w.WriteHeader(http.StatusOK)
 	})
 	public := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })

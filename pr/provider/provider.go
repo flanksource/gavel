@@ -99,7 +99,7 @@ func Resolve(opts Options) (Client, error) {
 	if len(strings.Split(repo, "/")) != 2 {
 		return nil, fmt.Errorf("unsupported PR repository %q", repo)
 	}
-	return gitHubClient{opts: github.Options{WorkDir: opts.WorkDir, Repo: repo, Token: opts.Token, TokenSource: opts.TokenSource, Cache: opts.Cache}}, nil
+	return gitHubClient{opts: github.Options{Context: opts.Context, WorkDir: opts.WorkDir, Repo: repo, Token: opts.Token, TokenSource: opts.TokenSource, Cache: opts.Cache}}, nil
 }
 
 func IsAzure(ref string) bool {

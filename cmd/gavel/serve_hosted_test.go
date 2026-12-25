@@ -66,6 +66,8 @@ type hostedFixture struct {
 
 func newHostedFixture(t *testing.T, configure ...func(*DashboardOptions)) hostedFixture {
 	t.Helper()
+	tenant.SetHosted(true)
+	t.Cleanup(func() { tenant.SetHosted(false) })
 	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_serve_hosted"}).DSN()
 	t.Setenv(database.EnvDSN, dsn)
 	t.Setenv(ghcache.EnvDisable, "")

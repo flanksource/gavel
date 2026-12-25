@@ -83,7 +83,7 @@ func (s *Server) cachePRTodos(row *PRRow) {
 }
 
 func (l *Listings) prView(ctx context.Context) (func(PRRow) PRRow, error) {
-	s, err := l.server(tenant.FromContext(ctx).OrgID)
+	s, err := l.server(tenant.Current(ctx).OrgID)
 	if err != nil {
 		return nil, err
 	}

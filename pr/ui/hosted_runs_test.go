@@ -243,6 +243,7 @@ func newHostedRuns(t *testing.T, agent captainai.Provider) hostedRuns {
 // serveHostedRuns serves a hosted dashboard whose agent runs execute on the substrate backend, as
 // its options spell it; configure, when set, adjusts the dispatcher before serving.
 func serveHostedRuns(t *testing.T, backend map[string]any, configure func(*sandbox.Dispatcher)) hostedRuns {
+	useHostedTenancy(t)
 	t.Helper()
 	db, _, org := openOrgDB(t)
 	t.Setenv("HOME", t.TempDir())
