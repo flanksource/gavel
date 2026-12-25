@@ -29,7 +29,7 @@ import (
 const WorkspaceCommand = "__workspace"
 
 const workspaceUsage = "usage: gavel " + WorkspaceCommand + " open <repo> <name> | sync <repo> <name> <ref> [--base <sha> [--main <sha>]] [--link <path>=<repo>@<sha>]... | " +
-	"job <repo> <ref> [--base <sha> [--main <sha>]] [--link <path>=<repo>@<sha>]... | release <repo> <job-id> | list [<repo>] | rm <repo> <name>"
+	"job <repo> <ref> [--base <sha> [--main <sha>]] [--link <path>=<repo>@<sha>]... [--target <framework|linter>]... [--toolchain <name>]... | release <repo> <job-id> | list [<repo>] | rm <repo> <name>"
 
 // RunWorkspaceCommand is WorkspaceCommand: args follow it.
 func RunWorkspaceCommand(ctx context.Context, args []string, stdout io.Writer) error {
@@ -69,6 +69,7 @@ type workspaceArgs struct {
 	positional []string
 	base       *job.SourceBase
 	links      []job.Link
+	selection  *job.Selection
 }
 
 func parseWorkspaceArgs(args []string) (workspaceArgs, error) {
@@ -87,10 +88,13 @@ func parseWorkspaceArgs(args []string) (workspaceArgs, error) {
 				return workspaceArgs{}, err
 			}
 			i++
+		case (args[i] == "--target" || args[i] == "--toolchain") && i+1 < len(args):
+			a.selectName(args[i], args[i+1])
+			i++
 		case isFlag && i+1 < len(args):
 			*value, i = args[i+1], i+1
 		case isFlag || isLink || strings.HasPrefix(args[i], "-"):
-			return workspaceArgs{}, fmt.Errorf("gavel %s: flag %q needs a value or is unknown (want --base, --main, --link)", WorkspaceCommand, args[i])
+			return workspaceArgs{}, fmt.Errorf("gavel %s: flag %q needs a value or is unknown (want --base, --main, --link, --target, --toolchain)", WorkspaceCommand, args[i])
 		default:
 			a.positional = append(a.positional, args[i])
 		}
@@ -101,7 +105,24 @@ func parseWorkspaceArgs(args []string) (workspaceArgs, error) {
 	if sb.SHA != "" {
 		a.base = &sb
 	}
+	if err := a.selection.Validate(); err != nil {
+		return workspaceArgs{}, fmt.Errorf("gavel %s: %w", WorkspaceCommand, err)
+	}
+	if a.selection != nil && a.verb != "job" {
+		return workspaceArgs{}, fmt.Errorf("gavel %s %s takes no --target or --toolchain", WorkspaceCommand, a.verb)
+	}
 	return a, nil
+}
+
+func (a *workspaceArgs) selectName(flag, name string) {
+	if a.selection == nil {
+		a.selection = &job.Selection{}
+	}
+	if flag == "--target" {
+		a.selection.Targets = append(a.selection.Targets, name)
+		return
+	}
+	a.selection.Toolchains = append(a.selection.Toolchains, name)
 }
 
 func (a *workspaceArgs) addLink(value string) error {

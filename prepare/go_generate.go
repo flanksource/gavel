@@ -18,6 +18,11 @@ type generators struct {
 	corepack map[string]bool
 }
 
+// runNode reports whether a generator starts Node.js or one of its package managers itself.
+func (g generators) runNode() bool {
+	return slices.ContainsFunc([]string{"node", "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "corepack"}, func(name string) bool { return g.commands[name] })
+}
+
 func goGeneratorProjects(root string) (generators, error) {
 	g := generators{commands: map[string]bool{}, corepack: map[string]bool{}}
 	err := utils.WalkGitIgnoredBounded(root, func(path string, entry fs.DirEntry, err error) error {

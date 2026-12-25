@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 
 	"golang.org/x/mod/modfile"
 )
@@ -66,14 +67,20 @@ func (t Target) goGenerateSteps(dir string, g generators, steps []Step) ([]Step,
 	if len(g.commands) == 0 {
 		return steps, nil
 	}
-	for _, project := range g.projects {
-		if project != dir {
-			prerequisites, err := t.nodeToolchainSteps(project)
-			if err != nil {
-				return nil, err
-			}
-			steps = append(steps, prerequisites...)
+	projects := g.projects
+	if g.runNode() && !slices.Contains(projects, dir) {
+		if _, err := os.Stat(filepath.Join(dir, "package.json")); err == nil {
+			projects = append([]string{dir}, projects...)
+		} else if !os.IsNotExist(err) {
+			return nil, err
 		}
+	}
+	for _, project := range projects {
+		prerequisites, err := t.nodeToolchainSteps(project)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, prerequisites...)
 		if g.corepack[project] {
 			prefix := filepath.Join(project, ".gavel", "prepare", "corepack")
 			step := commandStep(t.label("corepack", project), project, "npm", "install", "--prefix", prefix,

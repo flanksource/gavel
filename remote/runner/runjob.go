@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/text"
 	"github.com/flanksource/gavel/linkeddeps"
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
@@ -49,7 +51,7 @@ type JobRunner interface {
 	Syncer() string
 	// Job syncs localRoot's snapshot, with its linked checkouts, into a
 	// workspace for one job.
-	Job(ctx context.Context, localRoot string) (JobWorkspace, error)
+	Job(ctx context.Context, localRoot string, selection *job.Selection) (JobWorkspace, error)
 }
 
 // JobWorkspace is one job's workspace on a runner. Release frees it and must
@@ -129,6 +131,21 @@ func (o RunJobOptions) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
+// selectionOf is what j runs, or nil when j leaves that to the runner.
+func selectionOf(j job.Job) *job.Selection {
+	targets := slices.Concat(j.Frameworks, j.Linters)
+	if len(targets) == 0 {
+		return nil
+	}
+	s := &job.Selection{Targets: targets}
+	for _, name := range targets {
+		if toolchain := prepare.Toolchain(name); toolchain != "" && !slices.Contains(s.Toolchains, toolchain) {
+			s.Toolchains = append(s.Toolchains, toolchain)
+		}
+	}
+	return s
+}
+
 // RunJob runs j on the named runner and returns its result and exit code. An
 // https runner takes the job as a push; on any other GitRoot's snapshot is
 // synced into a workspace for the job (JobRunner.Job), `gavel __run-job
@@ -156,7 +173,7 @@ func RunJob(ctx context.Context, resolver JobResolver, name string, j job.Job, o
 		return nil, 0, err
 	}
 	opts.phase(PhaseSync, jobRunner.Syncer())
-	ws, err := jobRunner.Job(ctx, opts.GitRoot)
+	ws, err := jobRunner.Job(ctx, opts.GitRoot, selectionOf(j))
 	if err != nil {
 		return nil, 0, fmt.Errorf("runner %s: sync %s: %w", name, opts.GitRoot, err)
 	}

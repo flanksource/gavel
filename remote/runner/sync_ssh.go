@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -84,7 +85,8 @@ func openSSHWorkspace(ctx context.Context, e Execer, runner string, key Workspac
 // sshJobWorkspace checks req.Ref out into a job workspace of its own and
 // returns its src with the release that removes it.
 func sshJobWorkspace(ctx context.Context, e Execer, runner string, req WorkspaceRequest) (*sshWorkspace, func(context.Context) error, error) {
-	out, err := workspace(ctx, e, runner, append(append([]string{"job", req.Key.Repo, req.Ref}, baseArgs(req.Base)...), linkArgs(req.Links)...)...)
+	args := slices.Concat([]string{"job", req.Key.Repo, req.Ref}, baseArgs(req.Base), linkArgs(req.Links), req.Select.Args())
+	out, err := workspace(ctx, e, runner, args...)
 	if err != nil {
 		return nil, nil, err
 	}

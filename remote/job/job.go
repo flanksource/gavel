@@ -20,7 +20,7 @@ import (
 // ProtocolVersion is the version of this wire contract. A client and a runner
 // that speak different protocols refuse to run a job together. Version 3
 // carries the job's environment in the Job itself; version 4 its NodeLinks.
-const ProtocolVersion = 4
+const ProtocolVersion = 5
 
 const (
 	KindTest = "test"

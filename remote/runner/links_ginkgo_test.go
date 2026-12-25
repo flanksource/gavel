@@ -40,7 +40,7 @@ var _ = Describe("linked checkouts on a container runner", func() {
 	It("checks each linked checkout's working tree out beside the job's src, with go.work, and frees it on release", func() {
 		root, local := GinkgoT().TempDir(), ""
 		local, _ = linkedCheckouts()
-		ws, err := containerGitRemote(root).Job(ctx, local)
+		ws, err := containerGitRemote(root).Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		dir := filepath.Dir(ws.Runner.SourceDir())
 
@@ -75,7 +75,7 @@ var _ = Describe("linked checkouts on a container runner", func() {
 		r := containerGitRemote(root)
 		off := false
 		r.cfg.Sync.Links = &off
-		ws, err := r.Job(ctx, local)
+		ws, err := r.Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(ws.Release, ctx)
 		Expect([]bool{fileExists(filepath.Join(filepath.Dir(ws.Runner.SourceDir()), "lib")), fileExists(filepath.Join(ws.Runner.SourceDir(), "go.work"))}).
@@ -88,7 +88,7 @@ var _ = Describe("linked checkouts on a container runner", func() {
 		writeFiles(local, map[string]string{"go.work": "go 1.22\n\nuse (\n\t.\n\t../lib\n\t../gone\n)\n"})
 		r := containerGitRemote(root)
 		r.env = map[string]string{"GOWORK": "off"}
-		ws, err := r.Job(ctx, local)
+		ws, err := r.Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(ws.Release, ctx)
 		Expect([]bool{fileExists(filepath.Join(filepath.Dir(ws.Runner.SourceDir()), "lib")), fileExists(filepath.Join(ws.Runner.SourceDir(), "go.work"))}).
@@ -98,7 +98,7 @@ var _ = Describe("linked checkouts on a container runner", func() {
 	It("fails naming the off switch when a link cannot be synced", func() {
 		local := gitCheckout("main", "")
 		writeFiles(local, map[string]string{"go.work": "go 1.22\n\nuse ../gone\n"})
-		_, err := containerGitRemote(GinkgoT().TempDir()).Job(ctx, local)
+		_, err := containerGitRemote(GinkgoT().TempDir()).Job(ctx, local, nil)
 		Expect(err).To(MatchError(And(HavePrefix("remote runner linux: linked checkouts: "), ContainSubstring(`go.work use "../gone"`),
 			HaveSuffix("; set sync.links: false on the runner to build against released versions"))))
 	})
@@ -107,12 +107,12 @@ var _ = Describe("linked checkouts on a container runner", func() {
 		root, local := GinkgoT().TempDir(), ""
 		local, _ = linkedCheckouts()
 		r := containerGitRemote(root)
-		old, err := r.Job(ctx, local)
+		old, err := r.Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		abandoned := filepath.Dir(old.Runner.SourceDir())
 		Expect(os.Chtimes(abandoned, time.Now().Add(-49*time.Hour), time.Now().Add(-49*time.Hour))).To(Succeed())
 
-		current, err := r.Job(ctx, local)
+		current, err := r.Job(ctx, local, nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(current.Release, ctx)
 		worktrees := gitOut(filepath.Join(root, "repos", "lib.git"), "worktree", "list")

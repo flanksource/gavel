@@ -11,6 +11,7 @@ import (
 
 	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/provision"
 	"github.com/flanksource/gavel/serve"
 )
@@ -117,7 +118,8 @@ type pushRequest struct {
 	Store           bool
 }
 
-// Job gives one job a workspace holding localRoot's snapshot, with its
+// Job gives one job a workspace holding localRoot's snapshot, prepared for
+// what selection names where the runner prepares workspaces, with its
 // linked checkouts beside it (sync.links); its Release, which the caller
 // must call once the job ends, whatever its outcome, frees it. On the git
 // syncers the snapshots are pushed and checked out into a job workspace of
@@ -125,7 +127,7 @@ type pushRequest struct {
 // jobs run one at a time in the stable workspace, synced first, and Job
 // waits for the job before to be released, or for ctx. A container runner's
 // job workspaces older than containerJobLifetime are swept first.
-func (t *Remote) Job(ctx context.Context, localRoot string) (JobWorkspace, error) {
+func (t *Remote) Job(ctx context.Context, localRoot string, selection *job.Selection) (JobWorkspace, error) {
 	links, err := discoverLinks(t.Name(), t.cfg, localRoot, t.env)
 	if err != nil {
 		return JobWorkspace{}, err
@@ -159,7 +161,7 @@ func (t *Remote) Job(ctx context.Context, localRoot string) (JobWorkspace, error
 		return JobWorkspace{}, fmt.Errorf("remote runner %s: %w", t.Name(), err)
 	}
 	r, release, err := t.Workspace(ctx, WorkspaceRequest{Key: key, Job: true, Ref: pushed.ref, Base: pushed.base,
-		Links: linked, Alias: filepath.Base(localRoot)})
+		Links: linked, Alias: filepath.Base(localRoot), Select: selection})
 	return JobWorkspace{Runner: r, Release: release, NodeLinks: links.Node}, err
 }
 
