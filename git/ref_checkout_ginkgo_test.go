@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"time"
 
 	gavelgit "github.com/flanksource/gavel/git"
 	. "github.com/onsi/ginkgo/v2"
@@ -92,6 +93,14 @@ var _ = Describe("CheckoutRef", func() {
 		Entry("a ref nobody has", "nowhere", "fetching it from origin failed too"),
 		Entry("an option", "--upload-pack=touch", "--upload-pack"),
 	)
+
+	It("doesn't wait for what a hook leaves running", func() {
+		hook := filepath.Join(clone, ".git", "hooks", "post-checkout")
+		Expect(os.WriteFile(hook, []byte("#!/bin/sh\nsleep 20 &\n"), 0o755)).To(Succeed())
+		started := time.Now()
+		Expect(checkout("HEAD").Close()).To(Succeed())
+		Expect(time.Since(started)).To(BeNumerically("<", 15*time.Second))
+	})
 
 	It("finds a file that only the commit has", func() {
 		Expect(os.RemoveAll(filepath.Join(clone, "pkg"))).To(Succeed())

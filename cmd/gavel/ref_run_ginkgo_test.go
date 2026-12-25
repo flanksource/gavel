@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -137,6 +138,14 @@ var _ = Describe("runs on a git ref", func() {
 		repo.expectNothingLeft()
 	}, Entry("a directory", ""), Entry("a pattern", "/..."))
 
+	It("verifies with linters when .gavel.yaml turns them off for tests", func() {
+		Expect(os.WriteFile(filepath.Join(repo.clone, ".gavel.yaml"), []byte("test: {options: {lint: false}}\n"), 0o644)).To(Succeed())
+		repo.git(repo.clone, "commit", "-qam", "no lint")
+		stdout, stderr, code := repo.run(nil, "verify")
+		Expect(code).To(Equal(0), stdout+stderr)
+		Expect(stdout).To(ContainSubstring("Lint summary"))
+	})
+
 	It("checks the host configuration of a commit that a later one reverted", func() {
 		config := filepath.Join(repo.clone, ".gavel.yaml")
 		original, err := os.ReadFile(config)
@@ -171,8 +180,10 @@ var _ = Describe("runs on a git ref", func() {
 		Eventually(func() ([]string, error) {
 			return filepath.Glob(filepath.Join(filepath.Dir(repo.clone), ".clone-*", "checking-out"))
 		}, "20s").Should(HaveLen(1))
+		interrupted := time.Now()
 		Expect(cmd.Process.Signal(os.Interrupt)).To(Succeed())
 		Expect(cmd.Wait()).NotTo(Succeed())
+		Expect(time.Since(interrupted)).To(BeNumerically("<", mcpStopDelay), "an MCP server kills a call that takes longer to stop")
 		repo.expectNothingLeft()
 	})
 
