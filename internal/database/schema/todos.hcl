@@ -539,6 +539,11 @@ table "todo_pr_links" {
     null = false
     type = text
   }
+  # NULL on pre-existing links: the first refresh establishes a baseline.
+  column "observed_state" {
+    null = true
+    type = text
+  }
   column "created_at" {
     null    = false
     type    = timestamptz

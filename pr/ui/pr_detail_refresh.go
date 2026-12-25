@@ -113,6 +113,9 @@ func (ds *DetailSyncer) refreshSummary(opts github.Options, row *PRRow, detail *
 		row.ActiveRuns = nil
 	}
 	projectActivity(&row.PRListItem, activity.PR, activity.Checks)
+	if previous.State != row.State {
+		ds.srv.observeLinkedPR(opts.Context, row.URL, row.State)
+	}
 	row.Refresh = false
 	if detail != nil {
 		if err := ds.refreshHotDetail(opts, row, detail, activity); !errors.Is(err, errPRDetailUnchanged) {

@@ -64,6 +64,7 @@ func (s *Server) handleLinkedPR(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadGateway, err)
 		return
 	}
+	s.observeLinkedPR(r.Context(), link.URL, status.PR.State)
 	detail := linkedPRDetail{Repo: repo, prDetail: prDetail{PR: status.PR, Runs: status.Runs, Comments: append(status.PR.Comments, status.PR.ReviewThreads...)}}
 	if client.Kind() == "github" {
 		opts := s.ghOpts

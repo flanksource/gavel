@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRActions, type ExtraAction } from './PRActions';
 import { prActionForms } from './PRActionDialog';
-import { ModalProvider } from '@flanksource/clicky-ui/components';
+import { ModalProvider, ToastProvider } from '@flanksource/clicky-ui/components';
 import { queryKeys } from '../query';
 import type { PRDetail, PRItem } from '../types';
 import { UiAdd, type IconProps } from '@flanksource/clicky-ui/icons';
@@ -16,12 +16,14 @@ import { UiAdd, type IconProps } from '@flanksource/clicky-ui/icons';
 // stay out of the DOM; menuItems records them for tests of the menu's contents.
 const menuItems = vi.hoisted(() => ({ current: [] as { label?: ReactNode }[] }));
 vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => {
-  const { Button, SegmentedControl, Switch, ModalProvider, useModal, zIndex } = await importOriginal<typeof import('@flanksource/clicky-ui/components')>();
+  const { Button, SegmentedControl, Switch, ModalProvider, ToastProvider, useModal, useToast, zIndex } = await importOriginal<typeof import('@flanksource/clicky-ui/components')>();
   return {
   Button,
   SegmentedControl,
   Switch,
   ModalProvider,
+  ToastProvider,
+  useToast,
   useModal,
   zIndex,
   SplitButton: ({ label, onClick, title, disabled, items }: { label: ReactNode; onClick?: () => void; title?: string; disabled?: boolean; items?: Array<{ label: ReactNode; onSelect?: () => void }> }) => (
@@ -93,7 +95,7 @@ const mergeDetail = { pr: {
 function renderActions(props: Partial<React.ComponentProps<typeof PRActions>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const tree = (child: ReactNode) => <QueryClientProvider client={client}>
-    <ModalProvider scope="gavel:pr-actions-test" forms={prActionForms}>{child}</ModalProvider>
+    <ToastProvider><ModalProvider scope="gavel:pr-actions-test" forms={prActionForms}>{child}</ModalProvider></ToastProvider>
   </QueryClientProvider>;
   return { client, tree, ...render(tree(<PRActions pr={makePR()} detail={detail} {...props} />)) };
 }
@@ -111,6 +113,16 @@ describe('PRActions responsive collapse', () => {
     view.rerender(view.tree(<PRActions pr={makePR()} detail={detail} disabled />));
     expect(screen.getAllByRole('button', { name: 'Merge' }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
     expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows a TODO sync warning without offering to repeat a successful merge', async () => {
+    const warning = 'Gavel will retry on refresh.';
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ status: 'ok', warning })));
+    renderActions();
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!);
+    expect(await screen.findByText(warning)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('confirms an Azure rebase merge without requiring a GitHub node ID', async () => {
