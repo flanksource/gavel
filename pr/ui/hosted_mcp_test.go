@@ -199,6 +199,8 @@ func TestHostedMCPVerifiesARef(t *testing.T) {
 		"no ref":             {"test", map[string]any{"project": "app"}, `"ref"`},
 		"an unknown project": {"lint", map[string]any{"project": "elsewhere", "ref": "main"}, "is not one of this organization's repositories"},
 		"unknown runs":       {"run_status", map[string]any{"group": uuid.NewString()}, "no such runs"},
+		"a run among others": {"run_status", map[string]any{"runs": []string{single.Runs[0].RunID, uuid.Nil.String()}}, "no run " + uuid.Nil.String()},
+		"no run ID":          {"run_status", map[string]any{"runs": []string{"latest"}}, "is not a run ID"},
 		"no runs":            {"run_status", nil, "give either the group or the runs"},
 		"a path for a run":   {"run_log", map[string]any{"run": "../me"}, "is not a run ID"},
 	} {
@@ -214,8 +216,9 @@ func TestSnapshotFailuresTellWhatToFix(t *testing.T) {
 		{Name: "TestGood", Passed: true},
 		{Name: "TestBad", Suite: []string{"Suite"}, Failed: true, File: "a_test.go", Line: 7, Message: long},
 		{Name: "TestSlow", TimedOut: true, Stdout: "still running"},
-	}}}})
-	require.Len(t, failures, 2)
+	}}, {Name: "each", Failed: true, Message: "its own error", Children: []parsers.Test{{Name: "item", Passed: true}}}}})
+	require.Len(t, failures, 3)
+	assert.Equal(t, mcpFailure{Name: "each", Message: "its own error"}, failures[2])
 	assert.Equal(t, "Suite > TestBad", failures[0].Name)
 	assert.Equal(t, 7, failures[0].Line)
 	assert.True(t, strings.HasSuffix(failures[0].Message, "the reason"))

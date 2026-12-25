@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -54,14 +55,16 @@ func CheckoutRef(ctx context.Context, dir, ref string) (_ *RefCheckout, err erro
 	return checkout, nil
 }
 
-// InHead reports whether the commit is part of what the original checkout has checked out.
-func (c *RefCheckout) InHead(ctx context.Context) bool {
-	return gitRun(ctx, c.Repo, "merge-base", "--is-ancestor", c.SHA, "HEAD") == nil
+// IsHead reports whether the commit is the one the original checkout has checked out.
+func (c *RefCheckout) IsHead() bool {
+	head, err := RevParse(c.Repo, "HEAD")
+	return err == nil && head == c.SHA
 }
 
-// Path is dir, a directory of the original checkout, in the worktree.
-func (c *RefCheckout) Path(dir string) (string, error) {
-	dir, err := filepath.EvalSymlinks(dir)
+// Path is path, a file or directory of the original checkout, in the worktree. It needs to exist
+// only there.
+func (c *RefCheckout) Path(path string) (string, error) {
+	original, err := evalExisting(path)
 	if err != nil {
 		return "", err
 	}
@@ -69,15 +72,26 @@ func (c *RefCheckout) Path(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	relative, err := filepath.Rel(repo, dir)
+	relative, err := filepath.Rel(repo, original)
 	if err != nil || !filepath.IsLocal(relative) {
-		return "", fmt.Errorf("%s is outside the repository %s", dir, c.Repo)
+		return "", fmt.Errorf("%s is outside the repository %s", path, c.Repo)
 	}
-	path := filepath.Join(c.Dir, relative)
+	path = filepath.Join(c.Dir, relative)
 	if _, err := os.Stat(path); err != nil {
 		return "", fmt.Errorf("%s doesn't exist at %s", relative, c.SHA)
 	}
 	return path, nil
+}
+
+// evalExisting resolves the symlinks of the part of path that exists.
+func evalExisting(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if parent := filepath.Dir(path); errors.Is(err, os.ErrNotExist) && parent != path {
+		if resolved, err = evalExisting(parent); err == nil {
+			resolved = filepath.Join(resolved, filepath.Base(path))
+		}
+	}
+	return resolved, err
 }
 
 // Close removes the worktree and what was fetched for it. It outlives the run's context, which may
@@ -88,8 +102,9 @@ func (c *RefCheckout) Close() error {
 	var errs []error
 	if c.Dir != "" {
 		if _, err := os.Stat(c.Dir); err == nil {
-			// A test run leaves untracked files behind, which only a forced removal deletes.
-			errs = append(errs, gitRun(ctx, c.Repo, "worktree", "remove", "--force", c.Dir))
+			// A test run leaves untracked files behind, which only a forced removal deletes, and an
+			// interrupted checkout a lock, which takes a second --force.
+			errs = append(errs, gitRun(ctx, c.Repo, "worktree", "remove", "--force", "--force", c.Dir))
 		}
 	}
 	if c.fetched != "" {
@@ -98,11 +113,19 @@ func (c *RefCheckout) Close() error {
 	return errors.Join(errs...)
 }
 
+// RepositoryEnv are the variables that point git at a repository, worktree or index whatever
+// directory it runs in. A git hook has them set to the caller's.
+var RepositoryEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"}
+
 func gitRun(ctx context.Context, dir string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(RepositoryEnv, name)
+	})
 	// A missing credential must fail the fetch rather than wait for someone to type one.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git %s in %s: %w: %s", args[0], dir, err, strings.TrimSpace(string(out)))
 	}

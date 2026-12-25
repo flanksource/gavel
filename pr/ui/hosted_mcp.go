@@ -339,6 +339,17 @@ func (m *MCP) runStatus(ctx context.Context, request mcp.CallToolRequest) (any, 
 	case group != "":
 		query.Set("group", group)
 	default:
+		for i, id := range ids {
+			run, err := uuid.Parse(id)
+			if err != nil {
+				return nil, fmt.Errorf("%q is not a run ID", id)
+			}
+			ids[i] = run.String()
+		}
+		ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+		if len(ids) > sandboxRunsLimit {
+			return nil, fmt.Errorf("%d runs are more than the %d one call tells of", len(ids), sandboxRunsLimit)
+		}
 		query["id"] = ids
 	}
 	wait := min(time.Duration(max(request.GetInt("wait_seconds", 0), 0))*time.Second, mcpMaxWait)
@@ -354,6 +365,11 @@ func (m *MCP) runStatus(ctx context.Context, request mcp.CallToolRequest) (any, 
 		}
 		if len(runs) == 0 {
 			return nil, errors.New("this organization has no such runs")
+		}
+		for _, id := range ids {
+			if !slices.ContainsFunc(runs, func(run sandboxRun) bool { return run.ID.String() == id }) {
+				return nil, fmt.Errorf("this organization has no run %s", id)
+			}
 		}
 		done := !slices.ContainsFunc(runs, func(run sandboxRun) bool { return !run.ended() })
 		if done || !time.Now().Add(poll).Before(deadline) {
@@ -420,11 +436,10 @@ func snapshotFailures(snapshot testui.Snapshot) []mcpFailure {
 	var walk func(tests []parsers.Test)
 	walk = func(tests []parsers.Test) {
 		for _, test := range tests {
-			if len(test.Children) > 0 {
-				walk(test.Children)
-				continue
-			}
-			if !test.Failed && !test.TimedOut {
+			before := len(failures)
+			walk(test.Children)
+			// A parent whose children all pass can still fail of its own.
+			if !test.Failed && !test.TimedOut || len(failures) > before {
 				continue
 			}
 			message := test.Message

@@ -57,4 +57,4 @@ The server is off until the operator names the OAuth clients it accepts.
 
 `--mcp-clients '*'` accepts every OAuth client of the Clerk instance, for clients that register themselves through Clerk's dynamic client registration. Anyone can then register an app that asks your users to sign in, and an app they approve can run jobs as them, so prefer naming clients.
 
-An MCP client's token opens only `/mcp`, not the rest of Gavel's API.
+Give each MCP client an OAuth application of its own: its token then opens only `/mcp`, not the rest of Gavel's API. The one application whose tokens open both is the one `gavel login` uses, if you also name it here or accept every client.
