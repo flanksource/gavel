@@ -17,9 +17,9 @@
 --
 -- 102 widens the step_kind CHECK on databases Atlas leaves on the old
 -- expression, so it has to run first or every UPDATE below is rejected.
-UPDATE public.todo_issue_prompt_runs AS link
+UPDATE todo_issue_prompt_runs AS link
 SET step_kind = 'triage'
-FROM public.captain_prompt_runs AS run
+FROM captain_prompt_runs AS run
 WHERE run.id = link.prompt_run_id
   AND link.step_kind = 'plan'
   AND run.spec_profile = 'triage';

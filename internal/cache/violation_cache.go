@@ -269,7 +269,7 @@ func (c *ViolationCache) GetStats() (map[string]interface{}, error) {
 	}
 	// Storage size across all orgs: PostgreSQL reports relation size table-wide.
 	var size int64
-	if err := c.db.Raw(`SELECT pg_total_relation_size('public.file_scans'::regclass) + pg_total_relation_size('public.violations'::regclass)`).Scan(&size).Error; err != nil {
+	if err := c.db.Raw(`SELECT pg_total_relation_size('file_scans'::regclass) + pg_total_relation_size('violations'::regclass)`).Scan(&size).Error; err != nil {
 		return nil, err
 	}
 	stats["cached_files"] = fileCount

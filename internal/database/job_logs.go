@@ -49,7 +49,7 @@ type inlineJob struct {
 // moveInlineJobLogs writes the logs of every job_log_caches row that still holds them inline
 // to the blob store and records their key, then drops logs_gz, which the schema no longer
 // drops on its own. A failed write fails the migration, leaving the column and its logs in place.
-func moveInlineJobLogs(ctx context.Context, dsn string) (returnErr error) {
+func moveInlineJobLogs(ctx context.Context, dsn string, schemas Schemas) (returnErr error) {
 	pool, err := commonsdb.NewDB(dsn)
 	if err != nil {
 		return fmt.Errorf("open Gavel database to move inline job logs: %w", err)
@@ -59,10 +59,11 @@ func moveInlineJobLogs(ctx context.Context, dsn string) (returnErr error) {
 			returnErr = errors.Join(returnErr, err)
 		}
 	}()
+	table := schemas.gavelTable("job_log_caches")
 	hasColumn := func(column string) (bool, error) {
 		var exists bool
 		err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'public' AND table_name = 'job_log_caches' AND column_name = $1)`, column).Scan(&exists)
+			WHERE table_schema = $1 AND table_name = 'job_log_caches' AND column_name = $2)`, schemas.Gavel, column).Scan(&exists)
 		if err != nil {
 			return false, fmt.Errorf("look for job_log_caches.%s: %w", column, err)
 		}
@@ -80,10 +81,10 @@ func moveInlineJobLogs(ctx context.Context, dsn string) (returnErr error) {
 	} else if !scoped {
 		orgColumn = "'" + tenant.LocalOrgID.String() + "'::uuid"
 	}
-	if _, err := pool.ExecContext(ctx, `ALTER TABLE public.job_log_caches ADD COLUMN IF NOT EXISTS log_key text NOT NULL DEFAULT ''`); err != nil {
+	if _, err := pool.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN IF NOT EXISTS log_key text NOT NULL DEFAULT ''`); err != nil {
 		return fmt.Errorf("add job_log_caches.log_key: %w", err)
 	}
-	rows, err := pool.QueryContext(ctx, `SELECT `+orgColumn+`, job_id FROM public.job_log_caches WHERE logs_gz IS NOT NULL`)
+	rows, err := pool.QueryContext(ctx, `SELECT `+orgColumn+`, job_id FROM `+table+` WHERE logs_gz IS NOT NULL`)
 	if err != nil {
 		return fmt.Errorf("list inline job logs: %w", err)
 	}
@@ -100,18 +101,18 @@ func moveInlineJobLogs(ctx context.Context, dsn string) (returnErr error) {
 		return fmt.Errorf("list inline job logs: %w", err)
 	}
 	if len(jobs) > 0 {
-		if err := writeInlineJobLogs(ctx, pool, orgColumn, jobs); err != nil {
+		if err := writeInlineJobLogs(ctx, pool, table, orgColumn, jobs); err != nil {
 			return err
 		}
 	}
 	// The schema migration keeps columns it no longer declares, so the emptied column is dropped here.
-	if _, err := pool.ExecContext(ctx, `ALTER TABLE public.job_log_caches DROP COLUMN IF EXISTS logs_gz`); err != nil {
+	if _, err := pool.ExecContext(ctx, `ALTER TABLE `+table+` DROP COLUMN IF EXISTS logs_gz`); err != nil {
 		return fmt.Errorf("drop job_log_caches.logs_gz: %w", err)
 	}
 	return nil
 }
 
-func writeInlineJobLogs(ctx context.Context, pool *sql.DB, orgColumn string, jobs []inlineJob) error {
+func writeInlineJobLogs(ctx context.Context, pool *sql.DB, table, orgColumn string, jobs []inlineJob) error {
 	store, err := OpenBlobs(ctx)
 	if err != nil {
 		return fmt.Errorf("move inline job logs: %w", err)
@@ -119,14 +120,14 @@ func writeInlineJobLogs(ctx context.Context, pool *sql.DB, orgColumn string, job
 	for _, j := range jobs {
 		// One row at a time: a job's logs can be tens of megabytes.
 		var gz []byte
-		if err := pool.QueryRowContext(ctx, `SELECT logs_gz FROM public.job_log_caches WHERE job_id = $1 AND `+orgColumn+` = $2`, j.id, j.org).Scan(&gz); err != nil {
+		if err := pool.QueryRowContext(ctx, `SELECT logs_gz FROM `+table+` WHERE job_id = $1 AND `+orgColumn+` = $2`, j.id, j.org).Scan(&gz); err != nil {
 			return fmt.Errorf("read inline logs of job %d: %w", j.id, err)
 		}
 		key := JobLogKey(j.id)
 		if err := OrgBlobs(store, j.org).Write(ctx, key, bytes.NewReader(gz)); err != nil {
 			return fmt.Errorf("move logs of job %d to the blob store: %w", j.id, err)
 		}
-		if _, err := pool.ExecContext(ctx, `UPDATE public.job_log_caches SET log_key = $1, logs_gz = NULL WHERE job_id = $2 AND `+orgColumn+` = $3`, key, j.id, j.org); err != nil {
+		if _, err := pool.ExecContext(ctx, `UPDATE `+table+` SET log_key = $1, logs_gz = NULL WHERE job_id = $2 AND `+orgColumn+` = $3`, key, j.id, j.org); err != nil {
 			return fmt.Errorf("record moved logs of job %d: %w", j.id, err)
 		}
 	}

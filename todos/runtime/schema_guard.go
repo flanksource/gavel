@@ -40,7 +40,7 @@ func requireCurrentSchema(ctx context.Context, db *gorm.DB) error {
 	err := db.WithContext(ctx).Raw(`
 		SELECT table_name || '.' || column_name
 		FROM information_schema.columns
-		WHERE table_schema = 'public'
+		WHERE table_schema::text = ANY (current_schemas(false)::text[])
 		  AND table_name || '.' || column_name IN ?`, requiredColumns).Scan(&present).Error
 	if err != nil {
 		return fmt.Errorf("check native TODO schema: %w", err)

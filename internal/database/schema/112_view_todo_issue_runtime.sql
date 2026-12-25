@@ -4,29 +4,29 @@
 
 -- Rebuilding the TODO tables can drop both views. Restore runtime before
 -- the overview runs even when this script's hash is unchanged.
-CREATE OR REPLACE VIEW public.todo_issue_runtime AS
+CREATE OR REPLACE VIEW todo_issue_runtime AS
 WITH active AS NOT MATERIALIZED (
   SELECT issue.id AS issue_id, issue.active_prompt_run_id,
          run.state::text AS prompt_state, run.phase::text AS prompt_phase,
          run.rendered_spec, root.provider_session_id,
          run.rendered_spec #> '{workflow,verify}' IS NOT NULL
            AND COALESCE(run.rendered_spec #>> '{prompt,user}', '') = '' AS verify_only
-  FROM public.todo_issues issue
-  LEFT JOIN public.todo_issue_prompt_runs link
+  FROM todo_issues issue
+  LEFT JOIN todo_issue_prompt_runs link
     ON link.issue_id = issue.id AND link.prompt_run_id = issue.active_prompt_run_id
-  LEFT JOIN public.captain_prompt_runs run ON run.id = link.prompt_run_id
-  LEFT JOIN public.captain_sessions root ON root.id = run.root_session_id
+  LEFT JOIN captain_prompt_runs run ON run.id = link.prompt_run_id
+  LEFT JOIN captain_sessions root ON root.id = run.root_session_id
 ), agent_roots AS NOT MATERIALIZED (
   SELECT active.issue_id, session.id
   FROM active
-  JOIN public.captain_sessions session ON session.provider_session_id = active.provider_session_id
+  JOIN captain_sessions session ON session.provider_session_id = active.provider_session_id
     AND session.source IN ('claude', 'codex')
 ), session_tree AS NOT MATERIALIZED (
   SELECT roots.issue_id, session.id, session.lifecycle_status, session.activity_state, session.health_state
-  FROM agent_roots roots JOIN public.captain_sessions session ON session.id = roots.id
+  FROM agent_roots roots JOIN captain_sessions session ON session.id = roots.id
   UNION
   SELECT roots.issue_id, session.id, session.lifecycle_status, session.activity_state, session.health_state
-  FROM agent_roots roots JOIN public.captain_sessions session ON session.root_session_id = roots.id
+  FROM agent_roots roots JOIN captain_sessions session ON session.root_session_id = roots.id
 ), signals AS (
   SELECT issue_id,
     bool_or(health_state = 'zombie' OR lifecycle_status = 'failed') AS failed,
@@ -36,28 +36,28 @@ WITH active AS NOT MATERIALIZED (
   FROM session_tree GROUP BY issue_id
 ), pending AS (
   SELECT active.issue_id FROM active
-  JOIN public.captain_turn_requests request ON request.prompt_run_id = active.active_prompt_run_id
+  JOIN captain_turn_requests request ON request.prompt_run_id = active.active_prompt_run_id
   WHERE request.state = 'pending'
   UNION
   SELECT tree.issue_id FROM session_tree tree
-  JOIN public.captain_turn_requests request ON request.session_id = tree.id
+  JOIN captain_turn_requests request ON request.session_id = tree.id
   WHERE request.state = 'pending'
 ), latest_iteration AS (
   SELECT DISTINCT ON (iteration.prompt_run_id) iteration.prompt_run_id,
     iteration.state::text = 'failed' AND iteration.verification_result IS NOT NULL AS verification_failed
-  FROM public.captain_prompt_run_iterations iteration
+  FROM captain_prompt_run_iterations iteration
   ORDER BY iteration.prompt_run_id, iteration.iteration DESC, iteration.created_at DESC, iteration.id DESC
 ), outcomes AS (
   SELECT event.issue_id,
     max(sequence) FILTER (WHERE kind = 'lifecycle_outcome' AND payload->>'status' = 'ask') AS asked,
     max(sequence) FILTER (WHERE kind = 'ask_answered' AND source = 'captain'
       AND payload->>'promptRunId' = active.active_prompt_run_id::text) AS answered
-  FROM public.todo_issue_events event JOIN active ON active.issue_id = event.issue_id
+  FROM todo_issue_events event JOIN active ON active.issue_id = event.issue_id
   GROUP BY event.issue_id
 ), unpersisted AS (
   SELECT DISTINCT ON (event.issue_id) event.issue_id,
     event.payload->>'status' = 'failed' AND event.payload->>'error' IS NOT NULL AS failed
-  FROM public.todo_issue_events event JOIN active ON active.issue_id = event.issue_id
+  FROM todo_issue_events event JOIN active ON active.issue_id = event.issue_id
   WHERE event.kind = 'lifecycle_outcome' AND event.payload->>'promptRunId' = active.active_prompt_run_id::text
   ORDER BY event.issue_id, event.sequence DESC
 )
@@ -85,5 +85,5 @@ LEFT JOIN outcomes USING (issue_id)
 LEFT JOIN unpersisted USING (issue_id)
 LEFT JOIN latest_iteration ON latest_iteration.prompt_run_id = active.active_prompt_run_id;
 
-COMMENT ON VIEW public.todo_issue_runtime IS
+COMMENT ON VIEW todo_issue_runtime IS
   'Set-based, read-time Captain-derived execution state for Gavel issues';

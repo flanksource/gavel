@@ -25,9 +25,9 @@
 -- todos.hcl; an existing database silently keeps the old one until this script
 -- applies it. Any later change to that check block in todos.hcl has to be
 -- mirrored below; schema_bundle_test.go fails when the two drift.
-ALTER TABLE public.todo_issue_prompt_runs
+ALTER TABLE todo_issue_prompt_runs
   DROP CONSTRAINT IF EXISTS todo_issue_prompt_runs_step_kind_check;
 
-ALTER TABLE public.todo_issue_prompt_runs
+ALTER TABLE todo_issue_prompt_runs
   ADD CONSTRAINT todo_issue_prompt_runs_step_kind_check
   CHECK (step_kind <> '' AND step_kind = lower(btrim(step_kind)));

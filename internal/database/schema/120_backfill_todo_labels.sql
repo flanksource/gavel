@@ -27,10 +27,11 @@
 -- FNV-1a over the label's namespace key (or the whole label when it has none),
 -- modulo the palette. Byte-wise, like the Go original, so a non-ASCII label
 -- hashes identically rather than drifting on codepoints.
-CREATE OR REPLACE FUNCTION public.gavel_backfill_label_hue(label text)
+CREATE OR REPLACE FUNCTION gavel_backfill_label_hue(label text)
 RETURNS text
 LANGUAGE plpgsql
 IMMUTABLE
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   -- The order is load-bearing: it indexes the hash, so it must match
@@ -63,14 +64,14 @@ BEGIN
 END;
 $$;
 
-INSERT INTO public.todo_labels (org_id, workspace_id, name, color)
-SELECT workspace.org_id, used.workspace_id, used.name, public.gavel_backfill_label_hue(used.name)
+INSERT INTO todo_labels (org_id, workspace_id, name, color)
+SELECT workspace.org_id, used.workspace_id, used.name, gavel_backfill_label_hue(used.name)
 FROM (
   SELECT DISTINCT issue.workspace_id, lower(btrim(label)) AS name
-  FROM public.todo_issues AS issue, unnest(issue.labels) AS label
+  FROM todo_issues AS issue, unnest(issue.labels) AS label
   WHERE lower(btrim(label)) <> ''
 ) AS used
-JOIN public.todo_workspaces AS workspace ON workspace.id = used.workspace_id
+JOIN todo_workspaces AS workspace ON workspace.id = used.workspace_id
 WHERE used.name NOT LIKE 'status:%'
   AND used.name NOT LIKE 'priority:%'
   AND used.name NOT LIKE 'session:%'
@@ -78,10 +79,10 @@ WHERE used.name NOT LIKE 'status:%'
     'bug', 'security', 'docs', 'perf', 'test',
     'refactor', 'ui', 'api', 'ci', 'breaking')
   AND NOT EXISTS (
-    SELECT 1 FROM public.todo_labels AS defined
+    SELECT 1 FROM todo_labels AS defined
     WHERE defined.org_id = workspace.org_id AND defined.name = used.name
       AND (defined.workspace_id = used.workspace_id OR defined.workspace_id IS NULL)
   )
 ON CONFLICT DO NOTHING;
 
-DROP FUNCTION public.gavel_backfill_label_hue(text);
+DROP FUNCTION gavel_backfill_label_hue(text);

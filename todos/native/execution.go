@@ -364,5 +364,5 @@ func versionConflict(id uuid.UUID, expected, current int64) error {
 
 func projectPromptRun(tx *gorm.DB, promptRunID uuid.UUID) error {
 	var changed int
-	return tx.Raw(`SELECT public.gavel_project_todo_prompt_run(?)`, promptRunID).Scan(&changed).Error
+	return tx.Raw(`SELECT gavel_project_todo_prompt_run(?)`, promptRunID).Scan(&changed).Error
 }

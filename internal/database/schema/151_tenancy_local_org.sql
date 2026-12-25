@@ -17,11 +17,11 @@ BEGIN
   LOOP
     IF NOT EXISTS (
       SELECT 1 FROM pg_constraint
-      WHERE conrelid = format('public.%I', tbl)::regclass
+      WHERE conrelid = to_regclass(tbl)
         AND conname = tbl || '_org_id_fkey'
     ) THEN
       EXECUTE format(
-        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (org_id) REFERENCES public.orgs (id) ON UPDATE NO ACTION ON DELETE RESTRICT',
+        'ALTER TABLE %I ADD CONSTRAINT %I FOREIGN KEY (org_id) REFERENCES orgs (id) ON UPDATE NO ACTION ON DELETE RESTRICT',
         tbl, tbl || '_org_id_fkey'
       );
     END IF;

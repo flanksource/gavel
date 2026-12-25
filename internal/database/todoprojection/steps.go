@@ -30,12 +30,12 @@ const (
 )
 
 var stepSQL = map[stepKind]string{
-	projectPromptRun:   `SELECT public.gavel_project_todo_prompt_run(?)`,
-	projectSession:     `SELECT public.gavel_project_todo_session(?)`,
-	projectTurnRequest: `SELECT public.gavel_project_todo_turn_request(?)`,
-	projectRootSession: `SELECT public.gavel_project_todo_root_session(?)`,
-	touchPromptRun:     `SELECT public.gavel_touch_todo_prompt_run(?, clock_timestamp())`,
-	touchIssue:         `SELECT public.gavel_touch_todo_issue(?, clock_timestamp())`,
+	projectPromptRun:   `SELECT gavel_project_todo_prompt_run(?)`,
+	projectSession:     `SELECT gavel_project_todo_session(?)`,
+	projectTurnRequest: `SELECT gavel_project_todo_turn_request(?)`,
+	projectRootSession: `SELECT gavel_project_todo_root_session(?)`,
+	touchPromptRun:     `SELECT gavel_touch_todo_prompt_run(?, clock_timestamp())`,
+	touchIssue:         `SELECT gavel_touch_todo_issue(?, clock_timestamp())`,
 }
 
 type step struct {

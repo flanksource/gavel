@@ -72,7 +72,7 @@ func (s IdentityStore) Ready(ctx context.Context) (bool, error) {
 		return false, errors.New("identity database is unavailable")
 	}
 	var exists bool
-	err := s.DB.WithContext(ctx).Raw(`SELECT to_regclass('public.users') IS NOT NULL`).Scan(&exists).Error
+	err := s.DB.WithContext(ctx).Raw(`SELECT to_regclass('users') IS NOT NULL`).Scan(&exists).Error
 	return exists, err
 }
 

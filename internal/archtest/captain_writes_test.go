@@ -50,7 +50,7 @@ var captainWrite = regexp.MustCompile(`(?is)\b(` +
 	`REFERENCES|` +
 	`CREATE\s+(OR\s+REPLACE\s+)?(CONSTRAINT\s+)?TRIGGER\s+[^;]*?\bON|` +
 	`CREATE\s+(UNIQUE\s+)?INDEX\s+[^;]*?\bON` +
-	`)\s+(ONLY\s+)?("?public"?\.)?"?captain_\w+`)
+	`)\s+(ONLY\s+)?("?\w+"?\.)?"?captain_\w+`)
 
 var sqlLineComment = regexp.MustCompile(`--[^\n]*`)
 

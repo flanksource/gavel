@@ -6,10 +6,10 @@
 -- after the projection was not listening, is gavel_resync_todo_activity (110).
 WITH agent_roots AS (
   SELECT link.issue_id, agent.id AS agent_root_id
-  FROM public.todo_issue_prompt_runs link
-  JOIN public.captain_prompt_runs run ON run.id = link.prompt_run_id
-  JOIN public.captain_sessions admission ON admission.id = run.root_session_id
-  JOIN public.captain_sessions agent
+  FROM todo_issue_prompt_runs link
+  JOIN captain_prompt_runs run ON run.id = link.prompt_run_id
+  JOIN captain_sessions admission ON admission.id = run.root_session_id
+  JOIN captain_sessions agent
     ON admission.provider_session_id IS NOT NULL
    AND agent.provider_session_id = admission.provider_session_id
    AND agent.source IN ('claude', 'codex')
@@ -23,12 +23,12 @@ WITH agent_roots AS (
            session.updated_at
          )) AS activity_at
   FROM agent_roots
-  JOIN public.captain_sessions session
+  JOIN captain_sessions session
     ON session.id = agent_roots.agent_root_id
     OR session.root_session_id = agent_roots.agent_root_id
   GROUP BY agent_roots.issue_id
 )
-UPDATE public.todo_issues issue
+UPDATE todo_issues issue
    SET updated_at = GREATEST(issue.updated_at, activity.activity_at)
   FROM activity
  WHERE issue.id = activity.issue_id

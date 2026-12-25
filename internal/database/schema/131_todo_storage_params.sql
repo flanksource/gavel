@@ -20,14 +20,14 @@
 -- phase owns them. This script is hash-gated: it re-runs only when its content
 -- changes. If an HCL change recreates either table, bump this script so the
 -- storage parameters are restored.
-ALTER TABLE public.todo_issues SET (
+ALTER TABLE todo_issues SET (
   fillfactor = 70,
   autovacuum_vacuum_scale_factor = 0.02,
   autovacuum_analyze_scale_factor = 0.02,
   autovacuum_vacuum_cost_delay = 0
 );
 
-ALTER TABLE public.todo_issue_prompt_runs SET (
+ALTER TABLE todo_issue_prompt_runs SET (
   fillfactor = 70,
   autovacuum_vacuum_scale_factor = 0.02,
   autovacuum_analyze_scale_factor = 0.02,

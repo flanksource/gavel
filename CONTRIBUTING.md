@@ -110,6 +110,17 @@ For an external disposable test server, set `COMMONS_DB_URL` to its PostgreSQL c
 
 Application-owned embedded PostgreSQL startup is separate from these leases. Test cleanup releases only its database; it must never stop the shared server or change its configuration.
 
+### Migration scripts and schemas
+
+`GAVEL_DB_SCHEMA` and `GAVEL_CAPTAIN_DB_SCHEMA` choose the schemas of Gavel's and Captain's tables; see [Database schemas](docs/content/docs/infrastructure.mdx). To work with any choice, SQL in `internal/database/schema` and in Go code never names a schema:
+
+- Write `UPDATE todo_issues`, not `UPDATE public.todo_issues`. `scopeBundle` in `internal/database/schemas.go` sets the `search_path` before each script.
+- Give every function `SET search_path FROM CURRENT`. It saves the migration's path on the function, so a caller's path has no effect.
+- In a catalog lookup, use `to_regclass('todo_issues')` rather than comparing a schema name.
+- HCL files keep `schema = schema.public`. sqlglot requires it and replaces it with the configured schema.
+
+sqlglot runs a script again on every existing database when its text changes. The scripts in `publicOnlyScripts` are old one-time upgrades that must not run again, so they still name `public`, they are skipped in other schemas, and a test fails if one is edited. Add a new script instead.
+
 ## Schema generation
 
 `gavel.schema.json` is generated; do not hand-edit it. After changing the config

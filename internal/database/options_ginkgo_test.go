@@ -22,7 +22,7 @@ var _ = Describe("Open options", func() {
 		deps = openDependencies{
 			disabled: func() (string, bool) { return "", false },
 			resolve:  func() (string, string, error) { return "postgres://gavel", "test", nil },
-			migrate: func(_ context.Context, dsn string) error {
+			migrate: func(_ context.Context, dsn string, _ Schemas) error {
 				calls = append(calls, "migrate:"+dsn)
 				return nil
 			},
@@ -53,7 +53,7 @@ var _ = Describe("Open options", func() {
 
 	It("does not open after migration fails", func(ctx SpecContext) {
 		migrationErr := errors.New("migration failed")
-		deps.migrate = func(context.Context, string) error { return migrationErr }
+		deps.migrate = func(context.Context, string, Schemas) error { return migrationErr }
 
 		_, err := open(ctx, deps, WithMigrations())
 

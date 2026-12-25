@@ -5,9 +5,9 @@
 -- but a rejected plan cannot remain the issue's active selection. Historical
 -- rejection events already record the decision, so this projection repair does
 -- not synthesize another event or advance the issue version.
-UPDATE public.todo_issues AS issue
+UPDATE todo_issues AS issue
 SET selected_plan_id = NULL,
     status = 'open'
-FROM public.captain_plans AS plan
+FROM captain_plans AS plan
 WHERE issue.selected_plan_id = plan.id
   AND plan.approval_state = 'rejected';

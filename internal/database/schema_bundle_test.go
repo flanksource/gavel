@@ -75,7 +75,7 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 
 	revisionsViewSQL := readEmbeddedSchemaFile(t, "schema/105_view_todo_plan_revisions.sql")
 	assert.Contains(t, revisionsViewSQL, "-- phase: post")
-	assert.Contains(t, revisionsViewSQL, "CREATE OR REPLACE VIEW public.todo_issue_plan_revision_details")
+	assert.Contains(t, revisionsViewSQL, "CREATE OR REPLACE VIEW todo_issue_plan_revision_details")
 
 	functionsSQL := readEmbeddedSchemaFile(t, "schema/110_todo_projection_functions.sql")
 	assert.Contains(t, functionsSQL, "-- phase: post")
@@ -84,7 +84,7 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	assert.Contains(t, functionsSQL, "gavel_project_todo_prompt_run")
 	assert.Contains(t, functionsSQL, "gavel_todo_issue_execution_state")
 	assert.Contains(t, functionsSQL, "GREATEST(updated_at, p_activity_at)")
-	assert.GreaterOrEqual(t, strings.Count(functionsSQL, "SET search_path = pg_catalog, public"), 7)
+	assert.GreaterOrEqual(t, strings.Count(functionsSQL, "SET search_path FROM CURRENT"), 7)
 
 	// Execution state is derived from what the run was asked to do — its
 	// rendered spec's permission mode, the verify-only shape of its spec, its
@@ -100,12 +100,12 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	// OnOutcome. The projection must not race it with a second writer, and the
 	// stubbed second writer it used to expose is dropped rather than kept.
 	assert.NotContains(t, functionsSQL, "desired_status")
-	assert.NotContains(t, functionsSQL, "UPDATE public.todo_issues\n     SET status")
+	assert.NotContains(t, functionsSQL, "UPDATE todo_issues\n     SET status")
 	assert.NotContains(t, functionsSQL, "verification_succeeded")
 	assert.NotContains(t, functionsSQL, "verification_required")
 	assert.NotContains(t, functionsSQL, "{workflow,autoVerifyWithoutFixture}")
-	assert.Contains(t, functionsSQL, "DROP FUNCTION IF EXISTS public.gavel_project_todo_issue(uuid);")
-	assert.NotContains(t, functionsSQL, "CREATE OR REPLACE FUNCTION public.gavel_project_todo_issue")
+	assert.Contains(t, functionsSQL, "DROP FUNCTION IF EXISTS gavel_project_todo_issue(uuid);")
+	assert.NotContains(t, functionsSQL, "CREATE OR REPLACE FUNCTION gavel_project_todo_issue")
 	// Every function the row-change projection (todoprojection/steps.go) calls.
 	for _, fn := range []string{
 		"gavel_touch_todo_issue", "gavel_project_todo_prompt_run",
@@ -113,7 +113,7 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 		"gavel_project_todo_turn_request", "gavel_project_todo_root_session",
 		"gavel_resync_todo_activity",
 	} {
-		assert.Contains(t, functionsSQL, "FUNCTION public."+fn+"(", "%s must survive", fn)
+		assert.Contains(t, functionsSQL, "FUNCTION "+fn+"(", "%s must survive", fn)
 	}
 	assert.NotContains(t, functionsSQL, "TRIGGER",
 		"the projection is driven by Captain's row-change feed, not triggers on Captain tables")
@@ -123,7 +123,7 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 
 	runtimeViewSQL := readEmbeddedSchemaFile(t, "schema/112_view_todo_issue_runtime.sql")
 	assert.Contains(t, runtimeViewSQL, "-- dependsOn: 110_todo_projection_functions.sql")
-	assert.Contains(t, runtimeViewSQL, "CREATE OR REPLACE VIEW public.todo_issue_runtime")
+	assert.Contains(t, runtimeViewSQL, "CREATE OR REPLACE VIEW todo_issue_runtime")
 
 	backfillSQL := readEmbeddedSchemaFile(t, "schema/115_backfill_todo_activity.sql")
 	assert.Contains(t, backfillSQL, "-- dependsOn: 110_todo_projection_functions.sql")
@@ -165,7 +165,7 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	// settings for task_run_history live in post-phase SQL rather than the HCL.
 	storageParamsSQL := readEmbeddedSchemaFile(t, "schema/130_task_history_storage_params.sql")
 	assert.Contains(t, storageParamsSQL, "-- phase: post")
-	assert.Contains(t, storageParamsSQL, "ALTER TABLE public.task_run_history SET (")
+	assert.Contains(t, storageParamsSQL, "ALTER TABLE task_run_history SET (")
 	assert.Contains(t, storageParamsSQL, "fillfactor = 70")
 	assert.NotContains(t, taskHistorySchema, "fillfactor")
 }

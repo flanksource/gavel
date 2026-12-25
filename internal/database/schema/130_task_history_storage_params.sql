@@ -18,7 +18,7 @@
 -- phase owns them. This script is hash-gated: it re-runs only when its content
 -- changes. If an HCL change recreates task_run_history, bump this script so the
 -- storage parameters are restored.
-ALTER TABLE public.task_run_history SET (
+ALTER TABLE task_run_history SET (
   fillfactor = 70,
   autovacuum_vacuum_scale_factor = 0.01,
   autovacuum_analyze_scale_factor = 0.01,

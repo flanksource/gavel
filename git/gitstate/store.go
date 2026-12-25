@@ -286,7 +286,7 @@ func (s *Store) MarkStatusUnchanged(ctx context.Context, repoID uuid.UUID, path,
 // and reports whether it did. The rebuild covers every org's repos.
 func (s *Store) EnsureOverview(ctx context.Context) (bool, error) {
 	var rebuilt bool
-	if err := s.db.WithContext(ctx).Raw(`SELECT public.gavel_git_overview_ensure()`).Scan(&rebuilt).Error; err != nil {
+	if err := s.db.WithContext(ctx).Raw(`SELECT gavel_git_overview_ensure()`).Scan(&rebuilt).Error; err != nil {
 		return false, fmt.Errorf("ensure git overviews: %w", err)
 	}
 	return rebuilt, nil

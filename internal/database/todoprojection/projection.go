@@ -58,7 +58,7 @@ func (p *Projection) Ready() <-chan struct{} { return p.ready }
 
 func (p *Projection) resync(ctx context.Context) error {
 	var advanced int
-	if err := p.db.WithContext(ctx).Raw(`SELECT public.gavel_resync_todo_activity()`).Scan(&advanced).Error; err != nil {
+	if err := p.db.WithContext(ctx).Raw(`SELECT gavel_resync_todo_activity()`).Scan(&advanced).Error; err != nil {
 		return fmt.Errorf("resync TODO activity from Captain: %w", err)
 	}
 	logger.V(1).Infof("TODO projection resynced from Captain: %d TODO(s) advanced", advanced)

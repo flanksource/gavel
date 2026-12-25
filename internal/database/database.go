@@ -33,6 +33,11 @@ const (
 	LegacyEnvDisable = "GAVEL_GITHUB_CACHE"
 	databaseURLFlag  = "db-url"
 
+	// EnvSchema and EnvCaptainSchema name the PostgreSQL schemas holding Gavel's
+	// and Captain's objects. Both default to public.
+	EnvSchema        = "GAVEL_DB_SCHEMA"
+	EnvCaptainSchema = "GAVEL_CAPTAIN_DB_SCHEMA"
+
 	// migrationAdvisoryLockID is the ASCII encoding of "GavelDBM". A stable
 	// PostgreSQL session lock serializes independently started Gavel processes
 	// across the complete Captain-then-Gavel migration lifecycle.
@@ -71,11 +76,17 @@ type Option func(*openOptions)
 
 type openOptions struct {
 	migrate bool
+	schemas *Schemas
 }
 
 // WithMigrations applies Captain's and Gavel's schemas before opening.
 func WithMigrations() Option {
 	return func(options *openOptions) { options.migrate = true }
+}
+
+// WithSchemas selects the schemas instead of EnvSchema and EnvCaptainSchema.
+func WithSchemas(schemas Schemas) Option {
+	return func(options *openOptions) { options.schemas = &schemas }
 }
 
 func resolveOpenOptions(optionFns ...Option) openOptions {
@@ -91,7 +102,7 @@ func resolveOpenOptions(optionFns ...Option) openOptions {
 type openDependencies struct {
 	disabled func() (string, bool)
 	resolve  func() (string, string, error)
-	migrate  func(context.Context, string) error
+	migrate  func(context.Context, string, Schemas) error
 	open     func(string, *gorm.Config) (*gorm.DB, error)
 }
 
@@ -125,8 +136,20 @@ func open(ctx context.Context, deps openDependencies, optionFns ...Option) (*DB,
 		return &DB{disabled: true}, nil
 	}
 
+	schemas := schemasFromEnvironment()
+	if options.schemas != nil {
+		schemas = *options.schemas
+	}
+	if schemas, err = schemas.resolved(); err != nil {
+		return nil, err
+	}
+	scopedDSN, err := schemas.ScopeDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+
 	if options.migrate {
-		if err := deps.migrate(ctx, dsn); err != nil {
+		if err := deps.migrate(ctx, dsn, schemas); err != nil {
 			return nil, err
 		}
 	}
@@ -141,40 +164,55 @@ func open(ctx context.Context, deps openDependencies, optionFns ...Option) (*DB,
 	// change the result type of statements those pools already prepared.
 	config.QueryFields = true
 
-	gormDB, err := deps.open(dsn, config)
+	gormDB, err := deps.open(scopedDSN, config)
 	if err != nil {
 		return nil, fmt.Errorf("open gavel database: %w", err)
 	}
-	return &DB{gorm: gormDB, migrated: options.migrate, dsn: dsn, dsnSource: source}, nil
+	return &DB{gorm: gormDB, migrated: options.migrate, dsn: scopedDSN, dsnSource: source}, nil
 }
 
 // Migrate applies Captain's and Gavel's schemas (comments included) to dsn,
-// as WithMigrations does on open, for hosts and tests that own their DSN.
-func Migrate(ctx context.Context, dsn string) error { return migrateDatabase(ctx, dsn) }
+// as WithMigrations does on open, for hosts and tests that own their DSN. It
+// uses public unless WithSchemas is given, and does not read the environment:
+// such a host opens its own pool, which Schemas.ScopeDSN points at the schemas.
+func Migrate(ctx context.Context, dsn string, optionFns ...Option) error {
+	var schemas Schemas
+	if options := resolveOpenOptions(optionFns...); options.schemas != nil {
+		schemas = *options.schemas
+	}
+	schemas, err := schemas.resolved()
+	if err != nil {
+		return err
+	}
+	return migrateDatabase(ctx, dsn, schemas)
+}
 
-func migrateDatabase(ctx context.Context, dsn string) error {
+func migrateDatabase(ctx context.Context, dsn string, schemas Schemas) error {
 	return withMigrationAdvisoryLock(ctx, dsn, func() error {
+		if err := checkCaptainSchema(ctx, dsn, schemas); err != nil {
+			return err
+		}
 		// Captain owns its schema and must migrate before Gavel's projection
 		// functions (which read Captain tables) exist and before Gavel registers
 		// its delete guards through Captain's API. Gavel installs no DDL on
 		// Captain's tables. All of it runs under one cross-process lifecycle lock.
-		if err := captaindb.Migrate(ctx, dsn); err != nil {
+		if err := captaindb.Migrate(ctx, dsn, captaindb.WithSchema(schemas.Captain)); err != nil {
 			return err
 		}
-		if err := artifactschema.Migrate(ctx, dsn, migrate.WithExclude("artifacts.artifacts_tenant_fk")); err != nil {
+		if err := artifactschema.Migrate(ctx, dsn, migrate.WithSchema(schemas.Gavel), migrate.WithExclude("artifacts.artifacts_tenant_fk")); err != nil {
 			return fmt.Errorf("migrate artifact store: %w", err)
 		}
 		// Before the schema drops job_log_caches.logs_gz.
-		if err := moveInlineJobLogs(ctx, dsn); err != nil {
+		if err := moveInlineJobLogs(ctx, dsn, schemas); err != nil {
 			return err
 		}
-		if err := applyGavelSchema(ctx, dsn); err != nil {
+		if err := applyGavelSchema(ctx, dsn, schemas); err != nil {
 			return err
 		}
-		if err := registerCaptainDeleteGuards(ctx, dsn); err != nil {
+		if err := registerCaptainDeleteGuards(ctx, dsn, schemas); err != nil {
 			return err
 		}
-		return sweepOwnershipOrphans(ctx, dsn)
+		return sweepOwnershipOrphans(ctx, dsn, schemas)
 	})
 }
 
@@ -213,12 +251,17 @@ var schemaExclusions = []string{
 	"git_worktree_overview",
 }
 
-func applyGavelSchema(ctx context.Context, dsn string) error {
+func applyGavelSchema(ctx context.Context, dsn string, schemas Schemas) error {
 	bundle := schemaFS
 	if tenant.Hosted() {
 		bundle = hostedSchemaFS
 	}
-	if err := migrate.Apply(ctx, dsn, bundle,
+	scoped, err := scopeBundle(bundle, schemas)
+	if err != nil {
+		return err
+	}
+	if err := migrate.Apply(ctx, dsn, scoped,
+		migrate.WithSchema(schemas.Gavel),
 		migrate.WithVariables(map[string]cty.Value{"hosted": cty.BoolVal(tenant.Hosted())}),
 		migrate.WithDir("schema"),
 		migrate.WithName("gavel"),
@@ -232,16 +275,17 @@ func applyGavelSchema(ctx context.Context, dsn string) error {
 // captainDeleteGuards are the Gavel link columns that hold Captain row ids.
 // Captain rejects deleting a referenced run or plan (SQLSTATE 23503,
 // constraint captain_delete_guard) until Gavel unlinks it, as the foreign keys
-// Gavel used to add onto Captain's tables did.
+// Gavel used to add onto Captain's tables did. HostTable is qualified with
+// Gavel's schema on registration.
 var captainDeleteGuards = []captaindb.DeleteGuard{
-	{Table: captaindb.DeleteGuardPromptRuns, HostTable: "public.todo_issue_prompt_runs", HostColumn: "prompt_run_id", Owner: "gavel"},
-	{Table: captaindb.DeleteGuardPlans, HostTable: "public.todo_issue_plans", HostColumn: "plan_id", Owner: "gavel"},
+	{Table: captaindb.DeleteGuardPromptRuns, HostTable: "todo_issue_prompt_runs", HostColumn: "prompt_run_id", Owner: "gavel"},
+	{Table: captaindb.DeleteGuardPlans, HostTable: "todo_issue_plans", HostColumn: "plan_id", Owner: "gavel"},
 }
 
 // registerCaptainDeleteGuards runs after Gavel's schema exists, because
 // Captain refuses a guard whose host column it cannot resolve.
-func registerCaptainDeleteGuards(ctx context.Context, dsn string) (returnErr error) {
-	captain, err := captaindb.Open(ctx, captaindb.WithDSN(dsn))
+func registerCaptainDeleteGuards(ctx context.Context, dsn string, schemas Schemas) (returnErr error) {
+	captain, err := captaindb.Open(ctx, captaindb.WithDSN(dsn), captaindb.WithSchema(schemas.Captain))
 	if err != nil {
 		return fmt.Errorf("open Captain database to register Gavel delete guards: %w", err)
 	}
@@ -251,6 +295,7 @@ func registerCaptainDeleteGuards(ctx context.Context, dsn string) (returnErr err
 		}
 	}()
 	for _, guard := range captainDeleteGuards {
+		guard.HostTable = schemas.gavelTable(guard.HostTable)
 		if err := captain.RegisterDeleteGuard(ctx, guard); err != nil {
 			return err
 		}
@@ -276,7 +321,7 @@ var ownershipSweeps = []ownershipSweep{
 
 // sweepOwnershipOrphans deletes sidecar rows whose Captain resource was deleted:
 // such a row owns nothing. It runs on every migration, after the schema exists.
-func sweepOwnershipOrphans(ctx context.Context, dsn string) (returnErr error) {
+func sweepOwnershipOrphans(ctx context.Context, dsn string, schemas Schemas) (returnErr error) {
 	pool, err := commonsdb.NewDB(dsn)
 	if err != nil {
 		return fmt.Errorf("open Gavel database to sweep ownership rows: %w", err)
@@ -288,8 +333,8 @@ func sweepOwnershipOrphans(ctx context.Context, dsn string) (returnErr error) {
 	}()
 	for _, sweep := range ownershipSweeps {
 		if _, err := pool.ExecContext(ctx, fmt.Sprintf(
-			`DELETE FROM public.%[1]s AS o WHERE NOT EXISTS (SELECT 1 FROM public.%[3]s AS r WHERE r.id = o.%[2]s)`,
-			sweep.Sidecar, sweep.Column, sweep.Resource,
+			`DELETE FROM %[1]s AS o WHERE NOT EXISTS (SELECT 1 FROM %[3]s AS r WHERE r.id = o.%[2]s)`,
+			schemas.gavelTable(sweep.Sidecar), sweep.Column, schemas.captainTable(sweep.Resource),
 		)); err != nil {
 			return fmt.Errorf("sweep orphaned %s rows: %w", sweep.Sidecar, err)
 		}

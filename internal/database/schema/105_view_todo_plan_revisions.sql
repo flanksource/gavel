@@ -2,7 +2,7 @@
 
 -- Plan paths are optional metadata. This Gavel-owned cross-owner view exposes
 -- the durable revision body without copying Captain content into TODO tables.
-CREATE OR REPLACE VIEW public.todo_issue_plan_revision_details AS
+CREATE OR REPLACE VIEW todo_issue_plan_revision_details AS
 SELECT
   link.issue_id,
   link.ordinal AS plan_ordinal,
@@ -18,13 +18,13 @@ SELECT
   revision.created_by,
   revision.created_at,
   COALESCE(revision.id = plan.approved_revision_id, false) AS approved
-FROM public.todo_issue_plans AS link
-JOIN public.todo_issues AS issue
+FROM todo_issue_plans AS link
+JOIN todo_issues AS issue
   ON issue.id = link.issue_id
-JOIN public.captain_plans AS plan
+JOIN captain_plans AS plan
   ON plan.id = link.plan_id
-JOIN public.captain_plan_revisions AS revision
+JOIN captain_plan_revisions AS revision
   ON revision.plan_id = plan.id;
 
-COMMENT ON VIEW public.todo_issue_plan_revision_details IS
+COMMENT ON VIEW todo_issue_plan_revision_details IS
   'Gavel issue plan links resolved to Captain-owned durable plan revisions';

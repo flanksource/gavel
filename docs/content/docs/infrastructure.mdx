@@ -552,6 +552,30 @@ Command intent:
 - `stop`: terminate the daemon process
 - `uninstall`: remove the installed service definition
 
+## Database schemas
+
+Gavel and the Captain library it uses keep their PostgreSQL tables in the `public` schema. Two environment variables change that:
+
+| Variable | Default | Sets |
+| --- | --- | --- |
+| `GAVEL_DB_SCHEMA` | `public` | The schema Gavel's tables, views and functions are created in |
+| `GAVEL_CAPTAIN_DB_SCHEMA` | `public` | The schema Captain's tables are in |
+
+For example, to install Gavel in its own schema and leave Captain's tables in `public`:
+
+```bash
+export GAVEL_DB_DSN='postgres://gavel@localhost:5432/app?sslmode=disable'
+export GAVEL_DB_SCHEMA=gavel
+gavel serve
+```
+
+Set the same values for every Gavel process that uses the database. With the Helm chart, use `extraEnv`.
+
+- With a schema other than `public`, the connection string must be a `postgres://` URL. Gavel sets its `search_path` to the two schemas.
+- Gavel creates a schema that does not exist, so the database role needs the `CREATE` privilege on the database.
+- Changing a variable does not move existing tables. Gavel starts with empty tables in the new `GAVEL_DB_SCHEMA`. It refuses to start when `GAVEL_CAPTAIN_DB_SCHEMA` does not match where Captain's tables are.
+- Leave `GAVEL_CAPTAIN_DB_SCHEMA` at `public` for now. Migrations support another schema, but some Captain features, such as chat threads and model usage, still look in `public`.
+
 ## SSH server options
 
 | Flag | Description |
