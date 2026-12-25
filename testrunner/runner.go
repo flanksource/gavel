@@ -214,6 +214,8 @@ type RunOptions struct {
 	PassThroughArgs []string `json:"pass_through_args,omitempty" yaml:"-"`                                                                                                                                                           // CLI-only arguments supplied after --, parsed by every runner into the shared test options; arguments no runner recognises require one framework family.
 	Focus           string   `json:"focus,omitempty" yaml:"focus,omitempty" flag:"focus" help:"Run only tests whose name matches this regexp, in every framework (go test -run, Ginkgo --focus, vitest/jest -t, playwright --grep)"` // Common focus regexp mapped to each framework's name filter.
 
+	// Rerun is set on a run that repeats tests of an earlier one.
+	Rerun        RerunSource          `flag:"-" json:"-" yaml:"-"`
 	Selection    *changeset.Selection `flag:"-" json:"-" yaml:"-"`
 	OptionFields map[string]bool      `json:"-" yaml:"-" flag:"-"`
 	// RemoteFrameworks run on a remote runner for this run; the local run drops them.
@@ -1761,7 +1763,15 @@ func (t *TestOrchestrator) runDiscoveredFixtures(globs []string) ([]parsers.Test
 	if err != nil {
 		return nil, err
 	}
-	if fixtureFiles, err = t.ownFixtures(fixtureFiles); err != nil {
+	declares := func(file string) bool {
+		runner, err := fixtures.NewRunner(opts.withFixtureForms(fixtures.RunnerOptions{Paths: []string{file}, WorkDir: opts.WorkDir, Logger: logger.StandardLogger()}))
+		if err == nil {
+			_, err = runner.Parse()
+		}
+		// A file that doesn't parse fails the shard that runs it.
+		return !errors.Is(err, fixtures.ErrNoFixtures)
+	}
+	if fixtureFiles, err = t.ownFixtures(fixtureFiles, declares); err != nil {
 		return nil, err
 	}
 	if len(fixtureFiles) == 0 {

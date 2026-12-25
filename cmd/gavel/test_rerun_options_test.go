@@ -71,6 +71,30 @@ func TestPrepareRerunOptionsDisablesRecursiveDiscovery(t *testing.T) {
 	}
 }
 
+func TestPrepareRerunOptionsKeepsTheCell(t *testing.T) {
+	base := testrunner.RunOptions{WorkDir: "/repo", Shard: "2/3"}
+	got := prepareRerunOptions(base, testui.RerunRequest{PackagePaths: []string{"./gen"}, WorkDir: "/repo/tools", Cell: "partition=slow"}, fixtureRerun{}, nil)
+	if want := (testrunner.RerunSource{WorkDir: "/repo", Cell: "partition=slow"}); got.Rerun != want {
+		t.Fatalf("rerun source = %+v, want %+v", got.Rerun, want)
+	}
+	if got.Shard != "" {
+		t.Fatalf("a chosen test must not be dealt out to shards again: %q", got.Shard)
+	}
+	if whole := prepareRerunOptions(base, testui.RerunRequest{}, fixtureRerun{}, nil); whole.Shard != base.Shard {
+		t.Fatalf("a rerun of the whole shard keeps it, got %q", whole.Shard)
+	}
+}
+
+func TestTestsOfCellAreItsNodesChildren(t *testing.T) {
+	tests := []parsers.Test{{Cell: "DB=a", Children: []parsers.Test{{Name: "a"}}}, {Cell: "DB=b", Children: []parsers.Test{{Name: "b"}}}}
+	if got := testsOfCell(tests, "DB=b"); len(got) != 1 || got[0].Name != "b" {
+		t.Fatalf("tests of DB=b = %+v", got)
+	}
+	if got := testsOfCell(tests, ""); len(got) != 2 {
+		t.Fatalf("tests of no cell = %+v", got)
+	}
+}
+
 const resumeFixtureFile = "checks/purge.fixture.yaml"
 
 // fixtureStepTest is a fixture step test as the run reports it: its Detail is

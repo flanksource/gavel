@@ -175,6 +175,45 @@ var _ = Describe("test cells", func() {
 		}
 	})
 
+	It("fails every shard of a suite whose only fixture files declare no fixtures", func() {
+		write("README.md", "# Nothing to run\n")
+		for _, shard := range []string{"1/2", "2/2"} {
+			_, err := run(RunOptions{Shard: shard, Fixtures: true, FixtureFiles: []string{"**/*.md"}})
+			Expect(err).To(MatchError(ErrNoTestsExecuted), shard)
+		}
+	})
+
+	It("passes a shard that left the only fixtures to another", func() {
+		write("checks.md", "# Checks\n\n| Name | Command | CEL |\n|------|---------|-----|\n| passes | printf hello | stdout == \"hello\" |\n")
+		var ran []string
+		for _, shard := range []string{"1/2", "2/2"} {
+			tests, err := run(RunOptions{Shard: shard, Fixtures: true, FixtureFiles: []string{"**/*.md"}})
+			Expect(err).NotTo(HaveOccurred(), shard)
+			ran = append(ran, leaves(tests)...)
+		}
+		Expect(ran).To(HaveLen(1))
+	})
+
+	It("reruns a nested module's test with the settings of the cell it ran in", func() {
+		write(".gavel.yaml", "test:\n  shards: 3\n  matrix: {axes: {DB: [a, b]}}\n  partitions:\n    - {name: slow, paths: [./e2e, ./tools], env: {SLOW: \"1\"}}\n    - {name: rest}\n")
+		pkg("e2e", "TestE2E", "")
+		write("tools/go.mod", "module example.com/tools\n\ngo 1.22\n")
+		pkg("tools/gen", "TestTool", `if os.Getenv("SLOW")+os.Getenv("DB") != "1b" { t.Fatal(os.Getenv("SLOW"), os.Getenv("DB")) }`)
+		dirs, err := workspace.Resolve(repo)
+		Expect(err).NotTo(HaveOccurred())
+		for _, opts := range []RunOptions{
+			{Rerun: RerunSource{WorkDir: repo, Cell: "DB=b,partition=slow,shard=1/3"}},
+			{Rerun: RerunSource{WorkDir: repo}, Cell: "DB=b,partition=slow,shard=2/3"},
+		} {
+			opts.WorkDir, opts.Dirs, opts.StartingPaths = filepath.Join(repo, "tools"), dirs, []string{"./gen"}
+			result, err := Run(opts)
+			Expect(err).NotTo(HaveOccurred())
+			tests := result.([]parsers.Test)
+			Expect(leaves(tests)).To(Equal([]string{"TestTool"}))
+			Expect(tests[0].Cell).To(Equal(opts.Rerun.Cell), "results go back below the node they were rerun from")
+		}
+	})
+
 	It("shards every combination with --shard", func() {
 		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a, b]}}}\n")
 		pkg("one", "TestOne", "")

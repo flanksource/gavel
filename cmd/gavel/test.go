@@ -437,6 +437,11 @@ func prepareRerunOptions(base testrunner.RunOptions, req testui.RerunRequest, fi
 		rerunOpts.WorkDir = req.WorkDir
 	}
 	rerunOpts.StartingPaths = req.PackagePaths
+	rerunOpts.Rerun = testrunner.RerunSource{WorkDir: base.WorkDir, Cell: req.Cell}
+	if len(req.PackagePaths) > 0 || fixture.Resume != nil {
+		// The test was in the run's shard; dealt out alone, it may land in another.
+		rerunOpts.Shard = ""
+	}
 	rerunOpts.ExtraArgs = buildRerunArgs(req)
 	rerunOpts.FixtureResume = nil
 	rerunOpts.FixturePrefill = fixture.Prefill

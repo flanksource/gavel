@@ -13,6 +13,8 @@ export interface FixtureExecution {
 
 export interface Test {
   name: string;
+  // cell names the test cell the node is the root of; the host copies it to the tests below.
+  cell?: string;
   package?: string;
   package_path?: string;
   work_dir?: string;
@@ -548,6 +550,8 @@ export interface RerunRequest {
   test_name?: string;
   suite?: string[];
   framework?: string;
+  /** The test cell the tests are below, whose environment they rerun with. */
+  cell?: string;
   lint?: boolean;
   lint_files?: string[];
   lint_linters?: string[];

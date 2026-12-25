@@ -19,9 +19,11 @@ type RerunRequest struct {
 	TestName     string   `json:"test_name,omitempty"`
 	Suite        []string `json:"suite,omitempty"`
 	Framework    string   `json:"framework,omitempty"`
-	Lint         bool     `json:"lint,omitempty"`
-	LintFiles    []string `json:"lint_files,omitempty"`
-	LintLinters  []string `json:"lint_linters,omitempty"`
+	// Cell is the test cell the tests are below, so that they rerun with its environment.
+	Cell        string   `json:"cell,omitempty"`
+	Lint        bool     `json:"lint,omitempty"`
+	LintFiles   []string `json:"lint_files,omitempty"`
+	LintLinters []string `json:"lint_linters,omitempty"`
 	// Params pre-supply the fixtures' params: forms; without them a rerun
 	// keeps the run's own (--param / --params) and prompts for what is missing.
 	Params map[string]any `json:"params,omitempty"`

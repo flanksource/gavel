@@ -13,6 +13,8 @@ import (
 
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/api/clerktest"
+	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/golang-jwt/jwt/v5"
@@ -225,6 +227,17 @@ func TestSnapshotFailuresTellWhatToFix(t *testing.T) {
 	assert.True(t, strings.HasSuffix(failures[0].Message, "the reason"))
 	assert.LessOrEqual(t, len(failures[0].Message), mcpMaxMessage+len("…"))
 	assert.Equal(t, mcpFailure{Name: "TestSlow", Message: "still running"}, failures[1])
+}
+
+func TestSnapshotFailuresLeaveOutWarnings(t *testing.T) {
+	message := func(text string) *string { return &text }
+	failures := snapshotFailures(testui.Snapshot{Lint: []*linters.LinterResult{{Linter: "ruff", Violations: []models.Violation{
+		{File: "a.py", Severity: models.SeverityWarning, Message: message("a warning")},
+		{File: "a.py", Severity: models.SeverityInfo, Message: message("a note")},
+		{File: "a.py", Line: 3, Severity: models.SeverityError, Message: message("an error")},
+		{File: "b.py", Message: message("no severity")},
+	}}}})
+	assert.Equal(t, []mcpFailure{{Name: "ruff", File: "a.py", Line: 3, Message: "an error"}, {Name: "ruff", File: "b.py", Message: "no severity"}}, failures)
 }
 
 func TestHostedMCPReadsOnlyTheEndOfALog(t *testing.T) {

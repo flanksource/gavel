@@ -132,6 +132,20 @@ var _ = Describe("runs on a git ref", func() {
 		repo.expectNothingLeft()
 	})
 
+	It("lints a ref with one named linter", func() {
+		repo.git(repo.upstream, "checkout", "-q", "-b", "unparsable", "main")
+		repo.commit("unparsable", map[string]string{"config.json": "{"})
+		local := filepath.Join(repo.clone, "config.json")
+		Expect(os.WriteFile(local, []byte("{}\n"), 0o644)).To(Succeed())
+		stdout, stderr, code := repo.run(nil, "lint", "json", "--ref", "unparsable", "config.json")
+		Expect(code).To(Equal(1), stdout+stderr)
+		_, stderr, code = repo.run(nil, "lint", "json", "--ref", "unparsable", "--fix")
+		Expect(code).NotTo(Equal(0))
+		Expect(stderr).To(ContainSubstring("can't be combined with --fix"))
+		Expect(os.Remove(local)).To(Succeed())
+		repo.expectNothingLeft()
+	})
+
 	DescribeTable("runs the ref's files when a path is absolute", func(pattern string) {
 		_, stderr, code := repo.run(nil, "test", "--ref", "broken", repo.clone+pattern)
 		Expect(code).To(Equal(1), stderr)

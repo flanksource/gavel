@@ -14,6 +14,9 @@ import (
 // sandbox job for each, so a typo in an axis must not start hundreds.
 const MaxTestCells = 100
 
+// maxTestAxes caps test.matrix.axes, which hosted gavel expands from any commit it is asked to test.
+const maxTestAxes = 50
+
 // TestMatrixConfig is `test.matrix`: the environments the whole suite is repeated in. A cell is
 // one combination of axis values, and each axis is set in the test processes' environment under
 // its own name.
@@ -243,6 +246,10 @@ func (c TestConfig) validateCells() error {
 			return fmt.Errorf("%s.%s: value %q has a comma or a line break", where, axis, value)
 		}
 		return nil
+	}
+	// An axis of one value makes no more cells, but each is still copied into every combination.
+	if len(c.Matrix.Axes) > maxTestAxes {
+		return fmt.Errorf("test.matrix.axes has %d axes, more than %d", len(c.Matrix.Axes), maxTestAxes)
 	}
 	for axis, values := range c.Matrix.Axes {
 		if len(values) == 0 {

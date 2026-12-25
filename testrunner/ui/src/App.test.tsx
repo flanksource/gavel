@@ -129,6 +129,23 @@ describe('App', () => {
     });
   });
 
+  it('reruns a test below a test cell in that cell', async () => {
+    const calls = serve(snapshot({ tests: [
+      { name: 'DB=a', cell: 'DB=a', children: [{ name: 'pkg/', framework: 'go test', children: [passing, { ...passing, name: 'TestToo' }] }] },
+      { name: 'DB=b', cell: 'DB=b', children: [
+        { name: 'pkg/', framework: 'go test', children: [failing, passing] },
+        { name: 'other/', framework: 'go test', children: [passing, { ...passing, name: 'TestToo' }] },
+      ] },
+    ] }), { 'POST /api/rerun': () => new Response(null, { status: 202 }) });
+    open('/tests/db-b/pkg/testparse');
+
+    fireEvent.click(within(await detailHeader()).getByRole('button', { name: /Rerun/ }));
+
+    await waitFor(() => expect(calls.some(call => call.url === '/api/rerun')).toBe(true));
+    const rerun = calls.find(call => call.url === '/api/rerun')!;
+    expect(JSON.parse(rerun.init!.body as string)).toMatchObject({ package_paths: ['./pkg'], test_name: 'TestParse', cell: 'DB=b' });
+  });
+
   describe('retry from here', () => {
     const fixtureFile = '/repo/purge.fixture.yaml';
     const fixtureStep = (id: string, over: Partial<Test> = {}): Test => ({

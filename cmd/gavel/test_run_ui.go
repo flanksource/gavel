@@ -69,6 +69,19 @@ func rerunMergeOptions(req testui.RerunRequest, opts testrunner.RunOptions, orig
 	}
 }
 
+// testsOfCell are the tests below the node of the test cell called cell; "" is every test.
+func testsOfCell(tests []parsers.Test, cell string) []parsers.Test {
+	if cell == "" {
+		return tests
+	}
+	for _, test := range tests {
+		if test.Cell == cell {
+			return test.Children
+		}
+	}
+	return nil
+}
+
 func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 	uiServer.SetRerunFunc(func(req testui.RerunRequest, output *testui.RerunOutputBuffer) error {
 		// Refused before anything runs, so the last run stays on screen.
@@ -80,7 +93,7 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 			}
 			req.Fixture = file
 		}
-		fixture, err := resumeFixtureRerun(before.Tests, req, opts.FixtureCommand.Cwd)
+		fixture, err := resumeFixtureRerun(testsOfCell(before.Tests, req.Cell), req, opts.FixtureCommand.Cwd)
 		if err != nil {
 			return err
 		}

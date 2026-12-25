@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -432,7 +433,8 @@ func (m *MCP) status(ctx context.Context, runs []sandboxRun, done bool) (mcpStat
 	return status, nil
 }
 
-// snapshotFailures are the failed tests, lint violations and errors of a results snapshot.
+// snapshotFailures are the failed tests, lint violations and errors of a results snapshot. Warnings
+// and notes fail no run.
 func snapshotFailures(snapshot testui.Snapshot) []mcpFailure {
 	var failures []mcpFailure
 	if snapshot.Error != "" {
@@ -466,6 +468,9 @@ func snapshotFailures(snapshot testui.Snapshot) []mcpFailure {
 			failures = append(failures, mcpFailure{Name: linter.Linter, Message: clip(linter.Error)})
 		}
 		for _, violation := range linter.Violations {
+			if violation.Severity == models.SeverityWarning || violation.Severity == models.SeverityInfo {
+				continue
+			}
 			failure := mcpFailure{Name: linter.Linter, File: violation.File, Line: violation.Line}
 			if violation.Message != nil {
 				failure.Message = clip(*violation.Message)
