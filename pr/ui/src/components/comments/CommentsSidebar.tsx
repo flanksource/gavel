@@ -13,15 +13,24 @@ import { cn } from '@flanksource/clicky-ui/utils';
 import type { Project } from '../../types';
 import { useCopyFeedback } from '../../useCopyFeedback';
 import { ageShort } from '../../utils';
-import { commentClient, invalidateCommentListings, type CommentListings } from './queries';
+import { toggleSelectionKeys, type SelectionState } from '../todos/todoSelection';
+import { SendToTodoDialog } from './SendToTodoDialog';
+import { canSendToTodo, commentClient, invalidateCommentListings, linkedTodo, type CommentListings } from './queries';
 
 const targetIcons = { file: UiFile, page: UiGlobe, image: UiImage } as const;
 const targetKey = ({ scope, uri }: { scope: string; uri: string }) => `${scope}\n${uri}`;
 const phaseLabels = new Map(INBOX_PHASE_OPTIONS.map(({ value, label }) => [value, label]));
 const statuses = new Map(DEFAULT_COMMENT_STATUSES.map(status => [status.value, status]));
 
-function CommentRow({ item, selected, onSelect }: { item: InboxItem; selected: boolean; onSelect: () => void }) {
+// The server refuses larger sends.
+const maxCommentsPerSend = 100;
+
+function CommentRow({ item, selected, onSelect, checked, onToggle }: {
+  item: InboxItem; selected: boolean; onSelect: () => void; checked: boolean; onToggle: () => void;
+}) {
   const { thread, anchor, line, activity } = item;
+  const todo = linkedTodo(item);
+  const sendable = canSendToTodo(item);
   const title = thread.bodyMarkdown.trim().split('\n', 1)[0] || `Comment on ${item.label}`;
   const status = statuses.get(thread.status);
   const phase = phaseLabels.get(thread.phase) ?? thread.phase;
@@ -29,10 +38,17 @@ function CommentRow({ item, selected, onSelect }: { item: InboxItem; selected: b
   const meta = [thread.author.label ?? thread.author.id, line && `Line ${line}`, phase, replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`].filter(Boolean).join(' · ');
   const statusBadge = <Badge tone={status?.tone === 'default' ? undefined : status?.tone} variant="soft" size="xs" clickToCopy={false} className="whitespace-nowrap">{status?.label ?? thread.status}</Badge>;
   return (
-    <li>
+    <li className={cn('flex items-center border-b border-border/50', checked && 'bg-accent/60')}>
+      {todo ?
+        <a className="shrink-0 px-3 py-2 text-xs font-medium text-primary underline"
+          href={`/todos/${encodeURIComponent(todo)}`} aria-label={`Open todo for ${title}`}>In todo</a> :
+        <label className="flex cursor-pointer self-stretch items-center pl-3 pr-1">
+          <input type="checkbox" aria-label={`Select ${title}`} checked={checked} onChange={onToggle} disabled={!sendable}
+            title={sendable ? undefined : 'Only active comments without an ongoing agent delivery can be sent'} />
+        </label>}
       <Button type="button" variant="ghost" aria-current={selected || undefined} aria-label={`View ${title}`}
         aria-description={[thread.unread && 'Unread', status?.label ?? thread.status, meta].filter(Boolean).join(' · ')} onClick={onSelect}
-        className={cn('grid h-auto min-h-12 w-full min-w-0 items-center gap-2 rounded-none border-b border-border/50 px-3 py-2 text-left hover:bg-muted/50 focus-visible:ring-inset @max-[560px]:grid-cols-[minmax(0,1fr)_auto] @min-[560px]:grid-cols-[minmax(0,1fr)_6rem_3rem]', selected && 'bg-accent')}>
+        className={cn('grid h-auto min-h-12 flex-1 min-w-0 items-center gap-2 rounded-none pl-1 pr-3 py-2 text-left hover:bg-muted/50 focus-visible:ring-inset @max-[560px]:grid-cols-[minmax(0,1fr)_auto] @min-[560px]:grid-cols-[minmax(0,1fr)_6rem_3rem]', selected && 'bg-accent')}>
         <span className="flex min-w-0 items-start gap-2">
           <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', thread.unread && 'bg-primary')} title={thread.unread ? 'Unread' : undefined} />
           <span className="min-w-0 flex-1 space-y-0.5">
@@ -85,6 +101,8 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
 }) {
   const { items, listings, errors, pending } = query;
   const [readError, setReadError] = useState('');
+  const [checked, setChecked] = useState<SelectionState>(new Set());
+  const [sending, setSending] = useState<{ project: Project; ids: string[] }>();
   const cache = useQueryClient();
   const latest = useRef(filters);
   useLayoutEffect(() => { latest.current = filters; }, [filters]);
@@ -106,6 +124,12 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
 
   const matched = filterInbox(items, filters);
   const groups = groupInbox(filters.review ? matched.filter(item => item.thread.phase === 'awaiting_outcome') : matched);
+  const visible = groups.flatMap(group => group.items);
+  const available = visible.filter(item => !linkedTodo(item) && canSendToTodo(item));
+  const selection = available.filter(item => checked.has(item.thread.id));
+  const project = projects.find(p => p.name === selection[0]?.project);
+  const tooMany = selection.length > maxCommentsPerSend;
+  const mixed = selection.some(item => item.scope !== selection[0]?.scope);
   const filtered = filters.q.trim() !== '' || filters.unread || filters.review ||
     [filters.project, filters.status, filters.phase, filters.author, filters.kind].some(facet => Object.keys(facet).length > 0);
   const reviewCount = filterInbox(items, { ...filters, review: true }).filter(item => item.thread.phase === 'awaiting_outcome').length;
@@ -123,7 +147,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
         <h1 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm font-semibold">
           Comments <span className="text-xs font-normal text-muted-foreground">{listings.length > 0 && `${unresolved} unresolved`}</span>
         </h1>
-        {groups.length > 0 && <CopyComments items={groups.flatMap(group => group.items)} listings={listings} filters={filters} />}
+        {groups.length > 0 && <CopyComments items={visible} listings={listings} filters={filters} />}
       </header>
       <FilterBar className="shrink-0 border-b border-border px-3"
         search={{ value: filters.q, onChange: q => set({ q }), placeholder: 'Comment text or path…', ariaLabel: 'Search comments' }}
@@ -136,6 +160,27 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
           { key: 'unread', kind: 'boolean', label: 'Unread only', value: filters.unread, onChange: unread => set({ unread }) },
           { key: 'review', kind: 'boolean', label: `Needs review (${reviewCount})`, value: filters.review, onChange: review => set({ review }) },
         ]} />
+      {available.length > 0 && <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1 text-xs">
+        <label className="flex cursor-pointer items-center gap-2">
+          <input type="checkbox" aria-label="Select all matching comments" checked={selection.length === available.length}
+            ref={node => { if (node) node.indeterminate = selection.length > 0 && selection.length < available.length; }}
+            onChange={e => setChecked(new Set(e.target.checked ? available.map(item => item.thread.id) : []))} />
+          Select all ({available.length})
+        </label>
+        {selection.length > 0 && <>
+          <span className="text-muted-foreground">{selection.length} selected</span>
+          <Button size="sm" variant="ghost" onClick={() => setChecked(new Set())}>Clear</Button>
+          <Button className="ml-auto" size="sm" disabled={mixed || !project || tooMany}
+            onClick={() => project && setSending({ project, ids: selection.map(item => item.thread.id) })}>Send to todo</Button>
+          {tooMany && <p role="status" className="basis-full">Send up to {maxCommentsPerSend} comments at a time.</p>}
+          {mixed && <p role="status" className="basis-full">Select comments from one project to send them to a todo.</p>}
+        </>}
+      </div>}
+      {sending && <SendToTodoDialog {...sending} onClose={() => setSending(undefined)}
+        onSent={() => {
+          setSending(undefined);
+          setChecked(new Set());
+        }} />}
       {error && <p role="alert" className="shrink-0 break-words px-3 py-2 text-xs text-destructive">{listings.length ? 'Refreshing comments failed' : 'Could not load comments'}. {error}</p>}
       {readError && <p role="alert" className="shrink-0 break-words px-3 py-2 text-xs text-destructive">{readError}</p>}
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -151,7 +196,8 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
               {unreadTargets.has(group.key) && <Button size="sm" variant="ghost" className="shrink-0 [@media(pointer:coarse)]:min-h-11" aria-label={`Mark ${group.label} read`} onClick={() => void markRead(group)}>Mark read</Button>}
             </header>
             <ol className="m-0 list-none p-0">
-              {group.items.map(item => <CommentRow key={item.thread.id} item={item} selected={item.thread.id === selectedId} onSelect={() => onSelect(item.thread.id)} />)}
+              {group.items.map(item => <CommentRow key={item.thread.id} item={item} selected={item.thread.id === selectedId} onSelect={() => onSelect(item.thread.id)}
+                checked={canSendToTodo(item) && checked.has(item.thread.id)} onToggle={() => setChecked(state => toggleSelectionKeys(state, item.thread.id))} />)}
             </ol>
           </div>;
         })}

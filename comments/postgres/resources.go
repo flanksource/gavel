@@ -65,6 +65,9 @@ func (s *Store) Page(ctx context.Context, p comments.Principal, f comments.Filte
 		if err = withReplies(ctx, tx, p.TenantID, items); err != nil {
 			return err
 		}
+		if err = withTodoLinks(ctx, tx, p.TenantID, items); err != nil {
+			return err
+		}
 		ids := make([]string, 0, len(items))
 		for _, c := range items {
 			ids = append(ids, c.ID)
