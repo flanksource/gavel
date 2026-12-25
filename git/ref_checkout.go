@@ -41,12 +41,12 @@ func CheckoutRef(ctx context.Context, dir, ref string) (_ *RefCheckout, err erro
 	checkout := &RefCheckout{Repo: strings.TrimSpace(string(out))}
 	suffix := strings.ToLower(rand.Text()[:8])
 	if checkout.SHA, err = RevParse(checkout.Repo, ref); err != nil {
-		fetched := "refs/gavel/checkouts/" + suffix
-		if fetchErr := gitRun(ctx, checkout.Repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", "+"+ref+":"+fetched); fetchErr != nil {
-			return nil, fmt.Errorf("%w; fetching it from origin failed too: %w", err, fetchErr)
+		// A fetch that fails can have written the ref by then, so Close removes it either way.
+		checkout.fetched = "refs/gavel/checkouts/" + suffix
+		if fetchErr := gitRun(ctx, checkout.Repo, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "origin", "+"+ref+":"+checkout.fetched); fetchErr != nil {
+			return nil, errors.Join(fmt.Errorf("%w; fetching it from origin failed too: %w", err, fetchErr), checkout.Close())
 		}
-		checkout.fetched = fetched
-		if checkout.SHA, err = RevParse(checkout.Repo, fetched); err != nil {
+		if checkout.SHA, err = RevParse(checkout.Repo, checkout.fetched); err != nil {
 			return nil, errors.Join(err, checkout.Close())
 		}
 	}
@@ -69,9 +69,31 @@ func (c *RefCheckout) IsHead() bool {
 }
 
 // Path is path, a file or directory of the original checkout, in the worktree. It needs to exist
-// only there.
+// only there, and a symlink in the repository leads where it does at the worktree's commit.
 func (c *RefCheckout) Path(path string) (string, error) {
-	original, err := evalExisting(path)
+	relative, err := c.relative(path)
+	if err != nil {
+		return "", err
+	}
+	inside := filepath.Join(c.Dir, relative)
+	target, err := filepath.EvalSymlinks(inside)
+	if err != nil {
+		return "", fmt.Errorf("%s doesn't exist at %s", relative, c.SHA)
+	}
+	dir, err := filepath.EvalSymlinks(c.Dir)
+	if err != nil {
+		return "", err
+	}
+	if fromDir, err := filepath.Rel(dir, target); err != nil || !filepath.IsLocal(fromDir) {
+		return "", fmt.Errorf("%s is outside the repository %s at %s", path, c.Repo, c.SHA)
+	}
+	return inside, nil
+}
+
+// relative is path from the repository's root. Only the symlinks that lead to the root are
+// resolved: one inside the repository may lead elsewhere in another commit.
+func (c *RefCheckout) relative(path string) (string, error) {
+	path, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
@@ -79,15 +101,24 @@ func (c *RefCheckout) Path(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	for root := path; ; root = filepath.Dir(root) {
+		if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved == repo {
+			return filepath.Rel(root, path)
+		}
+		if filepath.Dir(root) == root {
+			break
+		}
+	}
+	// A symlink outside the repository can lead to a directory below its root.
+	original, err := evalExisting(path)
+	if err != nil {
+		return "", err
+	}
 	relative, err := filepath.Rel(repo, original)
 	if err != nil || !filepath.IsLocal(relative) {
 		return "", fmt.Errorf("%s is outside the repository %s", path, c.Repo)
 	}
-	path = filepath.Join(c.Dir, relative)
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("%s doesn't exist at %s", relative, c.SHA)
-	}
-	return path, nil
+	return relative, nil
 }
 
 // evalExisting resolves the symlinks of the part of path that exists.

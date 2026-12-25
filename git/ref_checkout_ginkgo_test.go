@@ -137,6 +137,38 @@ var _ = Describe("CheckoutRef", func() {
 		Expect(path).To(Equal(filepath.Join(c.Dir, "pkg/file")))
 	})
 
+	It("follows a symlink to where it leads in the commit", func() {
+		link := filepath.Join(upstream, "alias")
+		Expect(os.Symlink("pkg/file", link)).To(Succeed())
+		runGit(upstream, "add", "-A")
+		runGit(upstream, "commit", "-q", "-m", "alias")
+		runGit(upstream, "branch", "aliased")
+		Expect(os.WriteFile(filepath.Join(clone, "other"), nil, 0o644)).To(Succeed())
+		Expect(os.Symlink("other", filepath.Join(clone, "alias"))).To(Succeed())
+		// The repository's own path can hold a symlink too.
+		linked := filepath.Join(filepath.Dir(clone), "linked")
+		Expect(os.Symlink(clone, linked)).To(Succeed())
+
+		c := checkout("aliased")
+		defer func() { Expect(c.Close()).To(Succeed()) }()
+		for _, repo := range []string{clone, linked} {
+			path, err := c.Path(filepath.Join(repo, "alias"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(path)).To(BeEquivalentTo("first"))
+		}
+	})
+
+	It("refuses a symlink that leads out of the commit", func() {
+		Expect(os.Symlink(clone, filepath.Join(upstream, "out"))).To(Succeed())
+		runGit(upstream, "add", "-A")
+		runGit(upstream, "commit", "-q", "-m", "out")
+		runGit(upstream, "branch", "leaving")
+		c := checkout("leaving")
+		defer func() { Expect(c.Close()).To(Succeed()) }()
+		_, err := c.Path(filepath.Join(clone, "out"))
+		Expect(err).To(MatchError(ContainSubstring("outside the repository")))
+	})
+
 	It("says when the directory isn't in the commit", func() {
 		Expect(os.Mkdir(filepath.Join(clone, "new"), 0o755)).To(Succeed())
 		c := checkout("HEAD")

@@ -1,6 +1,7 @@
 package testrunner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -60,10 +61,14 @@ func (s cellScope) takes(root string, items []string) []string {
 			taken = append(taken, item)
 		}
 	}
-	if s.elsewhere != nil && len(taken) < len(items) {
+	return taken
+}
+
+// leaves records that this shard left tests to another.
+func (s cellScope) leaves() {
+	if s.elsewhere != nil {
 		s.elsewhere.Store(true)
 	}
-	return taken
 }
 
 // parseShard reads --shard's "2/3".
@@ -124,18 +129,25 @@ func (opts RunOptions) cells() ([]verify.TestCell, error) {
 	if opts.Shard != "" && opts.Cell != "" {
 		return nil, fmt.Errorf("--cell names its own shard; drop --shard")
 	}
-	if opts.NoMatrix || opts.FixturesOnly || opts.FixtureRunner != nil || opts.CoverDir != "" || opts.UIRSkippable != nil {
+	name := cmp.Or(opts.Rerun.Cell, opts.Cell)
+	// A fixture resumed from one of its steps runs in the cell it ran in.
+	fixturesOnly := opts.FixturesOnly && (opts.FixtureResume == nil || name == "")
+	if opts.NoMatrix || fixturesOnly || opts.FixtureRunner != nil || opts.CoverDir != "" || opts.UIRSkippable != nil {
 		if opts.Cell != "" {
 			return nil, fmt.Errorf("--cell can't be combined with a fixture-only run, coverage or --uir-export")
 		}
 		return nil, nil
 	}
-	config, err := verify.LoadGavelConfig(opts.WorkDir)
+	// A rerun can be in a nested module, whose own .gavel.yaml may not have the run's cells.
+	config, err := verify.LoadGavelConfig(cmp.Or(opts.Rerun.WorkDir, opts.WorkDir))
 	if err != nil {
 		return nil, err
 	}
-	if opts.Cell != "" {
-		cell, err := config.Test.Cell(opts.Cell)
+	if name != "" {
+		cell, err := config.Test.Cell(name)
+		if opts.rerunsChosenTests() {
+			cell = settingsOf(cell)
+		}
 		return []verify.TestCell{cell}, err
 	}
 	local := config.Test
@@ -153,10 +165,35 @@ func (opts RunOptions) cells() ([]verify.TestCell, error) {
 // narrowed reports a run of chosen tests, or of a directory below the repository, which partitions
 // of the whole repository can't split.
 func (opts RunOptions) narrowed() bool {
-	if opts.OptionFields["paths"] || opts.Failed != "" || opts.PR != "" || len(opts.Frameworks) > 0 && opts.OptionFields["framework"] {
+	if opts.rerunsChosenTests() || opts.OptionFields["paths"] || opts.Failed != "" || opts.PR != "" || len(opts.Frameworks) > 0 && opts.OptionFields["framework"] {
 		return true
 	}
 	return opts.Dirs.GitRoot != "" && filepath.Clean(opts.WorkDir) != filepath.Clean(opts.Dirs.GitRoot)
+}
+
+// RerunSource is where chosen tests are rerun from.
+type RerunSource struct {
+	// WorkDir is the work dir of the run that had the tests; "" is a run that is no rerun.
+	WorkDir string
+	// Cell names the cell of that run whose node the tests are below, and their results go back to.
+	Cell string
+}
+
+// rerunsChosenTests reports a rerun of the packages or the fixture file it names.
+func (opts RunOptions) rerunsChosenTests() bool {
+	return opts.Rerun.WorkDir != "" && (len(opts.StartingPaths) > 0 || opts.FixtureResume != nil)
+}
+
+// settingsOf is cell without its share of the suite: the environment, frameworks and tags that
+// tests already chosen from it run with.
+func settingsOf(cell verify.TestCell) verify.TestCell {
+	cell.Shard, cell.Shards, cell.Claimed = 0, 0, nil
+	if cell.Partition != nil {
+		partition := *cell.Partition
+		partition.Paths = nil
+		cell.Partition = &partition
+	}
+	return cell
 }
 
 // forCell is the run of one cell.
@@ -310,6 +347,9 @@ func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]strin
 		}
 	}
 	taken := o.scope.takes(root+"\x00packages", slices.Collect(maps.Keys(unclaimed)))
+	if len(taken) < len(unclaimed) {
+		o.scope.leaves()
+	}
 	for framework, packages := range packagesByFramework {
 		own := slices.DeleteFunc(slices.Clone(packages), func(pkg string) bool { return !slices.Contains(taken, pkg) })
 		if len(own) != len(packages) {
@@ -342,8 +382,9 @@ func (o *TestOrchestrator) failedElsewhere(all, own map[Framework][]string) (boo
 	return true, nil
 }
 
-// ownFixtures drops the fixture files other cells run.
-func (o *TestOrchestrator) ownFixtures(files []string) ([]string, error) {
+// ownFixtures drops the fixture files other cells run. declares reports whether a file has fixtures
+// at all: a discovery glob also matches markdown without any, which leaves another shard no tests.
+func (o *TestOrchestrator) ownFixtures(files []string, declares func(file string) bool) ([]string, error) {
 	if !o.scope.narrows() {
 		return files, nil
 	}
@@ -351,8 +392,12 @@ func (o *TestOrchestrator) ownFixtures(files []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	own := slices.DeleteFunc(slices.Clone(files), func(file string) bool { return o.scope.claims(o.absolute(file)) })
-	return o.scope.takes(root+"\x00fixtures", own), nil
+	unclaimed := slices.DeleteFunc(slices.Clone(files), func(file string) bool { return o.scope.claims(o.absolute(file)) })
+	taken := o.scope.takes(root+"\x00fixtures", unclaimed)
+	if slices.ContainsFunc(unclaimed, func(file string) bool { return !slices.Contains(taken, file) && declares(file) }) {
+		o.scope.leaves()
+	}
+	return taken, nil
 }
 
 // scopeRoot names the orchestrator's work dir the same way on every machine: relative to the run's.
