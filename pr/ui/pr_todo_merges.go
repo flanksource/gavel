@@ -2,6 +2,9 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -9,106 +12,162 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/github/cache"
+	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/flanksource/gavel/todos/types"
 	"github.com/google/uuid"
 )
 
+// A successful merge request can mean queued (Azure) or auto-merge enabled.
+// Only the requested PR is read here. Full discovery retries failed updates
+// and checks siblings, independently of the browser's lifetime.
+func (s *Server) finishPRMerge(w http.ResponseWriter, r *http.Request, url, repo string, number int, auto bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	response := map[string]string{"status": "ok"}
+	if s.workspaceData != nil {
+		ref, err := types.PRRefFromURL(url)
+		state := "MERGED"
+		if auto {
+			state = "OPEN"
+		} else if err == nil && ref.Provider == types.PRProviderAzure {
+			state, err = s.connectionPRState(ctx, ref)
+		}
+		if err == nil {
+			err = s.reconcilePRTodos(ctx, github.PRSearchResults{{URL: url, State: state}}, mergeAction)
+		}
+		if err != nil {
+			logger.Warnf("reconcile TODOs after merge of %s: %v", url, err)
+			response["warning"] = "The provider accepted the merge request, but Gavel couldn’t sync linked TODOs. Gavel will retry on refresh."
+		}
+	}
+	s.afterPRAction(r.Context(), repo, number)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response) //nolint:errcheck
+}
+
+func (s *Server) connectionPRState(ctx context.Context, ref types.PRRef) (string, error) {
+	if s.prRemote == nil {
+		return "", errors.New("no pull request connection configured")
+	}
+	remote, err := s.prRemote(ctx, github.PRListItem{Provider: ref.Provider, URL: ref.URL, Repo: ref.Repo, Number: ref.Number})
+	if err != nil {
+		return "", err
+	}
+	pull, err := remote.Provider.GetPullRequest(ctx, remote.URL, ref.Number)
+	if err != nil {
+		return "", err
+	}
+	if pull.Number != ref.Number || provider.PRState(pull.State) == "" {
+		return "", errors.New("provider did not confirm the requested PR state")
+	}
+	return provider.PRState(pull.State), nil
+}
+
+type prObservation int
+
+const (
+	partialRefresh prObservation = iota
+	fullRefresh
+	mergeAction
+)
+
 func (s *Server) observeLinkedPR(ctx context.Context, url, state string) {
-	if !strings.EqualFold(state, "merged") && !strings.EqualFold(state, "closed") {
-		return
+	if err := s.reconcilePRTodos(ctx, github.PRSearchResults{{URL: url, State: state}}, partialRefresh); err != nil {
+		logger.Warnf("refresh linked TODOs for %s: %v", url, err)
 	}
-	ref, err := types.PRRefFromURL(url)
-	if err == nil {
-		s.reconcilePRTodos(ctx, github.PRSearchResults{{Provider: ref.Provider, Repo: ref.Repo, Number: ref.Number, State: state}}, false)
+}
+
+func (s *Server) reconcilePRTodos(ctx context.Context, prs github.PRSearchResults, mode prObservation) error {
+	if s.workspaceData == nil {
+		return nil
 	}
+	ctx, cancel := context.WithTimeout(s.systemContext(ctx), 30*time.Second)
+	defer cancel()
+	repo, err := s.todoRepository()
+	if err != nil {
+		return err
+	}
+	var target *types.PRRef
+	if mode != fullRefresh && len(prs) == 1 && prs[0].URL != "" {
+		ref, err := types.PRRefFromURL(prs[0].URL)
+		if err != nil {
+			return err
+		}
+		target = &ref
+	}
+	links, err := repo.PendingPRLinks(ctx, target)
+	if err != nil || len(links) == 0 {
+		return err
+	}
+	states := map[cache.PRKey]string{}
+	for _, pr := range prs {
+		key := prIndexRow(pr).Key()
+		if pr.Repo == "" || pr.Provider != "" {
+			ref, err := types.PRRefFromURL(pr.URL)
+			if err != nil {
+				continue
+			}
+			key = cache.PRKey{Provider: ref.Provider, Repo: ref.Repo, Number: ref.Number}
+		}
+		states[key] = strings.ToUpper(pr.State)
+	}
+	if mode == fullRefresh {
+		s.refreshMissingPRs(ctx, links, states)
+	}
+	changes := map[uuid.UUID][]native.PRStateChange{}
+	for _, link := range links {
+		state := states[linkKey(link)]
+		if state == link.ObservedState {
+			continue
+		}
+		if state != "OPEN" && state != "CLOSED" && state != "MERGED" {
+			continue
+		}
+		changes[link.IssueID] = append(changes[link.IssueID], native.PRStateChange{PendingPRLink: link, State: state})
+	}
+	var failures []error
+	for _, group := range changes {
+		if err := repo.RecordPRStates(ctx, group, mode == mergeAction); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }
 
 func linkKey(link native.PendingPRLink) cache.PRKey {
 	return cache.PRKey{Provider: link.Provider, Repo: link.Repo, Number: link.Number}
 }
 
-// Full discovery normally lists only open PRs. Verify missing links with GitHub:
-// a PR disappearing from search is not evidence that it merged.
-func (s *Server) reconcilePRTodos(ctx context.Context, prs github.PRSearchResults, full bool) {
-	if s.workspaceData == nil {
-		return
-	}
-	states := map[cache.PRKey]string{}
-	hasTerminal := false
-	for _, pr := range prs {
-		state := strings.ToUpper(pr.State)
-		states[prIndexRow(pr).Key()] = state
-		hasTerminal = hasTerminal || state == "MERGED" || state == "CLOSED"
-	}
-	if !full && !hasTerminal {
-		return
-	}
-	touched := func(link native.PendingPRLink) bool {
-		state := states[linkKey(link)]
-		return full || state == "MERGED" || state == "CLOSED"
-	}
-	ctx, cancel := context.WithTimeout(s.systemContext(ctx), 30*time.Second)
-	defer cancel()
-	repo, err := s.todoRepository()
-	if err != nil {
-		logger.Warnf("reconcile PR TODOs: %v", err)
-		return
-	}
-	links, err := repo.PendingPRLinks(ctx)
-	if err != nil {
-		logger.Warnf("read pending PR links: %v", err)
-		return
-	}
-	issues := map[uuid.UUID][]native.PendingPRLink{}
-	for _, link := range links {
-		issues[link.IssueID] = append(issues[link.IssueID], link)
-	}
+// Discovery normally lists only open PRs. Absence isn't proof of a merge.
+func (s *Server) refreshMissingPRs(ctx context.Context, links []native.PendingPRLink, states map[cache.PRKey]string) {
 	missing := map[string][]github.PRListItem{}
-	for id, group := range issues {
-		if !slices.ContainsFunc(group, touched) {
-			delete(issues, id)
+	for _, link := range links {
+		key := linkKey(link)
+		if _, seen := states[key]; seen || (link.ObservedState != "" && link.ObservedState != "OPEN") {
 			continue
 		}
-		for _, link := range group {
-			key := linkKey(link)
-			if _, seen := states[key]; !seen && !link.Merged && link.Provider == types.PRProviderGitHub {
-				states[key] = "UNKNOWN"
-				missing[link.Repo] = append(missing[link.Repo], github.PRListItem{Repo: link.Repo, Number: link.Number})
-			}
+		states[key] = "UNKNOWN"
+		if link.Provider == types.PRProviderGitHub {
+			missing[link.Repo] = append(missing[link.Repo], github.PRListItem{Repo: link.Repo, Number: link.Number})
+			continue
 		}
+		state, err := s.connectionPRState(ctx, link.Ref())
+		if err != nil {
+			logger.Warnf("refresh linked PR %s: %v", link.URL, err)
+			continue
+		}
+		states[key] = state
 	}
-	s.refreshMissingPRs(ctx, missing, states)
-	for id, group := range issues {
-		var merged []types.PRRef
-		hasMerge, allTerminal := false, true
-		for _, link := range group {
-			switch {
-			case link.Merged:
-				hasMerge = true
-			case states[linkKey(link)] == "MERGED":
-				hasMerge = true
-				merged = append(merged, link.Ref())
-			case states[linkKey(link)] != "CLOSED":
-				allTerminal = false
-			}
-		}
-		complete := hasMerge && allTerminal
-		if len(merged) > 0 || complete {
-			if err := repo.RecordPRMerges(ctx, id, group[0].Version, merged, complete); err != nil {
-				logger.Warnf("record PR merges for TODO %s: %v", id, err)
-			}
-		}
-	}
-}
-
-func (s *Server) refreshMissingPRs(ctx context.Context, missing map[string][]github.PRListItem, states map[cache.PRKey]string) {
 	for name, items := range missing {
 		opts, err := s.prDetailOptions(ctx, name)
 		if err != nil {
 			continue
 		}
 		for batch := range slices.Chunk(items, github.PRActivityBatch) {
+			if s.detailSyncer != nil && s.detailSyncer.deferredFor() > 0 {
+				return
+			}
 			activities, limit, err := github.FetchPRActivities(opts, batch)
 			s.SetRateLimit(limit)
 			if err != nil {

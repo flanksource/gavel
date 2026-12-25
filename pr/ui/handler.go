@@ -515,7 +515,13 @@ func (s *Server) SetShowClosed(show bool) {
 func (s *Server) SetResults(prs github.PRSearchResults, incremental bool) error {
 	s.publishResults(prs)
 	s.syncPRListing(prs, incremental)
-	s.reconcilePRTodos(context.Background(), prs, !incremental)
+	mode := fullRefresh
+	if incremental {
+		mode = partialRefresh
+	}
+	if err := s.reconcilePRTodos(context.Background(), prs, mode); err != nil {
+		logger.Warnf("refresh linked TODOs: %v", err)
+	}
 	rows := make([]cache.PullRequest, len(prs))
 	for i, pr := range prs {
 		rows[i] = prIndexRow(pr)

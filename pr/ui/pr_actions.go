@@ -178,12 +178,7 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(refusal) //nolint:errcheck
 		return
 	}
-	if !body.Auto {
-		s.observeLinkedPR(r.Context(), link.URL, "MERGED")
-	}
-	s.afterPRAction(r.Context(), repo, number)
-	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprint(w, `{"status":"ok"}`)
+	s.finishPRMerge(w, r, link.URL, repo, number, body.Auto)
 }
 
 // handlePRApprove submits an APPROVE review on the PR with an optional comment.
