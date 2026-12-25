@@ -172,10 +172,10 @@ jobs:
               cmd/**
     # Migrations compare functions, views and triggers in a shadow PostgreSQL.
     # Without this server every migrating test downloads and starts its own.
-    # The major version must match the one the tests run on (commons-db's dbtest).
+    # The major version must match the one commons-db's embedded server runs the tests on.
     services:
       shadow:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_PASSWORD: shadow
         ports:
@@ -322,7 +322,7 @@ jobs:
       # Test packages run in parallel, and each needs a shadow database of its own.
       - name: Give each Go test binary a shadow database
         env:
-          PORT: ${{ job.services.shadow.ports[5432] }}
+          PORT: ${{ job.services.shadow.ports['5432'] }}
         run: |
           {
             echo "SHADOW_SERVER_URL=postgres://postgres:shadow@127.0.0.1:${PORT}"

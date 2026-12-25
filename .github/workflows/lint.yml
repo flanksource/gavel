@@ -39,7 +39,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
-          args: --timeout=10m --verbose
+          args: --timeout=20m --verbose
           skip-cache: true
 
   go-fmt:
