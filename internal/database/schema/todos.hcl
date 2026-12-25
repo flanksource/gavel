@@ -8,7 +8,7 @@ table "todo_workspaces" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "todo_workspaces_user_id_fkey" {
     columns = [column.user_id]
@@ -122,7 +122,7 @@ table "todo_labels" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   column "updated_by_user_id" {
     null = true
@@ -537,6 +537,11 @@ table "todo_pr_links" {
   }
   column "source" {
     null = false
+    type = text
+  }
+  # NULL on pre-existing links: the first refresh establishes a baseline.
+  column "observed_state" {
+    null = true
     type = text
   }
   column "created_at" {

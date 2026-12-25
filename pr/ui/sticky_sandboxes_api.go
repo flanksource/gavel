@@ -35,7 +35,7 @@ func (s *Server) stickySandboxesFor(w http.ResponseWriter, r *http.Request, admi
 		writeJSONError(w, http.StatusNotFound, errNoStickySandboxes)
 		return tenant.Scope{}, nil, false
 	}
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if admin && !scope.IsAdmin() {
 		writeJSONError(w, http.StatusForbidden, errors.New("only an organization admin can create and delete its sticky sandboxes"))
 		return scope, nil, false

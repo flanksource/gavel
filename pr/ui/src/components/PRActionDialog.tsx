@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { SessionTail } from '@flanksource/clicky-ui/ai';
-import { Button, Modal, SegmentedControl, Switch, zIndex, type HostedModalProps, type ModalFormDefinition, type SegmentedOption } from '@flanksource/clicky-ui/components';
+import { Button, Modal, SegmentedControl, Switch, useToast, zIndex, type HostedModalProps, type ModalFormDefinition, type SegmentedOption } from '@flanksource/clicky-ui/components';
 import { UiGitGraph, UiGitMerge, UiGitPr, UiRocket, UiSparkles } from '@flanksource/clicky-ui/icons';
 import { HttpError, mutationJSON, queryKeys } from '../query';
 import { usePromptRun } from './promptRun';
@@ -54,6 +54,7 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
   const disabled = useSyncExternalStore(subscribe, () => availability?.disabled ?? false);
   const anchor = useSyncExternalStore(subscribe, () => availability?.anchor ?? null);
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const mutationKey = prActionMutationKey(draft.repo, draft.number);
   const mutations = useIsMutating({ mutationKey, exact: true });
   const action = useMutation({ mutationKey, mutationFn: sendAction, retry: false });
@@ -79,7 +80,8 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
       draft,
       request: async () => {
         try {
-          await action.mutateAsync(draft);
+          const result = await action.mutateAsync(draft);
+          if (result?.warning) toast({ message: result.warning, tone: 'warning', durationMs: 0 });
           return { status: 'success', value: undefined };
         } catch (error) {
           const next = draft.pending.type === 'update-branch' ? updateBranchConflict(error) : null;
@@ -239,7 +241,7 @@ function rebaseNotAllowed(error: unknown): RebaseRefusal | null {
   return body.rebaseNotAllowed ? { error: body.error ?? error.message, detail: body.detail, rebase: body.rebase, rebaseBlocked: body.rebaseBlocked } : null;
 }
 
-function sendAction({ pending, repo, number, nodeId, headSha, url, comment, commitTitle, commitBody }: Draft) {
+function sendAction({ pending, repo, number, nodeId, headSha, url, comment, commitTitle, commitBody }: Draft): Promise<{ warning?: string }> {
   const method = 'POST';
   switch (pending.type) {
     case 'approve':

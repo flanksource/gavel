@@ -14,7 +14,7 @@ table "git_repos" {
   column "org_id" {
     null    = false
     type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
+    default = local.org_default
   }
   foreign_key "git_repos_user_id_fkey" {
     columns = [column.user_id]

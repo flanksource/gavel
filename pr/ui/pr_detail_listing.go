@@ -113,7 +113,7 @@ func openPRDetails(ctx context.Context, store *listcache.Store, l *Listings) (*l
 }
 
 func listingPRVisibility[T any](ctx context.Context, l *Listings, item func(T) github.PRListItem, installation func(T) int64) (func(T) bool, string, error) {
-	org := tenant.FromContext(ctx).OrgID
+	org := tenant.Current(ctx).OrgID
 	if org == tenant.LocalOrgID {
 		return nil, "", nil
 	}
@@ -293,7 +293,7 @@ func (s *Server) authorizedPRDetailOptions(ctx context.Context, repo string) (gi
 	if err := ctx.Err(); err != nil {
 		return github.Options{}, err
 	}
-	if tenant.FromContext(ctx).OrgID != s.orgID() {
+	if tenant.Current(ctx).OrgID != s.orgID() {
 		return github.Options{}, collection.ErrNotFound
 	}
 	if err := tenant.CheckMembership(ctx); err != nil {

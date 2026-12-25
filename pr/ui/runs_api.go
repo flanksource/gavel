@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -84,7 +85,8 @@ func (a *RunsAPI) withRun(scope sandbox.RunTokenScope, next func(http.ResponseWr
 			writeCIError(w, http.StatusForbidden, fmt.Sprintf("run %s belongs to another organization", id))
 			return
 		}
-		next(w, r, run)
+		ctx := tenant.WithScope(r.Context(), tenant.Scope{OrgID: run.Org})
+		next(w, r.WithContext(ctx), run)
 	}
 }
 

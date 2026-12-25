@@ -14,7 +14,7 @@ import (
 // user as the owner of each session and of its root, inside the transaction
 // that created them. A session that already has an owner keeps it.
 func (r *Repository) recordSessionOwners(ctx context.Context, tx *captaindb.DB, sessions []*captaindb.Session) error {
-	userID := tenant.FromContext(ctx).UserID
+	userID := tenant.Current(ctx).UserID
 	for _, session := range sessions {
 		ids := []uuid.UUID{session.ID}
 		if session.RootSessionID != nil {

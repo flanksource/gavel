@@ -173,7 +173,7 @@ func (m *MCP) transport() http.Handler {
 func mcpHandler(name string, handler func(context.Context, mcp.CallToolRequest) (any, error)) server.ToolHandlerFunc {
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		value, err := handler(ctx, request)
-		scope := tenant.FromContext(ctx)
+		scope := tenant.Current(ctx)
 		logger.Infof("mcp: org=%s user=%s tool=%s ok=%t", scope.OrgID, scope.UserID, name, err == nil)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil

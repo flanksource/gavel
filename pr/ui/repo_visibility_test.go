@@ -54,6 +54,7 @@ func prKeys(t *testing.T, body string) []string {
 }
 
 func TestAHostedMembersPRListLeavesOutWhatTheyHide(t *testing.T) {
+	useHostedTenancy(t)
 	db, store, org := openOrgDB(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("r"), 32)))
 	ada, bob := uuid.New(), uuid.New()

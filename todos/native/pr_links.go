@@ -78,8 +78,8 @@ func (r *Repository) LinkIssuePR(ctx context.Context, issueID uuid.UUID, expecte
 			return err
 		}
 		result := tx.Raw(`
-			INSERT INTO todo_pr_links (`+prLinkColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, now())
+			INSERT INTO todo_pr_links (`+prLinkColumns+`, observed_state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), 'OPEN')
 			ON CONFLICT DO NOTHING
 			RETURNING `+prLinkColumns,
 			locked.WorkspaceID, issueID, ref.Provider, ref.Repo, ref.Number, ref.URL, input.Relation, input.Source,
@@ -198,10 +198,14 @@ func (r *Repository) ListPRLinkedIssues(ctx context.Context, query PRLinkedIssue
 	for _, record := range records {
 		issues[record.ID] = record.issue()
 	}
+	scope, err := viewer(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]PRLinkedIssue, 0, len(links))
 	for _, link := range links {
 		issue, ok := issues[link.IssueID]
-		if !ok && viewer(ctx) != nil {
+		if !ok && scope != nil {
 			continue
 		}
 		if !ok {
@@ -274,8 +278,8 @@ func syncPrimaryPRLink(tx *gorm.DB, workspaceID, issueID uuid.UUID, previous, ne
 		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 	return tx.Exec(`
-		INSERT INTO todo_pr_links (`+prLinkColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, now())
+		INSERT INTO todo_pr_links (`+prLinkColumns+`, observed_state)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), 'OPEN')
 		ON CONFLICT (workspace_id, issue_id, provider, repo, number)
 		DO UPDATE SET url = EXCLUDED.url, relation = EXCLUDED.relation, source = EXCLUDED.source`,
 		workspaceID, issueID, ref.Provider, ref.Repo, ref.Number, ref.URL, types.PRRelationImplements, types.PRLinkSourceManual,

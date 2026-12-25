@@ -15,7 +15,11 @@ func Resolved(ctx context.Context, db *gorm.DB, options WorkspaceOptions, worksp
 	if workspace == nil {
 		return nil, fmt.Errorf("resolved TODO workspace is required")
 	}
-	global, err := newGlobal(db, tenant.FromContext(ctx).OrgID)
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	global, err := newGlobal(db, scope.OrgID)
 	if err != nil {
 		return nil, err
 	}

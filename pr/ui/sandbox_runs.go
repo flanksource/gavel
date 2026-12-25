@@ -91,7 +91,7 @@ func (s *Server) sandboxRunsQuery(r *http.Request, where string, args ...any) (s
 
 // sandboxRunsAvailable answers why there are no runs when this dashboard has none.
 func (s *Server) sandboxRunsAvailable(w http.ResponseWriter, r *http.Request) bool {
-	if !s.hosted || s.agentRuns == nil || tenant.FromContext(r.Context()).UserID == nil {
+	if !s.hosted || s.agentRuns == nil || tenant.Current(r.Context()).UserID == nil {
 		writeJSONError(w, http.StatusNotFound, errNoSandboxRuns)
 		return false
 	}

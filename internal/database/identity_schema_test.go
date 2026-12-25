@@ -47,7 +47,8 @@ func TestTenancySchemaBundle(t *testing.T) {
 
 	localOrg := readEmbeddedSchemaFile(t, "schema/151_tenancy_local_org.sql")
 	assert.Contains(t, localOrg, "-- phase: post")
-	assert.Contains(t, localOrg, "'00000000-0000-0000-0000-000000000001', 'local', 'local', 'local', 'Local'")
+	seed := readEmbeddedSchemaFile(t, "schema/150_local/150_seed_local_org.sql")
+	assert.Contains(t, seed, "'00000000-0000-0000-0000-000000000001', 'local', 'local', 'local', 'Local'")
 
 	list := regexp.MustCompile(`(?s)FOREACH tbl IN ARRAY ARRAY\[(.*?)\]`).FindStringSubmatch(localOrg)
 	require.Len(t, list, 2, "151 lists its tables in one FOREACH array")

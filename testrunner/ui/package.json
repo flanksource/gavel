@@ -48,7 +48,7 @@
     "build:lib": "vite build -c vite.lib.config.ts && vite build -c vite.lib.config.ts --mode cjs",
     "dev": "vite",
     "test": "vitest run",
-    "check": "tsc -p tsconfig.lib.json --noEmit"
+    "check": "tsrs -p tsconfig.lib.json --noEmit"
   },
   "dependencies": {
     "@flanksource/page-runtime": "catalog:",
@@ -71,6 +71,7 @@
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "tailwindcss": "catalog:",
+    "tsrs": "catalog:",
     "typescript": "^5.3.0",
     "vite": "catalog:",
     "vite-plugin-dts": "catalog:",

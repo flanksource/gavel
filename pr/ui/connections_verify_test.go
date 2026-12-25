@@ -24,6 +24,7 @@ type connectionTestResult struct {
 }
 
 func TestAHostedOrgsConnectionTestChecksItsCredentials(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("v"), 32)))
@@ -117,6 +118,7 @@ func TestAHostedOrgsConnectionTestChecksItsCredentials(t *testing.T) {
 }
 
 func TestAHostedOrgsConnectionTestReachesOnlyPublicAddresses(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("p"), 32)))
@@ -150,6 +152,7 @@ type connectionHealthReply struct {
 }
 
 func TestAHostedOrgsConnectionHealthChecksEachConnectionsCredentials(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))

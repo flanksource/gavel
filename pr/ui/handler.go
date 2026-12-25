@@ -515,6 +515,13 @@ func (s *Server) SetShowClosed(show bool) {
 func (s *Server) SetResults(prs github.PRSearchResults, incremental bool) error {
 	s.publishResults(prs)
 	s.syncPRListing(prs, incremental)
+	mode := fullRefresh
+	if incremental {
+		mode = partialRefresh
+	}
+	if err := s.reconcilePRTodos(context.Background(), prs, mode); err != nil {
+		logger.Warnf("refresh linked TODOs: %v", err)
+	}
 	rows := make([]cache.PullRequest, len(prs))
 	for i, pr := range prs {
 		rows[i] = prIndexRow(pr)
@@ -708,7 +715,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, req routeR
 // withViewer makes the requesting member the snapshot's viewer in an organization's
 // dashboard: its PRs are fetched with an App token, which has no user of its own.
 func withViewer(snap snapshot, r *http.Request) snapshot {
-	if scope := tenant.FromContext(r.Context()); !scope.IsLocal() {
+	if scope := tenant.Current(r.Context()); !scope.IsLocal() {
 		snap.Viewer = scope.GitHubLogin
 	}
 	return snap
@@ -859,7 +866,7 @@ func (s *Server) withSyncStatus(snap snapshot) snapshot {
 }
 
 func (s *Server) handleJSON(w http.ResponseWriter, r *http.Request) {
-	visibility, err := s.repoVisibility(r.Context(), tenant.FromContext(r.Context()))
+	visibility, err := s.repoVisibility(r.Context(), tenant.Current(r.Context()))
 	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, err)
 		return
@@ -897,7 +904,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		Wake:     wake,
 		Load: func(ctx context.Context) (any, error) {
 			if edits := s.hiddenReposEdits.Load(); !read || edits != readAfter {
-				hidden, err := s.repoVisibility(ctx, tenant.FromContext(r.Context()))
+				hidden, err := s.repoVisibility(ctx, tenant.Current(r.Context()))
 				if err != nil {
 					return nil, err
 				}

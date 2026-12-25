@@ -127,7 +127,7 @@ func (s *Server) startHostedProjectAction(w http.ResponseWriter, r *http.Request
 	started := make([]*sandbox.Run, 0, len(specs))
 	status := projectActionStatus{Action: request.Action, Running: true, StartedAt: time.Now().UTC()}
 	for _, spec := range specs {
-		run, err := s.agentRuns.Dispatcher.Start(ctx, tenant.FromContext(ctx), spec, nil)
+		run, err := s.agentRuns.Dispatcher.Start(ctx, tenant.Current(ctx), spec, nil)
 		if err != nil {
 			// Part of a suite would pass for the whole, so what already started stops too.
 			for _, run := range started {

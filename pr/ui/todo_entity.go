@@ -164,11 +164,15 @@ func todoEntityLifecycleHost(ctx context.Context, provider todos.Provider, dir s
 	if err != nil {
 		return nil, err
 	}
-	host, err := lifecycle.NewRepositoryHost(provider, source.Dir, kind, tenant.FromContext(ctx).OrgID.String())
+	scope, err := tenant.FromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	host.ModelDefault = s.tokenStepModel(tenant.FromContext(ctx))
+	host, err := lifecycle.NewRepositoryHost(provider, source.Dir, kind, scope.OrgID.String())
+	if err != nil {
+		return nil, err
+	}
+	host.ModelDefault = s.tokenStepModel(scope)
 	return host, nil
 }
 

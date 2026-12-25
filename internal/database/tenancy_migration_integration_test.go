@@ -27,6 +27,43 @@ var tenantTables = []string{
 	"git_repos", "repos", "github_installations", "sandbox_runs", "org_memberships",
 }
 
+func TestTenancyMigrationModes(t *testing.T) {
+	for _, mode := range []string{"hosted", "local"} {
+		t.Run(mode, func(t *testing.T) {
+			dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_tenancy_modes"}).DSN()
+			tenant.SetHosted(mode == "hosted")
+			t.Cleanup(func() { tenant.SetHosted(false) })
+			require.NoError(t, database.Migrate(t.Context(), dsn))
+			db, err := commonsdb.NewGorm(dsn, commonsdb.DefaultGormConfig())
+			require.NoError(t, err)
+			pool, err := db.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, pool.Close()) })
+
+			var seeded bool
+			require.NoError(t, db.Raw(`SELECT EXISTS (SELECT 1 FROM orgs WHERE id = ?)`, tenant.LocalOrgID).Scan(&seeded).Error)
+			require.Equal(t, mode == "local", seeded)
+			if mode == "local" {
+				require.NoError(t, db.Exec(`INSERT INTO todo_workspaces (repo_key) VALUES ('legacy')`).Error)
+				tenant.SetHosted(true)
+				require.NoError(t, database.Migrate(t.Context(), dsn))
+				var owner uuid.UUID
+				require.NoError(t, pool.QueryRowContext(t.Context(), `SELECT org_id FROM todo_workspaces WHERE repo_key = 'legacy'`).Scan(&owner))
+				require.Equal(t, tenant.LocalOrgID, owner)
+			}
+			var defaults []string
+			require.NoError(t, db.Raw(`SELECT table_name FROM information_schema.columns
+				WHERE table_schema = 'public' AND column_name = 'org_id' AND column_default LIKE ?`, "%"+tenant.LocalOrgID.String()+"%").Scan(&defaults).Error)
+			require.Empty(t, defaults)
+			require.ErrorContains(t, db.Exec(`INSERT INTO todo_workspaces (repo_key) VALUES ('missing')`).Error, "23502")
+			org := uuid.New()
+			require.ErrorContains(t, db.Exec(`INSERT INTO todo_workspaces (org_id, repo_key) VALUES (?, 'unknown')`, org).Error, "23503")
+			require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id) VALUES (?, 'issuer', 'team')`, org).Error)
+			require.NoError(t, db.Exec(`INSERT INTO todo_workspaces (org_id, repo_key) VALUES (?, 'owned')`, org).Error)
+		})
+	}
+}
+
 func TestTenancyMigrationFromMainSchema(t *testing.T) {
 	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_tenancy"}).DSN()
 	ctx := t.Context()

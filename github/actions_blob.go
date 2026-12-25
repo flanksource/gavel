@@ -40,7 +40,10 @@ func (o Options) actionsBlobContext() (context.Context, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	scope := tenant.FromContext(ctx)
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if o.Cache != nil && scope.OrgID != o.Cache.OrgID() {
 		if !scope.IsLocal() || scope.UserID != nil {
 			return nil, errors.New("GitHub Actions blob organization does not match request")

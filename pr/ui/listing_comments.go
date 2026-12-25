@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/clicky/cache/collection"
 	"github.com/flanksource/commons/logger"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/comments/postgres"
@@ -48,7 +49,7 @@ func openCommentListing(ctx context.Context, store *listcache.Store, l *Listings
 		},
 		Indexes: commentIndexes,
 		View: func(ctx context.Context) (func(CommentRow) CommentRow, error) {
-			s, err := l.server(tenant.FromContext(ctx).OrgID)
+			s, err := l.server(tenant.Current(ctx).OrgID)
 			if err != nil {
 				return nil, err
 			}
@@ -93,14 +94,18 @@ func (s *Server) commentContext(ctx context.Context) context.Context {
 
 // commentStore is the comments store of s's organization, where OpenComments reads.
 func (s *Server) commentStore(ctx context.Context) (*postgres.Store, error) {
-	db := s.orgDB
-	if db == nil {
-		var err error
-		if db, err = database.Require(ctx, "Gavel comments"); err != nil {
-			return nil, err
-		}
+	db, err := s.commentDB(ctx)
+	if err != nil {
+		return nil, err
 	}
 	return postgres.New(db)
+}
+
+func (s *Server) commentDB(ctx context.Context) (*gorm.DB, error) {
+	if s.orgDB != nil {
+		return s.orgDB, nil
+	}
+	return database.Require(ctx, "Gavel comments")
 }
 
 // commentRow reads thread id of s's organization; a deleted thread, or one
@@ -172,11 +177,21 @@ func (s *Server) commentReadView(ctx context.Context) (func(CommentRow) CommentR
 	if err != nil {
 		return nil, err
 	}
-	store, err := s.commentStore(ctx)
+	db, err := s.commentDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	store, err := postgres.New(db)
 	if err != nil {
 		return nil, err
 	}
 	reads, err := store.ReadVersions(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	// Read now rather than cached: archiving or deleting a todo is not a
+	// comment event. A private todo is still linked for everyone.
+	todos, err := store.TodoLinks(ctx, p.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +215,7 @@ func (s *Server) commentReadView(ctx context.Context) (func(CommentRow) CommentR
 		}
 	}
 	return func(row CommentRow) CommentRow {
+		row.TodoID = todos[row.ID]
 		if len(names) > 0 {
 			label(&row.Author)
 			// The pointers and message backing array belong to the shared listing.

@@ -34,21 +34,24 @@ func normalizeVisibility(value Visibility) (Visibility, error) {
 
 // viewer is the user a request acts for, or nil for local mode and system jobs,
 // which see and change every issue of their organization.
-func viewer(ctx context.Context) *tenant.Scope {
+func viewer(ctx context.Context) (*tenant.Scope, error) {
 	if ctx == nil {
-		return nil
+		ctx = context.Background()
 	}
-	scope := tenant.FromContext(ctx)
+	scope, err := tenant.FromContext(ctx)
 	if scope.UserID == nil {
-		return nil
+		return nil, err
 	}
-	return &scope
+	return &scope, nil
 }
 
 // visibleIssue limits an issue alias to the issues the context's user can see.
 // It returns an always-true condition with no arguments when there is no user.
 func visibleIssue(ctx context.Context, alias string) (string, []any) {
-	scope := viewer(ctx)
+	scope, err := viewer(ctx)
+	if err != nil {
+		return "FALSE", nil
+	}
 	if scope == nil {
 		return "TRUE", nil
 	}
@@ -58,7 +61,10 @@ func visibleIssue(ctx context.Context, alias string) (string, []any) {
 // Sees is visibleIssue as a predicate, for issues read outside the database: whether the
 // context's user sees an issue of visibility created by createdBy (a user ID, empty for none).
 func Sees(ctx context.Context) func(visibility, createdBy string) bool {
-	scope := viewer(ctx)
+	scope, err := viewer(ctx)
+	if err != nil {
+		return func(string, string) bool { return false }
+	}
 	if scope == nil {
 		return func(string, string) bool { return true }
 	}
@@ -76,7 +82,10 @@ func requireChangeable(tx *gorm.DB, id uuid.UUID, createdBy *uuid.UUID) error {
 // RequireChangeable fails with ErrForbidden unless the context's user created issue id, which
 // createdBy names, or is an org admin. Local mode and system jobs may change any issue.
 func RequireChangeable(ctx context.Context, id uuid.UUID, createdBy *uuid.UUID) error {
-	scope := viewer(ctx)
+	scope, err := viewer(ctx)
+	if err != nil {
+		return err
+	}
 	if scope == nil || scope.IsAdmin() || (createdBy != nil && *createdBy == *scope.UserID) {
 		return nil
 	}

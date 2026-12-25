@@ -1,0 +1,334 @@
+package ui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/flanksource/commons-db/git"
+	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/tenant"
+	"github.com/flanksource/gavel/todos/native"
+	"github.com/flanksource/gavel/todos/types"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+func TestMergedPRCompletesTodo(t *testing.T) {
+	ctx := t.Context()
+	db, store, _ := openOrgDB(t)
+	s := &Server{githubCache: store, workspaceData: &workspaceData{db: db}, ghOpts: github.Options{Token: "fixture-token"}}
+	repo, err := s.todoRepository()
+	require.NoError(t, err)
+	workspace, err := repo.CreateWorkspace(ctx, native.CreateWorkspaceInput{RootPath: t.TempDir()})
+	require.NoError(t, err)
+	pr := github.PRListItem{Repo: "Acme/Service", Number: 27, URL: "https://github.com/acme/service/pull/27", State: "MERGED"}
+	create := func(t *testing.T) *native.Issue {
+		issue, err := repo.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: workspace.ID, Title: t.Name(), Status: native.StatusVerified,
+			PR: &types.PR{URL: pr.URL, Number: pr.Number}})
+		require.NoError(t, err)
+		return issue
+	}
+	check := func(t *testing.T, issue *native.Issue, status native.IssueStatus, notes ...string) {
+		t.Helper()
+		stored, err := repo.GetIssue(ctx, issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, status, stored.Status)
+		events, err := repo.ListEvents(ctx, issue.ID)
+		require.NoError(t, err)
+		var bodies []string
+		for _, event := range events {
+			if event.Kind == "pr_merged" {
+				bodies = append(bodies, event.Body)
+			}
+		}
+		require.ElementsMatch(t, notes, bodies)
+	}
+	var panelMerged atomic.Bool
+	var lookups atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Query string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		switch {
+		case strings.Contains(body.Query, "enablePullRequestAutoMerge"):
+			fmt.Fprint(w, `{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"state":"OPEN"}}}}`)
+		case strings.Contains(body.Query, "mergePullRequest"):
+			fmt.Fprint(w, `{"data":{"mergePullRequest":{"pullRequest":{"number":27,"state":"MERGED"}}}}`)
+		case strings.Contains(body.Query, "r0:repository"):
+			lookups.Add(1)
+			fmt.Fprint(w, `{"data":{"r0":{"pullRequest":{"number":27,"state":"MERGED"}}}}`)
+		case panelMerged.Load():
+			fmt.Fprint(w, strings.Replace(linkedPRFixture, `"OPEN"`, `"MERGED"`, 1))
+		default:
+			fmt.Fprint(w, linkedPRFixture)
+		}
+	}))
+	defer upstream.Close()
+	t.Setenv("GITHUB_API_URL", upstream.URL)
+	merge := func(t *testing.T, auto bool) string {
+		response := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"url":%q,"method":"squash","auto":%t}`, pr.URL, auto)
+		s.handlePRMerge(response, httptest.NewRequest(http.MethodPost, "/api/prs/merge", strings.NewReader(body)))
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		return response.Body.String()
+	}
+	t.Run("merge from the TODO", func(t *testing.T) {
+		issue := create(t)
+		merge(t, false)
+		check(t, issue, native.StatusClosed, "Merged "+pr.URL)
+	})
+	t.Run("auto-merge waits for confirmation even with open-only search", func(t *testing.T) {
+		issue := create(t)
+		merge(t, true)
+		check(t, issue, native.StatusVerified)
+		s.detailSyncer = NewDetailSyncer(s, nil, s.ghOpts)
+		s.SetRateLimit(&github.RateLimit{Remaining: 100})
+		before := lookups.Load()
+		require.NoError(t, s.SetResults(nil, false))
+		require.Equal(t, before, lookups.Load())
+		check(t, issue, native.StatusVerified)
+		s.SetRateLimit(&github.RateLimit{Remaining: 5000})
+		require.NoError(t, s.SetResults(nil, false))
+		check(t, issue, native.StatusClosed, "Merged "+pr.URL)
+	})
+	t.Run("a direct merge leaves sibling lookups to the poller", func(t *testing.T) {
+		issue := create(t)
+		other := github.PRListItem{Repo: "acme/other", Number: 27, URL: "https://github.com/acme/other/pull/27", State: "CLOSED"}
+		_, err := repo.LinkIssuePR(ctx, issue.ID, issue.Version, native.PRLinkInput{URL: other.URL, Relation: types.PRRelationImplements, Source: types.PRLinkSourceManual})
+		require.NoError(t, err)
+		before := lookups.Load()
+		merge(t, false)
+		require.Equal(t, before, lookups.Load())
+		check(t, issue, native.StatusVerified, "Merged "+pr.URL)
+		require.NoError(t, s.SetResults(github.PRSearchResults{other}, false))
+		check(t, issue, native.StatusClosed, "Merged "+pr.URL)
+	})
+	t.Run("GitHub merge detected by summary refresh", func(t *testing.T) {
+		issue := create(t)
+		row := PRRow{PRListItem: pr}
+		row.State = "OPEN"
+		ds := NewDetailSyncer(s, nil, s.ghOpts)
+		activity := &github.PRActivity{PR: &model.PRInfo{Number: pr.Number, State: "MERGED"}}
+		require.NoError(t, ds.refreshSummary(github.Options{Context: ctx}, &row, nil, activity))
+		check(t, issue, native.StatusClosed, "Merged "+pr.URL)
+	})
+	for _, final := range []string{"MERGED", "CLOSED"} {
+		t.Run("external merge waits for second PR to be "+final, func(t *testing.T) {
+			issue := create(t)
+			other := github.PRListItem{Repo: "acme/other", Number: 27, URL: "https://github.com/acme/other/pull/27", State: "OPEN"}
+			_, err := repo.LinkIssuePR(ctx, issue.ID, issue.Version, native.PRLinkInput{URL: other.URL, Relation: types.PRRelationImplements, Source: types.PRLinkSourceManual})
+			require.NoError(t, err)
+			for range 2 {
+				require.NoError(t, s.SetResults(github.PRSearchResults{pr, other}, true))
+				check(t, issue, native.StatusVerified, "Merged "+pr.URL)
+			}
+			other.State = final
+			require.NoError(t, s.SetResults(github.PRSearchResults{other}, true))
+			notes := []string{"Merged " + pr.URL}
+			if final == "MERGED" {
+				notes = append(notes, "Merged "+other.URL)
+			}
+			check(t, issue, native.StatusClosed, notes...)
+		})
+	}
+	t.Run("the linked panel observes a merge only once even after reopening", func(t *testing.T) {
+		issue := create(t)
+		panelMerged.Store(true)
+		defer panelMerged.Store(false)
+		panel := func() {
+			response := httptest.NewRecorder()
+			s.handleLinkedPR(response, httptest.NewRequest(http.MethodGet, "/api/prs/linked?url="+pr.URL, nil))
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		}
+		panel()
+		check(t, issue, native.StatusClosed, "Merged "+pr.URL)
+		stored, err := repo.GetIssue(ctx, issue.ID)
+		require.NoError(t, err)
+		open := native.StatusOpen
+		_, err = repo.UpdateIssue(ctx, issue.ID, stored.Version, native.IssuePatch{Status: &open})
+		require.NoError(t, err)
+		panel()
+		require.NoError(t, s.SetResults(github.PRSearchResults{pr}, false))
+		check(t, issue, native.StatusOpen, "Merged "+pr.URL)
+	})
+	t.Run("related PRs neither trigger nor block completion", func(t *testing.T) {
+		issue := create(t)
+		other := github.PRListItem{Repo: "acme/related", Number: 7, URL: "https://github.com/acme/related/pull/7", State: "MERGED"}
+		_, err := repo.LinkIssuePR(ctx, issue.ID, issue.Version, native.PRLinkInput{URL: other.URL, Relation: types.PRRelationRelated, Source: types.PRLinkSourceTriage})
+		require.NoError(t, err)
+		require.NoError(t, s.SetResults(github.PRSearchResults{other}, true))
+		check(t, issue, native.StatusVerified)
+		other.State = "OPEN"
+		require.NoError(t, s.SetResults(github.PRSearchResults{pr, other}, false))
+		check(t, issue, native.StatusClosed, "Merged "+pr.URL)
+	})
+	t.Run("pre-upgrade links establish a baseline without backfilling old merges", func(t *testing.T) {
+		for _, status := range []native.IssueStatus{native.StatusDraft, native.StatusOpen, native.StatusVerified} {
+			issue, err := repo.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: workspace.ID, Title: string(status), Status: status, PR: &types.PR{URL: pr.URL, Number: pr.Number}})
+			require.NoError(t, err)
+			require.NoError(t, db.Exec(`UPDATE todo_pr_links SET observed_state = NULL WHERE issue_id = ?`, issue.ID).Error)
+			for range 2 {
+				require.NoError(t, s.SetResults(github.PRSearchResults{pr}, false))
+				check(t, issue, status)
+			}
+		}
+	})
+	t.Run("an active agent defers completion until idle", func(t *testing.T) {
+		issue := create(t)
+		session, run := uuid.New(), uuid.New()
+		require.NoError(t, db.Exec(`INSERT INTO captain_sessions (id, source, provider, host_id) VALUES (?, 'gavel', 'todos', 'local')`, session).Error)
+		require.NoError(t, db.Exec(`INSERT INTO captain_prompt_runs (id, session_id, root_session_id, origin) VALUES (?, ?, ?, 'gavel.todos')`, run, session, session).Error)
+		_, err := repo.LinkPromptRun(ctx, issue.ID, run, native.StepRun, 0, issue.Version, "test")
+		require.NoError(t, err)
+		active, err := repo.SetActivePromptRun(ctx, issue.ID, &run, issue.Version+1, "test")
+		require.NoError(t, err)
+		require.Equal(t, native.ExecutionRunning, active.ExecutionState)
+		require.NoError(t, s.SetResults(github.PRSearchResults{pr}, false))
+		check(t, issue, native.StatusVerified)
+		_, err = repo.SetActivePromptRun(ctx, issue.ID, nil, active.Version, "test")
+		require.NoError(t, err)
+		require.NoError(t, s.SetResults(github.PRSearchResults{pr}, false))
+		check(t, issue, native.StatusClosed, "Merged "+pr.URL)
+	})
+	t.Run("warns on failed update and retries the whole transaction on refresh", func(t *testing.T) {
+		issue := create(t)
+		require.NoError(t, db.Exec(`ALTER TABLE todo_issues ADD CONSTRAINT reject_closure CHECK (status <> 'closed') NOT VALID`).Error)
+		body := merge(t, false)
+		require.NoError(t, db.Exec(`ALTER TABLE todo_issues DROP CONSTRAINT reject_closure`).Error)
+		require.Contains(t, body, "retry on refresh")
+		check(t, issue, native.StatusVerified)
+		require.NoError(t, s.SetResults(nil, false))
+		check(t, issue, native.StatusClosed, "Merged "+pr.URL)
+	})
+	t.Run("closed without a merge leaves the TODO alone", func(t *testing.T) {
+		issue := create(t)
+		closed := pr
+		closed.State = "CLOSED"
+		require.NoError(t, s.SetResults(github.PRSearchResults{closed}, false))
+		before := lookups.Load()
+		require.NoError(t, s.SetResults(nil, false))
+		require.Equal(t, before, lookups.Load())
+		check(t, issue, native.StatusVerified)
+	})
+}
+
+type mergeTestProvider struct {
+	git.Provider
+	state   git.PullRequestState
+	onMerge func()
+	onRead  func()
+}
+
+func (p *mergeTestProvider) MergePullRequest(context.Context, git.RepoURL, int, git.MergePullRequestOptions) error {
+	if p.onMerge != nil {
+		p.onMerge()
+	}
+	return nil
+}
+
+func (p *mergeTestProvider) GetPullRequest(ctx context.Context, _ git.RepoURL, number int) (git.PullRequest, error) {
+	if p.onRead != nil {
+		p.onRead()
+	}
+	return git.PullRequest{Number: number, State: p.state}, ctx.Err()
+}
+
+func TestHostedConnectionTodoMerges(t *testing.T) {
+	db, store, org := openOrgDB(t)
+	s := &Server{hosted: true, githubCache: store, workspaceData: &workspaceData{db: db}}
+	s.SetOrg(org, db)
+	owner := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'owner')`, owner).Error)
+	ctx := tenant.WithScope(t.Context(), tenant.Scope{OrgID: org, UserID: &owner})
+	repo, err := s.todoRepository()
+	require.NoError(t, err)
+	workspace, err := repo.CreateWorkspace(ctx, native.CreateWorkspaceInput{RootPath: t.TempDir()})
+	require.NoError(t, err)
+	create := func(t *testing.T, pr github.PRListItem) *native.Issue {
+		issue, err := repo.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: workspace.ID, Title: t.Name(), Status: native.StatusVerified,
+			PR: &types.PR{URL: pr.URL, Number: pr.Number}})
+		require.NoError(t, err)
+		require.Equal(t, native.VisibilityPrivate, issue.Visibility)
+		return issue
+	}
+	check := func(t *testing.T, issue *native.Issue, status native.IssueStatus) {
+		t.Helper()
+		stored, err := repo.GetIssue(ctx, issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, status, stored.Status)
+		events, err := repo.ListEvents(ctx, issue.ID)
+		require.NoError(t, err)
+		var merges []string
+		for _, event := range events {
+			if event.Kind == "pr_merged" {
+				merges = append(merges, event.Body)
+			}
+		}
+		if status == native.StatusClosed {
+			require.Equal(t, []string{"Merged " + issue.PR.URL}, merges)
+		} else {
+			require.Empty(t, merges)
+		}
+	}
+	merge := func(t *testing.T, requestCtx context.Context, pr github.PRListItem) {
+		s.publishResults(github.PRSearchResults{pr})
+		response := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"url":%q,"method":"squash","headSha":%q}`, pr.URL, azureHead)
+		s.handlePRMerge(response, httptest.NewRequestWithContext(requestCtx, http.MethodPost, "/api/prs/merge", strings.NewReader(body)))
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.NotContains(t, response.Body.String(), "warning")
+	}
+	gitlab := github.PRListItem{Provider: types.PRProviderGitLab, Repo: "acme/service", Number: 9, URL: "https://gitlab.com/acme/service/-/merge_requests/9", State: "OPEN"}
+	p := &mergeTestProvider{state: git.PullRequestMerged}
+	s.SetPRRemote(func(context.Context, github.PRListItem) (*git.Repository, error) {
+		return &git.Repository{Provider: p}, nil
+	})
+	t.Run("closing the tab after GitLab accepts the merge does not cancel the update", func(t *testing.T) {
+		issue := create(t, gitlab)
+		requestCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		p.onMerge = cancel
+		merge(t, requestCtx, gitlab)
+		check(t, issue, native.StatusClosed)
+	})
+	t.Run("polling retries a version conflict and updates both private TODOs", func(t *testing.T) {
+		first, second := create(t, gitlab), create(t, gitlab)
+		p.onRead = func() {
+			p.onRead = nil
+			title := "Edited during refresh"
+			_, err := repo.UpdateIssue(ctx, first.ID, first.Version, native.IssuePatch{Title: &title})
+			require.NoError(t, err)
+		}
+		require.NoError(t, s.SetResults(nil, false))
+		check(t, first, native.StatusVerified)
+		check(t, second, native.StatusClosed)
+		require.NoError(t, s.SetResults(nil, false))
+		check(t, first, native.StatusClosed)
+		check(t, second, native.StatusClosed)
+	})
+	t.Run("queued Azure completion waits for the provider", func(t *testing.T) {
+		routes := azurePRRoutes()
+		path := "/acme/Platform/_apis/git/repositories/rules/pullrequests/9"
+		routes["PATCH "+path] = `{"pullRequestId":9,"status":"active","completionQueueTime":"2026-12-24T00:00:00Z"}`
+		remote := azureRemote(t, fakeAzure(t, routes))
+		s.SetPRRemote(func(context.Context, github.PRListItem) (*git.Repository, error) { return remote, nil })
+		pr := github.PRListItem{Provider: types.PRProviderAzure, Repo: "acme/Platform/rules", Number: 9, URL: "https://dev.azure.com/acme/Platform/_git/rules/pullrequest/9", State: "OPEN"}
+		issue := create(t, pr)
+		merge(t, ctx, pr)
+		check(t, issue, native.StatusVerified)
+		completed := azurePRRoutes()
+		completed["GET "+path] = strings.Replace(completed["GET "+path], `"active"`, `"completed"`, 1)
+		remote = azureRemote(t, fakeAzure(t, completed))
+		require.NoError(t, s.SetResults(nil, false))
+		check(t, issue, native.StatusClosed)
+	})
+}

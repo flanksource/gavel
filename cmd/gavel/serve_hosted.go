@@ -75,6 +75,8 @@ func githubNotConnected() (string, error) {
 }
 
 func runHostedDashboard(opts DashboardOptions) error {
+	tenant.SetHosted(true)
+	defer tenant.SetHosted(false)
 	if _, err := webassets.Resolve(); err != nil {
 		return err
 	}
@@ -378,7 +380,7 @@ func (h *hostedDashboards) newServer(ctx context.Context, scope tenant.Scope) (*
 	if err != nil {
 		return nil, err
 	}
-	ghOpts := github.Options{TokenSource: githubNotConnected, Cache: h.cache.ForOrg(scope.OrgID),
+	ghOpts := github.Options{Context: ctx, TokenSource: githubNotConnected, Cache: h.cache.ForOrg(scope.OrgID),
 		RepoTokenSource: hostedRepoToken(h.db, h.account, scope)}
 	if h.account != nil {
 		ghOpts.TokenSource = h.account.TokenSource(scope.OrgID)
@@ -421,6 +423,7 @@ func (h *hostedDashboards) newServer(ctx context.Context, scope tenant.Scope) (*
 		details := make([]ui.PRDetailSource, 0, len(groups))
 		for _, group := range groups {
 			options := group.Options()
+			options.Context = ghOpts.Context
 			options.Cache = h.cache.ForOrg(scope.OrgID)
 			details = append(details, ui.PRDetailSource{Repos: group.Repos, Options: options})
 		}
@@ -647,13 +650,13 @@ func orgGitHubGroups(ctx context.Context, account hostedGitHub, db *gorm.DB, org
 // no PRs.
 func orgPRSearch(srv *ui.Server, account hostedGitHub, cache *ghcache.Store, db *gorm.DB, org uuid.UUID) func(time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 	return func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), connectionPRsTimeout)
+		ctx, cancel := context.WithTimeout(tenant.WithScope(context.Background(), tenant.Scope{OrgID: org}), connectionPRsTimeout)
 		defer cancel()
 		groups, err := orgGitHubGroups(ctx, account, db, org)
 		if err != nil {
 			return nil, nil, err
 		}
-		all, rateLimit, err := searchGitHubPRs(srv, groups, cache, org, since)
+		all, rateLimit, err := searchGitHubPRs(ctx, srv, groups, cache, org, since)
 		if err != nil {
 			return all, rateLimit, err
 		}
@@ -667,7 +670,7 @@ func orgPRSearch(srv *ui.Server, account hostedGitHub, cache *ghcache.Store, db 
 }
 
 // searchGitHubPRs searches each group of org's GitHub repositories with that group's token.
-func searchGitHubPRs(srv *ui.Server, groups []github.RepoGroup, cache *ghcache.Store, org uuid.UUID, since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+func searchGitHubPRs(ctx context.Context, srv *ui.Server, groups []github.RepoGroup, cache *ghcache.Store, org uuid.UUID, since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 	if len(groups) == 0 {
 		return nil, nil, nil
 	}
@@ -686,6 +689,7 @@ func searchGitHubPRs(srv *ui.Server, groups []github.RepoGroup, cache *ghcache.S
 	for _, group := range groups {
 		search.Repos = group.Repos
 		opts := group.Options()
+		opts.Context = ctx
 		opts.Cache = cache.ForOrg(org)
 		results, rl, err := github.SearchPRs(opts, search)
 		if err != nil {

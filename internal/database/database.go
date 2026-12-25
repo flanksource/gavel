@@ -16,7 +16,9 @@ import (
 	"github.com/flanksource/commons-db/migrate"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/service"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/spf13/pflag"
+	"github.com/zclconf/go-cty/cty"
 	"gorm.io/gorm"
 )
 
@@ -46,8 +48,11 @@ func BindDatabaseURLFlag(flags *pflag.FlagSet) {
 	flags.StringVar(&databaseURL, databaseURLFlag, "", "PostgreSQL database URL (overrides environment and db.json)")
 }
 
-//go:embed schema/*.hcl schema/*.sql
+//go:embed schema/*.hcl schema/*.sql schema/150_local/*.sql
 var schemaFS embed.FS
+
+//go:embed schema/*.hcl schema/*.sql
+var hostedSchemaFS embed.FS
 
 // DB owns one application database pool and the metadata used by status views.
 // A disabled DB is a valid handle with no underlying connection.
@@ -209,7 +214,12 @@ var schemaExclusions = []string{
 }
 
 func applyGavelSchema(ctx context.Context, dsn string) error {
-	if err := migrate.Apply(ctx, dsn, schemaFS,
+	bundle := schemaFS
+	if tenant.Hosted() {
+		bundle = hostedSchemaFS
+	}
+	if err := migrate.Apply(ctx, dsn, bundle,
+		migrate.WithVariables(map[string]cty.Value{"hosted": cty.BoolVal(tenant.Hosted())}),
 		migrate.WithDir("schema"),
 		migrate.WithName("gavel"),
 		migrate.WithExclude(schemaExclusions...),
