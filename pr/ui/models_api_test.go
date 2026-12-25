@@ -48,7 +48,7 @@ func TestAModelPatternPreviewsTheModelsItMatches(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	var got ModelsResponse
 	require.NoError(t, json.Unmarshal([]byte(body), &got))
-	assert.Equal(t, []string{"claude-opus-5", "claude-opus-5-5"}, got.Matches, "matched whatever the case")
+	assert.Equal(t, []string{"claude-opus-5", "claude-opus-5-5", "claude-opus-5-6"}, got.Matches, "matched whatever the case")
 
 	status, body = hostedGet(t, h.base, "/api/models?pattern=claude-opus-5", h.grace)
 	require.Equal(t, http.StatusOK, status, body)
