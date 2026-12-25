@@ -84,7 +84,10 @@ func (s *Server) handleCommentTodo(w http.ResponseWriter, r *http.Request) {
 // sendCommentTodo writes the todo and every thread's link in one transaction.
 func (s *Server) sendCommentTodo(ctx context.Context, req commentTodoRequest, origin string) (commentTodoResult, error) {
 	var result commentTodoResult
-	scope := tenant.FromContext(ctx)
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return result, err
+	}
 	if scope.OrgID != s.orgID() || (s.hosted && scope.UserID == nil) {
 		return result, comments.ErrForbidden
 	}
