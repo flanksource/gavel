@@ -19,6 +19,7 @@ import (
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -29,9 +30,9 @@ func TestRunsAPI(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_runs_api"}).DSN())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_runs_api")).DSN())
 	t.Setenv(database.EnvDisable, "")
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	db := opened.Gorm()

@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/native"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
@@ -45,11 +46,11 @@ var _ = Describe("stopping an abandoned todo run", func() {
 	)
 
 	BeforeEach(func(ctx SpecContext) {
-		handle := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_todo_run_stop"})
+		handle := dbtest.ForGinkgo(databasetest.Migrated("gavel_todo_run_stop"))
 		GinkgoT().Setenv(database.EnvDSN, handle.DSN())
 		GinkgoT().Setenv(database.EnvDisable, "")
 		GinkgoT().Setenv(database.LegacyEnvDisable, "")
-		opened, err := database.Open(ctx, database.WithMigrations())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 

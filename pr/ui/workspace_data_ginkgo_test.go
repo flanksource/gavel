@@ -19,6 +19,7 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/filters"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/google/uuid"
@@ -32,8 +33,8 @@ var _ = Describe("workspace startup and invalidation", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		useProjectsFile(filepath.Join(GinkgoT().TempDir(), "projects.json"))
-		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(dbtest.Options{Name: "workspace_batch_reads"}).DSN())
-		opened, err := database.Open(ctx, database.WithMigrations())
+		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(databasetest.Migrated("workspace_batch_reads")).DSN())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		var ps []projects.Project
@@ -113,8 +114,8 @@ var _ = Describe("workspace startup and invalidation", func() {
 	It("lists a project added to the projects table while it is running", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(dbtest.Options{Name: "workspace_catalog_table"}).DSN())
-		opened, err := database.Open(ctx, database.WithMigrations())
+		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(databasetest.Migrated("workspace_catalog_table")).DSN())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		catalog := projects.NewDB(opened.Gorm(), filepath.Join(GinkgoT().TempDir(), "projects.json"))
@@ -149,8 +150,8 @@ var _ = Describe("workspace startup and invalidation", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		useProjectsFile(filepath.Join(GinkgoT().TempDir(), "projects.json"))
-		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(dbtest.Options{Name: "workspace_startup"}).DSN())
-		opened, err := database.Open(ctx, database.WithMigrations())
+		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(databasetest.Migrated("workspace_startup")).DSN())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		first, second := GinkgoT().TempDir(), GinkgoT().TempDir()

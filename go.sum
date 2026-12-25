@@ -331,8 +331,8 @@ github.com/fergusstrange/embedded-postgres v1.34.0 h1:c6RKhPKFsLVU+Tdxsx8q0UxCHs
 github.com/fergusstrange/embedded-postgres v1.34.0/go.mod h1:w0YvnCgf19o6tskInrOOACtnqfVlOvluz3hlNLY7tRk=
 github.com/firebase/genkit/go v1.13.1 h1:6fgQ0ogxG+SIgtYQD/yf8T0+39lacioB5voFdFYk1tI=
 github.com/firebase/genkit/go v1.13.1/go.mod h1:nWewix7d2O+oikJ035XPmY4mrO2phXwmk6NekKmaDLU=
-github.com/flanksource/captain v0.0.139 h1:kF75r1gy3GJOvT4w1TKaF1zb4Rl+/UuiuR667OUueYs=
-github.com/flanksource/captain v0.0.139/go.mod h1:3jFCp02sOzE1zs+6Z/zUkmJ1ybvZRm4d60OTMgYYa/8=
+github.com/flanksource/captain v0.0.144 h1:fxKNoEeAh7GqipDqtuE3drfmLY0Sk19GH2CzjJHPXaU=
+github.com/flanksource/captain v0.0.144/go.mod h1:M0AzExIYVB7kzzL3qNXMSXjnUJ1OakKTzBzakw4L1OI=
 github.com/flanksource/clicky v1.21.140 h1:aCRskMkPzvmVQJFKLdaMZz8uN1JHMbiG0VkU9DSA7lc=
 github.com/flanksource/clicky v1.21.140/go.mod h1:nYP4eBXEr0a3RGQzqLC8QZJHx3bU98Kk72qHjbFPquA=
 github.com/flanksource/clicky/aichat v1.21.135 h1:socdBdFzLWeWDCMXzCHpud9go8+WH1AVdi6o8vD3HEs=
@@ -365,8 +365,8 @@ github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4 h1:YPHC6soYn
 github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4/go.mod h1:cEV1sJNWhOruzSU65LtH/k6kkjZSZW4rOUwl86DrO7w=
 github.com/flanksource/sandbox-runtime v1.0.2 h1:dEaVyUpeaCAn3GOiWcNDrPguaey1Gx9eTsPAc27W3Eg=
 github.com/flanksource/sandbox-runtime v1.0.2/go.mod h1:x5Ywc1MrP3lTgmj0VUCeFJzrDZ3mBhBV4Gdc/ioV76M=
-github.com/flanksource/sqlglot-go v1.7.15 h1:ynvFMpBGK6bwlQAqAdFooVdDnGuH7AlI4rcdwFm4NA0=
-github.com/flanksource/sqlglot-go v1.7.15/go.mod h1:hQ7vj6/BAIwwlF8KPW4dWPHmgH4vPshpVnkzBHs2U3w=
+github.com/flanksource/sqlglot-go v1.7.38 h1:DgG0PRvJfqoB5LIM7b36xYYxcIUll/WpLqk/DjeI8yM=
+github.com/flanksource/sqlglot-go v1.7.38/go.mod h1:gJKWuoUg3mZ2vGu6E0k/W6a7OG1hZHoToFfihdn2pLQ=
 github.com/flanksource/telltale/sdk v0.0.8 h1:YqFw9B+8D//uQ6hwCPmk4YP0sGj2aGZI+itnNA06CCI=
 github.com/flanksource/telltale/sdk v0.0.8/go.mod h1:DZc1gAJvDqe7lsMVVjNQyP5g3A9XwvMaw8w9sb+ZO7w=
 github.com/flanksource/telltale/sdk/captain v0.0.8 h1:Ly2nccAebg8RGCU6+o8UFa2AzvollLc//rkxFoQdUVA=

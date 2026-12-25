@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/todos"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/flanksource/gavel/todos/types"
@@ -38,9 +39,9 @@ var _ = Describe("TODO PR links over HTTP", Ordered, func() {
 	)
 
 	BeforeAll(func() {
-		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(dbtest.Options{Name: "gavel_prui_pr_links"}).DSN())
+		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(databasetest.Migrated("gavel_prui_pr_links")).DSN())
 		GinkgoT().Setenv(database.EnvDisable, "")
-		opened, err := database.Open(ctx, database.WithMigrations())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		store, err := cache.Open()

@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/tenant"
@@ -42,8 +43,8 @@ func startListedWorkspace(dbName string, before func(*native.Repository, uuid.UU
 	ctx, cancel := context.WithCancel(context.Background())
 	DeferCleanup(cancel)
 	useProjectsFile(filepath.Join(GinkgoT().TempDir(), "projects.json"))
-	GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(dbtest.Options{Name: dbName}).DSN())
-	opened, err := database.Open(ctx, database.WithMigrations())
+	GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(databasetest.Migrated(dbName)).DSN())
+	opened, err := database.Open(ctx)
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 	dir := GinkgoT().TempDir()
