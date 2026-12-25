@@ -528,6 +528,10 @@ func (h *hostedDashboards) handler(ctx context.Context, auth *ui.Authenticator, 
 	if h.billingWebhook != nil {
 		root.Handle(billingWebhookPath, h.billingWebhook)
 	}
+	if len(opts.MCPClients) > 0 {
+		(&ui.MCP{Auth: auth, Clients: opts.MCPClients, Issuer: h.authConfig.Issuer, Dashboard: orgs.Handler()}).Register(root)
+		logger.Infof("Hosted MCP at %s%s", strings.TrimSuffix(opts.PublicURL, "/"), ui.MCPPath)
+	}
 	root.Handle("/", auth.Middleware(mux, shell.Handler()))
 	return root, nil
 }

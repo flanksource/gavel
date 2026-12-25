@@ -13,12 +13,12 @@ import (
 	"github.com/flanksource/gavel/verify"
 )
 
-// requireHumanForHostConfig refuses a caller off the CLI (MCP, chat, a prompt's tool catalog or
+// RequireHumanForHostConfig refuses a caller off the CLI (MCP, chat, a prompt's tool catalog or
 // HTTP) once the worktree's changes since its merge-base with its base branch, committed or not,
 // touch a file that decides what `gavel <command>` executes on the host. Hooks, tests and linters
 // run as the user, outside any agent sandbox, so only a human at a terminal may run them over
 // edited config. The base comes from origin's committed config, which the branch cannot retarget.
-func requireHumanForHostConfig(ctx context.Context, worktree, command string) error {
+func RequireHumanForHostConfig(ctx context.Context, worktree, command string) error {
 	if entity.OperationSurfaceFromContext(ctx) == "cli" {
 		return nil
 	}

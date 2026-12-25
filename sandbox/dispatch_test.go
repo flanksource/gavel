@@ -742,6 +742,36 @@ func TestCancellingAQueuedRunTakesItOutOfLine(t *testing.T) {
 	assert.Empty(t, executor.submitted, "a cancelled run never starts")
 }
 
+// submittingExecutor calls submitting with each job it is given, before the job has a handle.
+type submittingExecutor struct {
+	memoryExecutor
+	submitting func()
+}
+
+func (e *submittingExecutor) Submit(ctx context.Context, job Job) (Handle, error) {
+	e.submitting()
+	return e.memoryExecutor.Submit(ctx, job)
+}
+
+func TestCancellingARunWhileItsJobIsSubmittedStopsTheJob(t *testing.T) {
+	executor := &submittingExecutor{}
+	dispatcher, _, org := newBudgetedDispatcher(t, executor)
+	ctx := context.Background()
+	_, err := dispatcher.Admission.Budgets.Set(ctx, org, nil, budget.Budget{Resource: budget.CPU, Kind: budget.Concurrent, Amount: 2})
+	require.NoError(t, err)
+	holding, err := dispatcher.Admission.Enter(ctx, org, Demand{Size: substrate.Size{CPUMillicores: 2000, MemoryBytes: 4 << 30}})
+	require.NoError(t, err)
+
+	var run *Run
+	executor.submitting = func() { assert.NoError(t, run.Cancel(ctx)) }
+	run, err = dispatcher.Start(ctx, tenant.Scope{OrgID: org}, RunSpec{Kind: "lint"}, nil)
+	require.NoError(t, err)
+	holding.Release()
+	_, err = run.Wait(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"memory-" + run.ID.String()}, executor.cancelled)
+}
+
 func TestAnAgentRunWaitsForRoomWritingWhyToItsLog(t *testing.T) {
 	dispatcher, db, org := newBudgetedDispatcher(t, &memoryExecutor{})
 	ctx := context.Background()

@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/eko/gocache/lib/v4/cache"
@@ -19,25 +21,36 @@ import (
 // accessTokenType is the JWT header typ of a Clerk OAuth access token.
 const accessTokenType = "at+jwt"
 
-// AccessTokenVerifier accepts access tokens issued to one OAuth client. After the local
+// AnyClient, among a verifier's clients, accepts tokens issued to every client of the Clerk instance.
+const AnyClient = "*"
+
+// AccessTokenVerifier accepts access tokens issued to the OAuth clients it is for. After the local
 // checks, it asks Clerk whether the token is still valid and caches the answer for at
 // most ttl, never past the token's exp, and never longer for being used.
 type AccessTokenVerifier struct {
-	issuer   string
-	clientID string
-	jwks     *JWKSCache
-	clerk    ClerkOrganizations
-	ttl      time.Duration
-	checked  cache.CacheInterface[string]
+	issuer  string
+	clients []string
+	jwks    *JWKSCache
+	clerk   ClerkOrganizations
+	ttl     time.Duration
+	checked cache.CacheInterface[string]
 }
 
 // NewAccessTokenVerifier verifies tokens from issuer for clientID, re-checking each
 // with clerk at most once per ttl.
 func NewAccessTokenVerifier(issuer, clientID string, jwks *JWKSCache, clerk ClerkOrganizations, ttl time.Duration) *AccessTokenVerifier {
 	return &AccessTokenVerifier{
-		issuer: issuer, clientID: clientID, jwks: jwks, clerk: clerk, ttl: ttl,
+		issuer: issuer, clients: []string{clientID}, jwks: jwks, clerk: clerk, ttl: ttl,
 		checked: commonscache.NewCache[string]("clerk-access-tokens", ttl),
 	}
+}
+
+// ForClients is a verifier for tokens issued to clients, or to any client with AnyClient, that
+// shares v's checks with Clerk.
+func (v *AccessTokenVerifier) ForClients(clients ...string) *AccessTokenVerifier {
+	other := *v
+	other.clients = clients
+	return &other
 }
 
 type accessTokenClaims struct {
@@ -56,8 +69,8 @@ func (v *AccessTokenVerifier) Verify(ctx context.Context, raw string) (string, e
 	if typ, _ := token.Header["typ"].(string); typ != accessTokenType {
 		return "", invalidToken("not an OAuth access token (typ %q)", typ)
 	}
-	if claims.ClientID != v.clientID {
-		return "", invalidToken("access token was issued to OAuth client %q, not %q", claims.ClientID, v.clientID)
+	if claims.ClientID == "" || !slices.Contains(v.clients, claims.ClientID) && !slices.Contains(v.clients, AnyClient) {
+		return "", invalidToken("access token was issued to OAuth client %q, not %q", claims.ClientID, strings.Join(v.clients, ", "))
 	}
 	if claims.Subject == "" {
 		return "", invalidToken("access token has no subject")
@@ -68,7 +81,7 @@ func (v *AccessTokenVerifier) Verify(ctx context.Context, raw string) (string, e
 		return user, nil
 	}
 	checkedAt := time.Now()
-	if err := v.clerk.checkAccessToken(ctx, raw, claims.Subject, v.clientID); err != nil {
+	if err := v.clerk.checkAccessToken(ctx, raw, claims.Subject, claims.ClientID); err != nil {
 		return "", err
 	}
 	lifetime := min(v.ttl, claims.ExpiresAt.Sub(checkedAt))

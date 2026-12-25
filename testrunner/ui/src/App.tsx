@@ -140,9 +140,12 @@ async function fetchFile(ref: FileRef, scope: { runId?: string }): Promise<strin
 
 // withOwnNames records every node's own name, which collapsing a single-child
 // chain into it ("pkg/ > TestFoo") would otherwise lose and which a rerun of
-// that test is addressed by.
-function withOwnNames(tests: Test[]): Test[] {
-  return tests.map(test => ({ ...test, own_name: test.name, ...(test.children ? { children: withOwnNames(test.children) } : {}) }));
+// that test is addressed by, and the test cell it is below.
+function withOwnNames(tests: Test[], parentCell?: string): Test[] {
+  return tests.map(test => {
+    const cell = test.cell ?? parentCell;
+    return { ...test, own_name: test.name, ...(cell ? { cell } : {}), ...(test.children ? { children: withOwnNames(test.children, cell) } : {}) };
+  });
 }
 
 // rerunBody is the rerun request for a test node: every package beneath it, its
@@ -166,6 +169,7 @@ function rerunBody(node: Test): { body: RerunRequest } | { error: string } {
       test_name: isLeaf && !node.package_interruption ? node.own_name ?? node.name : '',
       suite: node.suite || [],
       framework: node.framework || '',
+      ...(node.cell ? { cell: node.cell } : {}),
     },
   };
 }
@@ -444,7 +448,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       return;
     }
     setAttemptChoice(null);
-    void startRerun({ fixture: node.file, from_step: stepId, work_dir: request.body.work_dir ?? '' }, `${node.name} from step ${stepId}`);
+    void startRerun({ fixture: node.file, from_step: stepId, work_dir: request.body.work_dir ?? '', ...(node.cell ? { cell: node.cell } : {}) }, `${node.name} from step ${stepId}`);
   }, [startRerun, say]);
   const onAttemptChange = useCallback((id: number) => setAttemptChoice({ path: route.selectedPath, id }), [route.selectedPath]);
 

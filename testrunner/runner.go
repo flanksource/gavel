@@ -132,6 +132,7 @@ type TestOrchestrator struct {
 // unmarshals directly onto this struct (see fixtures/types/runstep.go).
 type RunOptions struct {
 	runtimeConfigDir         string
+	scope                    cellScope
 	Runtime                  processruntime.Options           `json:"runtime,omitempty" yaml:"runtime,omitempty" flag:"-"`
 	StartingPaths            []string                         `json:"starting_paths,omitempty" yaml:"paths,omitempty" args:"true"`                                                                                                                                            // Package paths to test (e.g., ["./pkg/testrunner"]). If empty, all packages are discovered.
 	ExtraArgs                []string                         `json:"extra_args,omitempty" yaml:"extra-args,omitempty" flag:"extra-args" help:"Additional arguments passed to every selected test runner"`                                                                    // Additional arguments broadcast to every selected test runner.
@@ -205,9 +206,16 @@ type RunOptions struct {
 	Preparation              *prepare.Session                 `json:"-" yaml:"-" flag:"-"`
 	Remote                   string                           `json:"remote,omitempty" yaml:"-" flag:"remote" help:"Offload every selected framework/linter to this named remote runner"`
 
+	Ref      string `json:"-" yaml:"-" flag:"ref" help:"Run on this git ref (a branch, tag, commit or pull/12/head) in a temporary checkout instead of the working tree; a ref missing here is fetched from origin"` // CLI-only: the command checks it out into WorkDir before the run starts.
+	Cell     string `json:"cell,omitempty" yaml:"cell,omitempty" flag:"cell" help:"Run one cell of the test.matrix, test.partitions and test.shards in .gavel.yaml, by its name; gavel test cells lists them"`
+	Shard    string `json:"shard,omitempty" yaml:"shard,omitempty" flag:"shard" help:"Run only one share of the packages and fixture files, such as 2/3"`
+	NoMatrix bool   `json:"no_matrix,omitempty" yaml:"no-matrix,omitempty" flag:"no-matrix" help:"Run the suite once, ignoring the test.matrix and test.partitions in .gavel.yaml"`
+
 	PassThroughArgs []string `json:"pass_through_args,omitempty" yaml:"-"`                                                                                                                                                           // CLI-only arguments supplied after --, parsed by every runner into the shared test options; arguments no runner recognises require one framework family.
 	Focus           string   `json:"focus,omitempty" yaml:"focus,omitempty" flag:"focus" help:"Run only tests whose name matches this regexp, in every framework (go test -run, Ginkgo --focus, vitest/jest -t, playwright --grep)"` // Common focus regexp mapped to each framework's name filter.
 
+	// Rerun is set on a run that repeats tests of an earlier one.
+	Rerun        RerunSource          `flag:"-" json:"-" yaml:"-"`
 	Selection    *changeset.Selection `flag:"-" json:"-" yaml:"-"`
 	OptionFields map[string]bool      `json:"-" yaml:"-" flag:"-"`
 	// RemoteFrameworks run on a remote runner for this run; the local run drops them.
@@ -515,11 +523,17 @@ func Run(opts RunOptions) (any, error) {
 	if configDirErr != nil {
 		return nil, configDirErr
 	}
+	result, allowEmpty, err := runSuite(opts)
+	allowEmpty = allowEmpty || opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty
+	return requireExecutedTests(result, err, allowEmpty)
+}
+
+// runPaths runs the options' starting paths, each from its own execution root.
+func runPaths(opts RunOptions) (any, error) {
 	opts.Selection = opts.ChangeSelection()
 	if opts.FixturesOnly {
 		opts.WorkDir, _ = filepath.Abs(opts.WorkDir)
-		result, err := runSingleRoot(opts)
-		return requireExecutedTests(result, err, opts.DryRun || opts.hasChangeSelector())
+		return runSingleRoot(opts)
 	}
 
 	// Split starting paths by execution root so each group runs with the
@@ -539,7 +553,7 @@ func Run(opts RunOptions) (any, error) {
 		opts.StartingPaths = groups[0].paths
 		result, err = runSingleRoot(opts)
 	}
-	return requireExecutedTests(result, err, opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty)
+	return result, err
 }
 
 func requireExecutedTests(result any, err error, allowEmpty bool) (any, error) {
@@ -1076,6 +1090,9 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 		return nil, nil
 	}
 
+	if failedElsewhere, err := o.ownPackages(packagesByFramework); err != nil || failedElsewhere {
+		return nil, err
+	}
 	if err := o.selectChanges(packagesByFramework); err != nil {
 		return nil, err
 	}
@@ -1744,6 +1761,17 @@ func (t *TestOrchestrator) runDiscoveredFixtures(globs []string) ([]parsers.Test
 	opts := t.RunOptions
 	fixtureFiles, err := discoverFixtures(opts.WorkDir, opts.StartingPaths, globs)
 	if err != nil {
+		return nil, err
+	}
+	declares := func(file string) bool {
+		runner, err := fixtures.NewRunner(opts.withFixtureForms(fixtures.RunnerOptions{Paths: []string{file}, WorkDir: opts.WorkDir, Logger: logger.StandardLogger()}))
+		if err == nil {
+			_, err = runner.Parse()
+		}
+		// A file that doesn't parse fails the shard that runs it.
+		return !errors.Is(err, fixtures.ErrNoFixtures)
+	}
+	if fixtureFiles, err = t.ownFixtures(fixtureFiles, declares); err != nil {
 		return nil, err
 	}
 	if len(fixtureFiles) == 0 {

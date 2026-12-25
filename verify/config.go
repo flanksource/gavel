@@ -474,6 +474,14 @@ type TestConfig struct {
 	Options    runconfig.Test                 `yaml:"options,omitempty" json:"options,omitempty"`
 	Runtime    processruntime.Options         `yaml:"runtime,omitempty" json:"runtime,omitempty"`
 	Frameworks map[string]TestFrameworkConfig `yaml:"frameworks,omitempty" json:"frameworks,omitempty"`
+	// Matrix, Partitions and Shards split the suite into cells (see TestConfig.Cells). A local run
+	// repeats it for each matrix combination and partition; hosted gavel, or a CI job per
+	// `gavel test --cell`, also runs each shard on a machine of its own.
+	Matrix     TestMatrixConfig `yaml:"matrix,omitempty" json:"matrix,omitempty"`
+	Partitions []TestPartition  `yaml:"partitions,omitempty" json:"partitions,omitempty"`
+	Shards     int              `yaml:"shards,omitempty" json:"shards,omitempty"`
+	// Parallel is how many cells a local run has in progress at once; 0 picks by CPU count.
+	Parallel int `yaml:"parallel,omitempty" json:"parallel,omitempty"`
 	// OutlineSummary is the AI spec for the per-test summary used by
 	// `gavel test outline --ai-summary`. Empty uses the built-in default. See
 	// prompts.TestOutlineSummary.

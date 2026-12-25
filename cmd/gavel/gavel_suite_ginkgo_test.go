@@ -15,7 +15,14 @@ import (
 // TestMain completes the process tree before any test reads it, as execute()
 // does before the CLI runs: the entities generated into rootCmd beside the
 // plain commands.
+// asGavelEnv makes this test binary, started again by a spec, the gavel CLI.
+const asGavelEnv = "GAVEL_TEST_AS_CLI"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(asGavelEnv) != "" {
+		main()
+		return
+	}
 	if err := mountEntityTree(); err != nil {
 		panic(err)
 	}

@@ -33,7 +33,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return runLint(ctx, opts)
+		return isolated(ctx, lintCmd, opts.Files, func() (any, error) { return runLintCommand(ctx, lintCmd, opts) })
 	})
 	lintCmd.Use = "lint [flags] [path...] [-- linter args...]"
 	lintCmd.Short = "Discover and run project linters"
@@ -46,6 +46,32 @@ func init() {
 		f.Usage = "Path to previous results JSON; re-run only linters/files that had violations. Pass without a value to use .gavel/last.json."
 	}
 	allowBareRemote(lintCmd)
+}
+
+// runLintCommand lints the working tree, or --ref.
+func runLintCommand(ctx context.Context, cmd *cobra.Command, opts LintOptions) (any, error) {
+	if opts.Ref == "" {
+		return runLint(ctx, opts)
+	}
+	paths, through, err := splitAtDash(cmd, opts.Files)
+	if err != nil {
+		return nil, err
+	}
+	return runOnRef(ctx, refRun{
+		Command: "lint", Ref: opts.Ref, WorkDir: opts.WorkDir, Paths: paths,
+		Conflicts: conflictsWithRef(map[string]bool{
+			"changed": opts.Changed, "since": opts.Since != "", "changed-files": len(opts.ChangedFiles) > 0, "failed": opts.Failed != "",
+			"pr": opts.PR != "", "ui": opts.UI, "fix": opts.Fix, "ai-fix": resolveAIFix(opts), "triage": opts.Triage, "remote": opts.Remote != "",
+		}),
+		Run: func(ctx context.Context, dir string, paths []string) (any, error) {
+			opts.WorkDir, opts.Files = dir, append(paths, through...)
+			if !cmd.Flags().Changed("prepare") {
+				opts.Prepare = true
+			}
+			opts.OptionFields = withoutRefConflicts(opts.OptionFields)
+			return runLint(ctx, opts)
+		},
+	})
 }
 
 // splitLintPassThroughArgs moves the arguments after -- from Files to the

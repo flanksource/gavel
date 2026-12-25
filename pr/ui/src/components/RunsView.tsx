@@ -38,7 +38,7 @@ export interface SandboxRun {
   memoryBytes?: number;
   // spec's models name first the one an agent run's step calls; requested is what the step asked
   // for when its key doesn't enable it, and droppedFallbacks the step's fallbacks no key enables.
-  spec?: { args?: string[]; step?: string; pr?: string; models?: string[]; requested?: string; droppedFallbacks?: string[]; [key: string]: unknown };
+  spec?: { args?: string[]; cell?: string; step?: string; pr?: string; models?: string[]; requested?: string; droppedFallbacks?: string[]; [key: string]: unknown };
   // timeoutSeconds is the longest the run may work.
   timeoutSeconds?: number;
   // lost marks a run still recorded as running past its lifetime: its job can no longer report.
@@ -165,6 +165,7 @@ export function RunRow({ run, inProject, ...button }: ComponentPropsWithoutRef<'
       {dot ? <StatusDot status={dot} size="sm" /> : <span className="size-2 rounded-full bg-muted-foreground/40" />}
       <span className="truncate">
         <span className="font-medium">{kindLabels[run.kind] ?? run.kind}</span>
+        {run.spec?.cell && <span className="font-mono"> {run.spec.cell}</span>}
         <span className="text-muted-foreground">{inProject ? ` · ${branch(run.ref)} · ${runStatus(run)}` : ` ${run.repo ?? ''}`}</span>
       </span>
       <span className={`tabular-nums ${run.lost ? 'text-amber-600' : 'text-muted-foreground'}`}><Elapsed run={run} /></span>
@@ -423,6 +424,7 @@ function RunDetail({ run }: { run: SandboxRun }) {
           { label: 'Template', value: run.template, mono: true },
           { label: 'Backend', value: run.backend },
           { label: 'Job', value: run.backendRef, mono: true },
+          { label: 'Test cell', value: run.spec?.cell, mono: true },
           { label: 'Args', value: args, mono: true },
           { label: 'Step', value: run.spec?.step },
           { label: 'Model', value: run.kind === 'agent' && run.spec?.models?.[0] && (run.spec.requested

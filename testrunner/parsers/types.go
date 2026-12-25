@@ -83,6 +83,7 @@ func ParseFramework(name string) (Framework, error) {
 // Test represents a single test failure.
 type Test struct {
 	Name        string   `json:"name,omitempty"`
+	Cell        string   `json:"cell,omitempty"` // Name of the test cell (a matrix combination, partition or shard) the node is the root of
 	Package     string   `json:"package,omitempty"`
 	PackagePath string   `json:"package_path,omitempty"` // Relative path to the package (e.g., "./pkg/testrunner")
 	WorkDir     string   `json:"work_dir,omitempty"`

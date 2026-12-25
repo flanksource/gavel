@@ -51,6 +51,7 @@ type DashboardOptions struct {
 	ClerkIssuer                 string   `flag:"clerk-issuer" help:"Clerk Frontend API URL (or GAVEL_CLERK_ISSUER)"`
 	ClerkPublishableKey         string   `flag:"clerk-publishable-key" help:"Clerk publishable key for the browser sign-in (or GAVEL_CLERK_PUBLISHABLE_KEY)"`
 	ClerkClientID               string   `flag:"clerk-client-id" help:"Clerk public OAuth client ID that gavel login uses (or GAVEL_CLERK_CLIENT_ID)"`
+	MCPClients                  []string `flag:"mcp-clients" help:"Serve hosted MCP at <public-url>/mcp to these Clerk OAuth client IDs, whose users can then test and lint their organizations' repositories; * is every client of the Clerk instance; repeat for each (or GAVEL_MCP_CLIENTS, comma-separated); empty serves none (--auth clerk)"`
 	SSHAddr                     string   `flag:"ssh-addr" help:"Address for the hosted git push server, e.g. :2222 (--auth clerk only; gavel ssh serve is the local one)"`
 	SSHHostKey                  string   `flag:"ssh-host-key" help:"Push server host key file; created if missing (default <data-dir>/ssh_host_key)"`
 	DataDir                     string   `flag:"data-dir" help:"Directory for hosted repositories" default:"/var/lib/gavel"`
@@ -122,6 +123,9 @@ func (o DashboardOptions) withEnv(getenv func(string) string) DashboardOptions {
 			*setting.value = getenv(setting.env)
 		}
 	}
+	if len(o.MCPClients) == 0 {
+		o.MCPClients = splitList(getenv("GAVEL_MCP_CLIENTS"))
+	}
 	o.proxyServiceToken = getenv("GAVEL_PROXY_SERVICE_TOKEN")
 	o.proxyRedis = getenv("GAVEL_PROXY_REDIS_URL")
 	o.clerkSecretKey = getenv("CLERK_SECRET_KEY")
@@ -130,6 +134,17 @@ func (o DashboardOptions) withEnv(getenv func(string) string) DashboardOptions {
 	o.missionControlToken = getenv("GAVEL_MISSION_CONTROL_TOKEN")
 	o.clerkWebhookSecret = getenv("CLERK_WEBHOOK_SIGNING_SECRET")
 	return o
+}
+
+// splitList is a comma-separated setting's values, without empty ones.
+func splitList(value string) []string {
+	var values []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			values = append(values, item)
+		}
+	}
+	return values
 }
 
 // gitHubAppID is --github-app-id as GitHub's numeric App ID.
@@ -229,6 +244,9 @@ func (o DashboardOptions) Validate() error {
 		}
 		if o.ChromeExtensionID != "" || o.TrustAnyChromeExtension {
 			add("--chrome-extension-id and --trust-any-chrome-extension trust the extension's hosted sign-in and need --auth clerk")
+		}
+		if len(o.MCPClients) > 0 {
+			add("--mcp-clients serves hosted organizations over MCP and needs --auth clerk; gavel mcp serve is the local MCP server")
 		}
 		if o.MissionControlURL != "" || o.MissionControlInfra != "" || o.MissionControlSubstrateView != "" || o.MissionControlOrgView != "" {
 			add("--mission-control-* flags serve the platform dashboard and need --auth clerk")
