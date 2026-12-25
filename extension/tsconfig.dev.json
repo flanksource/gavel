@@ -1,7 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "baseUrl": ".",
     "paths": {
       "@flanksource/clicky-ui": ["../../clicky-ui/packages/ui/dist/index.d.ts"],
       "@flanksource/clicky-ui/comments": ["../../clicky-ui/packages/ui/dist/comments.d.ts"],

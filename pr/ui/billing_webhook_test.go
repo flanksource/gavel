@@ -24,7 +24,7 @@ import (
 )
 
 // clerkWebhookSecret is the signing secret Clerk shows for the webhook endpoint.
-const clerkWebhookSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+const clerkWebhookSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" // betterleaks:allow (made-up test value)
 
 // billingHook is a billing webhook endpoint over a migrated database with one organization, and the
 // Clerk it reads subscriptions from.

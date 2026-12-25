@@ -55,7 +55,7 @@ export function timeRows(series: MetricSeries[]): TimeRow[] {
   const rows = new Map<string, TimeRow>();
   series.forEach((line, index) => {
     for (const point of line.points) {
-      const row = rows.get(point.time) ?? { time: point.time };
+      const row: TimeRow = rows.get(point.time) ?? { time: point.time };
       row[`s${index}`] = point.value;
       rows.set(point.time, row);
     }
