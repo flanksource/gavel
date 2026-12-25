@@ -16,7 +16,7 @@ const rejectedPlanMigration = "141_deselect_rejected_plans.sql"
 
 var _ = Describe("rejected plan selection migration", func() {
 	It("is embedded after the current schema reconciliation", func() {
-		data, err := fs.ReadFile(schemaFS, "schema/"+rejectedPlanMigration)
+		data, err := fs.ReadFile(schemaFS, "schema/scripts/"+rejectedPlanMigration)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(ContainSubstring("-- dependsOn: 140_todo_prompt_run_step_open.sql"))
 		Expect(string(data)).To(ContainSubstring("approval_state = 'rejected'"))

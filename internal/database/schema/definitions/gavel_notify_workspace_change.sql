@@ -1,5 +1,3 @@
--- phase: post
-
 CREATE OR REPLACE FUNCTION public.gavel_notify_workspace_change()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE row_data jsonb; workspace uuid;
@@ -19,17 +17,5 @@ BEGIN
     'workspaceId', workspace
   )::text);
   RETURN NULL;
-END;
-$$;
-
-DO $$
-DECLARE target text;
-BEGIN
-  FOREACH target IN ARRAY ARRAY['todo_issues','todo_issue_events','todo_issue_aliases','todo_issue_prompt_runs','todo_issue_plans','todo_run_landings','todo_labels','todo_workspaces','repos','projects'] LOOP
-    IF to_regclass('public.' || target) IS NOT NULL THEN
-      EXECUTE format('DROP TRIGGER IF EXISTS gavel_workspace_change ON public.%I', target);
-      EXECUTE format('CREATE TRIGGER gavel_workspace_change AFTER INSERT OR UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.gavel_notify_workspace_change()', target);
-    END IF;
-  END LOOP;
 END;
 $$;

@@ -1,5 +1,3 @@
--- phase: post
-
 -- Plan paths are optional metadata. This Gavel-owned cross-owner view exposes
 -- the durable revision body without copying Captain content into TODO tables.
 CREATE OR REPLACE VIEW public.todo_issue_plan_revision_details AS

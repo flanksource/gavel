@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
+	"slices"
 
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/commons-db/dbtest"
@@ -42,7 +44,81 @@ var _ = Describe("shared database migrations", func() {
 		Expect(captaindb.Migrate(ctx, db.DSN())).To(Succeed())
 		Expect(gavelObjectOIDs(ctx, db.SQL())).To(Equal(before))
 	})
+
+	// Gavel drops functions, views and triggers its schema no longer declares.
+	// Captain's and the artifact store's share the schema and must survive that.
+	It("drops only its own retired functions, views and triggers", func(ctx SpecContext) {
+		db := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_retired_objects"})
+		Expect(Migrate(ctx, db.DSN())).To(Succeed())
+		gavel := gavelObjectOIDs(ctx, db.SQL())
+		exec := func(query string) {
+			GinkgoHelper()
+			_, err := db.SQL().ExecContext(ctx, query)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		// Triggers that Captain or the artifact store might add under any name.
+		exec(`CREATE TRIGGER unprefixed AFTER UPDATE ON captain_sessions FOR EACH ROW EXECUTE FUNCTION captain_set_updated_at()`)
+		exec(`CREATE TRIGGER unprefixed AFTER UPDATE ON artifacts FOR EACH ROW EXECUTE FUNCTION captain_set_updated_at()`)
+		others := captainObjectOIDs(ctx, db.SQL())
+		Expect(others).To(HaveKey("trigger captain_sessions.unprefixed"))
+		Expect(others).To(HaveKey("trigger artifacts.unprefixed"))
+		Expect(others).To(HaveKey("view captain_session_overview"))
+
+		exec(`CREATE FUNCTION gavel_project_todo_issue(uuid) RETURNS boolean LANGUAGE sql AS 'SELECT false'`)
+		exec(`CREATE VIEW todo_retired AS SELECT id FROM todo_issues`)
+		exec(`CREATE TRIGGER gavel_retired AFTER INSERT ON todo_issues FOR EACH ROW EXECUTE FUNCTION gavel_notify_workspace_change()`)
+		exec(`DELETE FROM schema_migration_schema`) // As a release with a changed schema would find it.
+		Expect(Migrate(ctx, db.DSN())).To(Succeed())
+
+		Expect(captainObjectOIDs(ctx, db.SQL())).To(Equal(others))
+		gavel["trigger artifacts.unprefixed"] = others["trigger artifacts.unprefixed"]
+		gavel["trigger captain_sessions.unprefixed"] = others["trigger captain_sessions.unprefixed"]
+		Expect(gavelObjectOIDs(ctx, db.SQL())).To(Equal(gavel))
+	})
+
+	It("records every script under its own name and runs none twice", func(ctx SpecContext) {
+		db := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_script_names"})
+		ledger := func() map[string]string {
+			GinkgoHelper()
+			rows, err := db.SQL().QueryContext(ctx, `SELECT path, updated_at::text FROM schema_migration_scripts WHERE scope = 'gavel'`)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { Expect(rows.Close()).To(Succeed()) }()
+			recorded := map[string]string{}
+			for rows.Next() {
+				var path, at string
+				Expect(rows.Scan(&path, &at)).To(Succeed())
+				recorded[path] = at
+			}
+			Expect(rows.Err()).NotTo(HaveOccurred())
+			return recorded
+		}
+		Expect(Migrate(ctx, db.DSN())).To(Succeed())
+		first := ledger()
+		Expect(slices.Collect(maps.Keys(first))).To(ConsistOf(recordedScripts))
+		Expect(Migrate(ctx, db.DSN())).To(Succeed())
+		Expect(ledger()).To(Equal(first))
+	})
 })
+
+func captainObjectOIDs(ctx context.Context, db *sql.DB) map[string]int64 {
+	GinkgoHelper()
+	return queryOIDs(ctx, db, `
+		SELECT jsonb_object_agg(name, oid::bigint) FROM (
+			SELECT 'function ' || p.oid::regprocedure AS name, p.oid
+			FROM pg_proc p
+			WHERE p.pronamespace = 'public'::regnamespace AND starts_with(p.proname, 'captain_')
+			UNION ALL
+			SELECT 'view ' || c.relname, c.oid
+			FROM pg_class c
+			WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v' AND starts_with(c.relname, 'captain_')
+			UNION ALL
+			SELECT 'trigger ' || c.relname || '.' || t.tgname, t.oid
+			FROM pg_trigger t
+			JOIN pg_class c ON c.oid = t.tgrelid
+			WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND (starts_with(c.relname, 'captain_') OR c.relname = 'artifacts')
+		) objects
+	`)
+}
 
 func gavelObjectOIDs(ctx context.Context, db *sql.DB) map[string]int64 {
 	GinkgoHelper()
