@@ -82,6 +82,9 @@ func (s *Server) mergeConnectionPR(w http.ResponseWriter, r *http.Request, pr gi
 		writeJSONError(w, http.StatusBadGateway, fmt.Errorf("merge pull request %s#%d: %w", pr.Repo, pr.Number, err))
 		return
 	}
+	if !input.Auto {
+		s.observeLinkedPR(r.Context(), pr.URL, "MERGED")
+	}
 	s.afterPRAction(r.Context(), pr.Repo, pr.Number)
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"status":"ok"}`)
