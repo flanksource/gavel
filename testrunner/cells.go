@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/processruntime"
@@ -25,6 +26,8 @@ type cellScope struct {
 	claimed []string
 	// shard counts from 1 to shards; shards below 2 is no sharding.
 	shard, shards int
+	// elsewhere is set once this shard has left tests to another.
+	elsewhere *atomic.Bool
 }
 
 func (s cellScope) narrows() bool { return len(s.claimed) > 0 || s.shards > 1 }
@@ -57,6 +60,9 @@ func (s cellScope) takes(root string, items []string) []string {
 			taken = append(taken, item)
 		}
 	}
+	if s.elsewhere != nil && len(taken) < len(items) {
+		s.elsewhere.Store(true)
+	}
 	return taken
 }
 
@@ -76,14 +82,16 @@ func parseShard(value string) (shard, shards int, err error) {
 }
 
 // runSuite runs the options' suite: one cell, every cell, or the whole of it once. mayBeEmpty
-// reports a run of one shard, which can draw no tests.
+// reports a shard that left tests to the others, and so can have drawn none itself.
 func runSuite(opts RunOptions) (result any, mayBeEmpty bool, err error) {
+	elsewhere := new(atomic.Bool)
+	opts.scope.elsewhere = elsewhere
 	if opts.Shard != "" {
 		shard, shards, err := parseShard(opts.Shard)
 		if err != nil {
 			return nil, false, err
 		}
-		opts.scope = cellScope{shard: shard, shards: shards}
+		opts.scope.shard, opts.scope.shards = shard, shards
 	}
 	cells, err := opts.cells()
 	if err != nil {
@@ -94,13 +102,13 @@ func runSuite(opts RunOptions) (result any, mayBeEmpty bool, err error) {
 		// A run of one cell is that cell's machine: its results aren't put under a node, since
 		// whoever runs the cells labels them.
 		result, err = runPaths(opts.forCell(cells[0]))
-		return result, cells[0].Shards > 1, err
+		return result, elsewhere.Load(), err
 	case len(cells) > 0:
 		result, err = runCells(opts, cells)
-		return result, opts.scope.shards > 1, err
+		return result, elsewhere.Load(), err
 	default:
 		result, err = runPaths(opts)
-		return result, opts.scope.shards > 1, err
+		return result, elsewhere.Load(), err
 	}
 }
 

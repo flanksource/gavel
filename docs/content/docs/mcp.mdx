@@ -41,8 +41,8 @@ Hosted Gavel serves MCP at `/mcp` of its address, such as `https://gavel.example
 | Tool | What it does |
 | --- | --- |
 | `projects`, `branches` | List the organization's repositories and their branches |
-| `test`, `lint`, `verify` | Start sandbox jobs for a branch, tag, commit or `pull/<number>/head`, one per test cell, and return at once |
-| `run_status` | Says whether runs are done and passed, with each failed test and lint error; waits up to 50 seconds |
+| `test`, `lint`, `verify` | Start sandbox jobs for a branch, tag, commit or `pull/<number>/head`, and return at once: `lint` one job, `test` one per test cell, `verify` those and a lint job, 50 at most |
+| `run_status` | Says whether runs are done and passed, with the first 25 failed tests and lint errors of each and a count of the rest; waits up to 50 seconds |
 | `run_log` | Reads the end of a finished run's log |
 
 No tool deploys, pushes, commits or deletes. Runs count toward the organization's budgets and appear on its dashboard under your name. The commit must be on a branch or tag of the repository, so a pull request from a fork is refused: its code would run with the organization's credentials.

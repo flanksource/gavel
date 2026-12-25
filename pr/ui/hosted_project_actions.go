@@ -201,11 +201,14 @@ func (s *Server) hostedActionSpecs(ctx context.Context, repo sandbox.Repo, reque
 	}
 
 	spec.Kind = string(projectActionTest)
-	cells, err := commitCells(ctx, sources, repo, spec.SHA, request.Cells)
-	if err != nil {
-		return nil, err
+	var cells []string
+	if spec.Sandbox == nil || len(request.Cells) > 0 {
+		var err error
+		if cells, err = commitCells(ctx, sources, repo, spec.SHA, request.Cells); err != nil {
+			return nil, err
+		}
 	}
-	if len(cells) == 0 || spec.Sandbox != nil && len(request.Cells) == 0 {
+	if len(cells) == 0 {
 		if request.Action == hostedActionVerify {
 			spec.Args = []string{"--lint"}
 		}
