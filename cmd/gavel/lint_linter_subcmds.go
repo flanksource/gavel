@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/flanksource/clicky"
@@ -41,13 +42,13 @@ var lintSubcommands = []struct {
 func registerLintLinterSubcommands(parent *cobra.Command) {
 	for _, entry := range lintSubcommands {
 		var sub *cobra.Command
-		sub = clicky.AddNamedCommand(entry.subcmd, parent, LintOptions{}, func(opts LintOptions) (any, error) {
+		sub = clicky.AddNamedCommandWithContext(entry.subcmd, parent, LintOptions{}, func(ctx context.Context, opts LintOptions) (any, error) {
 			opts, err := splitLintPassThroughArgs(sub, opts)
 			if err != nil {
 				return nil, err
 			}
 			opts.Linters = []string{entry.linterName}
-			return runLint(sub.Context(), opts)
+			return isolated(ctx, sub, opts.Files, func() (any, error) { return runLintCommand(ctx, sub, opts) })
 		})
 		sub.Use = entry.subcmd + " [flags] [path...] [-- linter args...]"
 		bindLintSourceFlags(sub)

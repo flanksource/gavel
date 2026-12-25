@@ -1,8 +1,10 @@
 package verify
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -25,6 +27,14 @@ var _ = Describe("test cells", func() {
 			names = append(names, cell.Name)
 		}
 		return names
+	}
+
+	axes := func(count int) string {
+		var axes []string
+		for i := range count {
+			axes = append(axes, fmt.Sprintf("K%d: [x]", i))
+		}
+		return strings.Join(axes, ", ")
 	}
 
 	It("has none without a matrix, partitions or shards", func() {
@@ -100,5 +110,6 @@ test:
 		Entry("two partitions of one name", "test: {partitions: [{name: a}, {name: a}]}", "twice"),
 		Entry("negative shards", "test: {shards: -1}", "negative"),
 		Entry("too many cells", "test: {shards: 101}", "more than 100 cells"),
+		Entry("too many axes", "test: {matrix: {axes: {"+axes(51)+"}}}", "has 51 axes, more than 50"),
 	)
 })
