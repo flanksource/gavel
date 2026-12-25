@@ -406,6 +406,9 @@ type GavelConfig struct {
 	// Storage is where gavel serve keeps run results, attachments, trace stores and logs. Only the
 	// home config's is read (see LoadGlobalGavelConfig), so a repository can't redirect it.
 	Storage blob.Config `yaml:"storage,omitempty" json:"storage,omitempty"`
+	// Approvals is where, besides the dashboard, a person may answer an agent that waits for
+	// approval. Only the home config's is read (see LoadGlobalDuo).
+	Approvals ApprovalsConfig `yaml:"approvals,omitempty" json:"approvals,omitempty"`
 }
 
 type ChatConfig struct {

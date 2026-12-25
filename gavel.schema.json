@@ -1968,6 +1968,107 @@
       "type": "object",
       "x-prompt-picker": true
     },
+    "approvals": {
+      "additionalProperties": false,
+      "description": "Where, besides the dashboard, a person may answer an agent that waits for approval. Read from ~/.gavel.yaml only: a repository's .gavel.yaml can't choose who approves.",
+      "properties": {
+        "duo": {
+          "additionalProperties": false,
+          "description": "Ask on a phone with a Duo Push.",
+          "properties": {
+            "host": {
+              "description": "API hostname of the Duo Auth API application, e.g. api-1234abcd.duosecurity.com. Required.",
+              "type": "string"
+            },
+            "integrationKey": {
+              "description": "Integration key of the application. Required.",
+              "type": "string"
+            },
+            "secretKey": {
+              "additionalProperties": false,
+              "description": "Secret key of the application. Required. Give the value directly, or where to read it from.",
+              "properties": {
+                "name": {
+                  "description": "Optional name of the variable.",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "The value itself.",
+                  "type": "string"
+                },
+                "valueFrom": {
+                  "additionalProperties": false,
+                  "description": "Where to read the value from.",
+                  "properties": {
+                    "configMapKeyRef": {
+                      "additionalProperties": false,
+                      "description": "A key of a Kubernetes config map in gavel's namespace.",
+                      "properties": {
+                        "key": {
+                          "description": "Key within it.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "Name of the object.",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "helmRef": {
+                      "additionalProperties": false,
+                      "description": "A JSONPath key of a deployed Helm release's values.",
+                      "properties": {
+                        "key": {
+                          "description": "Key within it.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "Name of the object.",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "onePassword": {
+                      "description": "A 1Password reference, op://\u003cvault\u003e/\u003citem\u003e/\u003cfield\u003e.",
+                      "type": "string"
+                    },
+                    "secretKeyRef": {
+                      "additionalProperties": false,
+                      "description": "A key of a Kubernetes secret in gavel's namespace.",
+                      "properties": {
+                        "key": {
+                          "description": "Key within it.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "Name of the object.",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "serviceAccount": {
+                      "description": "A Kubernetes service account whose token is the value.",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "user": {
+              "description": "Duo username of the person to ask. Required.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "chat": {
       "additionalProperties": false,
       "description": "Dashboard chat settings.",
