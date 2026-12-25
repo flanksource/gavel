@@ -42,9 +42,12 @@ var _ = Describe("gavel test --help", func() {
 			Expect(cmd.Long).NotTo(Equal(testCmd.Long), cmd.CommandPath())
 			Expect(cmd.Example).To(ContainSubstring(cmd.CommandPath()+" "), cmd.CommandPath())
 			Expect(cmd.UsageString()).To(ContainSubstring("Use gavel --help to show arguments available to all commands."))
-			if cmd.Name() == "ansi" {
+			switch cmd.Name() {
+			case "ansi":
 				Expect(cmd.UseLine()).To(ContainSubstring("[flags] [out.json] -- <command> [args...]"))
-			} else {
+			case "cells":
+				Expect(cmd.UseLine()).To(HaveSuffix("cells [flags]"), "it lists the whole configuration")
+			default:
 				Expect(cmd.UseLine()).To(ContainSubstring("[path...]"), cmd.CommandPath())
 			}
 		}

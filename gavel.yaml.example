@@ -247,6 +247,17 @@ test:
       args: [--maxWorkers=2]
     fixture:
       runtime: {timeout: 2m}
+  # Repeat the suite in every combination of these environment variables.
+  matrix:
+    axes:
+      DB: [postgres, sqlite]
+  # Split it into parts that run at the same time, each a sandbox job on hosted gavel. The part
+  # without paths takes whatever the others don't name.
+  partitions:
+    - name: api
+      paths: [./api]
+      shards: 2
+    - name: rest
   # Per-test summary used by `gavel test outline --ai-summary`.
   outlineSummary:
     model: claude-haiku-4-5

@@ -24,6 +24,13 @@ import (
 // its commit.
 func pushBranch(t *testing.T, bare, branch string) string {
 	t.Helper()
+	return pushFiles(t, bare, branch, map[string]string{"feature.txt": branch})
+}
+
+// pushFiles pushes a branch with a commit of files on top of main to the bare repository and
+// returns the commit.
+func pushFiles(t *testing.T, bare, branch string, files map[string]string) string {
+	t.Helper()
 	work := t.TempDir()
 	git := func(args ...string) string {
 		cmd := exec.Command("git", args...)
@@ -35,7 +42,9 @@ func pushBranch(t *testing.T, bare, branch string) string {
 	}
 	git("clone", "-q", bare, ".")
 	git("checkout", "-q", "-b", branch)
-	require.NoError(t, os.WriteFile(filepath.Join(work, "feature.txt"), []byte(branch), 0o644))
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(work, name), []byte(content), 0o644))
+	}
 	git("add", ".")
 	git("commit", "-q", "-m", "feature")
 	git("push", "-q", "origin", branch)
@@ -165,4 +174,102 @@ func TestHostedProjectActionsSayWhenTheOrganizationsBudgetsHaveNoRoom(t *testing
 	status, body := hostedCall(t, h.base, http.MethodPost, "/api/projects/app/actions", h.ada, "org:member", map[string]any{"action": "test", "branch": "main"})
 	assert.Equal(t, http.StatusTooManyRequests, status, body)
 	assert.Contains(t, body["error"], "a run of 2 cores can never start under this organization's concurrent cpu budget of 1 core")
+}
+
+const matrixConfig = `test:
+  matrix:
+    axes: {DB: [postgres, sqlite]}
+  partitions:
+    - {name: unit, paths: [./unit]}
+    - {name: rest}
+`
+
+// startedRun is one run of the group an action started, as recorded.
+type startedRun struct {
+	Kind, Ref, SHA, Cell, Args string
+	Grouped                    bool
+}
+
+func (h hostedRuns) startedRuns(t *testing.T) []startedRun {
+	t.Helper()
+	var runs []startedRun
+	require.NoError(t, h.db.Raw(`SELECT kind, ref, sha, COALESCE(spec->>'cell', '') AS cell, COALESCE(spec->>'args', '') AS args, spec->>'group' IS NOT NULL AS grouped
+		FROM sandbox_runs WHERE org_id = ? ORDER BY kind DESC, cell`, h.org).Scan(&runs).Error)
+	return runs
+}
+
+func TestHostedVerifyRunsAJobPerTestCellAndALint(t *testing.T) {
+	h := newHostedRuns(t, nil)
+	bare := h.executor.bareDir(uuid.MustParse(strings.TrimPrefix(h.workspace, "repo:")))
+	sha := pushFiles(t, bare, "feat/matrix", map[string]string{".gavel.yaml": matrixConfig})
+
+	status, body := hostedCall(t, h.base, http.MethodPost, "/api/projects/app/actions", h.ada, "org:member", map[string]any{"action": "verify", "ref": sha[:10]})
+	require.Equal(t, http.StatusAccepted, status, body)
+	require.Len(t, body["runs"], 5)
+	assert.Equal(t, body["runs"].([]any)[0].(map[string]any)["runId"], body["runId"])
+	test := func(cell string) startedRun {
+		return startedRun{Kind: "test", Ref: "refs/heads/feat/matrix", SHA: sha, Cell: cell, Args: `["--cell", "` + cell + `"]`, Grouped: true}
+	}
+	assert.Equal(t, []startedRun{
+		test("DB=postgres,partition=rest"), test("DB=postgres,partition=unit"), test("DB=sqlite,partition=rest"), test("DB=sqlite,partition=unit"),
+		{Kind: "lint", Ref: "refs/heads/feat/matrix", SHA: sha, Grouped: true},
+	}, h.startedRuns(t))
+
+	status, listed := hostedCall(t, h.base, http.MethodGet, "/api/sandbox-runs?group="+body["group"].(string), h.grace, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, listed)
+	assert.Len(t, listed["items"], 5)
+	status, listed = hostedCall(t, h.base, http.MethodGet, "/api/sandbox-runs?group="+uuid.NewString(), h.grace, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, listed)
+	assert.Empty(t, listed["items"])
+	status, listed = hostedCall(t, h.base, http.MethodGet, "/api/sandbox-runs?id="+body["runId"].(string), h.grace, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, listed)
+	assert.Len(t, listed["items"], 1)
+}
+
+func TestHostedActionsOnARef(t *testing.T) {
+	h := newHostedRuns(t, nil)
+	bare := h.executor.bareDir(uuid.MustParse(strings.TrimPrefix(h.workspace, "repo:")))
+	matrix := pushFiles(t, bare, "matrix", map[string]string{".gavel.yaml": matrixConfig})
+	pushFiles(t, bare, "invalid", map[string]string{".gavel.yaml": "test: {matrix: {DB: [a]}}\n"})
+	pushFiles(t, bare, "many", map[string]string{".gavel.yaml": "test: {shards: 51}\n"})
+	main, err := exec.Command("git", "-C", bare, "rev-parse", "main").Output()
+	require.NoError(t, err)
+
+	for _, c := range []struct {
+		name string
+		body map[string]any
+		runs []startedRun
+	}{
+		{"verify without cells is one job", map[string]any{"action": "verify", "ref": "main"},
+			[]startedRun{{Kind: "test", Ref: "refs/heads/main", SHA: strings.TrimSpace(string(main)), Args: `["--lint"]`}}},
+		{"a picked cell", map[string]any{"action": "test", "ref": "matrix", "cells": []string{"DB=sqlite,partition=unit"}},
+			[]startedRun{{Kind: "test", Ref: "refs/heads/matrix", SHA: matrix, Cell: "DB=sqlite,partition=unit", Args: `["--cell", "DB=sqlite,partition=unit"]`, Grouped: true}}},
+		{"lint", map[string]any{"action": "lint", "branch": "matrix"}, []startedRun{{Kind: "lint", Ref: "refs/heads/matrix", SHA: matrix}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			settleRuns(t, h.db)
+			require.NoError(t, h.db.Exec(`DELETE FROM sandbox_runs`).Error)
+			status, body := hostedCall(t, h.base, http.MethodPost, "/api/projects/app/actions", h.ada, "org:member", c.body)
+			require.Equal(t, http.StatusAccepted, status, body)
+			assert.Equal(t, c.runs, h.startedRuns(t))
+		})
+	}
+
+	settleRuns(t, h.db)
+	require.NoError(t, h.db.Exec(`DELETE FROM sandbox_runs`).Error)
+	for _, c := range []struct {
+		body    map[string]any
+		message string
+	}{
+		{map[string]any{"action": "test", "ref": "nope"}, `unknown ref "nope": app has no such branch or tag`},
+		{map[string]any{"action": "test", "ref": "matrix", "cells": []string{"DB=mysql"}}, `no test cell "DB=mysql"`},
+		{map[string]any{"action": "lint", "ref": "matrix", "cells": []string{"DB=sqlite,partition=unit"}}, "lint has no test cells"},
+		{map[string]any{"action": "verify", "ref": "invalid"}, "axes go under test.matrix.axes"},
+		{map[string]any{"action": "test", "ref": "many"}, "51 test cells are more than the 50 sandbox jobs one action starts"},
+	} {
+		status, body := hostedCall(t, h.base, http.MethodPost, "/api/projects/app/actions", h.ada, "org:member", c.body)
+		assert.Equal(t, http.StatusBadRequest, status, body)
+		assert.Contains(t, body["error"], c.message)
+	}
+	assert.Empty(t, h.startedRuns(t), "nothing was dispatched")
 }

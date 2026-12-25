@@ -64,6 +64,10 @@ spec:
             - --trust-any-chrome-extension
             {{- end }}
             {{- end }}
+            {{- range .Values.mcp.clients }}
+            - --mcp-clients
+            - {{ . | quote }}
+            {{- end }}
             {{- if .Values.workspace.substrate.enabled }}
             - --workspace-ssh
             - --workspace-proxy-url

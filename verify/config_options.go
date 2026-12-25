@@ -44,6 +44,7 @@ func (c *GavelConfig) resolveOptionPaths(base string) {
 		c.Lint.Schemas = schemas
 	}
 	runconfig.ResolvePaths(&c.Test.Options, base)
+	c.Test.resolvePartitionPaths(base)
 	for name, config := range c.Lint.Linters {
 		runconfig.ResolvePaths(&config.Options, base)
 		c.Lint.Linters[name] = config

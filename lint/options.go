@@ -55,7 +55,9 @@ type Options struct {
 	PR           string                 `flag:"pr" yaml:"-" help:"PR reference (12, #12, owner/repo#12, or a PR URL); re-run only the linters/files that had violations in that PR's gavel CI artifacts"`
 	Summary      bool                   `flag:"summary" yaml:"summary,omitempty" help:"Collapse output: group by linter -> rule, show count and the first --summary-limit locations"`
 	SummaryLimit int                    `flag:"summary-limit" yaml:"summary-limit,omitempty" help:"Max example locations shown per rule in --summary mode" default:"5"`
-	Files        []string               `args:"true" yaml:"files,omitempty"`
+	// Ref is CLI-only: the command checks it out into WorkDir before the run starts.
+	Ref   string   `flag:"ref" yaml:"-" json:"-" help:"Lint this git ref (a branch, tag, commit or pull/12/head) in a temporary checkout instead of the working tree; a ref missing here is fetched from origin"`
+	Files []string `args:"true" yaml:"files,omitempty"`
 	// PassThroughArgs are the CLI arguments after --, appended to the single
 	// selected linter's native command.
 	PassThroughArgs []string        `flag:"-" json:"-" yaml:"-"`
