@@ -146,6 +146,12 @@ var _ = Describe("test cells", func() {
 		Expect(ran).To(Equal([]string{"TestOnly"}))
 	})
 
+	It("accepts a shard count past 32 bits", func() {
+		pkg("one", "TestOne", "")
+		_, err := run(RunOptions{Shard: "1/4294967296"})
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	It("still fails when no cell ran a test", func() {
 		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a, b]}}}\n")
 		_, err := run(RunOptions{})

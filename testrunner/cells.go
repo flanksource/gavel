@@ -49,7 +49,7 @@ func (s cellScope) takes(root string, items []string) []string {
 	}
 	hash := fnv.New32a()
 	_, _ = hash.Write([]byte(filepath.ToSlash(root)))
-	start := int(hash.Sum32() % uint32(s.shards))
+	start := int(uint64(hash.Sum32()) % uint64(s.shards))
 	sorted := slices.Sorted(slices.Values(items))
 	var taken []string
 	for i, item := range sorted {
