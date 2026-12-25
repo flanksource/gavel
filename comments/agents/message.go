@@ -230,29 +230,40 @@ func threadsMarkdown(threads []comments.Comment, baseURL string) (string, error)
 	return strings.Join(sections, "\n\n"), nil
 }
 
-// TodoMarkdown quotes the snapshot so headings in a comment cannot become
-// executable Verification sections in the destination todo.
+const (
+	reviewCommentsHeading = "## Review comments"
+	maxTodoBodyBytes      = 1024 * 1024 // 1 MiB
+)
+
+// TodoMarkdown appends threads to the todo body existing. It quotes them so
+// headings in a comment cannot become executable Verification sections.
 func TodoMarkdown(threads []comments.Comment, baseURL, existing string) (string, error) {
 	var body strings.Builder
 	body.WriteString(existing)
-	if !strings.Contains("\n"+existing+"\n", "\n## Review comments\n") {
+	if !strings.Contains("\n"+existing+"\n", "\n"+reviewCommentsHeading+"\n") {
 		if existing != "" {
 			body.WriteString("\n\n")
 		}
-		body.WriteString("## Review comments")
+		body.WriteString(reviewCommentsHeading)
 	}
 	for _, c := range threads {
 		text, err := threadMarkdown(c, baseURL)
 		if err != nil {
 			return "", err
 		}
-		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-		fmt.Fprintf(&body, "\n\n[View comment](%s/comments?thread=%s) · %s\n\n> %s", baseURL, url.QueryEscape(c.ID), c.Status, strings.ReplaceAll(text, "\n", "\n> "))
-		if body.Len() > 1<<20 {
+		link := fmt.Sprintf("%s/comments?thread=%s", baseURL, url.QueryEscape(c.ID))
+		fmt.Fprintf(&body, "\n\n[View comment](%s) · %s\n\n%s", link, c.Status, blockquote(text))
+		if body.Len() > maxTodoBodyBytes {
 			return "", fmt.Errorf("todo body exceeds 1 MiB; send fewer comments or choose a shorter todo")
 		}
 	}
 	return body.String(), nil
+}
+
+// blockquote quotes every line of text, whichever line ending it uses.
+func blockquote(text string) string {
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	return "> " + strings.ReplaceAll(text, "\n", "\n> ")
 }
 
 // threadMarkdown renders the thread: where it is anchored, the element it is

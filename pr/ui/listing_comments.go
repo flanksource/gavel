@@ -189,14 +189,10 @@ func (s *Server) commentReadView(ctx context.Context) (func(CommentRow) CommentR
 	if err != nil {
 		return nil, err
 	}
-	// A private todo is still linked. Check only existence within the org,
-	// independently of the caller's permission to open its contents.
-	var stale []string
-	if err := db.WithContext(ctx).Raw(`SELECT DISTINCT c.payload->>'todoId' FROM comments c
-		WHERE c.tenant_id = ? AND c.payload->>'todoId' IS NOT NULL AND NOT EXISTS (
-			SELECT 1 FROM todo_issues i JOIN todo_workspaces w ON w.id = i.workspace_id
-			WHERE w.org_id = ? AND i.id = (c.payload->>'todoId')::uuid AND i.archived_at IS NULL
-		)`, p.TenantID, s.orgID()).Scan(&stale).Error; err != nil {
+	// Read now rather than cached: archiving or deleting a todo is not a
+	// comment event. A private todo is still linked for everyone.
+	todos, err := store.TodoLinks(ctx, p.TenantID)
+	if err != nil {
 		return nil, err
 	}
 	var names map[string]string
@@ -219,9 +215,7 @@ func (s *Server) commentReadView(ctx context.Context) (func(CommentRow) CommentR
 		}
 	}
 	return func(row CommentRow) CommentRow {
-		if row.TodoID != "" && slices.Contains(stale, row.TodoID) {
-			row.TodoID = ""
-		}
+		row.TodoID = todos[row.ID]
 		if len(names) > 0 {
 			label(&row.Author)
 			// The pointers and message backing array belong to the shared listing.

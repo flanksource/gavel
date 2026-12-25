@@ -136,6 +136,11 @@ func TestHostedCommentTodo(t *testing.T) {
 	require.NoError(t, h.db.Exec(`UPDATE users SET name = 'Grace' WHERE id = ?`, h.grace).Error)
 	require.NoError(t, h.db.Exec(`INSERT INTO org_memberships (user_id, org_id, role) VALUES (?, ?, 'org:member')`, h.grace, h.org).Error)
 	pushedRepo(t, h.db, h.org, h.dataDir, "site")
+	links := func(todo any) (count int64) {
+		t.Helper()
+		require.NoError(t, h.db.Table("comment_todo_links").Where("issue_id = ?", todo).Count(&count).Error)
+		return count
+	}
 	create := func(project, body string) string {
 		t.Helper()
 		scope := "gavel://project/" + project
@@ -160,10 +165,10 @@ func TestHostedCommentTodo(t *testing.T) {
 	require.Equal(t, 200, status, reply)
 	request.IDs = []string{a, b, a}
 	// Fail the second link after the first one and the todo have been written.
-	require.NoError(t, h.db.Exec(`ALTER TABLE comments ADD CONSTRAINT fail_second_link CHECK (payload->>'bodyMarkdown' <> 'Increase margin' OR payload->>'todoId' IS NULL)`).Error)
+	require.NoError(t, h.db.Exec(`ALTER TABLE comment_todo_links ADD CONSTRAINT fail_second_link CHECK (comment_id <> '`+b+`')`).Error)
 	status, result = hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", request)
 	require.GreaterOrEqual(t, status, 400, result)
-	require.NoError(t, h.db.Exec(`ALTER TABLE comments DROP CONSTRAINT fail_second_link`).Error)
+	require.NoError(t, h.db.Exec(`ALTER TABLE comment_todo_links DROP CONSTRAINT fail_second_link`).Error)
 	status, list := hostedCall(t, h.base, http.MethodGet, "/api/todos?dir="+h.workspace, h.ada, "org:member", nil)
 	require.Equal(t, 200, status, list)
 	require.Empty(t, listedTitles(list))
@@ -205,6 +210,10 @@ func TestHostedCommentTodo(t *testing.T) {
 		assert.Equal(t, "open", shared["status"])
 		assert.NotContains(t, fmt.Sprint(shared), request.Title)
 	}
+	assert.Equal(t, int64(3), links(id))
+	var embedded int64
+	require.NoError(t, h.db.Table("comments").Where("payload->>'todoId' IS NOT NULL").Count(&embedded).Error)
+	assert.Zero(t, embedded, "only comment_todo_links holds the link")
 	status, hidden := hostedRaw(t, h.base, http.MethodGet, item, h.grace)
 	assert.NotEqual(t, 200, status)
 	assert.NotContains(t, hidden, request.Title)
@@ -217,14 +226,19 @@ func TestHostedCommentTodo(t *testing.T) {
 	status, refused = hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", appendPublic)
 	assert.Equal(t, 400, status, refused)
 	require.NoError(t, h.db.Exec(`UPDATE todo_issues SET archived_at = now() WHERE id = ?`, id).Error)
+	_, unlinked := hostedCall(t, h.base, http.MethodGet, "/api/v1/comments/"+a, h.ada, "org:member", nil)
+	assert.NotContains(t, unlinked, "todoId", "an archived todo no longer holds its comments")
 	status, replacement := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", request)
 	require.Equal(t, 200, status, replacement)
 	require.NotEqual(t, id, replacement["todoId"])
 	require.NoError(t, h.db.Exec(`DELETE FROM todo_issues WHERE id = ?`, replacement["todoId"]).Error)
+	assert.Zero(t, links(replacement["todoId"]), "deleting a todo deletes its links")
 	status, restored := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", request)
 	require.Equal(t, 200, status, restored)
 	require.NotEqual(t, replacement["todoId"], restored["todoId"])
 	resend := commentTodoRequest{IDs: []string{a}, Title: "Follow-up", RequestID: uuid.NewString(), ResendVersion: int64(restored["versions"].(map[string]any)[a].(float64))}
+	status, taken := hostedCall(t, h.base, http.MethodPost, path, h.grace, "org:member", resend)
+	assert.Equal(t, 409, status, taken)
 	status, follow := hostedCall(t, h.base, http.MethodPost, path, h.ada, "org:member", resend)
 	require.Equal(t, 200, status, follow)
 	assert.NotEqual(t, restored["todoId"], follow["todoId"])
