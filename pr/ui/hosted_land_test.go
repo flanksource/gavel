@@ -51,6 +51,7 @@ type hostedLanding struct {
 }
 
 func newHostedLanding(t *testing.T) *hostedLanding {
+	useHostedTenancy(t)
 	db, store, org := openOrgDB(t)
 	h := &hostedLanding{db: db, org: org, creator: uuid.New(), member: uuid.New()}
 	for name, id := range map[string]uuid.UUID{"ada": h.creator, "grace": h.member} {
@@ -119,7 +120,8 @@ func newHostedLanding(t *testing.T) *hostedLanding {
 	h.dataDir = t.TempDir()
 	h.mirror = (&sandbox.Sources{DataDir: h.dataDir}).LocalGitDir(sandbox.Repo{ID: linked.ID, Org: org, Source: "github"})
 	// As serve gives each organization, its GitHub calls use its own cache, never the shared one.
-	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }, Cache: store.ForOrg(org)}, githubCache: store}
+	ctx := tenant.WithScope(t.Context(), tenant.Scope{OrgID: org})
+	srv := &Server{ghOpts: github.Options{Context: ctx, TokenSource: func() (string, error) { return "ghs_app", nil }, Cache: store.ForOrg(org)}, githubCache: store}
 	srv.SetOrg(org, db)
 	srv.SetHostedMode(true)
 	srv.SetHostedWorkspaces(HostedWorkspaces{DB: db, Sources: &sandbox.Sources{
@@ -185,11 +187,12 @@ func (h *hostedLanding) linkRun(t *testing.T, todo uuid.UUID, setup, head string
 	repository, err := native.NewRepository(h.db)
 	require.NoError(t, err)
 	issues := repository.ForOrg(h.org)
-	issue, err := issues.GetIssue(context.Background(), todo)
+	ctx := tenant.WithScope(t.Context(), tenant.Scope{OrgID: h.org})
+	issue, err := issues.GetIssue(ctx, todo)
 	require.NoError(t, err)
-	runs, err := issues.ListPromptRuns(context.Background(), todo)
+	runs, err := issues.ListPromptRuns(ctx, todo)
 	require.NoError(t, err)
-	_, err = issues.LinkPromptRun(context.Background(), todo, promptRun, native.StepRun, len(runs), issue.Version, "test")
+	_, err = issues.LinkPromptRun(ctx, todo, promptRun, native.StepRun, len(runs), issue.Version, "test")
 	require.NoError(t, err)
 }
 
@@ -449,6 +452,7 @@ func TestHostedPRTodosFindTheWorkspaceFromThePullRequest(t *testing.T) {
 }
 
 func TestHostedPRLinksReadThroughTheOrgsApp(t *testing.T) {
+	useHostedTenancy(t)
 	db, store, org := openOrgDB(t)
 	creator, member := uuid.New(), uuid.New()
 	for name, id := range map[string]uuid.UUID{"ada": creator, "grace": member} {
@@ -468,7 +472,8 @@ func TestHostedPRLinksReadThroughTheOrgsApp(t *testing.T) {
 	t.Cleanup(api.Close)
 	t.Setenv("GITHUB_API_URL", api.URL)
 	// As serve gives each organization, its GitHub calls use its own cache, never the shared one.
-	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }, Cache: store.ForOrg(org)}, githubCache: store}
+	ctx := tenant.WithScope(t.Context(), tenant.Scope{OrgID: org})
+	srv := &Server{ghOpts: github.Options{Context: ctx, TokenSource: func() (string, error) { return "ghs_app", nil }, Cache: store.ForOrg(org)}, githubCache: store}
 	srv.SetOrg(org, db)
 	srv.SetHostedMode(true)
 	srv.SetHostedWorkspaces(HostedWorkspaces{DB: db, Sources: &sandbox.Sources{DataDir: dataDir}})
@@ -499,6 +504,7 @@ func TestHostedPRLinksReadThroughTheOrgsApp(t *testing.T) {
 }
 
 func TestAHostedRunOfAnAzureRepositoryLandsThroughItsConnection(t *testing.T) {
+	useHostedTenancy(t)
 	db, store, org := openOrgDB(t)
 	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "local_kms://"+base64.URLEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))
 	h := &hostedLanding{db: db, org: org, creator: uuid.New(), member: uuid.New(), work: t.TempDir()}

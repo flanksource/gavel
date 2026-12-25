@@ -3,6 +3,7 @@ package tenant
 
 import (
 	"context"
+	"io/fs"
 	"testing"
 
 	"github.com/google/uuid"
@@ -30,6 +31,15 @@ func TestHostedScopeRequired(t *testing.T) {
 	org := Scope{OrgID: uuid.New()}
 	if s, err := FromContext(WithScope(ctx, org)); err != nil || s != org {
 		t.Fatalf("scoped system job: %+v, %v", s, err)
+	}
+	user := uuid.New()
+	member := Scope{OrgID: org.OrgID, UserID: &user, Role: "org:member"}
+	request := WithScope(ctx, member)
+	if got, err := ForPartition(request, org.OrgID); err != nil || Current(got) != member {
+		t.Fatalf("partition read lost the member: %v", err)
+	}
+	if _, err := ForPartition(request, uuid.New()); err != fs.ErrPermission {
+		t.Fatalf("cross-organization read: %v", err)
 	}
 }
 

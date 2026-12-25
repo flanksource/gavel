@@ -140,6 +140,41 @@ var _ = Describe("PR detail refresh policy", func() {
 		Expect(requests.Load()).To(Equal(int32(1)))
 	})
 
+	It("refreshes a hosted PR through the collection scheduler without a request", func(ctx SpecContext) {
+		useHostedTenancy(GinkgoT())
+		GinkgoT().Setenv("GAVEL_DB", "off")
+		now := time.Now().UTC().Truncate(time.Second)
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, `{"data":{"r0":{"pullRequest":{"number":1,"title":"Scheduled update","state":"MERGED","headRefOid":"head","updatedAt":%q}}}}`, now.Format(time.RFC3339))
+		}))
+		DeferCleanup(api.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
+		store, err := listcache.OpenStore(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(store.Close)
+		listings := &Listings{}
+		listings.PRs, err = openPRListing(ctx, store, listings)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(listings.Close)
+		org := uuid.New()
+		server := &Server{hosted: true, org: org}
+		server.SetListings(ctx, listings)
+		opts := github.Options{Token: "test-token", Cache: (&ghcache.Store{}).ForOrg(org)}
+		syncer := NewDetailSyncer(server, nil, opts)
+		syncer.SetSources(func(context.Context) ([]PRDetailSource, error) {
+			return []PRDetailSource{{Repos: []string{"acme/app"}, Options: opts}}, nil
+		})
+		server.SetDetailSyncer(syncer)
+		item := github.PRListItem{Repo: "acme/app", Number: 1, State: "OPEN", HeadSHA: "head", UpdatedAt: now}
+		Expect(server.writePRListing(ctx, org, github.PRSearchResults{item}, false)).To(Succeed())
+		key := listcache.Key(org, prKey(item))
+		Expect(listings.PRs.Touch(ctx, key)).To(Succeed())
+		Eventually(func() string {
+			row, _ := listings.PRs.PeekL0(key)
+			return row.Title
+		}, 15*time.Second, 100*time.Millisecond).Should(Equal("Scheduled update"))
+	})
+
 	It("refreshes active PRs and runs, expires viewer renewals and stops terminal and historical records", func() {
 		now := time.Now()
 		summary := PRRow{PRListItem: github.PRListItem{State: "OPEN", UpdatedAt: now.Add(-time.Hour)}}
@@ -170,6 +205,7 @@ var _ = Describe("PR detail refresh policy", func() {
 	})
 
 	It("rejects a hosted detail request outside the organization's repositories before reading GitHub", func() {
+		useHostedTenancy(GinkgoT())
 		server := &Server{hosted: true}
 		var tokenReads atomic.Int32
 		syncer := NewDetailSyncer(server, nil, github.Options{})
@@ -187,6 +223,7 @@ var _ = Describe("PR detail refresh policy", func() {
 	})
 
 	It("keeps connection PRs in the hosted listing without sending them to GitHub", func(ctx SpecContext) {
+		useHostedTenancy(GinkgoT())
 		store, err := listcache.OpenStore(ctx, "")
 		Expect(err).NotTo(HaveOccurred())
 		listings := &Listings{}
@@ -212,6 +249,7 @@ var _ = Describe("PR detail refresh policy", func() {
 	})
 
 	It("fences hosted details from a former installation and resets the feed when grants change", func(ctx SpecContext) {
+		useHostedTenancy(GinkgoT())
 		store, err := listcache.OpenStore(ctx, "")
 		Expect(err).NotTo(HaveOccurred())
 		listings := &Listings{}

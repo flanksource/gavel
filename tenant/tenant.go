@@ -5,6 +5,7 @@ package tenant
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"sync/atomic"
 
 	"github.com/google/uuid"
@@ -43,6 +44,25 @@ func SetHosted(on bool) { hosted.Store(on) }
 func Hosted() bool { return hosted.Load() }
 
 var ErrMissingScope = errors.New("the request has no organization")
+
+// ForPartition scopes a hosted background read to its cache partition. Never
+// replace a request's identity or let it read another organization's partition.
+func ForPartition(ctx context.Context, org uuid.UUID) (context.Context, error) {
+	if !Hosted() {
+		return ctx, nil
+	}
+	if _, ok := ctx.Value(scopeKey{}).(Scope); !ok {
+		ctx = WithScope(ctx, Scope{OrgID: org})
+	}
+	scope, err := FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if scope.OrgID != org {
+		return nil, fs.ErrPermission
+	}
+	return ctx, nil
+}
 
 // FromContext defaults to Local only for the CLI and unauthenticated server.
 func FromContext(ctx context.Context) (Scope, error) {

@@ -26,6 +26,7 @@ func measuredUsageView(t *testing.T) (*missioncontroltest.Server, *missioncontro
 }
 
 func TestOrganizationAdminsSeeTheirOrganizationsMeasuredUse(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	mc, source := measuredUsageView(t)
 	srv := &Server{}
@@ -46,6 +47,7 @@ func TestOrganizationAdminsSeeTheirOrganizationsMeasuredUse(t *testing.T) {
 }
 
 func TestMeasuredUseSaysWhyItIsMissing(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	_, source := measuredUsageView(t)
 	for _, test := range []struct {

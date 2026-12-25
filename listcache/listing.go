@@ -122,12 +122,21 @@ func Open[T any](ctx context.Context, store *Store, spec Spec[T]) (*Listing[T], 
 		Prewarm: spec.Prewarm,
 		OnError: func(err error) { logger.Warnf("listing %s cache: %v", spec.Name, err) },
 	}
+	// Clicky's scheduler supplies the partition but has no request context.
+	sourceContext := func(ctx context.Context, name string) (context.Context, uuid.UUID, error) {
+		org, err := uuid.Parse(name)
+		if err != nil {
+			return nil, uuid.Nil, fmt.Errorf("listing %s: scope %q is not an organization: %w", spec.Name, name, err)
+		}
+		ctx, err = tenant.ForPartition(ctx, org)
+		return ctx, org, err
+	}
 	if spec.SourceMany != nil {
 		opts.SourceMany = func(ctx context.Context, scope string, ids []string) ([]T, error) {
 			prefix, _, _ := strings.Cut(scope, "/")
-			org, err := uuid.Parse(prefix)
+			ctx, org, err := sourceContext(ctx, prefix)
 			if err != nil {
-				return nil, fmt.Errorf("listing %s: invalid scope %q: %w", spec.Name, scope, err)
+				return nil, err
 			}
 			rows, err := spec.SourceMany(ctx, org, ids)
 			if err != nil {
@@ -144,10 +153,10 @@ func Open[T any](ctx context.Context, store *Store, spec Spec[T]) (*Listing[T], 
 	if spec.Source != nil {
 		opts.Source = func(ctx context.Context, k collection.Key) (T, error) {
 			name, _, _ := strings.Cut(k.Scope, "/")
-			org, err := uuid.Parse(name)
+			ctx, org, err := sourceContext(ctx, name)
 			if err != nil {
 				var zero T
-				return zero, fmt.Errorf("listing %s: scope %q is not an organization: %w", spec.Name, k.Scope, err)
+				return zero, err
 			}
 			row, err := spec.Source(ctx, org, k.ID)
 			if err == nil && scopeOf(row) != k.Scope {
@@ -163,9 +172,9 @@ func Open[T any](ctx context.Context, store *Store, spec Spec[T]) (*Listing[T], 
 		}
 		changed := func(ctx context.Context, scope string, since time.Time) ([]T, error) {
 			name, owner, _ := strings.Cut(scope, "/user/")
-			org, err := uuid.Parse(name)
+			ctx, org, err := sourceContext(ctx, name)
 			if err != nil {
-				return nil, fmt.Errorf("listing %s: scope %q is not an organization: %w", spec.Name, scope, err)
+				return nil, err
 			}
 			rows, err := w.Changed(ctx, WindowRequest{Org: org, PrivateOwner: owner, Since: since})
 			if err != nil || spec.PrivateOwner == nil || org == tenant.LocalOrgID {

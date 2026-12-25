@@ -35,6 +35,7 @@ type authFixture struct {
 }
 
 func newAuthFixture() authFixture {
+	useHostedTenancy(GinkgoT())
 	GinkgoHelper()
 	handle := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_prui_auth"})
 	GinkgoT().Setenv(database.EnvDSN, handle.DSN())

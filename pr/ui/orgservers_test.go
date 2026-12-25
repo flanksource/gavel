@@ -28,7 +28,14 @@ type orgServersFixture struct {
 	fail    error
 }
 
+func useHostedTenancy(t interface{ Cleanup(func()) }) {
+	previous := tenant.Hosted()
+	tenant.SetHosted(true)
+	t.Cleanup(func() { tenant.SetHosted(previous) })
+}
+
 func newOrgServersFixture(t *testing.T) *orgServersFixture {
+	useHostedTenancy(t)
 	f := &orgServersFixture{now: time.Now(), built: map[uuid.UUID][]context.Context{}}
 	f.servers = NewOrgServers(func(ctx context.Context, scope tenant.Scope) (*Server, error) {
 		f.mu.Lock()
@@ -81,8 +88,6 @@ func TestOrgServersBuildsOneServerPerOrg(t *testing.T) {
 }
 
 func TestOrgServersRefusesARequestWithoutAnOrg(t *testing.T) {
-	tenant.SetHosted(true)
-	t.Cleanup(func() { tenant.SetHosted(false) })
 	f := newOrgServersFixture(t)
 	rec := httptest.NewRecorder()
 	f.servers.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))

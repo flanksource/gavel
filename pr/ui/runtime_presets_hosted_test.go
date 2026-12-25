@@ -23,6 +23,7 @@ import (
 )
 
 func TestHostedRuntimePresetRoutes(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	captain, err := captaindb.Use(db)
 	require.NoError(t, err)
@@ -98,6 +99,7 @@ func TestHostedRuntimePresetRoutes(t *testing.T) {
 }
 
 func TestHostedRuntimePresetKeyRoutes(t *testing.T) {
+	useHostedTenancy(t)
 	useModelKeyKeeper(t)
 	db, _, org := openOrgDB(t)
 	keys := modelkeys.Store{DB: db}
@@ -159,6 +161,7 @@ func TestHostedRuntimePresetKeyRoutes(t *testing.T) {
 }
 
 func TestHostedRuntimePresetsRunAnOpenRouterModelAlone(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	srv := &Server{}
 	srv.SetOrg(org, db)
