@@ -213,7 +213,7 @@ func (s *Server) hostedActionSpecs(ctx context.Context, repo sandbox.Repo, reque
 	}
 	group := uuid.New()
 	spec.Group = &group
-	specs := make([]sandbox.RunSpec, 0, len(cells)+1)
+	var specs []sandbox.RunSpec
 	for _, cell := range cells {
 		run := spec
 		run.Cell, run.Args = cell, []string{"--cell", cell}
