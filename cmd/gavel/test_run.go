@@ -251,8 +251,7 @@ func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (
 	if !opts.SkipHooks && len(gavelCfg.Pre) > 0 {
 		if err := runPushHooksReportingUI(opts.WorkDir, gavelCfg.Pre, "pre"); err != nil {
 			if opts.UI {
-				// Flush final hook state to the UI before bailing.
-				publishHookSnapshotToUI()
+				uiServer.MarkDone()
 			}
 			return nil, err
 		}

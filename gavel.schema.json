@@ -5423,6 +5423,11 @@
                     },
                     "type": "array"
                   },
+                  "links": {
+                    "default": true,
+                    "description": "Sync the sibling checkouts the workspace links to (go.work use/replace, package.json link:/file: refs, node_modules symlinks) beside it on the runner, with their uncommitted changes. false builds against the released versions.",
+                    "type": "boolean"
+                  },
                   "mode": {
                     "default": "auto",
                     "description": "auto uses rsync when both ends have it, else git when the runner has git and the workspace is a git repository. ssh runners sync with git only.",
