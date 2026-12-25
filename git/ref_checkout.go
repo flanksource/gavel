@@ -90,8 +90,8 @@ func (c *RefCheckout) Path(path string) (string, error) {
 	return inside, nil
 }
 
-// relative is path from the repository's root. Only the symlinks that lead to the root are
-// resolved: one inside the repository may lead elsewhere in another commit.
+// relative is path from the repository's root. Only the symlinks that lead into the repository are
+// resolved: one inside it may lead elsewhere in another commit.
 func (c *RefCheckout) relative(path string) (string, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -101,35 +101,26 @@ func (c *RefCheckout) relative(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for root := path; ; root = filepath.Dir(root) {
-		if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved == repo {
-			return filepath.Rel(root, path)
+	// The topmost directory of path that is in the repository; what follows it is the commit's.
+	relative := ""
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			if fromRepo, err := filepath.Rel(repo, resolved); err == nil && filepath.IsLocal(fromRepo) {
+				rest, err := filepath.Rel(dir, path)
+				if err != nil {
+					return "", err
+				}
+				relative = filepath.Join(fromRepo, rest)
+			}
 		}
-		if filepath.Dir(root) == root {
+		if filepath.Dir(dir) == dir {
 			break
 		}
 	}
-	// A symlink outside the repository can lead to a directory below its root.
-	original, err := evalExisting(path)
-	if err != nil {
-		return "", err
-	}
-	relative, err := filepath.Rel(repo, original)
-	if err != nil || !filepath.IsLocal(relative) {
+	if relative == "" {
 		return "", fmt.Errorf("%s is outside the repository %s", path, c.Repo)
 	}
 	return relative, nil
-}
-
-// evalExisting resolves the symlinks of the part of path that exists.
-func evalExisting(path string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if parent := filepath.Dir(path); errors.Is(err, os.ErrNotExist) && parent != path {
-		if resolved, err = evalExisting(parent); err == nil {
-			resolved = filepath.Join(resolved, filepath.Base(path))
-		}
-	}
-	return resolved, err
 }
 
 // Close removes the worktree and what was fetched for it. It outlives the run's context, which may
