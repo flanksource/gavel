@@ -217,6 +217,10 @@ func (s *Server) hostedActionSpecs(ctx context.Context, repo sandbox.Repo, reque
 	for _, cell := range cells {
 		run := spec
 		run.Cell, run.Args = cell, []string{"--cell", cell}
+		if request.Action == hostedActionVerify {
+			// The lint run below lints for every cell, whatever test.options.lint says.
+			run.Args = append(run.Args, "--lint=false")
+		}
 		specs = append(specs, run)
 	}
 	if request.Action == hostedActionVerify {

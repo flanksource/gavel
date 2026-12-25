@@ -146,6 +146,25 @@ var _ = Describe("runs on a git ref", func() {
 		Expect(stdout).To(ContainSubstring("Lint summary"))
 	})
 
+	DescribeTable("leaves out what .gavel.yaml says about changes and fixes", func(config string, args ...string) {
+		Expect(os.WriteFile(filepath.Join(repo.clone, ".gavel.yaml"), []byte(config), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(repo.clone, "bad.json"), []byte("{\n"), 0o644)).To(Succeed())
+		repo.git(repo.clone, "add", "-A")
+		repo.git(repo.clone, "commit", "-qm", "options")
+		stdout, stderr, code := repo.run(nil, args...)
+		Expect(code).NotTo(Equal(0), stdout+stderr)
+		Expect(stdout).To(ContainSubstring("bad.json"), stderr)
+		if args[0] == "verify" {
+			Expect(stdout).To(ContainSubstring("passed: 1"), stderr)
+		}
+		repo.expectNothingLeft()
+	},
+		Entry("tests", "test: {options: {changed: true}}\n", "verify"),
+		Entry("linters of a verify", "lint: {options: {changed: true}}\n", "verify"),
+		Entry("changed files", "lint: {options: {changed: true}}\n", "lint", "--ref", "HEAD"),
+		Entry("AI fixes", "lint: {options: {ai-fix: true, 'yes': true}}\n", "lint", "--ref", "HEAD"),
+	)
+
 	It("checks the host configuration of a commit that a later one reverted", func() {
 		config := filepath.Join(repo.clone, ".gavel.yaml")
 		original, err := os.ReadFile(config)

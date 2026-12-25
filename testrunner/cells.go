@@ -292,11 +292,18 @@ func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]strin
 		return false, err
 	}
 	all := maps.Clone(packagesByFramework)
+	// Dealt out over all frameworks at once: a package with Go and Ginkgo tests runs as one.
+	unclaimed := map[string]bool{}
+	for _, packages := range packagesByFramework {
+		for _, pkg := range packages {
+			if !o.scope.claims(o.absolute(pkg)) {
+				unclaimed[pkg] = true
+			}
+		}
+	}
+	taken := o.scope.takes(root+"\x00packages", slices.Collect(maps.Keys(unclaimed)))
 	for framework, packages := range packagesByFramework {
-		own := slices.DeleteFunc(slices.Clone(packages), func(pkg string) bool {
-			return o.scope.claims(o.absolute(pkg))
-		})
-		own = o.scope.takes(root+"\x00"+string(framework), own)
+		own := slices.DeleteFunc(slices.Clone(packages), func(pkg string) bool { return !slices.Contains(taken, pkg) })
 		if len(own) != len(packages) {
 			// The batch must name its packages rather than test ./...
 			o.configurationScoped = true
