@@ -164,6 +164,17 @@ var _ = Describe("test cells", func() {
 		Expect(ran).To(Equal([]string{"TestOnly"}))
 	})
 
+	It("fails a shard of a suite that has no tests at all", func() {
+		for _, opts := range []RunOptions{{Shard: "1/2"}, {Cell: "shard=2/2"}} {
+			write(".gavel.yaml", "test: {shards: 2}\n")
+			if opts.Shard != "" {
+				write(".gavel.yaml", "test: {}\n")
+			}
+			_, err := run(opts)
+			Expect(err).To(MatchError(ErrNoTestsExecuted))
+		}
+	})
+
 	It("shards every combination with --shard", func() {
 		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a, b]}}}\n")
 		pkg("one", "TestOne", "")

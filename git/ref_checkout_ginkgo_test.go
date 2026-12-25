@@ -95,9 +95,25 @@ var _ = Describe("CheckoutRef", func() {
 		Entry("an option", "--upload-pack=touch", "--upload-pack"),
 	)
 
-	It("doesn't wait for what a hook leaves running", func() {
-		hook := filepath.Join(clone, ".git", "hooks", "post-checkout")
-		Expect(os.WriteFile(hook, []byte("#!/bin/sh\nsleep 20 &\n"), 0o755)).To(Succeed())
+	It("runs no hook, neither the repository's nor the commit's", func() {
+		marker := filepath.Join(filepath.Dir(clone), "hooked")
+		hook := []byte("#!/bin/sh\ntouch " + marker + "\n")
+		Expect(os.WriteFile(filepath.Join(clone, ".git", "hooks", "post-checkout"), hook, 0o755)).To(Succeed())
+		Expect(checkout("HEAD").Close()).To(Succeed())
+		Expect(marker).NotTo(BeAnExistingFile())
+
+		Expect(os.Mkdir(filepath.Join(clone, "hooks"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(clone, "hooks", "post-checkout"), hook, 0o755)).To(Succeed())
+		runGit(clone, "add", "hooks")
+		runGit(clone, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "hooks")
+		runGit(clone, "config", "core.hooksPath", "hooks")
+		Expect(checkout("HEAD").Close()).To(Succeed())
+		Expect(marker).NotTo(BeAnExistingFile())
+	})
+
+	It("doesn't wait for what a filter leaves running", func() {
+		runGit(clone, "config", "filter.slow.smudge", "sleep 20 >&2 & cat")
+		Expect(os.WriteFile(filepath.Join(clone, ".git", "info", "attributes"), []byte("* filter=slow\n"), 0o644)).To(Succeed())
 		started := time.Now()
 		Expect(checkout("HEAD").Close()).To(Succeed())
 		Expect(time.Since(started)).To(BeNumerically("<", 15*time.Second))

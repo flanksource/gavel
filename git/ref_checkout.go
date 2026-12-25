@@ -117,8 +117,10 @@ func (c *RefCheckout) Close() error {
 // directory it runs in. A git hook has them set to the caller's.
 var RepositoryEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"}
 
+// gitRun runs git without hooks: a relative core.hooksPath would run the ones of the commit being
+// checked out, and nothing here is the user's own checkout or commit.
 func gitRun(ctx context.Context, dir string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
@@ -126,9 +128,9 @@ func gitRun(ctx context.Context, dir string, args ...string) error {
 	})
 	// A missing credential must fail the fetch rather than wait for someone to type one.
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
-	// A hook outlives the git it is killed with and holds the output open.
+	// A filter outlives the git it is killed with and holds the output open.
 	cmd.WaitDelay = time.Second
-	// ErrWaitDelay is a git that succeeded and left something, such as a hook's daemon, running.
+	// ErrWaitDelay is a git that succeeded and left something, such as a filter's daemon, running.
 	if out, err := cmd.CombinedOutput(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return fmt.Errorf("git %s in %s: %w: %s", args[0], dir, err, strings.TrimSpace(string(out)))
 	}

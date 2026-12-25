@@ -192,17 +192,17 @@ var _ = Describe("runs on a git ref", func() {
 	})
 
 	It("removes the checkout when it is stopped before the run starts", func() {
-		hook := filepath.Join(repo.clone, ".git", "hooks", "post-checkout")
-		Expect(os.WriteFile(hook, []byte("#!/bin/sh\ntouch checking-out\nsleep 60\n"), 0o755)).To(Succeed())
+		marker := filepath.Join(GinkgoT().TempDir(), "checking-out")
+		repo.git(repo.clone, "config", "filter.slow.smudge", "touch "+marker+"; sleep 60; cat")
+		Expect(os.WriteFile(filepath.Join(repo.clone, ".git", "info", "attributes"), []byte("* filter=slow\n"), 0o644)).To(Succeed())
 		cmd := repo.gavel(nil, "verify")
 		Expect(cmd.Start()).To(Succeed())
-		Eventually(func() ([]string, error) {
-			return filepath.Glob(filepath.Join(filepath.Dir(repo.clone), ".clone-*", "checking-out"))
-		}, "20s").Should(HaveLen(1))
+		Eventually(marker, "20s").Should(BeAnExistingFile())
 		interrupted := time.Now()
 		Expect(cmd.Process.Signal(os.Interrupt)).To(Succeed())
 		Expect(cmd.Wait()).NotTo(Succeed())
 		Expect(time.Since(interrupted)).To(BeNumerically("<", mcpStopDelay), "an MCP server kills a call that takes longer to stop")
+		Expect(os.Remove(filepath.Join(repo.clone, ".git", "info", "attributes"))).To(Succeed())
 		repo.expectNothingLeft()
 	})
 
