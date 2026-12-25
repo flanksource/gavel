@@ -11,5 +11,8 @@ name="shadow_${$}_${RANDOM}${RANDOM}"
 psql --quiet --no-psqlrc -v ON_ERROR_STOP=1 "$SHADOW_SERVER_URL/postgres" -c "CREATE DATABASE $name" >/dev/null
 export SQLGLOT_SHADOW_DATABASE_URL="$SHADOW_SERVER_URL/$name?sslmode=disable"
 
+# Tests that run go themselves must not inherit -exec: it turns off go's test cache.
+unset GOFLAGS
+
 # exec, so the signal go test sends on a timeout reaches the test binary.
 exec "$@"
