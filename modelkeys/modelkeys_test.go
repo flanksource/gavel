@@ -14,6 +14,7 @@ import (
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -42,9 +43,9 @@ type fixture struct {
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
-	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_modelkeys"}).DSN()
+	dsn := commonsdbtest.ForT(t, databasetest.Migrated("gavel_modelkeys")).DSN()
 	t.Setenv(database.EnvDSN, dsn)
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	db := opened.Gorm()

@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/gavel/connections"
 	"github.com/flanksource/gavel/forge"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,8 +104,8 @@ const unavailableKeeper = "local_kms://unavailable"
 func catalog(t *testing.T) *gorm.DB {
 	t.Helper()
 	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "local_kms://"+base64.URLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_forge"}).DSN())
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_forge")).DSN())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	return opened.Gorm()
