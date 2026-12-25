@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	commonsgit "github.com/flanksource/commons-db/git"
 )
 
 // RefCheckout is a temporary detached worktree of one commit, so tests and linters can run on a ref
@@ -49,10 +51,15 @@ func CheckoutRef(ctx context.Context, dir, ref string) (_ *RefCheckout, err erro
 		}
 	}
 	checkout.Dir = filepath.Join(filepath.Dir(checkout.Repo), fmt.Sprintf(".%s-%s-%s", filepath.Base(checkout.Repo), checkout.SHA[:12], suffix))
-	if err := gitRun(ctx, checkout.Repo, "worktree", "add", "--quiet", "--detach", checkout.Dir, checkout.SHA); err != nil {
+	// A successful checkout can leave a smudge filter holding Git's output pipe open.
+	if err := commonsgit.AddLocalWorktree(ctx, checkout.worktree()); err != nil && (!errors.Is(err, exec.ErrWaitDelay) || ctx.Err() != nil) {
 		return nil, errors.Join(fmt.Errorf("check out %s: %w", ref, err), checkout.Close())
 	}
 	return checkout, nil
+}
+
+func (c *RefCheckout) worktree() commonsgit.LocalWorktreeOptions {
+	return commonsgit.LocalWorktreeOptions{Repository: c.Repo, Path: c.Dir, Commit: c.SHA}
 }
 
 // IsHead reports whether the commit is the one the original checkout has checked out.
@@ -101,11 +108,7 @@ func (c *RefCheckout) Close() error {
 	defer cancel()
 	var errs []error
 	if c.Dir != "" {
-		if _, err := os.Stat(c.Dir); err == nil {
-			// A test run leaves untracked files behind, which only a forced removal deletes, and an
-			// interrupted checkout a lock, which takes a second --force.
-			errs = append(errs, gitRun(ctx, c.Repo, "worktree", "remove", "--force", "--force", c.Dir))
-		}
+		errs = append(errs, commonsgit.RemoveLocalWorktree(ctx, c.worktree()))
 	}
 	if c.fetched != "" {
 		errs = append(errs, gitRun(ctx, c.Repo, "update-ref", "-d", c.fetched))
