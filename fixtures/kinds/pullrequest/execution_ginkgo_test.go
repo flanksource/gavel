@@ -66,7 +66,7 @@ func installPR(p *localPR) {
 }
 func run(ctx context.Context, dir, source string, opts fixtures.RunOptions) []fixtures.FixtureResult {
 	GinkgoHelper()
-	file, err := fixtures.ParseFixtureDocuments(filepath.Join(dir, "pr.fixture.yaml"), []byte(source))
+	file, err := fixtures.ParseFixtureDocuments(filepath.Join(dir, "pr.fixture.yaml"), []byte(source), fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	opts.WorkDir = dir
 	results, _, err := fixtures.RunNodes(ctx, []*fixtures.FixtureNode{file}, opts)
@@ -182,7 +182,7 @@ steps:
 		if strings.HasPrefix(source, "{") {
 			pass(run(context.Background(), dir, source, fixtures.RunOptions{}))
 		} else {
-			file, err := fixtures.ParseMarkdownContentWithTree("test.md", source, dir, nil)
+			file, err := fixtures.ParseMarkdownContentWithTree("test.md", source, dir, nil, fixtures.ParseOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, fixtures.RunOptions{WorkDir: dir})
 			Expect(err).NotTo(HaveOccurred())

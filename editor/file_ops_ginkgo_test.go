@@ -59,14 +59,14 @@ var _ = Describe("File operations", func() {
 		It("seeds a Markdown fixture gavel fixtures parses into a test", func() {
 			doc, err := store.Create(filepath.Join(dir, "smoke.fixture.md"), "fixture-markdown")
 			Expect(err).NotTo(HaveOccurred())
-			tree, err := fixtures.ParseMarkdownFixturesWithTree(doc.Path)
+			tree, err := fixtures.ParseMarkdownFixturesWithTree(doc.Path, fixtures.ParseOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tree.GetAllTests()).To(HaveLen(1))
 		})
 		It("seeds a YAML fixture gavel fixtures parses into its exec step", func() {
 			doc, err := store.Create(filepath.Join(dir, "smoke.fixture.yaml"), "fixture-yaml")
 			Expect(err).NotTo(HaveOccurred())
-			node, err := fixtures.ParseFixtureFile(doc.Path)
+			node, err := fixtures.ParseFixtureFile(doc.Path, fixtures.ParseOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(node.GetAllTests()).To(HaveLen(1))
 		})

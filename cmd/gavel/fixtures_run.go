@@ -12,6 +12,7 @@ import (
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
+	"github.com/flanksource/gavel/cmd/gavel/fixtureargs"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
 	"github.com/flanksource/gavel/internal/yamldiag"
@@ -111,6 +112,12 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	if err != nil {
 		return err
 	}
+	// Fixture paths on the command line resolve against the process cwd, not
+	// --work-dir, so relative --include paths do too.
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("working directory: %w", err)
+	}
 	runnerOpts := fixtures.RunnerOptions{
 		Params:         resumed.withParams(params),
 		TraceArchive:   archive,
@@ -118,6 +125,8 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 		Args:           runtimeArgs,
 		Context:        cmd.Context(),
 		Paths:          args,
+		Includes:       fixtureargs.AbsoluteIncludes(fixturesIncludes, cwd),
+		IncludesOrigin: "--" + fixtureargs.IncludeFlag,
 		ResolveSpec:    fixtureSpecResolver(wd, cfg),
 		Format:         clicky.Flags.ResolveFormat(),
 		NoColor:        clicky.Flags.NoColor,

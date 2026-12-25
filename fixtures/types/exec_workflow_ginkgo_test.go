@@ -102,7 +102,7 @@ steps:
       printf '%s\n' '::progress::2/2' '::status::Staged' >&2
     cel: json.status == 'staged'
 `), 0o600)).To(Succeed())
-		file, err := fixtures.ParseFixtureFile(path)
+		file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		release := make(chan struct{})
 		var releaseOnce sync.Once

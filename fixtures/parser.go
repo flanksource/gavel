@@ -28,6 +28,9 @@ func ParseMarkdownFixtures(fixtureFilePath string) ([]FixtureNode, error) {
 	}
 	if frontMatter != nil {
 		frontMatter.CleanMetadata()
+		if len(frontMatter.Include) > 0 || len(frontMatter.Hooks) > 0 {
+			return nil, fmt.Errorf("%s: front-matter include:/hooks: need the tree parser (ParseMarkdownFixturesWithTree)", fixtureFilePath)
+		}
 	}
 
 	// If we have content after front-matter, parse that
@@ -289,16 +292,22 @@ func GetFixtureByName(fixtures []FixtureTest, name string) *FixtureTest {
 
 // ParseFixtureForTest parses a fixture file and returns the parsed structure
 // without executing any commands. Used for validating parsing logic in tests.
-func ParseFixtureForTest(filePath string) (*FixtureNode, error) {
-	return ParseMarkdownFixturesWithTree(filePath)
+func ParseFixtureForTest(filePath string, opts ParseOptions) (*FixtureNode, error) {
+	return ParseMarkdownFixturesWithTree(filePath, opts)
 }
 
 // ParseMarkdownContentWithTree parses markdown content into a fixture tree.
 // It is used by callers whose fixture source is not a local file, such as
-// issue bodies fetched from external task providers.
-func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *FrontMatter) (*FixtureNode, error) {
+// issue bodies fetched from external task providers. opts.Includes and the
+// front matter's include: are merged under the front matter (resolveMarkdownIncludes),
+// and its hooks are lowered onto every row (lowerMarkdownHooks).
+func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *FrontMatter, opts ParseOptions) (*FixtureNode, error) {
 	if sourceDir == "" {
 		sourceDir = "."
+	}
+	frontMatter, err := resolveMarkdownIncludes(name, sourceDir, frontMatter, opts)
+	if err != nil {
+		return nil, err
 	}
 	fileTree := &FixtureNode{
 		Name:     name,
@@ -332,12 +341,17 @@ func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *
 	if err := expandGlobInRows(fileTree, sourceDir); err != nil {
 		return nil, fmt.Errorf("expand row globs: %w", err)
 	}
+	if frontMatter != nil {
+		if err := lowerMarkdownHooks(fileTree, frontMatter.Hooks); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
 
 	return fileTree, nil
 }
 
 // ParseMarkdownFixturesWithTree parses markdown files into a hierarchical tree structure
-func ParseMarkdownFixturesWithTree(filePath string) (*FixtureNode, error) {
+func ParseMarkdownFixturesWithTree(filePath string, opts ParseOptions) (*FixtureNode, error) {
 	// Get the directory containing the fixture file
 	sourceDir := filepath.Dir(filePath)
 
@@ -368,7 +382,7 @@ func ParseMarkdownFixturesWithTree(filePath string) (*FixtureNode, error) {
 		content = strings.Join(lines, "\n")
 	}
 
-	fileTree, err := ParseMarkdownContentWithTree(filepath.Base(filePath), content, sourceDir, frontMatter)
+	fileTree, err := ParseMarkdownContentWithTree(filepath.Base(filePath), content, sourceDir, frontMatter, opts)
 	if err != nil {
 		return nil, err
 	}

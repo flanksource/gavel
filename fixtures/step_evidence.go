@@ -41,6 +41,11 @@ type stepEvidence struct {
 	details             map[string]any
 	command, cwd        string
 
+	// scope is the fixture scope whose `::add-mask::` values the record hides;
+	// outputs and state are what `::set-output` and `::save-state` reported.
+	scope          *StepScope
+	outputs, state map[string]string
+
 	lines    [2]evidenceLine
 	filter   workflowFilter
 	groups   []string
@@ -74,6 +79,7 @@ func (s *StepContext) recorder() *stepEvidence {
 	if s.evidence == nil {
 		s.evidence = newStepEvidence(context.Background(), s.Opts.Progress)
 	}
+	s.evidence.bindScope(s.Scope)
 	return s.evidence
 }
 
@@ -193,7 +199,7 @@ func (e *stepEvidence) applyFindingsLocked(result FixtureResult) FixtureResult {
 		result.Children = append(result.Children, ViolationNode(v))
 	}
 	if len(e.failures) > 0 {
-		return result.Errorf(errors.Join(e.failures...), "workflow commands")
+		return e.maskResult(result.Errorf(errors.Join(e.failures...), "workflow commands"))
 	}
 	completed := isPassingStatus(result.Status) || result.Status == task.StatusWarning
 	switch status := FindingsStatus(errorCount, warnCount); {
@@ -204,7 +210,7 @@ func (e *stepEvidence) applyFindingsLocked(result FixtureResult) FixtureResult {
 		result.Status = status
 		result.Error = fmt.Sprintf("%d warning finding(s)", warnCount)
 	}
-	return result
+	return e.maskResult(result)
 }
 
 func (e *stepEvidence) output() task.OutputSnapshot {
@@ -297,7 +303,9 @@ func (e *stepEvidence) scanLocked(stderr bool, p []byte, final bool) (logged []b
 	line.pending = append(line.pending, p...)
 	for len(line.pending) > 0 {
 		newline := bytes.IndexByte(line.pending, '\n')
-		if line.plain || !mayBeWorkflowCommand(line.pending) {
+		// With masks registered a line is held to its newline, so a value
+		// split across writes is still found.
+		if !e.scope.hasMasks() && (line.plain || !mayBeWorkflowCommand(line.pending)) {
 			if newline < 0 {
 				keep(line.pending)
 				line.pending, line.plain = line.pending[:0], true
@@ -314,7 +322,7 @@ func (e *stepEvidence) scanLocked(stderr bool, p []byte, final bool) (logged []b
 		if newline < 0 {
 			end, next = len(line.pending), len(line.pending)
 		}
-		parsed := e.filter.line(string(line.pending[:end]))
+		parsed := e.preprocessLocked(e.filter.line(string(line.pending[:end])))
 		if !parsed.Drop {
 			buffer.WriteString(parsed.Text)
 			buffer.Write(line.pending[end:next])
@@ -324,7 +332,7 @@ func (e *stepEvidence) scanLocked(stderr bool, p []byte, final bool) (logged []b
 		if held := e.log.Bytes(); parsed.isCommand() && len(held) > 0 && held[len(held)-1] != '\n' {
 			record([]byte{'\n'})
 		}
-		record(line.pending[:next])
+		record(maskedLines(e.scope, line.pending[:next]))
 		if parsed.Err != nil {
 			e.findings, found = append(e.findings, invalidWorkflowCommand(parsed.Err)), true
 		} else if parsed.Command != nil {
@@ -359,6 +367,9 @@ func (e *stepEvidence) recordLocked(cmd workflowCommand) (*workflowCommand, bool
 			v = invalidWorkflowCommand(err)
 		}
 		e.findings = append(e.findings, v)
+		return nil, true
+	case "set-output", "save-state":
+		e.recordLegacyLocked(cmd)
 		return nil, true
 	case "progress":
 		var err error

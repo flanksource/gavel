@@ -36,8 +36,17 @@ type StepScope struct {
 	background []namedBackground
 	tmpDir     string
 	failed     string
-	resumed    bool
-	closed     bool
+	// cancelled is why the scope's document was cancelled (a failed sibling in
+	// a failFast group); empty while it was not.
+	cancelled string
+	// skipped is why the scope's document was skipped as a whole.
+	skipped string
+	// masks are the values `::add-mask::` hid for the rest of the scope.
+	masks maskSet
+	// needs is the `needs` root: each needed document's result and outputs.
+	needs   map[string]any
+	resumed bool
+	closed  bool
 
 	// recordsMu guards the record store fields: the store is opened, at most
 	// once, by the first step that records rows or reads them.
@@ -118,6 +127,72 @@ func (s *StepScope) FailedStep() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.failed
+}
+
+// MarkCancelled cancels the scope's document for reason: the steps not yet
+// started are skipped, but for status-aware ones (always(), cancelled()).
+func (s *StepScope) MarkCancelled(reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancelled == "" {
+		s.cancelled = reason
+	}
+}
+
+// skipDocument skips every step of the scope's document not yet started,
+// status-aware ones included: its needs failed or its if: was false.
+func (s *StepScope) skipDocument(reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.skipped == "" {
+		s.skipped = reason
+	}
+}
+
+func (s *StepScope) documentSkipped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.skipped != ""
+}
+
+// skipReason is why a step is skipped before it runs, empty when it runs: its
+// document was skipped; or, unless the step is status-aware, the document was
+// cancelled or a step before it failed.
+func (s *StepScope) skipReason(statusAware bool) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.skipped != "":
+		return s.skipped
+	case statusAware:
+		return ""
+	case s.cancelled != "":
+		return "cancelled: " + s.cancelled
+	case s.failed != "":
+		return "step " + s.failed + " failed"
+	}
+	return ""
+}
+
+// RunStatus is what the scope's status functions read.
+func (s *StepScope) RunStatus() RunStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return RunStatus{Failed: s.failed != "", Cancelled: s.cancelled != ""}
+}
+
+// SetNeeds binds the `needs` root: needed document id → {result, outputs}.
+func (s *StepScope) SetNeeds(needs map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.needs = needs
+}
+
+// Needs is a snapshot of the `needs` root; nil for a document that needs none.
+func (s *StepScope) Needs() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.needs)
 }
 
 type namedCleanup struct {
@@ -375,9 +450,18 @@ const missingValue = "<no value>"
 // to a key the variables do not hold is an error: text/template renders it as
 // "<no value>", which would otherwise reach a command line or a URL silently.
 func renderGoTemplate(text string, vars map[string]any) (string, error) {
-	if !strings.Contains(text, "{{") {
+	protected, restore := protectWrappedExpressions(text)
+	if !strings.Contains(protected, "{{") {
 		return text, nil
 	}
+	rendered, err := renderProtectedTemplate(protected, vars)
+	if err != nil {
+		return "", err
+	}
+	return restore(rendered), nil
+}
+
+func renderProtectedTemplate(text string, vars map[string]any) (string, error) {
 	vars, rows := templateRows(vars)
 	done := watchRows(rows, text)
 	out, err := gomplate.RunTemplate(vars, gomplate.Template{Template: text, Strict: true})
@@ -418,6 +502,12 @@ func NewEnv(base []string) *Env {
 // Export sets name=value on behalf of step. Re-exporting a name another step
 // already exported fails unless override is set.
 func (e *Env) Export(step, name, value string, override bool) error {
+	return e.Update(step, name, override, func(string, bool) string { return value })
+}
+
+// Update exports update(current value, whether set) under the Env's lock, so
+// concurrent read-modify-writes of one variable (PATH) never lose an update.
+func (e *Env) Update(step, name string, override bool, update func(current string, set bool) string) error {
 	if name == "" {
 		return fmt.Errorf("step %q: export with an empty name", step)
 	}
@@ -426,7 +516,8 @@ func (e *Env) Export(step, name, value string, override bool) error {
 	if prior, ok := e.origin[name]; ok && prior != step && !override {
 		return fmt.Errorf("step %q: %s was already exported by step %q; set override: true to replace it", step, name, prior)
 	}
-	e.vars[name] = value
+	current, set := e.vars[name]
+	e.vars[name] = update(current, set)
 	e.origin[name] = step
 	return nil
 }

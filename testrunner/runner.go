@@ -1158,6 +1158,10 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 		}
 	}
 
+	return o.runSelectedPackages(frameworks, packagesByFramework, optsByFramework, cachedByFramework)
+}
+
+func (o *TestOrchestrator) runSelectedPackages(frameworks []Framework, packagesByFramework map[Framework][]string, optsByFramework map[Framework]runners.TestOptions, cachedByFramework map[Framework][]cacheHit) (parsers.TestSuiteResults, error) {
 	if o.UIRSkippable != nil {
 		seen := map[string]bool{}
 		for _, pkg := range packagesByFramework[parsers.GoTest] {
@@ -1195,6 +1199,29 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 		o.streamer.SetPackageOutline(outline)
 	}
 
+	allResults, err := o.executePackages(frameworks, packagesByFramework, optsByFramework)
+	if err != nil {
+		return nil, err
+	}
+	// Fold cached hits into the final results and stream them to the UI so
+	// the user sees them alongside freshly-run packages.
+	for fw, hits := range cachedByFramework {
+		for _, hit := range hits {
+			suite := cachedSuiteResults(hit)
+			allResults = append(allResults, suite...)
+			if o.streamer != nil {
+				o.streamer.CompletePackage(hit.PkgPath, fw, suite)
+			}
+		}
+	}
+
+	dedupeGinkgoBootstraps(allResults)
+	allResults.Sort()
+
+	return allResults, nil
+}
+
+func (o *TestOrchestrator) executePackages(frameworks []Framework, packagesByFramework map[Framework][]string, optsByFramework map[Framework]runners.TestOptions) (parsers.TestSuiteResults, error) {
 	// Create task group to orchestrate parallel package test execution.
 	// Keep package fanout bounded; CI runners can OOM when every package starts
 	// a Go/Ginkgo subprocess at once.
@@ -1251,22 +1278,6 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	for _, result := range resultMap {
 		allResults = append(allResults, result.testResults...)
 	}
-
-	// Fold cached hits into the final results and stream them to the UI so
-	// the user sees them alongside freshly-run packages.
-	for fw, hits := range cachedByFramework {
-		for _, hit := range hits {
-			suite := cachedSuiteResults(hit)
-			allResults = append(allResults, suite...)
-			if o.streamer != nil {
-				o.streamer.CompletePackage(hit.PkgPath, fw, suite)
-			}
-		}
-	}
-
-	dedupeGinkgoBootstraps(allResults)
-	allResults.Sort()
-
 	return allResults, nil
 }
 

@@ -157,6 +157,10 @@ type StepSpec struct {
 	// Defaults are the document's `defaults:`, merged under Wait/Retry/Timeout
 	// field by field when the step runs. Set by the parser, never by a step.
 	Defaults *StepDefaults `yaml:"-" json:"defaults,omitempty"`
+	// Hooks are the step's resolved hooks: the document's (after includes)
+	// merged by name with the step's own `hooks:`, filtered to those enabled
+	// and selecting this step, in run order. Set by the parser.
+	Hooks []HookSpec `yaml:"-" json:"hooks,omitempty"`
 }
 
 // StepDefaults is a fixture document's `defaults:` block.
@@ -167,7 +171,7 @@ type StepDefaults struct {
 }
 
 // StepSpecKeys are the envelope keys; everything else on a step is Config.
-var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "runsOn", "sync", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces"}
+var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "runsOn", "sync", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces", "hooks"}
 
 // EffectiveTimeout is the step's hard cap: its own `timeout:`, else the
 // document default; nil when neither declares one.
@@ -255,8 +259,11 @@ func (s *StepContext) Expand(text string) (string, error) {
 }
 
 // ChildEnv is the environment a process this step starts inherits: the
-// fixture Env with its armed traces' exports (RunOptions.ChildEnv).
-func (s *StepContext) ChildEnv() map[string]string { return childEnv(s.Scope, s.Opts.Traces) }
+// fixture Env with its armed traces' exports and the attempt's hook env
+// (RunOptions.ChildEnv).
+func (s *StepContext) ChildEnv() map[string]string {
+	return childEnv(s.Scope, s.Opts.Traces, s.Opts.hookEnv)
+}
 
 // Environ is ChildEnv as sorted KEY=VALUE pairs, for os/exec.
 func (s *StepContext) Environ() []string {
@@ -280,6 +287,9 @@ func (s *StepContext) vars() map[string]any {
 	}
 	vars["env"] = s.Scope.Env.Map()
 	vars["steps"] = s.Scope.StepOutputs()
+	if needs := s.Scope.Needs(); needs != nil {
+		vars["needs"] = needs
+	}
 	vars["tmp"] = s.TmpDir
 	vars["fixture"] = map[string]any{"dir": s.Test.SourceDir}
 	if location, err := s.RecordsLocation(); err == nil {

@@ -97,11 +97,168 @@ Every string in a step's config is a Go template over the same roots (a kind may
 
 A `$cel` beside another key, or an expression that fails, fails the step and names the config path.
 
+## Gates and failures
+
+`if` is a CEL gate evaluated before the step runs; false skips the step. Once a step fails, the steps after it are skipped, unless the failed step set `continueOnError: true`. A gate that calls a status function still runs after a failure, so teardown and failure reports work:
+
+| Function | True when |
+| --- | --- |
+| `success()` | No earlier step failed and the document was not cancelled. Every gate without a status function implies it. |
+| `failure()` | An earlier step failed. |
+| `cancelled()` | The document was cancelled by a failed member of its `failFast` group. |
+| `always()` | Always. |
+
+```yaml
+steps:
+  - { id: build, kind: exec, script: make build }
+  - { id: report, kind: exec, if: "failure()", script: ./collect-logs.sh }
+  - { id: cleanup, kind: exec, if: "always()", script: make clean }
+```
+
+An `if` written as one `${{ … }}` expression is evaluated by the registered expression language, such as the GitHub Actions emulator's, instead of CEL. Go templates leave every `${{ … }}` in a config string untouched for the kind to evaluate. A `${{ }}` with no language registered fails the step.
+
+## Documents as a DAG
+
+A YAML file runs its documents in order, sharing one scope, until a document declares `id`, `needs`, `if`, `outputs` or `group`. Then `gavel fixtures <file>` runs the file as a DAG:
+
+- Every document gets its own scope (env, step outputs and teardown). Step ids stay unique across the file.
+- A document runs once the documents in its `needs` are done. Documents that need nothing run side by side when `--max-concurrent` allows it; without the flag fixtures run one at a time, in an order that respects `needs`.
+- `needs.<id>.result` is `success`, `failure`, `cancelled` or `skipped`, and `needs.<id>.outputs.<name>` reads a needed document's `outputs`. Outputs are rendered when the document ends, from Go templates over its steps or `${{ }}` expressions.
+- A document is skipped when a need did not succeed, unless its `if` is status-aware. A false document `if` skips every step, status-aware ones included.
+- `group` schedules documents together, as a matrix's cells: `maxParallel` caps how many run at once in file order, and `failFast` cancels the others once one fails.
+
+```yaml
+kind: Fixture
+id: build
+outputs:
+  version: "{{ .steps.compile.stdout | strings.TrimSpace }}"
+steps:
+  - { id: compile, kind: exec, script: ./version.sh }
+---
+kind: Fixture
+id: test
+needs: [build]
+group: { name: test, failFast: true, maxParallel: 2 }
+steps:
+  - { id: unit, kind: exec, script: "go test ./... # {{ .needs.build.outputs.version }}" }
+---
+kind: Fixture
+id: notify
+needs: [test]
+if: always()
+steps:
+  - { id: post, kind: exec, script: "echo test finished: {{ .needs.test.result }}" }
+```
+
+The load refuses a need no document declares, duplicate ids, cycles, and a group member needing another member. `RunNodes` callers (a TODO's verification, the definition-of-done verifier) refuse a DAG file instead of running it in one scope.
+
+## Partial fixture files
+
+A document of `kind: FixturePartial` holds what several fixtures share, and a fixture pulls it in with `include:`. A partial may hold only `name`, `env`, `defaults`, `hooks`, `runsOn`, `traces`, `connections` and its own `include:`. Any other key (`steps`, `params`, `setup`, `monitors`, `id`, `needs`, `group`, `outputs`, `if`, `records`) belongs to one runnable document and fails the load, naming the key.
+
+```yaml
+# ci.partial.yaml
+kind: FixturePartial
+env: { CI: "true" }
+defaults: { timeout: 5m, retry: { attempts: 2 } }
+runsOn: linux
+hooks:
+  - { name: audit, kind: recorder }
+```
+
+```yaml
+# build.fixture.yaml
+kind: Fixture
+include: [./ci.partial.yaml]
+env: { CI: "false" }
+hooks:
+  - { name: audit, on: { kinds: [exec] } }
+steps:
+  - { kind: exec, exec: make build }
+```
+
+- Each `include:` entry is a file path relative to the file that lists it, or `gavel:<name>` for a partial a package registered in code with `fixtures.RegisterPartial`. A registered partial may include only other `gavel:` partials.
+- Includes merge in listed order, depth first, with the document on top. A partial reached twice merges once, at its first position; only a partial that includes itself through its own chain is a cycle, and the load error names the chain (`a.partial.yaml → b.partial.yaml → a.partial.yaml`). A missing file or an unknown `gavel:` name is a load error naming the layer that asked for it.
+- `env` and `connections` (map form) merge by key, `defaults` merges field by field, and `runsOn` and `traces` are last-wins. A list-form `connections` is one choice, so the upper layer's replaces the lower's, and the two forms cannot be mixed.
+- `hooks` merge by `name`, which defaults to `kind`. A hook an upper layer redeclares keeps its inherited fields: set `on`, `enabled` or a config key to narrow or change it. Config objects merge key by key, a `null` value deletes the inherited key, and lists and scalars are replaced. `$patch: delete` on an entry drops the inherited hook of that name, and `$patch: replace` discards its inherited fields instead of merging into them. A step's own `hooks:` are one more layer, merged the same way.
+
+```yaml
+hooks:
+  - { name: audit, $patch: delete }
+```
+
+A file whose documents are all `FixturePartial` is not a fixture: `gavel fixtures ci.partial.yaml` fails with `is a partial; include it from a fixture`, and a file mixing `Fixture` and `FixturePartial` documents is refused. Name partials `*.partial.yaml` so the `*.fixture.*` discovery globs skip them.
+
+### Includes from the caller
+
+A caller can include partials under every document it loads, without the fixture saying so. `gavel fixtures <file> --include <path|gavel:name>` (repeatable) fills `RunnerOptions.Includes`, which travels with the runner options to isolated workers and the RPC surface. Go callers pass `fixtures.ParseOptions{Includes, BaseDir, Origin}` to `ParseFixtureFile` / `ParseFixtureDocuments`, and the definition-of-done verifier takes the `verifier.Includes(...)` option. A relative `--include` resolves against the current directory, like the fixture paths on the same command line, whatever `--work-dir` says; `RunnerOptions.Includes` resolves against `RunnerOptions.WorkDir`, `ParseOptions.Includes` against `ParseOptions.BaseDir`, and `Verifier.Includes` against the directory the document runs in.
+
+Precedence, lowest first: the caller's includes in order, the document's own `include:`, the document. The file always wins over its caller, so a fixture can still narrow a caller-supplied hook, or drop it with `$patch: delete`. A partial both the caller and the file include merges once, at the caller's position. Errors name the layer the include came from: `include gavel:nope (from --include): no partial registered as "nope"` on the command line, and `(from RunnerOptions.Includes)`, `(from Verifier.Includes)` or `(from ParseOptions.Includes)` for Go callers.
+
 ## Waits, retries, and background lifetime
 
 `wait` polls a kind's observable state until `until` evaluates true or its timeout expires. `failWhen` ends polling early with a failure. Only kinds that implement observation accept waits. Interval, backoff, and jitter bound polling without needing a separate shell sleep loop.
 
 `retry` reruns execution according to `attempts`, `when`, delay, backoff, and jitter. This is distinct from polling an already-running resource. `defaults` supplies document-wide timeout, wait, and retry settings; steps can refine those settings. `background: true` keeps a supported step running for the fixture lifetime and collects its verdict at teardown.
+
+## Hooks
+
+A hook is code that runs around every attempt of the steps it selects, whatever their kind. Declare hooks once in a document's `hooks:`; each entry names a registered hook `kind`, an optional `name` (the merge key, defaulting to the kind), an optional `on` selector, and the hook kind's own config keys inline beside them:
+
+```yaml
+kind: Fixture
+hooks:
+  - name: files
+    kind: github-file-commands
+    on: { kinds: [exec], steps: [build, test] }
+steps:
+  - { id: build, kind: exec, script: 'echo "version=1.2" >> "$GITHUB_OUTPUT"' }
+  - id: lint
+    kind: exec
+    script: make lint
+    hooks:
+      - { name: files, enabled: false }
+```
+
+- `on.kinds` and `on.steps` narrow the hook to steps of those kinds and ids; both set means both must match, and omitting `on` wraps every step.
+- A step's own `hooks:` merge by name over the document's for that step only, as one more layer of the merge partials use: an entry sets envelope fields and merges config key by key (`null` deletes a key), `enabled: false` opts the step out, `$patch: delete` drops the hook for that step, and an entry with a new name adds a hook to that step alone (it must name a `kind`).
+- Before runs in declaration order, the step executes, then After runs in reverse. Every retry attempt and every `foreach` item gets fresh hook state. A Before error fails the attempt without executing the step, after ending the hooks already started; an After error fails the step as `hook <name>: <error>`, after the step's own error. Skipped steps run no hooks.
+- A hook's env reaches every process the attempt starts, over the inherited process, setup and trace env and over a kind's own `env:` (exec, services exec entries), so a CI runner's own variables never leak into a step a hook provides them for. Later hooks win over earlier ones.
+- The last attempt's hook env stays in effect after its After: a `wait:` that observes the step again (exec re-runs its command) and the step's teardown (`cleanup`, a started service's stop) see the attempt's hook env, never the runner's own `GITHUB_*`. What a hook or workflow command landed as `outputs.outputs` and `outputs.state` carries into every observation that does not report those keys itself, so `cel:` still reads them after a wait.
+- A step's config renders before its first attempt, so `{{.env.GITHUB_OUTPUT}}` and `$cel` in config see the fixture Env, not a hook's env. Read a hook's variables from the process the step starts (`$GITHUB_OUTPUT` in a script), not from the config template.
+- A hook leaves `background: true` steps out unless it names one: a document or partial hook without `on.steps`, such as `gavel:github-actions`, wraps every other step. A hook whose `on.steps` names a background step, or a hook a background step declares itself, fails the load, since nothing runs around a background step's lifetime.
+- Each step reports its hooks under `metadata.hooks` as `{name, kind, durationMs, error}`. A remote step runs its hooks in the runner's worker, which must register the same hook kinds.
+- The load fails on an unknown hook kind, config the hook's schema refuses, two hooks with one name in the same list, an `on.steps` id the document does not have, and a hook that names a `background: true` step.
+
+### GitHub file commands
+
+The `github-file-commands` hook gives each attempt of the steps it wraps fresh `GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY` and `GITHUB_STATE` files and reads them back when the attempt ends. Include the built-in partial `gavel:github-actions` to enable it for every step; it takes no config. It is opt-in because inside GitHub Actions the hook's files replace the runner's own for the step.
+
+```yaml
+kind: Fixture
+include: [gavel:github-actions]
+steps:
+  - id: build
+    kind: exec
+    script: echo "version=1.2.3" >> "$GITHUB_OUTPUT"
+    cel: outputs.outputs.version == '1.2.3'
+```
+
+To narrow it, redeclare the hook by name (`hooks: [{name: file-commands, on: {kinds: [exec]}}]`), or disable it for one step with `hooks: [{name: file-commands, enabled: false}]`. A caller can supply the include instead of the file with `gavel fixtures <file> --include gavel:github-actions`.
+
+| File | Effect |
+| --- | --- |
+| `GITHUB_ENV` | `NAME=value` or `NAME<<DELIM` … `DELIM` lines export variables to later steps (honouring `override`). |
+| `GITHUB_PATH` | Each line is prepended to `PATH` for later steps; an entry `PATH` already holds is not added again, so a retried step does not repeat it. |
+| `GITHUB_OUTPUT` | Lines become `outputs.outputs.<name>` and `steps.<id>.outputs.<name>`. |
+| `GITHUB_STATE` | Lines become `outputs.state.<name>` and `steps.<id>.state.<name>`. |
+| `GITHUB_STEP_SUMMARY` | The markdown lands in the result's `metadata.summary`. |
+
+A line that is neither `NAME=value` nor part of a heredoc, or a heredoc that is never terminated, fails the step with a message naming the file and line. A `foreach` item that writes `GITHUB_ENV` or `GITHUB_PATH` fails, as a `foreach` step cannot declare `export:`: write `GITHUB_OUTPUT` instead and read `<step>.items` in a later step. Markdown rows get the same files as typed steps. The legacy `::set-output` and `::save-state` workflow commands land as `outputs.<name>` and `state.<name>` for every step kind and need no hook.
+
+### Markdown front matter
+
+A markdown fixture's front matter accepts the same `include:` and `hooks:` as a YAML document, and caller includes (`ParseOptions.Includes`, `--include`, `Verifier.Includes`) apply to it too. Layers merge lowest first: the caller's includes, the front matter's `include:`, the front matter. Partials merge into the front matter's `env`, `runsOn`, `traces`, `connections` and `hooks`; a partial that sets `defaults` fails the load, since markdown has no step defaults. Hooks wrap every table row, command and fenced block (the `params:` form step excepted), selected by `on.kinds`; rows carry no step `id`, so `on.steps` fails the load.
 
 ## Run steps on a remote runner
 

@@ -43,12 +43,12 @@ steps:
     url: {$cel: params.pr.url}
     headSha: {$cel: params.git.sha}
     threads: {$cel: params.threads}
-`))
+`), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	DescribeTable("rejects unsafe actions during parsing", func(spec string) {
-		_, err := fixtures.ParseFixtureDocuments("example.yaml", []byte("kind: Fixture\nsteps:\n  - kind: pull_request\n    "+spec+"\n"))
+		_, err := fixtures.ParseFixtureDocuments("example.yaml", []byte("kind: Fixture\nsteps:\n  - kind: pull_request\n    "+spec+"\n"), fixtures.ParseOptions{})
 		Expect(err).To(HaveOccurred())
 	}, Entry("missing lease", "action: push\n    url: "+prURL),
 		Entry("empty scope", "action: commit\n    files: []"),
@@ -57,14 +57,14 @@ steps:
 		Entry("mixed options", "action: status\n    url: "+prURL+"\n    files: [a]"))
 
 	It("lowers a Markdown fence to a typed step", func() {
-		file, err := fixtures.ParseMarkdownContentWithTree("test.md", "\x60\x60\x60yaml pull_request\nid: status\nurl: "+prURL+"\n\x60\x60\x60", "", nil)
+		file, err := fixtures.ParseMarkdownContentWithTree("test.md", "\x60\x60\x60yaml pull_request\nid: status\nurl: "+prURL+"\n\x60\x60\x60", "", nil, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(file.Children).To(HaveLen(1))
 		Expect(file.Children[0].Test.Step.Kind).To(Equal("pull_request"))
 	})
 
 	It("keeps the preceding Markdown command ahead of a publication step", func() {
-		file, err := fixtures.ParseMarkdownContentWithTree("test.md", "```bash\npwd\n```\n\n```yaml pull_request\naction: commit\nfiles: [README.md]\n```", "", nil)
+		file, err := fixtures.ParseMarkdownContentWithTree("test.md", "```bash\npwd\n```\n\n```yaml pull_request\naction: commit\nfiles: [README.md]\n```", "", nil, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(file.Children).To(HaveLen(2))
 		Expect(file.Children[1].Test.Step).NotTo(BeNil())
@@ -74,7 +74,7 @@ steps:
 	It("validates Markdown references and duplicate IDs against the params form", func() {
 		parse := func(id string) error {
 			fm := &fixtures.FrontMatter{Params: map[string]any{"type": "object"}}
-			_, err := fixtures.ParseMarkdownContentWithTree("test.md", "```yaml pull_request\nid: "+id+"\nurl: {$cel: steps.params.values.url}\n```", "", fm)
+			_, err := fixtures.ParseMarkdownContentWithTree("test.md", "```yaml pull_request\nid: "+id+"\nurl: {$cel: steps.params.values.url}\n```", "", fm, fixtures.ParseOptions{})
 			return err
 		}
 		Expect(parse("status")).To(Succeed())
@@ -84,7 +84,7 @@ steps:
 	It("distinguishes literal params metadata from executable references", func() {
 		parse := func(description any) error {
 			fm := &fixtures.FrontMatter{Params: map[string]any{"type": "object", "description": description}}
-			_, err := fixtures.ParseMarkdownContentWithTree("steps.v2.md", "```yaml pull_request\nurl: {$cel: params.pr.url}\n```", "", fm)
+			_, err := fixtures.ParseMarkdownContentWithTree("steps.v2.md", "```yaml pull_request\nurl: {$cel: params.pr.url}\n```", "", fm, fixtures.ParseOptions{})
 			return err
 		}
 		Expect(parse("Follow steps.status.pr.reasons")).To(Succeed())

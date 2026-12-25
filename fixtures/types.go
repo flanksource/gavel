@@ -164,7 +164,7 @@ func (fixture FixtureTest) StepSpec() StepSpec {
 	if fixture.Step != nil {
 		return *fixture.Step
 	}
-	return StepSpec{Kind: fixture.KindName(), If: fixture.If}
+	return StepSpec{Kind: fixture.KindName(), If: fixture.If, Hooks: fixture.Hooks}
 }
 
 // RunnerStepKind identifies which engine a RunnerStep drives.
@@ -517,6 +517,18 @@ type FrontMatter struct {
 	// File-level only.
 	RunsOn string `yaml:"runsOn,omitempty" json:"runsOn,omitempty"`
 
+	// Include lists partials merged under this file's front matter (after
+	// ParseOptions.Includes). File-level only; consumed at parse.
+	Include []string `yaml:"include,omitempty" json:"include,omitempty"`
+
+	// Hooks are the step hooks of every row: the file's, merged by name over
+	// its includes', until parsing lowers each row's own selected hooks here.
+	Hooks []HookSpec `yaml:"hooks,omitempty" json:"hooks,omitempty"`
+
+	// Document is the YAML document the step belongs to as a node of its
+	// file's DAG (id, needs, if, outputs, group); nil when it declares none.
+	Document *DocumentSpec `yaml:"-" json:"document,omitempty"`
+
 	Metadata map[string]interface{} `yaml:",inline" json:"metadata,omitempty"`
 }
 
@@ -558,6 +570,8 @@ func (f *FrontMatter) CleanMetadata() {
 	delete(f.Metadata, "connections")
 	delete(f.Metadata, "records")
 	delete(f.Metadata, "runsOn")
+	delete(f.Metadata, "include")
+	delete(f.Metadata, "hooks")
 }
 
 // ShouldSkip returns a non-empty reason string if the fixture should be skipped

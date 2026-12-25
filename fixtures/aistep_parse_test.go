@@ -25,7 +25,7 @@ func TestParseAIFixture(t *testing.T) {
 		"- cel: json.score >= 80\n"
 
 	frontMatter := &FrontMatter{AI: &FixtureAIConfig{Model: "claude-code-sonnet"}}
-	tree, err := ParseMarkdownContentWithTree("verify-x.md", content, ".", frontMatter)
+	tree, err := ParseMarkdownContentWithTree("verify-x.md", content, ".", frontMatter, ParseOptions{})
 	if err != nil {
 		t.Fatalf("ParseMarkdownContentWithTree: %v", err)
 	}

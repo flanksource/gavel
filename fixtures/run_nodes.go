@@ -44,6 +44,9 @@ func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) (_ []F
 	if ctx == nil {
 		return nil, nil, fmt.Errorf("fixtures: RunNodes requires a context")
 	}
+	if hasDocumentDAG(nodes) {
+		return nil, nil, fmt.Errorf("fixtures: %s %w", firstOriginFile(nodes), errDocumentDAG)
+	}
 	if err := opts.ProcessRuntime.Validate(); err != nil {
 		return nil, nil, err
 	}
@@ -194,7 +197,7 @@ func nodeError(test FixtureTest, msg string) FixtureResult {
 // matter included — into a fixture tree. It is the string twin of
 // ParseMarkdownFixturesWithTree, for callers whose document never touched disk
 // (a workflow's `verify.fixture`, an issue body, a document on stdin).
-func ParseMarkdownDocument(name, markdown, sourceDir string) (*FixtureNode, error) {
+func ParseMarkdownDocument(name, markdown, sourceDir string, opts ParseOptions) (*FixtureNode, error) {
 	frontMatter, body, err := SplitFrontMatter(markdown)
 	if err != nil {
 		return nil, err
@@ -202,7 +205,7 @@ func ParseMarkdownDocument(name, markdown, sourceDir string) (*FixtureNode, erro
 	if frontMatter != nil {
 		frontMatter.CleanMetadata()
 	}
-	return ParseMarkdownContentWithTree(name, body, sourceDir, frontMatter)
+	return ParseMarkdownContentWithTree(name, body, sourceDir, frontMatter, opts)
 }
 
 // SplitFrontMatter separates a markdown document's leading `---` YAML block from

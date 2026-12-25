@@ -76,7 +76,7 @@ func runYAML(dir, body string, opts fixtures.RunOptions) fixtures.FixtureResult 
 	GinkgoHelper()
 	path := filepath.Join(dir, "lint.fixture.yaml")
 	writeFile(path, body)
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	opts.WorkDir = dir
 	results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, opts)
@@ -487,7 +487,7 @@ steps:
 		dir, _ := fixtureDir()
 		node, err := fixtures.ParseMarkdownDocument("lint.md", "---\nconnection: lab\n---\n# Lint\n\n"+
 			"| Name | Query | CEL Validation |\n|------|-------|----------------|\n"+
-			"| all rows | SELECT guid FROM activities | rowCount == 3 |\n", dir)
+			"| all rows | SELECT guid FROM activities | rowCount == 3 |\n", dir, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{node}, fixtures.RunOptions{WorkDir: dir})
 		Expect(err).NotTo(HaveOccurred())
@@ -500,7 +500,7 @@ steps:
 		node, err := fixtures.ParseMarkdownDocument("lint.md", "# Lint\n\n"+
 			"| Name | Query | Connection | CEL Validation | Findings |\n"+
 			"|------|-------|------------|----------------|----------|\n"+
-			"| big rows | SELECT guid, size FROM activities WHERE size >= 20 ORDER BY guid | lab | rowCount == 2 | outputs.rows.map(r, {'severity': 'warning', 'message': r.guid}) |\n", dir)
+			"| big rows | SELECT guid, size FROM activities WHERE size >= 20 ORDER BY guid | lab | rowCount == 2 | outputs.rows.map(r, {'severity': 'warning', 'message': r.guid}) |\n", dir, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{node}, fixtures.RunOptions{WorkDir: dir})
 		Expect(err).NotTo(HaveOccurred())
@@ -518,7 +518,7 @@ func runLive(dir, body string) (running []map[string]any, final map[string]any) 
 	GinkgoHelper()
 	path := filepath.Join(dir, "stream.fixture.yaml")
 	writeFile(path, body)
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	var outputs []string
 	sink := func(_ context.Context, snapshot fixtures.ExecutionSnapshot) error {

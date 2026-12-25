@@ -82,7 +82,7 @@ var _ = Describe("workflow commands", func() {
 			"::group::Build\nstep\n::endgroup::\r\n", "::group::Build\nstep\n::endgroup::\n"),
 		Entry("stop-commands passes commands through until its token",
 			"::stop-commands::tok\n::error::shown\n::tok::\n::error::hidden\n", "::error::shown\n"),
-		Entry("unknown commands stay", "::set-output name=x::1\n", "::set-output name=x::1\n"),
+		Entry("unknown commands stay", "::set-env name=x::1\n", "::set-env name=x::1\n"),
 		Entry("a final line without a newline", "a\n::warning::w", "a\n"),
 	)
 })

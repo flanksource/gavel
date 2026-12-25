@@ -115,7 +115,7 @@ var _ = Describe("runsOn envelope", func() {
 	BeforeEach(func() { DeferCleanup(DefaultKinds.Replace(probeKind{})) })
 
 	parse := func(doc string) []FixtureTest {
-		root, err := ParseFixtureDocuments(filepath.Join(GinkgoT().TempDir(), "f.yaml"), []byte(doc))
+		root, err := ParseFixtureDocuments(filepath.Join(GinkgoT().TempDir(), "f.yaml"), []byte(doc), ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		var tests []FixtureTest
 		root.Walk(func(n *FixtureNode) {
@@ -146,7 +146,7 @@ var _ = Describe("runsOn envelope", func() {
 	})
 
 	It("accepts a background step on a remote runner, inherited from the document", func() {
-		_, err := ParseFixtureDocuments("f.yaml", []byte("kind: Fixture\nrunsOn: linux\nsteps:\n  - {id: a, kind: remote_probe, background: true}\n"))
+		_, err := ParseFixtureDocuments("f.yaml", []byte("kind: Fixture\nrunsOn: linux\nsteps:\n  - {id: a, kind: remote_probe, background: true}\n"), ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 	})
 
