@@ -20,6 +20,7 @@ import (
 	"github.com/flanksource/gavel/api/clerktest"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -39,9 +40,9 @@ func openCIResults(t *testing.T) (*gorm.DB, *ghcache.Store) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_ci_results"}).DSN())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_ci_results")).DSN())
 	t.Setenv(database.EnvDisable, "")
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	cache, err := ghcache.Open()

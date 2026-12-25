@@ -15,7 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/flanksource/gavel/comments"
-	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/tenant"
@@ -33,8 +33,7 @@ var _ = Describe("comments listing", func() {
 	BeforeEach(func(ctx SpecContext) {
 		useProjectsFile(filepath.Join(GinkgoT().TempDir(), "projects.json"))
 		Expect(seedProjects([]projects.Project{{Name: "demo", Dir: GinkgoT().TempDir()}})).To(Succeed())
-		db := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_comment_listing"})
-		Expect(database.Migrate(ctx, db.DSN())).To(Succeed())
+		db := dbtest.ForGinkgo(databasetest.Migrated("gavel_comment_listing"))
 		store, err := listcache.OpenStore(ctx, "")
 		Expect(err).NotTo(HaveOccurred())
 		listings = &Listings{}

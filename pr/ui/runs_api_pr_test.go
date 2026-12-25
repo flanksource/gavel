@@ -19,6 +19,7 @@ import (
 
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox"
@@ -61,9 +62,9 @@ func (p *scriptedPR) ResolveThread(_ context.Context, _ int, thread string) erro
 }
 
 func TestRunsAPIProxiesARunsPR(t *testing.T) {
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_runs_api_pr"}).DSN())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_runs_api_pr")).DSN())
 	t.Setenv(database.EnvDisable, "")
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	db := opened.Gorm()

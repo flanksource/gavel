@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/api/clerktest"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -37,9 +38,9 @@ type authFixture struct {
 func newAuthFixture() authFixture {
 	useHostedTenancy(GinkgoT())
 	GinkgoHelper()
-	handle := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_prui_auth"})
+	handle := dbtest.ForGinkgo(databasetest.Migrated("gavel_prui_auth"))
 	GinkgoT().Setenv(database.EnvDSN, handle.DSN())
-	opened, err := database.Open(GinkgoT().Context(), database.WithMigrations())
+	opened, err := database.Open(GinkgoT().Context())
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 

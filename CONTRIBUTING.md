@@ -110,6 +110,8 @@ For an external disposable test server, set `COMMONS_DB_URL` to its PostgreSQL c
 
 Each migration also compares functions, views and triggers in a temporary shadow PostgreSQL. By default it downloads and starts one, which is slow and fails as root. To speed up a test run, or to run as root, set `SHADOW_SERVER_URL` to a server with the same PostgreSQL major version as the test server (17 for the default one), as a `postgres://` URL without a database, and run the tests with `GOFLAGS=-exec=$PWD/.github/scripts/go-test-shadow.sh`. The script gives each test binary its own shadow database. CI runs this way.
 
+A migration takes seconds, so a test that only needs the schema should not run one. Pass `databasetest.Migrated(name)` (`internal/database/databasetest`) instead of `dbtest.Options` to get a copy of a database that is already migrated, and open it without `database.WithMigrations`.
+
 Application-owned embedded PostgreSQL startup is separate from these leases. Test cleanup releases only its database; it must never stop the shared server or change its configuration.
 
 ## Schema generation

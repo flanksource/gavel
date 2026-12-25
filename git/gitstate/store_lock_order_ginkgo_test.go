@@ -9,6 +9,7 @@ import (
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/git/gitstate"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -17,11 +18,11 @@ import (
 // watcher runs a refs scan and that worktree's status scan side by side.
 var _ = Describe("store writes from concurrent refs and status scans", func() {
 	It("never deadlock, so neither scan is lost", func(ctx SpecContext) {
-		handle := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_gitstate"})
+		handle := dbtest.ForGinkgo(databasetest.Migrated("gavel_gitstate"))
 		GinkgoT().Setenv(database.EnvDSN, handle.DSN())
 		GinkgoT().Setenv(database.EnvDisable, "")
 		GinkgoT().Setenv(database.LegacyEnvDisable, "")
-		opened, err := database.Open(ctx, database.WithMigrations())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		store := gitstate.NewStore(opened.Gorm())

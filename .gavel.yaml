@@ -56,8 +56,8 @@ ssh:
   cmd: make all
 test:
   # The repository's Go and Ginkgo packages run as one go test batch, whose default 10m deadline
-  # covers compiling and running all of them; CI's runs reach it. pr/ui alone migrates hundreds of
-  # databases, which takes it past 15m on a slow runner. CI stops a whole run at 30m.
+  # covers compiling and running all of them; CI's runs reach it. The core shard migrates
+  # hundreds of databases, which takes it past 15m on a slow runner. CI stops a whole run at 30m.
   testTimeout: 25m
 todos:
   triage:
