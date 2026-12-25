@@ -276,11 +276,29 @@ type bufferedResponse struct {
 	header http.Header
 	status int
 	body   bytes.Buffer
+	// tail keeps only about the last tail bytes of the body, or up to twice as many; 0 keeps it whole.
+	tail int
+	// dropped counts the lines that ended in what tail left out.
+	dropped int
 }
 
-func (b *bufferedResponse) Header() http.Header         { return b.header }
-func (b *bufferedResponse) Write(p []byte) (int, error) { return b.body.Write(p) }
-func (b *bufferedResponse) WriteHeader(status int)      { b.status = status }
+func (b *bufferedResponse) Header() http.Header    { return b.header }
+func (b *bufferedResponse) WriteHeader(status int) { b.status = status }
+
+func (b *bufferedResponse) Write(p []byte) (int, error) {
+	n, err := b.body.Write(p)
+	if b.tail > 0 && b.body.Len() > 2*b.tail {
+		b.trim()
+	}
+	return n, err
+}
+
+// trim drops all but the last tail bytes.
+func (b *bufferedResponse) trim() {
+	if left := b.body.Len() - b.tail; left > 0 {
+		b.dropped += bytes.Count(b.body.Next(left), []byte("\n"))
+	}
+}
 
 // mustRegisterHostedRoutes panics unless every allowlist entry names a pattern mux
 // registers. A mistyped entry would otherwise turn its route off without a trace.

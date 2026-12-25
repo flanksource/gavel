@@ -467,6 +467,9 @@ type testCommandFlags struct {
 
 func finalizeTestCommandOptions(ctx context.Context, cmd *cobra.Command, opts testrunner.RunOptions, flags testCommandFlags) (testrunner.RunOptions, bool, error) {
 	opts.OptionFields = configuredFlagFields(cmd)
+	if opts.Ref != "" {
+		opts.OptionFields = withoutRefConflicts(opts.OptionFields)
+	}
 	dirs, err := commandDirs(ctx, opts.WorkDir)
 	if err != nil {
 		return opts, false, err

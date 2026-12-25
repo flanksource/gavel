@@ -36,6 +36,7 @@ const (
 	// mcpMaxWait keeps a waiting call under the minute many clients and proxies allow one.
 	mcpMaxWait     = 50 * time.Second
 	mcpMaxLogLines = 2000
+	mcpMaxLogBytes = 256 << 10
 	// mcpMaxFailures and mcpMaxMessage bound what run_status tells of one run's failures.
 	mcpMaxFailures = 25
 	mcpMaxMessage  = 800
@@ -190,6 +191,11 @@ func mcpHandler(name string, handler func(context.Context, mcp.CallToolRequest) 
 
 // call serves one of the dashboard's routes in ctx's organization, as ctx's user.
 func (m *MCP) call(ctx context.Context, method, path string, body any) ([]byte, error) {
+	return m.respond(ctx, method, path, body, &bufferedResponse{header: http.Header{}, status: http.StatusOK})
+}
+
+// respond is call, with the answer going through response.
+func (m *MCP) respond(ctx context.Context, method, path string, body any, response *bufferedResponse) ([]byte, error) {
 	var payload io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -203,7 +209,6 @@ func (m *MCP) call(ctx context.Context, method, path string, body any) ([]byte, 
 		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response := &bufferedResponse{header: http.Header{}, status: http.StatusOK}
 	m.Dashboard.ServeHTTP(response, request)
 	if response.status >= http.StatusBadRequest {
 		var failure struct{ Error string }
@@ -489,14 +494,16 @@ func (m *MCP) runLog(ctx context.Context, request mcp.CallToolRequest) (any, err
 	if err != nil {
 		return nil, fmt.Errorf("%q is not a run ID", run)
 	}
-	data, err := m.call(ctx, http.MethodGet, "/api/sandbox-runs/"+id.String()+"/log", nil)
-	if err != nil {
+	log := &bufferedResponse{header: http.Header{}, status: http.StatusOK, tail: mcpMaxLogBytes}
+	if _, err := m.respond(ctx, http.MethodGet, "/api/sandbox-runs/"+id.String()+"/log", nil, log); err != nil {
 		return nil, err
 	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	log.trim()
+	lines := strings.Split(strings.TrimRight(strings.ToValidUTF8(log.body.String(), ""), "\n"), "\n")
 	keep := min(max(request.GetInt("lines", 200), 1), mcpMaxLogLines)
-	if left := len(lines) - keep; left > 0 {
-		lines = append([]string{fmt.Sprintf("(%d earlier lines left out)", left)}, lines[left:]...)
+	left := max(len(lines)-keep, 0)
+	if lines = lines[left:]; left+log.dropped > 0 {
+		lines = append([]string{fmt.Sprintf("(%d earlier lines left out)", left+log.dropped)}, lines...)
 	}
 	return strings.Join(lines, "\n"), nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,6 +131,20 @@ func refPaths(checkout *gavelgit.RefCheckout, dir string, paths []string) ([]str
 // refConflicts are the flags --ref can't be combined with: what they compare with, change or leave
 // running is the caller's checkout.
 var refConflicts = []string{"changed", "since", "changed-files", "failed", "pr", "ui", "detach", "uir-export", "fix", "ai-fix", "triage", "remote"}
+
+// withoutRefConflicts marks the options --ref can't be combined with as chosen, all of them off, so
+// that a ref's .gavel.yaml can't turn one on: a run would then test only what changed, or report
+// fixes that are deleted with the checkout.
+func withoutRefConflicts(fields map[string]bool) map[string]bool {
+	chosen := maps.Clone(fields)
+	if chosen == nil {
+		chosen = map[string]bool{}
+	}
+	for _, name := range append([]string{"yes"}, refConflicts...) {
+		chosen[name] = true
+	}
+	return chosen
+}
 
 // conflictsWithRef are the flags of a command that are on and conflict with --ref.
 func conflictsWithRef(on map[string]bool) []string {

@@ -32,7 +32,7 @@ gavel mcp tools                               # what it offers
 
 They take the options of the [commands](/docs/test-execution) of the same name, such as `cell` for one part of a [test matrix](/docs/test-execution#test-matrixes-and-partitions).
 
-A ref's code runs on your machine as you. When a commit outside your current branch changes the files that decide what Gavel executes, such as `.gavel.yaml`, the server refuses it and asks for a person to run the command.
+A ref's code runs on your machine as you. When a commit other than the one you have checked out changes the files that decide what Gavel executes, such as `.gavel.yaml`, since it left the repository's base branch on `origin`, the server refuses it and asks for a person to run the command. What is already on the base branch passes, even if your branch doesn't have it yet.
 
 ## Hosted server
 
@@ -49,11 +49,12 @@ No tool deploys, pushes, commits or deletes. Runs count toward the organization'
 
 ### Turn it on
 
-The server is off until the operator names the OAuth clients it accepts.
+The server is off until the operator names the OAuth clients it accepts. Its jobs also need a sandbox: without one, `test`, `lint` and `verify` answer with an error.
 
-1. In Clerk, create an OAuth application for the MCP client: public, with PKCE, the scopes `openid`, `profile`, `email` and `offline_access`, and the redirect URL that the client documents.
-2. Pass its client ID to `gavel serve --auth clerk`, with `--mcp-clients <id>` once for each, `GAVEL_MCP_CLIENTS` with commas between them, or `mcp.clients` in the Helm chart.
-3. Give users the address and the client ID, which they enter with the connector.
+1. Set up a [sandbox](https://github.com/flanksource/gavel/blob/main/docs/sandbox.md) if the server has none: `--sandbox` of `gavel serve`, or `sandbox` in the Helm chart.
+2. In Clerk, create an OAuth application for the MCP client: public, with PKCE, the scopes `openid`, `profile`, `email` and `offline_access`, and the redirect URL that the client documents.
+3. Pass its client ID to `gavel serve --auth clerk`, with `--mcp-clients <id>` once for each, `GAVEL_MCP_CLIENTS` with commas between them, or `mcp.clients` in the Helm chart.
+4. Give users the address and the client ID, which they enter with the connector.
 
 `--mcp-clients '*'` accepts every OAuth client of the Clerk instance, for clients that register themselves through Clerk's dynamic client registration. Anyone can then register an app that asks your users to sign in, and an app they approve can run jobs as them, so prefer naming clients.
 

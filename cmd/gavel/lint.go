@@ -68,6 +68,7 @@ func runLintCommand(ctx context.Context, cmd *cobra.Command, opts LintOptions) (
 			if !cmd.Flags().Changed("prepare") {
 				opts.Prepare = true
 			}
+			opts.OptionFields = withoutRefConflicts(opts.OptionFields)
 			return runLint(ctx, opts)
 		},
 	})
