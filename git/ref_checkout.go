@@ -126,7 +126,10 @@ func gitRun(ctx context.Context, dir string, args ...string) error {
 	})
 	// A missing credential must fail the fetch rather than wait for someone to type one.
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	// A hook outlives the git it is killed with and holds the output open.
+	cmd.WaitDelay = time.Second
+	// ErrWaitDelay is a git that succeeded and left something, such as a hook's daemon, running.
+	if out, err := cmd.CombinedOutput(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return fmt.Errorf("git %s in %s: %w: %s", args[0], dir, err, strings.TrimSpace(string(out)))
 	}
 	return nil
