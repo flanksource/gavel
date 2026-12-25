@@ -8,6 +8,7 @@ import (
 
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/platform"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -19,9 +20,9 @@ const issuer = "https://clerk.example"
 
 func openDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_platform"}).DSN()
+	dsn := commonsdbtest.ForT(t, databasetest.Migrated("gavel_platform")).DSN()
 	t.Setenv(database.EnvDSN, dsn)
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	return opened.Gorm()

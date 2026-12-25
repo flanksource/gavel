@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/api/clerktest"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -28,9 +29,9 @@ type membersFixture struct {
 
 func newMembersFixture(t *testing.T, maxAge time.Duration) membersFixture {
 	t.Helper()
-	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_members"}).DSN()
+	dsn := commonsdbtest.ForT(t, databasetest.Migrated("gavel_members")).DSN()
 	t.Setenv(database.EnvDSN, dsn)
-	db, err := database.Open(t.Context(), database.WithMigrations())
+	db, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	clerk := clerktest.New(t, "cli", clerktest.User{ID: "user_ada", Name: "Ada Lovelace", Email: "ada@example.com", GitHubLogin: "ada"})
