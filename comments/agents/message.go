@@ -43,6 +43,7 @@ type elementContext struct {
 // Every field is optional; a known field of the wrong shape is an error.
 type threadContext struct {
 	selector threadSelector
+	codePath string
 	page     struct {
 		URL   string `json:"url,omitempty"`
 		Title string `json:"title,omitempty"`
@@ -58,7 +59,19 @@ func readContext(c comments.Comment) (threadContext, error) {
 			Element elementContext `json:"element"`
 		} `json:"playground"`
 	}
-	if err := decodeOptional(c.Target.Selector, &tc.selector); err != nil {
+	if c.Target.Kind == "code" && len(c.Target.Selector) > 0 {
+		// Code ranges have a string quote, unlike a page's TextQuote.
+		code, err := comments.ParseCodeSelector(c.Target.Selector)
+		if err != nil {
+			return tc, err
+		}
+		tc.codePath = code.Path
+		tc.selector.View = code.Side
+		tc.selector.Patch = &comments.PatchAnchor{StartLine: code.StartLine, EndLine: code.EndLine}
+		if code.Quote != "" {
+			tc.selector.Patch.Lines = strings.Split(code.Quote, "\n")
+		}
+	} else if err := decodeOptional(c.Target.Selector, &tc.selector); err != nil {
 		return tc, fmt.Errorf("thread %s selector: %w", c.ID, err)
 	}
 	if err := decodeOptional(c.Content, &content); err != nil {
@@ -187,6 +200,8 @@ func proposeRule(dir, via string) string {
 func location(comment comments.Comment, tc threadContext) string {
 	t := comment.Target
 	switch file, isFile := strings.CutPrefix(t.URI, t.ScopeURI+"/files/"); {
+	case tc.codePath != "":
+		return tc.codePath
 	case tc.page.URL != "":
 		return tc.page.URL
 	case tc.element.PageURL != "":
@@ -215,6 +230,22 @@ func threadsMarkdown(threads []comments.Comment, baseURL string) (string, error)
 		sections = append(sections, "# Thread "+thread.ID+"\n\n"+markdown)
 	}
 	return strings.Join(sections, "\n\n"), nil
+}
+
+// TodoMarkdown quotes the snapshot so headings in a comment cannot become
+// executable Verification sections in the destination todo.
+func TodoMarkdown(threads []comments.Comment, baseURL string) (string, error) {
+	var body strings.Builder
+	body.WriteString("## Review comments")
+	for i, c := range threads {
+		text, err := threadMarkdown(c, baseURL)
+		if err != nil {
+			return "", err
+		}
+		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+		fmt.Fprintf(&body, "\n\n[Comment %d](%s/comments?thread=%s)\n\n> %s", i+1, baseURL, url.QueryEscape(c.ID), strings.ReplaceAll(text, "\n", "\n> "))
+	}
+	return body.String(), nil
 }
 
 // threadMarkdown renders the thread: where it is anchored, the element it is

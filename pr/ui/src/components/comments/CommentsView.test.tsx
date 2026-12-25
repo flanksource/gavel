@@ -52,6 +52,41 @@ function show({ local = false, selectedId = '', initialFilters = EMPTY_INBOX_FIL
 afterEach(() => vi.unstubAllGlobals());
 
 describe('dashboard comments', () => {
+  it('sends only matching unsent threads and blocks a selection across projects', async () => {
+    const sends: unknown[] = [];
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname === '/api/todos/from-comments') {
+        sends.push(JSON.parse(String(init?.body)));
+        return Response.json({ todoId: 'design' });
+      }
+      if (url.pathname === '/api/cache-data/todos') return listingResponse([{ id: 'design', ref: 'design', title: 'Layout', status: 'open' }]);
+      const linked = { ...thread('font-linked', uiScope), todoId: 'previous' };
+      return commentRows(url, { [uiScope]: [thread('font-a', uiScope), thread('font-b', uiScope), linked], [apiScope]: [thread('api', apiScope)] });
+    });
+    show();
+    const all = await screen.findByLabelText('Select all matching comments');
+    fireEvent.click(all);
+    expect(screen.getByText('3 selected')).toBeTruthy();
+    expect(screen.getByText(/Select comments from one project/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send to todo' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(all);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'font' } });
+    await waitFor(() => expect(screen.queryByLabelText('Select Review api')).toBeNull());
+    fireEvent.click(screen.getByLabelText('Select all matching comments'));
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send to todo' }));
+    fireEvent.click(screen.getByLabelText('Existing todo'));
+    const picker = await screen.findByRole('combobox', { name: 'Todo' });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: 'Layout' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Layout/ }));
+    expect(sends).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Add to todo' }));
+    expect((await screen.findByRole('link', { name: 'Open todo for Review font-a' })).getAttribute('href')).toBe('/todos/design');
+    expect(sends).toEqual([{ ids: ['font-a', 'font-b'], todoId: 'design' }]);
+  });
+
   it('opens the selected thread in a separate pane and keeps it open when filtered out', async () => {
     vi.stubGlobal('fetch', (input: string) => {
       const url = new URL(input, 'http://localhost');
