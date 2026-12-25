@@ -16,7 +16,11 @@ func init() {
 			if opts.Ref == "" {
 				opts.Ref = "HEAD"
 			}
+			// Setting the flag too keeps test.options.lint in .gavel.yaml from turning it off.
 			opts.Lint = true
+			if err := verifyCmd.Flags().Set("lint", "true"); err != nil {
+				return nil, err
+			}
 			return runTestCommand(ctx, verifyCmd, opts, flags)
 		})
 	})
