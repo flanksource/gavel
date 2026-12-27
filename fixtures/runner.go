@@ -641,11 +641,8 @@ func (r *Runner) failPrerequisite(ctx context.Context, kind ExecutionKind, cause
 	// A step the run's own end cut short reports a consequence of it (its
 	// command was killed): the step timed out, and the fixtures queued behind
 	// it did not run because the run ended, not because it failed.
-	// The deadline, not ctx.Err(), tells a timeout: in an isolated worker the
-	// parent's SIGTERM at the same deadline can cancel the context first.
-	deadline, hasDeadline := ctx.Deadline()
 	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded) || hasDeadline && !time.Now().Before(deadline):
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		state, notRun = ExecutionTimedOut, fmt.Errorf("not run: the run timed out during the fixture %s", key)
 	case errors.Is(ctx.Err(), context.Canceled):
 		notRun = fmt.Errorf("not run: the run was stopped during the fixture %s", key)

@@ -60,7 +60,7 @@ func splitByCell(items []parsers.Test) [][]parsers.Test {
 func printSectionEntries(items []parsers.Test) {
 	var quiet, detailed []parsers.Test
 	for _, t := range items {
-		if t.Stdout == "" && t.Stderr == "" {
+		if onlyMessage(t) {
 			quiet = append(quiet, t)
 		} else {
 			detailed = append(detailed, t)
@@ -75,6 +75,12 @@ func printSectionEntries(items []parsers.Test) {
 	for _, t := range append(rest, detailed...) {
 		fmt.Println(clicky.MustFormat(trimForTerminal(t, sectionOutputLines).Pretty()))
 	}
+}
+
+// onlyMessage reports whether a test's message is all the terminal would print
+// of it: no output, structured detail or failing source line of its own.
+func onlyMessage(t parsers.Test) bool {
+	return t.Stdout == "" && t.Stderr == "" && t.Detail == nil && t.FailureDetail == nil && (!t.Failed || t.File == "")
 }
 
 // groupByMessage splits tests into the groups of at least min that share a
@@ -119,21 +125,30 @@ func (g messageGroup) lines(maxNames int) []string {
 	if more := len(g.Names) - len(names); more > 0 {
 		list += fmt.Sprintf(" and %d more", more)
 	}
-	return []string{fmt.Sprintf("→ %d× %s", len(g.Names), g.Message), "    " + list}
+	return []string{fmt.Sprintf("→ %d× %s", len(g.Names), headForTerminal(g.Message, sectionOutputLines)), "    " + list}
 }
 
 // trimForTerminal keeps the head of the test's message, where its reason is,
 // and the tail of its stdout and stderr, where a failure or a hang shows,
 // maxLines of each. A goroutine dump in the output (a test binary killed
-// with SIGQUIT) is printed grouped instead (traces/goroutines), after the
-// tail of what came before it.
+// with SIGQUIT) is printed grouped instead (traces/goroutines), between the
+// tails of what came before and after it.
 func trimForTerminal(t parsers.Test, maxLines int) parsers.Test {
-	if lines := strings.Split(t.Message, "\n"); len(lines) > maxLines {
-		t.Message = strings.Join(lines[:maxLines], "\n") + fmt.Sprintf("\n… %d more lines in the JSON report", len(lines)-maxLines)
-	}
+	t.Message = headForTerminal(t.Message, maxLines)
 	t.Stdout, t.Stderr = outputForTerminal(t.Stdout, t.Package, maxLines), outputForTerminal(t.Stderr, t.Package, maxLines)
 	return t
 }
+
+func headForTerminal(text string, maxLines int) string {
+	lines := strings.Split(text, "\n")
+	if len(lines) <= maxLines {
+		return text
+	}
+	return strings.Join(lines[:maxLines], "\n") + fmt.Sprintf("\n… %d more lines in the JSON report", len(lines)-maxLines)
+}
+
+// registerLine is a CPU register a killed Go binary prints after its dump.
+var registerLine = regexp.MustCompile(`(?m)^[a-z][a-z0-9]*\s+0x[0-9a-f]+\n?`)
 
 // goroutineDumpStart is a dump's first goroutine header, with the gp=, m= and
 // mp= fields GOTRACEBACK=system adds.
@@ -153,6 +168,9 @@ func outputForTerminal(text, pkg string, maxLines int) string {
 		out.WriteString(strings.TrimRight(before, "\n") + "\n")
 	}
 	summary.Write(&out)
+	if after := strings.TrimSpace(registerLine.ReplaceAllString(summary.Rest, "")); after != "" {
+		out.WriteString(tailForTerminal(after, maxLines) + "\n")
+	}
 	return out.String()
 }
 

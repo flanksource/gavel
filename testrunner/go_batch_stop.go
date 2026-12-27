@@ -1,8 +1,10 @@
 package testrunner
 
 import (
+	"fmt"
 	"slices"
 
+	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/gavel/testrunner/parsers"
 )
 
@@ -38,6 +40,45 @@ func notRunSuites(importPath, reason string) parsers.TestSuiteResults {
 	}}}}
 }
 
+// batchFailure is the failure of a go test batch that exited non-zero with no
+// failed test. A batch stopped before its packages started has only packages
+// not run, which must not pass for a successful run.
+func (s goBatchStop) batchFailure(result *exec.ExecResult) parsers.TestResults {
+	test := parsers.Test{Name: "Go test execution", Failed: true, Message: fmt.Sprintf("go test exited %d without reporting a failure", result.ExitCode),
+		Stdout: parsers.GoTestOutputText(result.Stdout)}
+	if s.notRunReason() != "" {
+		test.TimedOut = s.RunTimedOut || s.DeadlineKill
+		test.Message = "go test was stopped before it ran every package"
+	}
+	return parsers.TestResults{Framework: parsers.GoTest, ExitCode: result.ExitCode, Stderr: result.Stderr, Tests: parsers.Tests{test}}
+}
+
+// cutShort marks a package of a stopped batch timed out if the stop reached
+// it: go test sent no result for it, or its test binary (ran) was stopped. One
+// stopped with no unfinished test, as in TestMain, gets a timeout of its own.
+func cutShort(suites parsers.TestSuiteResults, importPath, marker string, ran bool) bool {
+	incomplete := slices.ContainsFunc(suites, func(s parsers.TestResults) bool { return s.Incomplete })
+	if !ran && !incomplete {
+		return false
+	}
+	if markGoPackageTimedOut(suites, marker) {
+		return true
+	}
+	return ran && addPackageTimeout(suites, importPath, marker)
+}
+
+// addPackageTimeout replaces the package failure go test reports for the test
+// binary it killed with a timeout.
+func addPackageTimeout(suites parsers.TestSuiteResults, importPath, message string) bool {
+	if len(suites) == 0 {
+		return false
+	}
+	dropPackageFailure(suites)
+	suites[0].Tests = append(suites[0].Tests, parsers.Test{Name: "go test Timeout", Package: importPath, Failed: true, TimedOut: true,
+		Message: message, Stdout: parsers.GoTestOutputText(suites[0].Stdout)})
+	return true
+}
+
 // markGoPackageTimedOut marks what the kill cut short in a package of a
 // killed batch: its tests with no result, and its missing pass or fail
 // (parsers.PackageIncompleteTest). The package failure go test reports for a
@@ -57,9 +98,13 @@ func markGoPackageTimedOut(suites parsers.TestSuiteResults, marker string) bool 
 		}
 	}
 	if marked {
-		for si := range suites {
-			suites[si].Tests = slices.DeleteFunc(suites[si].Tests, func(t parsers.Test) bool { return t.Name == parsers.PackageFailedTest })
-		}
+		dropPackageFailure(suites)
 	}
 	return marked
+}
+
+func dropPackageFailure(suites parsers.TestSuiteResults) {
+	for si := range suites {
+		suites[si].Tests = slices.DeleteFunc(suites[si].Tests, func(t parsers.Test) bool { return t.Name == parsers.PackageFailedTest })
+	}
 }

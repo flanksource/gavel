@@ -275,6 +275,17 @@ golang.org/x/crypto/ssh.(*handshakeTransport).readLoop(0xc000420000)
 		Expect(text).To(MatchRegexp(`goroutines: 3 in 2 stacks; 1 parked in library code \(1 stack\) not shown; 1 stack unchanged since the timeout capture \S+ ago not shown\n`))
 	})
 
+	It("keeps every stack in the CI stream's latest capture, which replaces the one before it", func() {
+		var log, full bytes.Buffer
+		reporter := newRunDiagnosticsReporter(runDiagnosticsOptions{Output: &log})
+		for _, reason := range []string{"timeout", "stalled"} {
+			full.Reset()
+			reporter.writeGoroutines(goroutineCapture{Dump: parked, Reason: reason, Log: &log, Full: &full})
+		}
+		Expect(strings.Count(log.String(), "runner.runExecJob")).To(Equal(1))
+		Expect(full.String()).To(ContainSubstring("runner.runExecJob"))
+	})
+
 	It("collapses a parent's exited leaf processes by executable, keeping live ones and a lone exited one", func() {
 		var output bytes.Buffer
 		printDiagnosticsProcesses(&output, []tracedprocess.Node{

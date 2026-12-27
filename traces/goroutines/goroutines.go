@@ -59,6 +59,8 @@ type Summary struct {
 	// earlier capture, UnchangedSince, showed them with the same count.
 	Unchanged      int
 	UnchangedSince string
+	// Rest is the text of the dump that belongs to no goroutine.
+	Rest string
 }
 
 var createdIn = regexp.MustCompile(` in goroutine \d+$`)
@@ -66,7 +68,7 @@ var createdIn = regexp.MustCompile(` in goroutine \d+$`)
 // Summarize parses dump, as runtime/pprof's debug=2 profile or a panic prints
 // it, into buckets of goroutines sharing a stack.
 func Summarize(dump string, opts Options) (Summary, error) {
-	goroutines, err := parse(dump)
+	goroutines, rest, err := parse(dump)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -85,7 +87,7 @@ func Summarize(dump string, opts Options) (Summary, error) {
 		buckets[key] = &bucket
 		order = append(order, key)
 	}
-	summary := Summary{Goroutines: len(goroutines)}
+	summary := Summary{Goroutines: len(goroutines), Rest: rest}
 	for _, key := range order {
 		bucket := *buckets[key]
 		if bucket.Focused || len(opts.Focus) == 0 {
@@ -99,23 +101,27 @@ func Summarize(dump string, opts Options) (Summary, error) {
 	return summary, nil
 }
 
-func parse(dump string) ([]*stack.Goroutine, error) {
+// parse reads every goroutine of dump, which may hold several dumps with other
+// output between them, and returns that other output.
+func parse(dump string) ([]*stack.Goroutine, string, error) {
 	var goroutines []*stack.Goroutine
+	var rest strings.Builder
 	for in := io.Reader(strings.NewReader(dump)); ; {
-		snapshot, suffix, err := stack.ScanSnapshot(in, io.Discard, &stack.Opts{})
+		snapshot, suffix, err := stack.ScanSnapshot(in, &rest, &stack.Opts{})
 		if snapshot != nil {
 			goroutines = append(goroutines, snapshot.Goroutines...)
 		}
 		switch {
 		case err != nil && !errors.Is(err, io.EOF):
-			return nil, fmt.Errorf("parse goroutine dump: %w", err)
-		case err != nil || len(suffix) == 0:
+			return nil, "", fmt.Errorf("parse goroutine dump: %w", err)
+		case err != nil && len(suffix) == 0:
 			if len(goroutines) == 0 {
-				return nil, errors.New("parse goroutine dump: it holds no goroutine")
+				return nil, "", errors.New("parse goroutine dump: it holds no goroutine")
 			}
-			return goroutines, nil
+			return goroutines, rest.String(), nil
 		}
-		in = bytes.NewReader(suffix)
+		// The suffix is only what the scan had buffered past the snapshot.
+		in = io.MultiReader(bytes.NewReader(suffix), in)
 	}
 }
 
