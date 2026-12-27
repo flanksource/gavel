@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing/fstest"
+	"time"
 
 	"github.com/flanksource/captain/migrations"
 	commonsdb "github.com/flanksource/commons-db/db"
@@ -75,12 +76,18 @@ var scriptAliases = map[string]string{
 // scripts under since they share one apply. Before that Captain's had their own.
 const schemaScope = "gavel"
 
+// scriptHistoryTimeout bounds recording Captain's scripts after an apply, which
+// still happens when the apply was cancelled.
+const scriptHistoryTimeout = 15 * time.Second
+
 // schemaBundle is what one migrate.Apply needs to bring Captain's and Gavel's
 // tables, definitions and scripts up to date together.
 type schemaBundle struct {
 	Files   fstest.MapFS
 	Sources map[string]scripts.Source
 	Exclude []string
+	// CaptainScripts are the names Captain's scripts are recorded under.
+	CaptainScripts []string
 }
 
 // newSchemaBundle merges Captain's schema files with Gavel's. Neither may hold a
@@ -113,6 +120,9 @@ func newSchemaBundle(hosted bool) (schemaBundle, error) {
 		}); err != nil {
 			return schemaBundle{}, err
 		}
+	}
+	for _, source := range captain.ScriptSources {
+		bundle.CaptainScripts = append(bundle.CaptainScripts, source.ID)
 	}
 	ids := map[string]string{}
 	for _, part := range []map[string]scripts.Source{captain.ScriptSources, sources} {
@@ -173,9 +183,15 @@ func applySchema(ctx context.Context, dsn string) (returnErr error) {
 			returnErr = errors.Join(returnErr, fmt.Errorf("release Captain migration lock: %w", err))
 		}
 	}()
-	if err := adoptCaptainScriptHistory(ctx, dsn); err != nil {
+	if err := copyScriptHistory(ctx, dsn, migrations.Scope, schemaScope, bundle.CaptainScripts); err != nil {
 		return err
 	}
+	// Also when the apply fails: the scripts that ran before it did are recorded.
+	defer func() {
+		copyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scriptHistoryTimeout)
+		defer cancel()
+		returnErr = errors.Join(returnErr, copyScriptHistory(copyCtx, dsn, schemaScope, migrations.Scope, bundle.CaptainScripts))
+	}()
 	if err := migrate.Apply(ctx, dsn, bundle.Files,
 		migrate.WithVariables(map[string]cty.Value{"hosted": cty.BoolVal(tenant.Hosted())}),
 		migrate.WithName(schemaScope),
@@ -191,17 +207,18 @@ func applySchema(ctx context.Context, dsn string) (returnErr error) {
 	return nil
 }
 
-// adoptCaptainScriptHistory records the scripts Captain has run on this database
-// under schemaScope too, so the shared apply does not run them again.
+// copyScriptHistory records the scripts run under one scope under another too,
+// unless that one has a record at least as new.
 //
-// It copies rather than moves: a Captain that migrates this database by itself,
-// and an older Gavel after a rollback, still find what they ran under Captain's
-// name. A script schemaScope already has keeps that record, which makes this safe
-// to repeat on every migration.
-func adoptCaptainScriptHistory(ctx context.Context, dsn string) (returnErr error) {
+// Captain's scripts are recorded twice, because Gavel's apply and a Captain that
+// migrates this database by itself, or an older Gavel after a rollback, each look
+// under their own scope. applySchema copies the records in before its apply and
+// back out after it, so that neither repeats what the other ran. ids limits this to
+// Captain's scripts: any other name belongs to one scope only.
+func copyScriptHistory(ctx context.Context, dsn, from, to string, ids []string) (returnErr error) {
 	pool, err := commonsdb.NewDB(dsn)
 	if err != nil {
-		return fmt.Errorf("open database to adopt Captain's script history: %w", err)
+		return fmt.Errorf("open database to copy the script history: %w", err)
 	}
 	defer func() {
 		if err := pool.Close(); err != nil {
@@ -216,10 +233,11 @@ func adoptCaptainScriptHistory(ctx context.Context, dsn string) (returnErr error
 		return nil
 	}
 	if _, err := pool.ExecContext(ctx, `
-		INSERT INTO public.schema_migration_scripts (scope, path, hash, updated_at)
-		SELECT $1, path, hash, updated_at FROM public.schema_migration_scripts WHERE scope = $2
-		ON CONFLICT (scope, path) DO NOTHING`, schemaScope, migrations.Scope); err != nil {
-		return fmt.Errorf("adopt Captain's script history: %w", err)
+		INSERT INTO public.schema_migration_scripts AS recorded (scope, path, hash, updated_at)
+		SELECT $1, path, hash, updated_at FROM public.schema_migration_scripts WHERE scope = $2 AND path = ANY($3)
+		ON CONFLICT (scope, path) DO UPDATE SET hash = EXCLUDED.hash, updated_at = EXCLUDED.updated_at
+		WHERE EXCLUDED.updated_at > recorded.updated_at`, to, from, ids); err != nil {
+		return fmt.Errorf("copy the script history of %s to %s: %w", from, to, err)
 	}
 	return nil
 }

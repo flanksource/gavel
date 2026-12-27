@@ -90,15 +90,18 @@ var _ = Describe("shared database migrations", func() {
 		captain := scriptHistory(ctx, db.SQL(), "captain")
 		Expect(slices.Collect(maps.Keys(captain))).To(ConsistOf(captainScripts()))
 
-		// A path both recorded keeps Gavel's record.
-		const shared = "120_backfill_todo_labels.sql"
-		_, err := db.SQL().ExecContext(ctx, `INSERT INTO schema_migration_scripts (scope, path, hash) VALUES ('captain', $1, 'captain'), ('gavel', $1, 'gavel')`, shared)
+		// A name that is not one of Captain's scripts belongs to one scope only.
+		const other = "120_backfill_todo_labels.sql"
+		_, err := db.SQL().ExecContext(ctx, `INSERT INTO schema_migration_scripts (scope, path, hash) VALUES ('captain', $1, 'captain')`, other)
 		Expect(err).NotTo(HaveOccurred())
 		captain = scriptHistory(ctx, db.SQL(), "captain")
-		Expect(adoptCaptainScriptHistory(ctx, db.DSN())).To(Succeed())
+		adopt := func() error {
+			return copyScriptHistory(ctx, db.DSN(), "captain", "gavel", captainScripts())
+		}
+		Expect(adopt()).To(Succeed())
 		adopted := scriptHistory(ctx, db.SQL(), "gavel")
-		Expect(adopted[shared]).To(HavePrefix("gavel "))
-		Expect(adoptCaptainScriptHistory(ctx, db.DSN())).To(Succeed(), "adopting twice changes nothing")
+		Expect(adopted).NotTo(HaveKey(other))
+		Expect(adopt()).To(Succeed(), "adopting twice changes nothing")
 		Expect(scriptHistory(ctx, db.SQL(), "gavel")).To(Equal(adopted))
 
 		Expect(Migrate(ctx, db.DSN())).To(Succeed())
@@ -111,7 +114,55 @@ var _ = Describe("shared database migrations", func() {
 
 	It("has no history to adopt on an empty database", func(ctx SpecContext) {
 		db := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_no_history"})
-		Expect(adoptCaptainScriptHistory(ctx, db.DSN())).To(Succeed())
+		Expect(copyScriptHistory(ctx, db.DSN(), "captain", "gavel", captainScripts())).To(Succeed())
+	})
+
+	// An older Gavel starts with the same call, so this covers a rollback too.
+	It("leaves Captain nothing to repeat on a database Gavel created", func(ctx SpecContext) {
+		db := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_then_captain"})
+		Expect(Migrate(ctx, db.DSN())).To(Succeed())
+		recorded := scriptHistory(ctx, db.SQL(), "captain")
+		Expect(slices.Collect(maps.Keys(recorded))).To(ConsistOf(captainScripts()))
+
+		// 82 would make this agent session its root's transcript.
+		_, err := db.SQL().ExecContext(ctx, `
+			INSERT INTO captain_sessions (id, source) VALUES ('11111111-1111-1111-1111-111111111111', 'gavel');
+			INSERT INTO captain_sessions (id, source, parent_session_id, parent_relation)
+			VALUES ('22222222-2222-2222-2222-222222222222', 'claude', '11111111-1111-1111-1111-111111111111', 'agent')`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(captaindb.Migrate(ctx, db.DSN())).To(Succeed())
+		Expect(scriptHistory(ctx, db.SQL(), "captain")).To(Equal(recorded))
+		var relation string
+		Expect(db.SQL().QueryRowContext(ctx, `SELECT parent_relation FROM captain_sessions WHERE id = '22222222-2222-2222-2222-222222222222'`).Scan(&relation)).To(Succeed())
+		Expect(relation).To(Equal("agent"))
+	})
+
+	It("does not repeat a changed script that Captain ran first", func(ctx SpecContext) {
+		db := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_captain_ahead"})
+		Expect(Migrate(ctx, db.DSN())).To(Succeed())
+		// As both would find a script whose content a release changed.
+		const changed = "82_gavel_transcript_parent_relation.sql"
+		_, err := db.SQL().ExecContext(ctx, `UPDATE schema_migration_scripts SET hash = 'old' WHERE path = $1`, changed)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(captaindb.Migrate(ctx, db.DSN())).To(Succeed())
+		captain := scriptHistory(ctx, db.SQL(), "captain")
+		Expect(captain[changed]).NotTo(HavePrefix("old "))
+
+		Expect(Migrate(ctx, db.DSN())).To(Succeed())
+		Expect(scriptHistory(ctx, db.SQL(), "gavel")).To(HaveKeyWithValue(changed, captain[changed]))
+		Expect(scriptHistory(ctx, db.SQL(), "captain")).To(Equal(captain))
+	})
+
+	It("records the Captain scripts that ran before a failed apply", func(ctx SpecContext) {
+		db := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_failed_apply"})
+		// The schema cannot create its view over a table of the same name.
+		_, err := db.SQL().ExecContext(ctx, `CREATE TABLE todo_issue_overview (id integer)`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(Migrate(ctx, db.DSN())).NotTo(Succeed())
+		ran := scriptHistory(ctx, db.SQL(), "gavel")
+		maps.DeleteFunc(ran, func(id, _ string) bool { return !slices.Contains(captainScripts(), id) })
+		Expect(ran).NotTo(BeEmpty())
+		Expect(scriptHistory(ctx, db.SQL(), "captain")).To(Equal(ran))
 	})
 })
 
