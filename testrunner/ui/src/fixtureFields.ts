@@ -30,7 +30,7 @@ const COMMAND_FLAGS = [
   'remote', 'no-remote', 'access', 'api-url', 'fallback', 'mode', 'perms', 'resume-fallback', 'sandbox', 'failed', 'pr', 'nodes',
   'annotations', 'check-name', 'check-url', 'github-checks', 'max-annotations', 'max-findings', 'max-message-length', 'max-per-file',
   'uir-binary', 'uir-export', 'uir-input-context', 'uir-skip', 'uir-test-coverage',
-  // These two run in work-dir and never read cwd.
+  // The form sets these two's directory as work-dir; a step cannot have cwd as well.
   'cwd',
 ];
 const HIDDEN: Record<string, string[]> = {
