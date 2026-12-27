@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MonacoEditor, type Monaco, type MonacoEditorProps } from '@flanksource/clicky-ui/monaco';
 import type { FixtureEditDiagnostic, FixtureFormat } from '../fixture-edit';
 
@@ -20,9 +20,12 @@ export function FixtureSource({ path, format, value, onChange, diagnostics, reve
   /** The file's line the text starts on, which its line numbers count from. */
   firstLine?: number;
 }) {
-  const options = useMemo(() => ({ lineNumbers: (line: number) => String(line + firstLine - 1) }), [firstLine]);
   const [mounted, setMounted] = useState<{ editor: CodeEditor; monaco: Monaco } | null>(null);
   const revealed = useRef<{ reveal: Reveal; editor: CodeEditor } | null>(null);
+
+  useEffect(() => {
+    mounted?.editor.updateOptions({ lineNumbers: line => String(line + firstLine - 1) });
+  }, [mounted, firstLine]);
 
   useEffect(() => {
     const model = mounted?.editor.getModel();
@@ -64,7 +67,6 @@ export function FixtureSource({ path, format, value, onChange, diagnostics, reve
       value={value}
       onChange={onChange}
       height="100%"
-      options={options}
       onMount={(editor, monaco) => setMounted({ editor, monaco })}
     />
   );
