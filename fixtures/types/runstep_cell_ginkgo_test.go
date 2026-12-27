@@ -24,7 +24,8 @@ var _ = Describe("fixture test cells", func() {
 		} {
 			Expect(os.WriteFile(filepath.Join(dir, path), []byte(body), 0o600)).To(Succeed())
 		}
-		result := RunTestStep(runnerStepFixture("suite", fixtures.RunnerKindTest, "paths: [.]\n", dir), fixtures.RunOptions{
+		GinkgoT().Setenv("DB", "postgres")
+		result := fixtures.RunNode(GinkgoT().Context(), runnerStepFixture("suite", fixtures.RunnerKindTest, "paths: [.]\n", dir), fixtures.RunOptions{
 			WorkDir: dir, TestCell: "DB=b", ProcessRuntime: processruntime.Options{Env: map[string]string{"DB": "b"}},
 		})
 		Expect(result.Run).NotTo(BeNil())
