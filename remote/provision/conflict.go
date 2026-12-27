@@ -8,6 +8,8 @@ import (
 
 const (
 	systemUnit = "gavel-ssh.service"
+	// systemDaemon is the label of a Mac's --system service.
+	systemDaemon = "com.flanksource.gavel-ssh"
 	// defaultServePort is gavel ssh serve's --port default.
 	defaultServePort = 2222
 )

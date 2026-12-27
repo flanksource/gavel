@@ -13,16 +13,20 @@ type Preflight struct {
 	Git                    string
 	OSID, OSLike, Codename string // /etc/os-release ID, ID_LIKE, VERSION_CODENAME
 	CanSudo                bool
-	// SystemServicePort is the port the active root gavel-ssh.service serves, 0 when it is not active.
+	// SystemServicePort is the port that the active root gavel-ssh.service, or on
+	// macOS the LaunchDaemon, serves; 0 when it is not active.
 	SystemServicePort int
 }
 
 // preflightScript prints key=value lines: git, the os-release fields, sudo,
-// and the root gavel-ssh.service's ActiveState and ExecStart where systemd runs.
+// and the root gavel-ssh.service's ActiveState and ExecStart where systemd runs,
+// or on macOS those of the LaunchDaemon, in the same form.
 const preflightScript = `echo "git=$(git --version 2>/dev/null)"; ` +
 	`if [ -r /etc/os-release ]; then (. /etc/os-release; echo "id=$ID"; echo "id_like=$ID_LIKE"; echo "codename=$VERSION_CODENAME"); fi; ` +
 	`if sudo -n true >/dev/null 2>&1; then echo sudo=yes; else echo sudo=no; fi; ` +
-	`if command -v systemctl >/dev/null 2>&1; then systemctl show ` + systemUnit + ` --property=ActiveState --property=ExecStart; fi`
+	`if command -v systemctl >/dev/null 2>&1; then systemctl show ` + systemUnit + ` --property=ActiveState --property=ExecStart; fi; ` +
+	`if launchctl print system/` + systemDaemon + ` >/dev/null 2>&1; then echo ActiveState=active; ` +
+	`echo "ExecStart=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments' /Library/LaunchDaemons/` + systemDaemon + `.plist | tr '\n' ' ')"; fi`
 
 // ParsePreflight maps preflightScript's output to a Preflight.
 func ParsePreflight(out string) (Preflight, error) {

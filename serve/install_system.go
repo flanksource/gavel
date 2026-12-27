@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,18 +19,31 @@ import (
 	"github.com/flanksource/gavel/service"
 )
 
-func ensureSystemPlatform() error {
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("gavel ssh install --system needs Linux (systemd); on %s drop --system to install a user-level service", runtime.GOOS)
+// systemRunner is who a --system runner runs as, and where its files are.
+type systemRunner struct{ User, DataDir, UnitPath string }
+
+// resolveSystemRunner gives a --system runner's defaults for this host. Linux
+// has a user of its own for it. A Mac runs it as a person's account, whose
+// Xcode settings, tools and keychains the builds need.
+func resolveSystemRunner(owner string) (systemRunner, error) {
+	switch runtime.GOOS {
+	case "linux":
+		return systemRunner{User: cmp.Or(owner, defaultUser), DataDir: defaultDataDir, UnitPath: defaultUnitPath}, nil
+	case "darwin":
+		account, err := daemonAccount(owner)
+		if err != nil {
+			return systemRunner{}, err
+		}
+		return systemRunner{User: account.Name, DataDir: filepath.Join(account.Home, ".gavel"), UnitPath: service.DaemonPath(UserServiceLabel)}, nil
 	}
-	return nil
+	return systemRunner{}, fmt.Errorf("gavel ssh install --system needs Linux (systemd) or macOS (launchd); on %s drop --system to install a user-level service", runtime.GOOS)
 }
 
 // installSystem converges the root unit as installUser does the user-level
 // service, except that a unit file with different content needs --force.
 func installSystem(opts InstallOptions) (service.InstallResult, error) {
-	if err := ensureSystemPlatform(); err != nil {
-		return service.InstallResult{}, err
+	if runtime.GOOS == "darwin" {
+		return installDaemon(opts)
 	}
 	unit, err := renderUnit(opts)
 	if err != nil {
@@ -103,11 +117,11 @@ func systemUnitActive() (bool, error) {
 }
 
 func uninstallSystem(opts InstallOptions) error {
-	if err := ensureSystemPlatform(); err != nil {
-		return err
-	}
 	if err := ensureRoot(); err != nil {
 		return err
+	}
+	if runtime.GOOS == "darwin" {
+		return service.UninstallDaemon(opts.UnitPath, userSpec(opts))
 	}
 	if _, err := os.Stat(opts.UnitPath); errors.Is(err, fs.ErrNotExist) {
 		logger.Infof("No unit at %s; nothing to uninstall", opts.UnitPath)

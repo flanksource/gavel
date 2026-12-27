@@ -192,6 +192,20 @@ var _ = Describe("Add", func() {
 		}))
 	})
 
+	It("makes /usr/local/bin for a --system runner on a Mac, which may have none", func() {
+		f := newProvisionFixture("Darwin\narm64\n/Users/me\nyes\nno\nyes\nyes\nyes\nyes\n")
+		_, err := f.p.Add(ctx(), addOpts(true))
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(f.runner.calls[8:]).To(Equal([][]string{
+			sshCall("sudo -n mkdir -p /usr/local/bin"),
+			sshCall("sudo -n install -m 0755 /Users/me/.gavel/bin/gavel.new /usr/local/bin/gavel"),
+			sshCall("sudo -n /usr/local/bin/gavel ssh authorize --system --format json -"),
+			sshCall("sudo -n /usr/local/bin/gavel ssh host-key --system"),
+			sshCall("sudo -n /usr/local/bin/gavel ssh install --port 2222 --system --force --restart --format json"),
+		}))
+	})
+
 	It("refuses --system when the runner has no passwordless sudo", func() {
 		f := newProvisionFixture("Linux\nx86_64\n/home/me\nyes\nyes\nno\nno\nno\nyes\n")
 		_, err := f.p.Add(ctx(), addOpts(true))

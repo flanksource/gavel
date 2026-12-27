@@ -1188,7 +1188,7 @@ A local `ssh serve` runs pushed code, so it only accepts the keys in its `--auth
 
 Set `GAVEL_PROXY_SOCKET` to the absolute path of a local gavel-proxy Unix socket to have gavel-proxy keep the repositories and run the jobs. It authorizes each request by the client's verified SSH key instead of `--authorized-keys`. This mode serves SSH only and does not sync linked checkouts.
 
-Use `ssh install` when you want the same backend managed by the OS service manager: a user-level service by default (LaunchAgent `com.flanksource.gavel-ssh` on macOS, systemd `--user` unit `gavel-ssh` on Linux) or a root systemd unit with `--system`. It fails fast when `<data-dir>/authorized_keys` is missing; run `gavel ssh authorize` first.
+Use `ssh install` when you want the same backend managed by the OS service manager: a user-level service by default (LaunchAgent `com.flanksource.gavel-ssh` on macOS, systemd `--user` unit `gavel-ssh` on Linux) or with `--system` one that starts at boot, before anyone logs in (a root systemd unit on Linux, a LaunchDaemon that runs as the user who ran `sudo` on macOS). It fails fast when `<data-dir>/authorized_keys` is missing; run `gavel ssh authorize` first.
 
 ```bash
 gavel ssh install

@@ -33,15 +33,16 @@ const (
 
 // InstallOptions configures `gavel ssh install`. The default is a user-level
 // service (launchd on macOS, systemd --user on Linux) with its data in
-// ~/.gavel; System installs a root systemd unit with its data in
-// /var/lib/gavel instead.
+// ~/.gavel. System installs one that starts at boot instead: a root systemd
+// unit with its data in /var/lib/gavel, or on macOS a LaunchDaemon that runs as
+// a person's account, with that account's ~/.gavel.
 type InstallOptions struct {
 	Port              int
 	Host              string
 	DataDir           string
 	BinaryPath        string
 	RepoCacheMaxBytes int64
-	// System installs the root systemd unit (Linux only).
+	// System installs the root systemd unit, or on macOS the LaunchDaemon.
 	System bool
 	// User and UnitPath only apply with System.
 	User     string
@@ -97,26 +98,25 @@ func (o *InstallOptions) applyDefaults() error {
 }
 
 func (o *InstallOptions) applyModeDefaults() error {
-	dataDir, err := runnerDataDir(o.DataDir, o.System)
-	if err != nil {
-		return err
-	}
-	o.DataDir = dataDir
 	if o.System {
-		o.User = cmp.Or(o.User, defaultUser)
-		o.UnitPath = cmp.Or(o.UnitPath, defaultUnitPath)
+		defaults, err := resolveSystemRunner(o.User)
+		if err != nil {
+			return err
+		}
+		o.User = defaults.User
+		o.DataDir = cmp.Or(o.DataDir, defaults.DataDir)
+		o.UnitPath = cmp.Or(o.UnitPath, defaults.UnitPath)
+		return nil
 	}
-	return nil
+	dataDir, err := userDataDir(o.DataDir)
+	o.DataDir = dataDir
+	return err
 }
 
-// runnerDataDir is the runner's data dir: dataDir when set, else
-// /var/lib/gavel for a --system runner, else ~/.gavel.
-func runnerDataDir(dataDir string, system bool) (string, error) {
-	switch {
-	case dataDir != "":
+// userDataDir is a user-level runner's data dir: dataDir when set, else ~/.gavel.
+func userDataDir(dataDir string) (string, error) {
+	if dataDir != "" {
 		return dataDir, nil
-	case system:
-		return defaultDataDir, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -160,6 +160,8 @@ func userSpec(opts InstallOptions) service.Spec {
 		Args:        serveArgs(opts),
 		LogPath:     filepath.Join(opts.DataDir, UserServiceName+".log"),
 		Env:         service.NonInteractiveEnv(),
+		// A runner is set up over ssh, often on a Mac that nobody is logged in to.
+		WithoutDesktop: true,
 	}
 }
 
@@ -260,6 +262,9 @@ func requirePortFree(opts InstallOptions, running bool) error {
 		if active, err := systemUnitActive(); err == nil && active {
 			hint = "the system " + defaultUnitName + " is active and serves it: use that with --system (gavel remote add --system from a client), or install on another port with --port"
 		}
+	}
+	if _, err := os.Stat(service.DaemonPath(UserServiceLabel)); !opts.System && runtime.GOOS == "darwin" && err == nil {
+		hint = "the LaunchDaemon " + UserServiceLabel + " serves it: use that with --system (gavel remote add or update --system from a client), or install on another port with --port"
 	}
 	return fmt.Errorf("port %d is already in use by another process, so the %s service could not listen on it: %s", opts.Port, UserServiceName, hint)
 }

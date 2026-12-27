@@ -19,7 +19,7 @@ import (
 type SSHAuthorizeOptions struct {
 	Args    []string `json:"-" args:"true"`
 	DataDir string   `flag:"data-dir" help:"Runner data dir holding authorized_keys (default: ~/.gavel, or /var/lib/gavel with --system)"`
-	System  bool     `flag:"system" help:"Authorize for the --system runner, whose data is in /var/lib/gavel and owned by its service user"`
+	System  bool     `flag:"system" help:"Authorize for the --system runner, whose data (on Linux in /var/lib/gavel) its service user owns"`
 	User    string   `flag:"user" help:"Service user of the --system runner that owns the data dir, created when missing (default: gavel)"`
 	Check   bool     `flag:"check" help:"Only report whether the key is authorized, writing nothing"`
 }
