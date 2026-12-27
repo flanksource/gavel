@@ -197,6 +197,7 @@ var _ = Describe("fixture editor API", func() {
 			{ID: "greet", Name: "echo prints its argument", Type: "test", Kind: "exec", Icon: "terminal", Line: 5, Depth: 0},
 		}}))
 		Expect(check(yamlPath, "kind: Fixture\nsteps:\n  - kind: [\n").Diagnostics).NotTo(BeEmpty())
+		Expect(check(yamlPath, "kind: Fixture\nsteps:\n  - kind: exec\n    exec: [\n").Diagnostics).To(Equal([]testui.FixtureEditDiagnostic{{Line: 4, Column: 11, Message: "sequence end token ']' not found"}}))
 		Expect(check(mdPath, "# Docs\n\n### command: renamed\n\n```bash\necho hi\n```\n").Steps).To(ContainElement(HaveField("Name", ContainSubstring("renamed"))))
 		Expect([]any{readFile(yamlPath), call(http.MethodPost, "/check", testui.FixtureEditCheckRequest{Path: filepath.Join(outside, "other.fixture.yaml")}).Code}).
 			To(Equal([]any{editYAMLFixture, http.StatusForbidden}))
