@@ -63,9 +63,13 @@ func resolvePRSnapshot(ref string, dirs workspace.Dirs) (path string, snap *test
 	ghOpts := github.Options{Repo: repo}
 	if repo == "" {
 		ghOpts.WorkDir = dirs.Invocation
+		ghOpts.Repo, err = github.ResolveRepoFromDir(dirs.Invocation)
+		if err != nil {
+			return "", nil, err
+		}
 	}
 
-	snap, err = prwatch.DownloadPRSnapshot(ghOpts, number)
+	snap, err = prwatch.DownloadPRSnapshot(ghOpts, number, hostedResults)
 	if err != nil {
 		return "", nil, err
 	}

@@ -33,6 +33,16 @@ func prWith(comments ...model.PRComment) prFetcher {
 }
 
 var _ = Describe("PR snapshot download", func() {
+	downloadPRSnapshot := HostedResults(nil).downloadPRSnapshot
+	It("loads a hosted cell without an Actions artifact", func() {
+		hosted := HostedResults(func(string, *model.PRInfo) ([]json.RawMessage, error) {
+			return []json.RawMessage{json.RawMessage(`{"tests":[{"cell":"DB=pg","failed":true}]}`)}, nil
+		})
+		snap, err := hosted.downloadPRSnapshot(github.Options{}, 12, prWith(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snap.Tests).To(HaveLen(1))
+		Expect(snap.Tests[0].Cell).To(Equal("DB=pg"))
+	})
 	It("decodes standalone lint arrays without inventing test results", func() {
 		payload := []byte(`[{"linter":"tsc","success":true,"violations":[{"file":"config.ts","line":7}]},{"linter":"ruff","skipped":true}]`)
 		snap, err := DecodeArtifactSnapshot(payload)
