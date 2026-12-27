@@ -398,7 +398,10 @@ func emptyGoPackage(suites parsers.TestSuiteResults) bool {
 	if len(suites) != 1 || suites[0].Framework != parsers.GoTest || len(suites[0].Tests) != 1 {
 		return false
 	}
-	test := suites[0].Tests[0]
+	return emptyGoResult(suites[0].Tests[0])
+}
+
+func emptyGoResult(test parsers.Test) bool {
 	return test.Skipped && (test.Name == "No test files" || test.Name == "No tests to run")
 }
 

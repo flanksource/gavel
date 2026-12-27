@@ -16,6 +16,15 @@ func TestBaseline(t *testing.T) {
 }
 
 var _ = Describe("ExtractFailedTestKeys", func() {
+	It("suppresses the same failure only in its original matrix cell", func() {
+		node := func(cell string) parsers.Test {
+			return parsers.Test{Cell: cell, Children: parsers.Tests{{Name: "TestDB", Framework: parsers.GoTest, PackagePath: "./db", Failed: true}}}
+		}
+		keys := ExtractFailedTestKeys([]parsers.Test{node("DB=a")})
+		result := FilterNewTestFailures([]parsers.Test{node("DB=a"), node("DB=b")}, keys)
+		Expect([]bool{result[0].Children[0].Failed, result[1].Children[0].Failed}).To(Equal([]bool{false, true}))
+	})
+
 	It("extracts keys from flat failed tests", func() {
 		tests := []parsers.Test{
 			{Name: "TestA", PackagePath: "./pkg/a", Framework: parsers.GoTest, Failed: true},

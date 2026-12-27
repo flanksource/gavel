@@ -14,8 +14,9 @@ var _ = Describe("Job", func() {
 		return job
 	}
 
-	It("round-trips protocol 3 with its environment", func() {
+	It("round-trips protocol 4 with its environment and cell selection", func() {
 		job := valid(func(j *Job) {
+			j.Cell, j.AssignedFrameworks = "DB=a,partition=api", true
 			j.Env = map[string]string{"NPM_TOKEN": "line one\nline two", "AWS_REGION": "eu-west-1"}
 			j.Failed = json.RawMessage(`{"tests":[]}`)
 		})
@@ -24,7 +25,8 @@ var _ = Describe("Job", func() {
 		var decoded Job
 		Expect(json.Unmarshal(data, &decoded)).To(Succeed())
 		Expect(decoded).To(Equal(job))
-		Expect(decoded.Protocol).To(Equal(3))
+		Expect(decoded.Protocol).To(Equal(4))
+		Expect(SelectorArgs(decoded)).To(ContainElements("--cell=DB=a,partition=api", "--assigned-framework=go"))
 		Expect(string(data)).NotTo(ContainSubstring(`"sha"`), "a job run in a synced source names no commit")
 	})
 
@@ -42,6 +44,8 @@ var _ = Describe("Job", func() {
 	DescribeTable("rejects jobs a runner must not run",
 		func(job Job, reason string) { Expect(job.Validate()).To(MatchError(ContainSubstring(reason))) },
 		Entry("unknown kind", valid(func(j *Job) { j.Kind = "exec" }), "job kind"),
+		Entry("cell and shard", valid(func(j *Job) { j.Cell, j.Shard = "DB=a", "1/2" }), "conflicts"),
+		Entry("matrix selector on lint", valid(func(j *Job) { j.Kind, j.Frameworks, j.NoMatrix = KindLint, nil, true }), "test selector"),
 		Entry("linters on a test job", valid(func(j *Job) { j.Linters = []string{"ruff"} }), "send them as a lint job"),
 		Entry("frameworks on a lint job", valid(func(j *Job) { j.Kind = KindLint }), "send them as a test job"),
 		Entry("flag-like framework", valid(func(j *Job) { j.Frameworks = []string{"--exec=rm"} }), "frameworks value"),

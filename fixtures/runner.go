@@ -34,6 +34,7 @@ const TaskGroupName = "Fixture Tests"
 
 // RunnerOptions configures the fixture runner
 type RunnerOptions struct {
+	TestCell       string
 	ProcessRuntime processruntime.Options
 	Args           []string
 	Context        context.Context `json:"-" yaml:"-"`
@@ -687,6 +688,7 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 	}
 
 	opts := RunOptions{
+		TestCell:       r.options.TestCell,
 		ProcessRuntime: r.options.ProcessRuntime,
 		Args:           r.options.Args,
 		Context:        ctx,

@@ -56,6 +56,9 @@ func RunTestStep(fixture fixtures.FixtureTest, opts fixtures.RunOptions) fixture
 	// A fixture test step is headless: never launch the dashboard or recurse
 	// back into fixture discovery (fixture → test → fixture).
 	ro.UI = false
+	if opts.TestCell != "" {
+		ro.NoMatrix = true
+	}
 	ro.Context = opts.Context
 	runtime, err := fixtureStepRuntime(opts)
 	if err != nil {
@@ -125,7 +128,7 @@ func RunTestStep(fixture fixtures.FixtureTest, opts fixtures.RunOptions) fixture
 		return result.Errorf(progressErr, "report test progress")
 	}
 
-	if runErr != nil && summary.Total == 0 {
+	if runErr != nil {
 		return result.Errorf(runErr, "test run failed")
 	}
 	applyStepVerdict(&result, *result.Summary, "tests")

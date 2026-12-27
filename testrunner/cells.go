@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/processruntime"
@@ -24,18 +23,27 @@ import (
 // cellScope narrows one cell's run to the packages and fixture files that are its own.
 type cellScope struct {
 	// claimed are other partitions' absolute paths, which this cell leaves to them.
-	claimed []string
+	claimed        map[Framework][]string
+	cell           string
+	partitionPaths bool
+	failures       map[Framework][]parsers.Test
+	source         string
+	multipleRoots  bool
 	// shard counts from 1 to shards; shards below 2 is no sharding.
 	shard, shards int
-	// elsewhere is set once this shard has left tests to another.
-	elsewhere *atomic.Bool
+	draw          *shardDraw
+}
+
+// Roots run sequentially within one cell and share its shard allocation.
+type shardDraw struct {
+	assigned, elsewhere bool
 }
 
 func (s cellScope) narrows() bool { return len(s.claimed) > 0 || s.shards > 1 }
 
 // claims reports whether path, absolute, belongs to another partition.
-func (s cellScope) claims(path string) bool {
-	for _, claimed := range s.claimed {
+func (s cellScope) claims(fw Framework, path string) bool {
+	for _, claimed := range s.claimed[fw] {
 		claimed = strings.TrimSuffix(strings.TrimSuffix(filepath.ToSlash(claimed), "/..."), "/")
 		if packageIgnored(filepath.ToSlash(path), []string{claimed}) {
 			return true
@@ -64,13 +72,6 @@ func (s cellScope) takes(root string, items []string) []string {
 	return taken
 }
 
-// leaves records that this shard left tests to another.
-func (s cellScope) leaves() {
-	if s.elsewhere != nil {
-		s.elsewhere.Store(true)
-	}
-}
-
 // parseShard reads --shard's "2/3".
 func parseShard(value string) (shard, shards int, err error) {
 	left, right, ok := strings.Cut(value, "/")
@@ -86,35 +87,59 @@ func parseShard(value string) (shard, shards int, err error) {
 	return shard, shards, nil
 }
 
-// runSuite runs the options' suite: one cell, every cell, or the whole of it once. mayBeEmpty
-// reports a shard that left tests to the others, and so can have drawn none itself.
-func runSuite(opts RunOptions) (result any, mayBeEmpty bool, err error) {
-	elsewhere := new(atomic.Bool)
-	opts.scope.elsewhere = elsewhere
+func runSuite(opts RunOptions) (any, error) {
+	if opts.Failed != "" {
+		var err error
+		opts.scope.failures, opts.scope.source, err = failedTestsByFramework(opts.Dirs.StateRoot, opts.Failed)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if opts.Shard != "" {
 		shard, shards, err := parseShard(opts.Shard)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		opts.scope.shard, opts.scope.shards = shard, shards
 	}
 	cells, err := opts.cells()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	switch {
 	case opts.Cell != "":
 		// A run of one cell is that cell's machine: its results aren't put under a node, since
 		// whoever runs the cells labels them.
-		result, err = runPaths(opts.forCell(cells[0]))
-		return result, elsewhere.Load(), err
+		result, err := runCell(opts.forCell(cells[0]))
+		if tests, ok := result.([]parsers.Test); ok && opts.Rerun.WorkDir == "" {
+			for i := range tests {
+				tests[i].Cell = opts.Cell
+			}
+		}
+		return result, err
 	case len(cells) > 0:
-		result, err = runCells(opts, cells)
-		return result, elsewhere.Load(), err
+		return runCells(opts, cells)
 	default:
-		result, err = runPaths(opts)
-		return result, elsewhere.Load(), err
+		return runCell(opts)
 	}
+}
+
+func runCell(opts RunOptions) (any, error) {
+	draw := &shardDraw{}
+	opts.scope.draw = draw
+	if opts.Failed != "" && opts.scope.cell != "" {
+		opts.scope.failures = opts.scope.failuresForCell()
+		if len(opts.scope.failures) == 0 {
+			return nil, fmt.Errorf("--failed: no failures recorded in cell %s", opts.scope.cell)
+		}
+	}
+	result, err := runPaths(opts)
+	if err == nil && opts.Failed != "" && !opts.DryRun && opts.scope.shards < 2 {
+		tests, _ := result.([]parsers.Test)
+		err = opts.checkRerun(tests)
+	}
+	allowEmpty := opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty || (draw.elsewhere && !draw.assigned)
+	return requireExecutedTests(result, err, allowEmpty)
 }
 
 // cells are the cells of .gavel.yaml this run is made of; nil runs the suite once, whole.
@@ -155,6 +180,11 @@ func (opts RunOptions) cells() ([]verify.TestCell, error) {
 	local.Partitions = slices.Clone(local.Partitions)
 	for i := range local.Partitions {
 		local.Partitions[i].Shards = 0
+	}
+	if opts.Failed != "" {
+		if cells, err := opts.failedCells(local, config.Test); err != nil || len(cells) > 0 {
+			return cells, err
+		}
 	}
 	if opts.narrowed() {
 		local.Partitions = nil
@@ -203,16 +233,18 @@ func (opts RunOptions) forCell(cell verify.TestCell) RunOptions {
 		opts.OptionFields = map[string]bool{}
 	}
 	opts.scope.claimed = cell.Claimed
+	opts.scope.cell = cell.Name
 	if cell.Shards > 0 {
 		opts.scope.shard, opts.scope.shards = cell.Shard, cell.Shards
 	}
 	if env := cell.Env(); len(env) > 0 {
-		opts.Runtime = processruntime.Options{Env: env}.Merge(opts.Runtime)
+		opts.Runtime = opts.Runtime.Merge(processruntime.Options{Env: env})
 		// The run cache knows a package by its content, not by the environment it passed in.
 		opts.Cache = false
 	}
 	if partition := cell.Partition; partition != nil {
 		if len(partition.Paths) > 0 {
+			opts.scope.partitionPaths = true
 			opts.StartingPaths, opts.OptionFields["paths"] = partition.Paths, true
 		}
 		if len(partition.Frameworks) > 0 {
@@ -235,7 +267,44 @@ func cellParallelism(configured int) int {
 
 // runCells runs every cell and returns one node per cell. A cell that can't run, or whose shard
 // drew no packages, doesn't stop the others.
+func (opts RunOptions) ownsFramework(fw Framework) bool {
+	return !slices.Contains(opts.RemoteFrameworks, string(fw)) &&
+		(len(opts.AssignedFrameworks) == 0 || slices.Contains(opts.AssignedFrameworks, string(fw)))
+}
+
+func (opts RunOptions) assignedCells(cells []verify.TestCell) ([]verify.TestCell, error) {
+	if len(opts.RemoteFrameworks)+len(opts.AssignedFrameworks) == 0 {
+		return cells, nil
+	}
+	var assigned []verify.TestCell
+	for _, cell := range cells {
+		if cell.Partition != nil && len(cell.Partition.Frameworks) > 0 {
+			part := *cell.Partition
+			part.Frameworks = nil
+			for _, name := range cell.Partition.Frameworks {
+				fw, err := parsers.ParseFramework(name)
+				if err != nil {
+					return nil, err
+				}
+				if opts.ownsFramework(fw) {
+					part.Frameworks = append(part.Frameworks, name)
+				}
+			}
+			if len(part.Frameworks) == 0 {
+				continue
+			}
+			cell.Partition = &part
+		}
+		assigned = append(assigned, cell)
+	}
+	return assigned, nil
+}
+
 func runCells(base RunOptions, cells []verify.TestCell) (any, error) {
+	cells, err := base.assignedCells(cells)
+	if err != nil {
+		return nil, err
+	}
 	config, err := verify.LoadGavelConfig(base.WorkDir)
 	if err != nil {
 		return nil, err
@@ -293,7 +362,7 @@ func runCells(base RunOptions, cells []verify.TestCell) (any, error) {
 					}
 				})
 			}
-			result, err := runPaths(opts)
+			result, err := runCell(opts)
 			if opts.Updates != nil {
 				close(opts.Updates)
 				relayed.Wait()
@@ -339,19 +408,21 @@ func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]strin
 	all := maps.Clone(packagesByFramework)
 	// Dealt out over all frameworks at once: a package with Go and Ginkgo tests runs as one.
 	unclaimed := map[string]bool{}
-	for _, packages := range packagesByFramework {
+	for fw, packages := range packagesByFramework {
 		for _, pkg := range packages {
-			if !o.scope.claims(o.absolute(pkg)) {
+			if !o.scope.claims(fw, o.absolute(pkg)) {
 				unclaimed[pkg] = true
 			}
 		}
 	}
 	taken := o.scope.takes(root+"\x00packages", slices.Collect(maps.Keys(unclaimed)))
-	if len(taken) < len(unclaimed) {
-		o.scope.leaves()
+	if len(taken) < len(unclaimed) && o.scope.draw != nil {
+		o.scope.draw.elsewhere = true
 	}
 	for framework, packages := range packagesByFramework {
-		own := slices.DeleteFunc(slices.Clone(packages), func(pkg string) bool { return !slices.Contains(taken, pkg) })
+		own := slices.DeleteFunc(slices.Clone(packages), func(pkg string) bool {
+			return !slices.Contains(taken, pkg) || o.scope.claims(framework, o.absolute(pkg))
+		})
 		if len(own) != len(packages) {
 			// The batch must name its packages rather than test ./...
 			o.configurationScoped = true
@@ -361,7 +432,11 @@ func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]strin
 			delete(packagesByFramework, framework)
 		}
 	}
-	return o.failedElsewhere(all, packagesByFramework)
+	away, err := o.failedElsewhere(all, packagesByFramework)
+	if !away && len(taken) > 0 && o.scope.draw != nil {
+		o.scope.draw.assigned = true
+	}
+	return away, err
 }
 
 // failedElsewhere reports a --failed run of a cell that owns none of the packages that failed. all
@@ -370,7 +445,7 @@ func (o *TestOrchestrator) failedElsewhere(all, own map[Framework][]string) (boo
 	if o.Failed == "" {
 		return false, nil
 	}
-	failed, _, err := applyFailedFilter(all, o.Dirs.StateRoot, o.Failed, o.remoteFrameworks)
+	failed, _, err := o.scope.filterFailedPackages(all, o.remoteFrameworks)
 	if err != nil {
 		return false, err
 	}
@@ -392,10 +467,18 @@ func (o *TestOrchestrator) ownFixtures(files []string, declares func(file string
 	if err != nil {
 		return nil, err
 	}
-	unclaimed := slices.DeleteFunc(slices.Clone(files), func(file string) bool { return o.scope.claims(o.absolute(file)) })
+	unclaimed := slices.DeleteFunc(slices.Clone(files), func(file string) bool { return o.scope.claims(parsers.Fixture, o.absolute(file)) })
 	taken := o.scope.takes(root+"\x00fixtures", unclaimed)
-	if slices.ContainsFunc(unclaimed, func(file string) bool { return !slices.Contains(taken, file) && declares(file) }) {
-		o.scope.leaves()
+	if o.scope.shards > 1 && o.scope.draw != nil {
+		for _, file := range unclaimed {
+			if declares(file) {
+				if slices.Contains(taken, file) {
+					o.scope.draw.assigned = true
+				} else {
+					o.scope.draw.elsewhere = true
+				}
+			}
+		}
 	}
 	return taken, nil
 }
