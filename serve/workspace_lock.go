@@ -18,13 +18,16 @@ import (
 //
 //	<WorkRoot>/locks/workspaces/<repo-dir>/<name>.{use,sync,exec}.lock
 //	<WorkRoot>/locks/jobs/<repo-dir>/<job-id>.{use,exec}.lock
+//	<WorkRoot>/locks/probe.lock
 //
 // The use lock is shared by every gavel-exec child, for its lifetime, and by
 // sync; it is exclusive only to rm, release and GC, which remove the
 // directory. The sync lock is exclusive among the syncs of one workspace. The
 // exec lock is shared, blocking, by every gavel-exec child for its lifetime;
-// list probes it exclusively without waiting for its busy flag, so a probe
-// only delays a starting child and never makes it fail.
+// list and status probe it exclusively without waiting for its busy flag, so a
+// probe only delays a starting child and never makes it fail. The one probe
+// lock is exclusive among those probes, which would otherwise take each other
+// for a child.
 //
 // A stable workspace's locks stay when it is removed: a child still waiting
 // on the old file would otherwise hold a lock a recreated workspace's
@@ -37,6 +40,9 @@ const (
 	// execHoldWait bounds how long a gavel-exec child waits for rm, release
 	// or GC to let go of its workspace.
 	execHoldWait = 10 * time.Second
+	probeLock    = "probe.lock"
+	// probeWait bounds how long a probe waits for the others.
+	probeWait = 10 * time.Second
 )
 
 // lockMode is which of a workspace's locks to take, and how.
@@ -111,9 +117,20 @@ func holdWorkspace(dir string, now time.Time, wait time.Duration) (release func(
 }
 
 // workspaceBusy reports whether a gavel-exec child holds dir, probing its exec
-// lock without waiting.
+// lock without waiting for the child and without creating the lock: one that
+// is missing was never held, or went with its job.
 func workspaceBusy(dir string) (bool, error) {
-	lock, free, err := lockWorkspace(dir, lockMode{kind: execLock}, 0)
+	path := workspaceLockPath(dir, execLock)
+	probing, err := lockProbe(filepath.Join(filepath.Dir(path), "..", "..", ".."))
+	if err != nil {
+		return false, fmt.Errorf("probe workspace %s: %w", filepath.Base(dir), err)
+	}
+	defer unlockWorkspace(probing)
+	lock := flock.New(path, flock.SetFlag(os.O_RDONLY))
+	free, err := lock.TryLock()
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("lock workspace %s: %w", filepath.Base(dir), err)
 	}
@@ -121,6 +138,21 @@ func workspaceBusy(dir string) (bool, error) {
 		unlockWorkspace(lock)
 	}
 	return !free, nil
+}
+
+// lockProbe takes the probe lock in the locks directory root, waiting up to
+// probeWait for other probes, each of which holds it only for an instant.
+func lockProbe(root string) (*flock.Flock, error) {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), probeWait)
+	defer cancel()
+	lock := flock.New(filepath.Join(root, probeLock))
+	if _, err := lock.TryLockContext(ctx, time.Millisecond); err != nil {
+		return nil, fmt.Errorf("lock %s within %s: %w", lock.Path(), probeWait, err)
+	}
+	return lock, nil
 }
 
 // removeJobLocks removes the locks of a removed job, whose use lock the

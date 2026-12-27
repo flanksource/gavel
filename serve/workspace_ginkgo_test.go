@@ -274,6 +274,73 @@ var _ = Describe("gavel __workspace", func() {
 		Expect(workspaceLockPath(filepath.Dir(idle), execLock)).NotTo(BeAnExistingFile(), "looking at a job must not leave a lock behind")
 	})
 
+	It("never takes a concurrent probe for a running command", func() {
+		_, src, err := w.job(context.Background(), repo, push(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		dir := filepath.Dir(src)
+		release, err := holdWorkspace(dir, time.Now(), 0)
+		Expect(err).NotTo(HaveOccurred())
+		release()
+
+		type probe struct {
+			busy bool
+			err  error
+		}
+		probes := make(chan probe)
+		for range 8 {
+			go func() {
+				var seen probe
+				for range 200 {
+					busy, err := workspaceBusy(dir)
+					seen = probe{busy: seen.busy || busy, err: errors.Join(seen.err, err)}
+				}
+				probes <- seen
+			}()
+		}
+		for range 8 {
+			Expect(<-probes).To(Equal(probe{}))
+		}
+	})
+
+	It("does not bring back the lock of a job released before it is probed", func() {
+		id, src, err := w.job(context.Background(), repo, push(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		dir := filepath.Dir(src)
+		release, err := holdWorkspace(dir, time.Now(), 0)
+		Expect(err).NotTo(HaveOccurred())
+		release()
+		Expect(w.release(context.Background(), repo, id)).To(Succeed())
+
+		Expect(workspaceBusy(dir)).To(BeFalse())
+		Expect(workspaceLockPath(dir, execLock)).NotTo(BeAnExistingFile())
+	})
+
+	It("lists the other workspaces and jobs while some are removed", func() {
+		src, err := w.open(repo, name)
+		Expect(err).NotTo(HaveOccurred())
+		churned := make(chan error)
+		go func() {
+			var errs []error
+			for range 300 {
+				_, err := w.open(repo, "short-lived")
+				job := w.jobDir(repo, "short-lived")
+				errs = append(errs, err, markWorkspace(job, repo, time.Now()),
+					os.RemoveAll(w.workspaceDir(repo, "short-lived")), os.RemoveAll(job))
+			}
+			churned <- errors.Join(errs...)
+		}()
+		for {
+			select {
+			case err := <-churned:
+				Expect(err).NotTo(HaveOccurred())
+				return
+			default:
+			}
+			Expect(w.list("")).To(ContainElement(HaveField("Path", src)))
+			Expect(w.jobs()).Error().NotTo(HaveOccurred())
+		}
+	})
+
 	It("reports CPU and memory, or why it cannot measure them", func() {
 		percent := 37.5
 		Expect(usageStatus(slots.Usage{CPUs: 4, CPUPercent: percent, Memory: 8, MemoryUsed: 3}, nil)).

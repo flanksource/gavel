@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -16,7 +15,8 @@ import (
 // RunnerStatus is how busy a runner is, as `gavel __workspace status` prints it.
 type RunnerStatus struct {
 	CPUs int `json:"cpus,omitempty"`
-	// CPUPercent is the share of CPUs in use, 100 when all of them are.
+	// CPUPercent is the share in use of the CPU the runner may use, 100 when all of it is. CPUs rounds a
+	// fractional quota up.
 	CPUPercent *float64  `json:"cpuPercent,omitempty"`
 	Memory     *Capacity `json:"memory,omitempty"`
 	// UsageError says why the CPU and memory fields are missing.
@@ -34,13 +34,14 @@ type Capacity struct {
 	Available uint64 `json:"availableBytes"`
 }
 
-// RunnerJob is one job on a runner. One that is not Running has finished and waits for its release or GC.
+// RunnerJob is one job on a runner, as seen when asked: it is no evidence that the job ran or how it ended.
 type RunnerJob struct {
 	ID   string `json:"id"`
 	Repo string `json:"repo"`
-	// Started is when its latest command did.
+	// Started is when its latest command did, or when its worktree was added while none has.
 	Started time.Time `json:"started"`
-	Running bool      `json:"running"`
+	// Running is whether a command runs in it now. One without has yet to start or awaits its release or GC.
+	Running bool `json:"running"`
 }
 
 func (w workspaces) status(ctx context.Context) (RunnerStatus, error) {
@@ -77,29 +78,18 @@ func (w workspaces) jobs() ([]RunnerJob, error) {
 	}
 	jobs := make([]RunnerJob, 0, len(dirs))
 	for _, dir := range dirs {
-		running, err := jobRunning(dir)
+		running, err := workspaceBusy(dir)
 		if err != nil {
 			return nil, err
 		}
-		marker, err := os.Stat(filepath.Join(dir, workspaceMarker))
+		repo, started, err := readMarker(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		repo, _ := workspaceRepo(dir)
-		jobs = append(jobs, RunnerJob{ID: filepath.Base(dir), Repo: repo, Started: marker.ModTime().UTC().Truncate(time.Second), Running: running})
+		jobs = append(jobs, RunnerJob{ID: filepath.Base(dir), Repo: repo, Started: started, Running: running})
 	}
 	return jobs, nil
-}
-
-// jobRunning reports whether a command holds the job in dir, without creating the lock of one that never ran any.
-func jobRunning(dir string) (bool, error) {
-	if _, err := os.Stat(workspaceLockPath(dir, execLock)); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, err
-	}
-	return workspaceBusy(dir)
 }

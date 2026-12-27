@@ -30,7 +30,29 @@ var _ = Describe("Usage of a limited container", func() {
 			"sys/fs/cgroup/runner/memory.current": "10\n",
 		}), 64000)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(limits).To(Equal(container{CPUGroup: "sys/fs/cgroup", Memory: 8000, MemoryUsed: 3500}))
+		Expect(limits).To(Equal(container{CPUGroup: "sys/fs/cgroup", CPUQuota: 4, MemoryLimited: true, Memory: 8000, MemoryUsed: 3500}))
+	})
+
+	DescribeTable("measures CPU in the group with the least quota", func(runner, pod string, want container) {
+		limits, err := containerLimits(files(map[string]string{
+			"sys/fs/cgroup/runner/cpu.max": runner, "sys/fs/cgroup/cpu.max": pod,
+		}), 64000)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits).To(Equal(want))
+	},
+		Entry("the parent's", "400000 100000\n", "200000 100000\n", container{CPUGroup: "sys/fs/cgroup", CPUQuota: 2}),
+		Entry("the child's", "50000 100000\n", "200000 100000\n", container{CPUGroup: "sys/fs/cgroup/runner", CPUQuota: 0.5}),
+		Entry("the parent's, by less than a CPU", "180000 100000\n", "120000 100000\n", container{CPUGroup: "sys/fs/cgroup", CPUQuota: 1.2}),
+		Entry("the parent's when equal, as it counts siblings too", "200000 100000\n", "100000 50000\n", container{CPUGroup: "sys/fs/cgroup", CPUQuota: 2}),
+	)
+
+	It("keeps a memory limit of zero, which is not the same as none", func() {
+		limits, err := containerLimits(files(map[string]string{
+			"sys/fs/cgroup/runner/memory.high": "0\n", "sys/fs/cgroup/runner/memory.max": "max\n",
+			"sys/fs/cgroup/memory.max": "8000\n", "sys/fs/cgroup/memory.current": "5000\n", "sys/fs/cgroup/memory.stat": "inactive_file 0\n",
+		}), 64000)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits).To(Equal(container{MemoryLimited: true}))
 	})
 
 	It("leaves an unlimited machine to its host counters, also with a limit above its memory", func() {
