@@ -879,12 +879,16 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 			return nil, err
 		}
 	}
+	other := make(map[Framework]*runners.TestOptions)
 	for _, name := range o.RemoteFrameworks {
 		fw, err := parsers.ParseFramework(name)
 		if err != nil {
 			return nil, fmt.Errorf("remote framework: %w", err)
 		}
-		delete(detected, fw)
+		if options, ok := detected[fw]; ok {
+			other[fw] = options
+			delete(detected, fw)
+		}
 		o.remoteFrameworks = append(o.remoteFrameworks, fw)
 	}
 	if len(o.AssignedFrameworks) > 0 {
@@ -898,7 +902,25 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 				assigned[fw] = options
 			}
 		}
+		for fw, options := range detected {
+			if _, ok := assigned[fw]; !ok {
+				other[fw] = options
+			}
+		}
 		detected = assigned
+	}
+	if len(other) > 0 && o.scope.cell != "" && o.scope.draw != nil {
+		packages, err := o.discoverPackages(other)
+		if err != nil {
+			return nil, err
+		}
+		for fw, pkgs := range packages {
+			for _, pkg := range pkgs {
+				if !o.scope.claims(fw, o.absolute(pkg)) {
+					o.scope.draw.elsewhere = true
+				}
+			}
+		}
 	}
 
 	ctx := o.Context
@@ -988,6 +1010,11 @@ func LoadFailedTests(stateRoot, failed string) ([]parsers.Test, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("--failed: %w", err)
 		}
+		if snapshot.Git != nil && snapshot.Git.Root != "" {
+			if err := relativeFailureRoots(snapshot.Tests, snapshot.Git.Root); err != nil {
+				return nil, "", fmt.Errorf("--failed: %w", err)
+			}
+		}
 		return snapshot.Tests, failed, nil
 	}
 	if time.Duration(window) <= 0 {
@@ -1041,13 +1068,17 @@ func failedTestsByFramework(stateRoot, failed string) (map[Framework][]parsers.T
 // de-duplicated failed test names per framework for the orchestrator to focus on.
 // Failures of remote frameworks are another runner's to re-run: when only they
 // failed, nothing is left to run locally.
-func (s cellScope) filterFailedPackages(packagesByFramework map[Framework][]string, remote []Framework) (map[Framework][]string, map[Framework][]string, error) {
+func (opts RunOptions) filterFailedPackages(packagesByFramework map[Framework][]string, remote []Framework) (map[Framework][]string, map[Framework][]string, error) {
+	s := opts.scope
 	byFramework, source := s.failures, s.source
 	var local []parsers.Test
 	wholePackage := map[Framework]bool{}
 	for fw, tests := range byFramework {
 		if !slices.Contains(remote, fw) {
-			local = append(local, tests...)
+			for _, test := range tests {
+				test.PackagePath = opts.rerunPackage(fw, test.WorkDir, test.PackagePath).path
+				local = append(local, test)
+			}
 			wholePackage[fw] = slices.ContainsFunc(tests, func(test parsers.Test) bool { return test.PackageInterruption })
 		}
 	}
@@ -1070,7 +1101,7 @@ func (s cellScope) filterFailedPackages(packagesByFramework map[Framework][]stri
 			continue
 		}
 		for _, pkg := range pkgs {
-			if names, exists := failedForFW[pkg]; exists {
+			if names, exists := failedForFW[opts.rerunPackage(fw, opts.WorkDir, pkg).path]; exists {
 				filtered[fw] = append(filtered[fw], pkg)
 				if !wholePackage[fw] {
 					namesByFramework[fw] = append(namesByFramework[fw], names...)
@@ -1161,7 +1192,7 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	// Narrow to previously-failed packages/tests when --failed is set.
 	if o.Failed != "" {
 		var failedNames map[Framework][]string
-		packagesByFramework, failedNames, err = o.scope.filterFailedPackages(packagesByFramework, o.remoteFrameworks)
+		packagesByFramework, failedNames, err = o.filterFailedPackages(packagesByFramework, o.remoteFrameworks)
 		if err != nil {
 			return nil, err
 		}

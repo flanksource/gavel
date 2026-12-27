@@ -161,6 +161,55 @@ var _ = Describe("test cells", func() {
 		Expect(err).To(MatchError(ErrNoTestsExecuted))
 	})
 
+	It("accepts a remote-only implicit partition but not an empty path", func() {
+		write(".gavel.yaml", "test: {partitions: [{name: api, paths: [./api]}]}\n")
+		pkg("api", "TestOne", "")
+		opts := RunOptions{RemoteFrameworks: []string{"go test"}}
+		_, err := run(opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Remove(filepath.Join(repo, "api/x_test.go"))).To(Succeed())
+		pkg("elsewhere", "TestOther", "")
+		_, err = run(opts)
+		Expect(err).To(MatchError(ErrNoTestsExecuted))
+	})
+
+	It("excludes the claimed Ginkgo bootstrap from a mixed remainder", func() {
+		write(".gavel.yaml", "test: {partitions: [{name: specs, paths: [./api], framework: [ginkgo]}, {name: rest}]}\n")
+		pkg("api", "TestOrdinary", "")
+		write("api/suite_test.go", "package api\nimport \"testing\"\nfunc RunSpecs(t *testing.T) { t.Fatal() }\nfunc TestSuite(t *testing.T) { RunSpecs(t) }\n")
+		tests, err := run(RunOptions{Cell: "partition=rest"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(tests)).To(ConsistOf("TestOrdinary"))
+	})
+
+	It("reruns a recorded module only in the matching root of a new checkout", func() {
+		for _, module := range []string{"one", "two"} {
+			write(module+"/go.mod", "module example.com/"+module+"\n\ngo 1.22\n")
+			pkg(module+"/api", "TestAPI", "")
+		}
+		saved := filepath.Join(repo, "failed.json")
+		write("failed.json", `{"git":{"root":"/ci/checkout"},"tests":[{"name":"TestAPI","framework":"go test","package_path":"./api","work_dir":"/ci/checkout/one","failed":true}]}`)
+		tests, err := run(RunOptions{Failed: saved})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(tests)).To(Equal([]string{"TestAPI"}))
+	})
+
+	It("rejects a passing namesake in a different execution root", func() {
+		test := parsers.Test{Framework: parsers.GoTest, PackagePath: "./api", Name: "TestAPI", WorkDir: filepath.Join(repo, "one")}
+		opts := RunOptions{WorkDir: repo, scope: cellScope{failures: map[Framework][]parsers.Test{parsers.GoTest: {test}}}}
+		test.WorkDir = filepath.Join(repo, "two")
+		Expect(opts.checkRerun([]parsers.Test{test})).To(MatchError(ContainSubstring("TestAPI")))
+	})
+
+	It("resolves local cell names after removing partitions and shards", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a, b]}}, shards: 2, partitions: [{name: api, paths: [./api]}]}\n")
+		opts := RunOptions{WorkDir: repo, StartingPaths: []string{"./api"}, Rerun: RerunSource{WorkDir: repo, Cell: "DB=b"}}
+		cells, err := opts.cells()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cells).To(HaveLen(1))
+		Expect(cells[0].Env()["DB"]).To(Equal("b"))
+	})
+
 	It("reports an empty partition alongside a passing one", func() {
 		write(".gavel.yaml", "test: {partitions: [{name: api, paths: [./api]}, {name: rest}]}\n")
 		pkg("api", "TestOne", "")
@@ -227,6 +276,15 @@ var _ = Describe("test cells", func() {
 		Expect(os.WriteFile(saved, data, 0o600)).To(Succeed())
 		_, err = run(RunOptions{Failed: saved})
 		Expect(err).To(MatchError(ContainSubstring("TestMissing")))
+		var missing int
+		for _, shard := range []string{"1/2", "2/2"} {
+			_, err = run(RunOptions{Failed: saved, Shard: shard})
+			if err != nil {
+				Expect(err).To(MatchError(ContainSubstring("TestMissing")))
+				missing++
+			}
+		}
+		Expect(missing).To(Equal(1))
 	})
 
 	It("passes a shard that drew no packages", func() {
@@ -278,6 +336,7 @@ var _ = Describe("test cells", func() {
 		dirs, err := workspace.Resolve(repo)
 		Expect(err).NotTo(HaveOccurred())
 		for _, opts := range []RunOptions{
+			{Rerun: RerunSource{WorkDir: repo, Cell: "DB=b,partition=slow"}},
 			{Rerun: RerunSource{WorkDir: repo, Cell: "DB=b,partition=slow,shard=1/3"}},
 			{Rerun: RerunSource{WorkDir: repo}, Cell: "DB=b,partition=slow,shard=2/3"},
 		} {

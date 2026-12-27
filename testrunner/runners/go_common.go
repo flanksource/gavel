@@ -1,6 +1,7 @@
 package runners
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/build"
@@ -70,6 +71,8 @@ func hasGinkgoImports(path string) bool {
 	return false
 }
 
+var ErrNoGinkgoBootstrap = errors.New("no Test function calling RunSpecs")
+
 // GinkgoBootstrap is the name of the Test function that calls RunSpecs in dir, not below it,
 // among the files a build with tags includes.
 func GinkgoBootstrap(dir string, tags []string) (string, error) {
@@ -98,5 +101,5 @@ func GinkgoBootstrap(dir string, tags []string) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("no Test function calling RunSpecs in %s with build tags %v", dir, tags)
+	return "", fmt.Errorf("%w in %s with build tags %v", ErrNoGinkgoBootstrap, dir, tags)
 }

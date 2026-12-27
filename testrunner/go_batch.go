@@ -3,6 +3,7 @@ package testrunner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -57,6 +58,15 @@ func (o *TestOrchestrator) goPackageOptions(framework Framework, pkg string, opt
 	opts, err = configured.Merge(opts)
 	if err != nil {
 		return runtime, opts, fmt.Errorf("%s %s: %w", framework, pkg, err)
+	}
+	if framework == parsers.GoTest && o.scope.claims(parsers.Ginkgo, o.absolute(pkg)) {
+		bootstrap, err := runners.GinkgoBootstrap(o.absolute(pkg), opts.Tags)
+		if err != nil && !errors.Is(err, runners.ErrNoGinkgoBootstrap) {
+			return runtime, opts, err
+		}
+		if bootstrap != "" {
+			opts.Skip = opts.Skip.Merge(runners.FileSelection{Exact: []string{bootstrap}})
+		}
 	}
 	if skippable := o.UIRSkippable[pkg]; framework == parsers.GoTest && len(skippable) > 0 {
 		opts.Skip = opts.Skip.Merge(runners.FileSelection{Exact: skippable})
