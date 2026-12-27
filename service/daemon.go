@@ -24,14 +24,3 @@ type DaemonState struct {
 func DaemonPath(label string) string {
 	return filepath.Join("/Library/LaunchDaemons", label+".plist")
 }
-
-// daemonSpec is spec as launchd has to run it for account. A daemon gets none
-// of the environment that a login sets, which the account's shell and Xcode need.
-func daemonSpec(spec Spec, account Account) Spec {
-	env := map[string]string{"HOME": account.Home, "USER": account.Name, "LOGNAME": account.Name, "SHELL": account.Shell}
-	for name, value := range spec.Env {
-		env[name] = value
-	}
-	spec.Env, spec.WithoutDesktop = env, false
-	return spec
-}

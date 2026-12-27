@@ -32,6 +32,22 @@ func LookupAccount(name string) (Account, error) {
 	return Account{Name: name, UID: u.Uid, Home: u.HomeDir, Shell: shell}, nil
 }
 
+// daemonSpec is spec as launchd has to run it for account. A daemon gets none
+// of the environment that a login sets, which the account's shell and Xcode need.
+func daemonSpec(spec Spec, account Account) Spec {
+	env := map[string]string{"HOME": account.Home, "USER": account.Name, "LOGNAME": account.Name, "SHELL": account.Shell}
+	for name, value := range spec.Env {
+		env[name] = value
+	}
+	spec.Env, spec.WithoutDesktop = env, false
+	return spec
+}
+
+// renderDaemonPlist is a LaunchDaemon that runs spec as account.
+func renderDaemonPlist(spec Spec, account Account, binary string) (string, error) {
+	return executePlist(daemonSpec(spec, account), invocation{Shell: account.Shell, Binary: binary, Home: account.Home}, account.Name)
+}
+
 func daemonTarget(spec Spec) string { return "system/" + spec.Label }
 
 // agentTargets are where the account's own LaunchAgent for spec may be loaded.

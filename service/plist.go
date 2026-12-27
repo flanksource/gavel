@@ -69,11 +69,6 @@ func renderPlist(spec Spec, inv invocation) (string, error) {
 	return executePlist(spec, inv, "")
 }
 
-// renderDaemonPlist is a LaunchDaemon that runs spec as account.
-func renderDaemonPlist(spec Spec, account Account, binary string) (string, error) {
-	return executePlist(daemonSpec(spec, account), invocation{Shell: account.Shell, Binary: binary, Home: account.Home}, account.Name)
-}
-
 func executePlist(spec Spec, inv invocation, user string) (string, error) {
 	t, err := template.New("plist").Parse(launchdTemplate)
 	if err != nil {
