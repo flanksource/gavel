@@ -29,6 +29,17 @@ func TestGroupByMessageCollapsesTestsSharingAReason(t *testing.T) {
 	}
 }
 
+func TestSplitByCellKeepsEachCellsTestsApart(t *testing.T) {
+	items := []parsers.Test{{Name: "a"}, {Name: "a", Cell: "linux"}, {Name: "b", Cell: "linux"}, {Name: "a", Cell: "darwin"}}
+
+	got := splitByCell(items)
+
+	want := [][]parsers.Test{items[:1], items[1:3], items[3:]}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("cells = %+v, want %+v", got, want)
+	}
+}
+
 func TestMessageGroupLinesNameAFewTestsAndCountTheRest(t *testing.T) {
 	group := messageGroup{Message: "not run: the run timed out during the fixture build", Names: []string{"a", "b", "c", "d"}}
 

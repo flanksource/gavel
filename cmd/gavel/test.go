@@ -148,27 +148,16 @@ func printTestRunDetails(tests []parsers.Test, showStdout, showStderr testrunner
 	timedOut := collectLeaves(tests, func(t parsers.Test) bool { return t.TimedOut })
 	skipped := collectLeaves(tests, func(t parsers.Test) bool { return t.Skipped })
 
-	printSection := func(title, style string, items []parsers.Test, applyOutputMask bool) {
-		if len(items) == 0 {
-			return
-		}
-		fmt.Println(clicky.MustFormat(clicky.Text(fmt.Sprintf("%s (%d)", title, len(items)), "bold "+style)))
-		cell := ""
-		for _, t := range items {
-			if t.Cell != cell {
-				cell = t.Cell
-				fmt.Println(clicky.MustFormat(clicky.Text("in "+cell, "text-muted")))
+	mask := func(items []parsers.Test) []parsers.Test {
+		for i := range items {
+			if !showStdout.ShouldShow(true) {
+				items[i].Stdout = ""
 			}
-			if applyOutputMask {
-				if !showStdout.ShouldShow(true) {
-					t.Stdout = ""
-				}
-				if !showStderr.ShouldShow(true) {
-					t.Stderr = ""
-				}
+			if !showStderr.ShouldShow(true) {
+				items[i].Stderr = ""
 			}
-			fmt.Println(clicky.MustFormat(t.Pretty()))
 		}
+		return items
 	}
 
 	// --show-passed surfaces passing leaves in the terminal. The runner now
@@ -176,12 +165,12 @@ func printTestRunDetails(tests []parsers.Test, showStdout, showStderr testrunner
 	// remain quiet. stdout/stderr for passes follow the same --show-stdout /
 	// --show-stderr gates (failed=false), matching the failure sections.
 	if showPassed {
-		printSection("Passed tests", "text-green-600", passingLeavesForDisplay(tests, showStdout, showStderr), false)
+		printTestSection("Passed tests", "text-green-600", passingLeavesForDisplay(tests, showStdout, showStderr))
 	}
 
-	printSection("Test failures", "text-red-600", failed, true)
-	printSection("Test timeouts", "text-amber-600", timedOut, true)
-	printSection("Skipped tests", "text-yellow-500", skipped, false)
+	printTestSection("Test failures", "text-red-600", mask(failed))
+	printTestSection("Test timeouts", "text-amber-600", mask(timedOut))
+	printTestSection("Skipped tests", "text-yellow-500", skipped)
 	if showStderr.ShouldShow(true) {
 		printPackageStderr(failedPackageStderr(tests, packageStderrTailLines))
 	}

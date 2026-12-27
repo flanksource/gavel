@@ -28,14 +28,36 @@ type messageGroup struct {
 	Names   []string
 }
 
-// printTestSection prints a section of the run's details: each group of
-// entries sharing a message (groupByMessage) once, then every other entry,
-// trimmed to sectionOutputLines (trimForTerminal).
+// printTestSection prints a section of the run's details, one test cell after
+// another: each group of entries sharing a message (groupByMessage) once, then
+// every other entry, trimmed to sectionOutputLines (trimForTerminal).
 func printTestSection(title, style string, items []parsers.Test) {
 	if len(items) == 0 {
 		return
 	}
 	fmt.Println(clicky.MustFormat(clicky.Text(fmt.Sprintf("%s (%d)", title, len(items)), "bold "+style)))
+	for _, cell := range splitByCell(items) {
+		if name := cell[0].Cell; name != "" {
+			fmt.Println(clicky.MustFormat(clicky.Text("in "+name, "text-muted")))
+		}
+		printSectionEntries(cell)
+	}
+}
+
+// splitByCell splits tests into the runs of neighbours that share a cell.
+func splitByCell(items []parsers.Test) [][]parsers.Test {
+	var cells [][]parsers.Test
+	start := 0
+	for i := range items {
+		if i+1 == len(items) || items[i+1].Cell != items[start].Cell {
+			cells = append(cells, items[start:i+1])
+			start = i + 1
+		}
+	}
+	return cells
+}
+
+func printSectionEntries(items []parsers.Test) {
 	var quiet, detailed []parsers.Test
 	for _, t := range items {
 		if t.Stdout == "" && t.Stderr == "" {
