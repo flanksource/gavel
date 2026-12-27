@@ -10,8 +10,8 @@ func hostContainerLimits(hostMemory uint64) (container, error) {
 	return containerLimits(os.DirFS("/"), hostMemory)
 }
 
-// containerLimits is the lowest CPU quota and the lowest memory limit among the cgroups gavel runs in. Of equal
-// CPU quotas it is the outermost, which counts the use of every group sharing it.
+// containerLimits is the lowest CPU quota and the memory limit with the least left among the cgroups gavel runs in.
+// Of equals it is the outermost, which counts the use of every group sharing it.
 func containerLimits(root fs.FS, hostMemory uint64) (container, error) {
 	groups, err := runnerCgroups(root)
 	if err != nil {
@@ -30,8 +30,9 @@ func containerLimits(root fs.FS, hostMemory uint64) (container, error) {
 		if err != nil {
 			return container{}, err
 		}
-		if memory.limited && memory.limit < hostMemory && (!limits.MemoryLimited || memory.limit < limits.Memory) {
-			limits.MemoryLimited, limits.Memory, limits.MemoryUsed = true, memory.limit, min(memory.used, memory.limit)
+		used := min(memory.used, memory.limit)
+		if memory.limited && memory.limit < hostMemory && (!limits.MemoryLimited || memory.limit-used <= limits.Memory-limits.MemoryUsed) {
+			limits.MemoryLimited, limits.Memory, limits.MemoryUsed = true, memory.limit, used
 		}
 	}
 	return limits, nil
