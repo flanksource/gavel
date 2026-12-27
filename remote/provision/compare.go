@@ -157,6 +157,10 @@ func (s *session) upload(ctx context.Context, res *StepResult, reason string) er
 	staged := path.Join(dir, "gavel.new")
 	commands := [][]string{{"mkdir", "-p", dir}, nil, {staged, "version"}}
 	if s.system {
+		// A Mac with Apple silicon has no /usr/local/bin until something makes it.
+		if s.platform.OS == "darwin" {
+			commands = append(commands, []string{"sudo", "-n", "mkdir", "-p", path.Dir(s.bin)})
+		}
 		commands = append(commands, []string{"sudo", "-n", "install", "-m", "0755", staged, s.bin})
 	} else {
 		commands = append(commands, []string{"mv", "-f", staged, s.bin})

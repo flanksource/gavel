@@ -24,20 +24,18 @@ type RunnerData struct {
 // NewRunnerData resolves the data dir and service user as `gavel ssh install`
 // does for the same --data-dir, --system and --user.
 func NewRunnerData(dataDir string, system bool, owner string) (RunnerData, error) {
-	dir, err := runnerDataDir(dataDir, system)
-	if err != nil {
-		return RunnerData{}, err
-	}
 	if !system {
 		if owner != "" {
 			return RunnerData{}, errors.New("--user only applies with --system")
 		}
-		return RunnerData{Dir: dir}, nil
+		dir, err := userDataDir(dataDir)
+		return RunnerData{Dir: dir}, err
 	}
-	if err := ensureSystemPlatform(); err != nil {
+	defaults, err := resolveSystemRunner(owner)
+	if err != nil {
 		return RunnerData{}, err
 	}
-	return RunnerData{Dir: dir, Owner: cmp.Or(owner, defaultUser), own: osOwnership}, nil
+	return RunnerData{Dir: cmp.Or(dataDir, defaults.DataDir), Owner: defaults.User, own: osOwnership}, nil
 }
 
 // AuthorizeKey adds key to the runner's authorized keys (see AuthorizeKey),

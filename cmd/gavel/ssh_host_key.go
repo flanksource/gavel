@@ -10,7 +10,7 @@ import (
 
 type SSHHostKeyOptions struct {
 	DataDir string `flag:"data-dir" help:"Runner data dir holding ssh_host_key (default: ~/.gavel, or /var/lib/gavel with --system)"`
-	System  bool   `flag:"system" help:"Print the --system runner's host key, in /var/lib/gavel and owned by its service user"`
+	System  bool   `flag:"system" help:"Print the --system runner's host key, which its service user owns (on Linux in /var/lib/gavel)"`
 	User    string `flag:"user" help:"Service user of the --system runner that owns the data dir, created when missing (default: gavel)"`
 	Check   bool   `flag:"check" help:"Print the host key only when it exists, printing nothing instead of generating one"`
 }

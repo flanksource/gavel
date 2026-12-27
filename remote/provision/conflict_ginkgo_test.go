@@ -20,6 +20,7 @@ var _ = DescribeTable("SystemServicePort",
 	Entry("an active unit with --port N", systemServiceActive2222, 2222),
 	Entry("an active unit with --port=N", "ActiveState=active\nExecStart={ argv[]=/usr/local/bin/gavel ssh serve --port=2300 ; }\n", 2300),
 	Entry("an active unit without --port serves gavel ssh serve's default", "ActiveState=active\nExecStart={ argv[]=/usr/local/bin/gavel ssh serve ; }\n", defaultServePort),
+	Entry("a Mac's LaunchDaemon, as PlistBuddy prints its arguments", "ActiveState=active\nExecStart=Array {     /bin/zsh     -l     -i     -c     exec \"$@\"     gavel-system     /usr/local/bin/gavel     ssh     serve     --host     0.0.0.0     --port     2222 } \n", 2222),
 	Entry("an inactive or missing unit", "ActiveState=inactive\nExecStart=\n", 0),
 	Entry("a host without systemd prints nothing", "", 0),
 )

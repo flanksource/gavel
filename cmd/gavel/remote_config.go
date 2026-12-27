@@ -30,7 +30,7 @@ type RemoteAddOptions struct {
 	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, docker, podman, kubernetes, proxy or https; default ssh when a host is given"`
 	// ssh: provisioning a new runner.
 	Port         int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
-	System       bool   `json:"system,omitempty" flag:"system" help:"ssh: install a root systemd service via sudo instead of a user-level service"`
+	System       bool   `json:"system,omitempty" flag:"system" help:"ssh: install a service that starts at boot, via sudo, instead of a user-level service: a systemd unit, or a macOS LaunchDaemon"`
 	Identity     string `json:"identity,omitempty" flag:"identity" help:"ssh: private key to authorize; default ~/.ssh/id_ed25519, else the first ssh-agent key"`
 	CreateKey    bool   `json:"createKey,omitempty" flag:"create-key" help:"ssh: when the runner accepts no existing key, create ~/.ssh/id_ed25519 WITHOUT A PASSPHRASE and without asking (for scripts); on a terminal add asks first and ssh-keygen lets you pick a passphrase"`
 	Dependencies bool   `json:"dependencies,omitempty" flag:"dependencies" help:"ssh: have the runner upgrade an old git (Debian and Ubuntu: git-core PPA or backports, via sudo apt-get) without asking; on a terminal add asks first"`
