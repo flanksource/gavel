@@ -62,6 +62,10 @@ var _ = Describe("GET /api/rerun/command", func() {
 			s.BeginRun("rerun")
 		}, query, http.StatusConflict, "not saved yet"),
 		Entry("for a run without fixtures", func(*testui.Server) {}, query, http.StatusNotImplemented, "no rerun command"),
+		Entry("in a test cell", func(s *testui.Server) {
+			s.SetRerunBase(base)
+			s.SetSavedRun(runID, "/work/my repo/.gavel/"+runID+".json")
+		}, url.Values{"fixture": {fixture}, "from_step": {fromStep}, "cell": {"DB=b"}}, http.StatusNotImplemented, "in its test cell"),
 		Entry("without a step", func(s *testui.Server) { s.SetRerunBase(base) }, url.Values{"fixture": {fixture}}, http.StatusBadRequest, "required"),
 	)
 })

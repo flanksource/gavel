@@ -69,7 +69,7 @@ export interface UseTestRunResult {
   error: string | undefined;
   rerun: (body?: RerunRequest) => Promise<ActionResult>;
   /** The shell line that reruns a fixture from a step; rejects with the server's reason when it has none. */
-  rerunCommand: (fixture: string, fromStep: string) => Promise<string>;
+  rerunCommand: (fixture: string, fromStep: string, cell?: string) => Promise<string>;
   stop: (taskId?: string) => Promise<ActionResult>;
   editTest: (body: TestEditRequest) => Promise<ActionResult>;
   /** Reconnect the stream / restart polling. */
@@ -277,8 +277,8 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
   );
 
   const rerunCommand = useCallback(
-    async (fixture: string, fromStep: string): Promise<string> => {
-      const res = await fetch(`${base}/api/rerun/command?${new URLSearchParams({ fixture, from_step: fromStep })}`);
+    async (fixture: string, fromStep: string, cell?: string): Promise<string> => {
+      const res = await fetch(`${base}/api/rerun/command?${new URLSearchParams({ fixture, from_step: fromStep, ...(cell ? { cell } : {}) })}`);
       if (!res.ok) throw new Error((await res.text()).trim());
       return ((await res.json()) as { shell: string }).shell;
     },

@@ -174,6 +174,11 @@ func (s *Server) handleRerunCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "fixture and from_step are required", http.StatusBadRequest)
 		return
 	}
+	if r.URL.Query().Get("cell") != "" {
+		// The saved run has the fixture's steps once per cell, and the command names no cell.
+		http.Error(w, "no command reruns a fixture in its test cell; retry the step here", http.StatusNotImplemented)
+		return
+	}
 	s.mu.RLock()
 	meta := cloneSnapshotMetadata(s.metadata)
 	s.mu.RUnlock()
