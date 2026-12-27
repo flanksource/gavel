@@ -47,14 +47,14 @@ export function useFixtureDocument(path: string | undefined, scope?: Scope): Fix
   const [conflict, setConflict] = useState<FixtureEditDocument | null>(null);
   const [saving, setSaving] = useState(false);
   const [check, setCheck] = useState<(FixtureEditCheck & { content: string }) | null>(null);
-  const parsedSteps = useRef<FixtureEditStep[]>([]);
+  const [parsedSteps, setParsedSteps] = useState<FixtureEditStep[]>([]);
   // Only the newest load, and only a save of the file still open, may change what is shown.
   const newestLoad = useRef(0);
   const openPath = useRef(path);
-  openPath.current = path;
 
   const show = useCallback((next: FixtureEditDocument) => {
     setLoaded(next);
+    if (next.steps) setParsedSteps(next.steps);
     setDraft(next.content);
     setConflict(null);
     setError('');
@@ -70,7 +70,8 @@ export function useFixtureDocument(path: string | undefined, scope?: Scope): Fix
 
   useEffect(() => {
     newestLoad.current++;
-    parsedSteps.current = [];
+    openPath.current = path;
+    setParsedSteps([]);
     setLoaded(null);
     setDraft('');
     setCheck(null);
@@ -87,7 +88,11 @@ export function useFixtureDocument(path: string | undefined, scope?: Scope): Fix
     let live = true;
     const timer = window.setTimeout(() => {
       checkFixture({ path: doc.path, content: draft }, scope).then(
-        result => { if (live) setCheck({ ...result, content: draft }); },
+        result => {
+          if (!live) return;
+          setCheck({ ...result, content: draft });
+          if (result.steps) setParsedSteps(result.steps);
+        },
         (e: unknown) => { if (live) setCheck({ content: draft, diagnostics: [{ message: message(e) }] }); },
       );
     }, CHECK_DELAY_MS);
@@ -102,6 +107,7 @@ export function useFixtureDocument(path: string | undefined, scope?: Scope): Fix
       const next = await saveFixture({ path: doc.path, content: draft, base_mod_time: base }, scope);
       if (openPath.current !== doc.path) return false;
       setLoaded(next);
+      if (next.steps) setParsedSteps(next.steps);
       setConflict(null);
       return true;
     } catch (e: unknown) {
@@ -129,8 +135,7 @@ export function useFixtureDocument(path: string | undefined, scope?: Scope): Fix
 
   const current = dirty ? check : doc;
   const checked = doc !== null && (!dirty || check?.content === draft);
-  if (current?.steps) parsedSteps.current = current.steps;
-  const steps = current?.steps ?? parsedSteps.current;
+  const steps = current?.steps ?? parsedSteps;
   const diagnostics = useMemo(() => current?.diagnostics ?? [], [current]);
 
   return { doc, draft, setDraft, dirty, saving, error, conflict, steps, diagnostics, checked, reload, save, keepDraft, takeDisk };

@@ -215,7 +215,7 @@ func (s *Server) handleFixtureWrite(w http.ResponseWriter, r *http.Request, edit
 		http.Error(w, changedOnDisk(file, req.BaseModTime).Error(), http.StatusConflict)
 		return
 	}
-	if err := writeFileAtomic(file.Path, []byte(req.Content)); err != nil {
+	if err := file.write([]byte(req.Content)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -351,16 +351,16 @@ func (e *fixtureEdit) resolve(requested string) (FixtureEditFile, int, error) {
 }
 
 func (e *fixtureEdit) stat(path, root string) (FixtureEditFile, error) {
-	info, err := os.Stat(path)
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return FixtureEditFile{}, err
+	}
+	info, err := inRoot(root, func(dir *os.Root) (fs.FileInfo, error) { return dir.Stat(rel) })
 	if err != nil {
 		return FixtureEditFile{}, err
 	}
 	if info.IsDir() {
 		return FixtureEditFile{}, fmt.Errorf("%s is a directory", path)
-	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return FixtureEditFile{}, err
 	}
 	return FixtureEditFile{Path: path, Rel: filepath.ToSlash(rel), Root: root, Format: fixtureFormat(path),
 		Size: info.Size(), ModTime: info.ModTime().UTC()}, nil
@@ -370,7 +370,7 @@ func readFixtureDocument(file FixtureEditFile) (FixtureEditDocument, error) {
 	if file.Size > maxFixtureFileBytes {
 		return FixtureEditDocument{}, fmt.Errorf("%s is %d bytes, over the editor's %d byte limit", file.Rel, file.Size, maxFixtureFileBytes)
 	}
-	data, err := os.ReadFile(file.Path)
+	data, err := file.read()
 	if err != nil {
 		return FixtureEditDocument{}, err
 	}
@@ -434,32 +434,6 @@ func fixtureDiagnostics(err error) []FixtureEditDiagnostic {
 		out = append(out, FixtureEditDiagnostic{Line: v.Line, Column: v.Column, Path: v.Path, Message: message})
 	}
 	return out
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	if len(data) > maxFixtureFileBytes {
-		return fmt.Errorf("%s: %d bytes is over the editor's %d byte limit", path, len(data), maxFixtureFileBytes)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) //nolint:errcheck
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close() //nolint:errcheck
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
