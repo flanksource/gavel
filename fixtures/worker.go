@@ -56,7 +56,8 @@ type workerRequest struct {
 	Traces *remoteTraceRequest
 	// Deadline is the parent run's deadline: the worker's own context ends
 	// then, so a step it cuts short reports the run timed out rather than
-	// that the worker was stopped.
+	// that the worker was stopped. Only a local worker gets one: a remote gavel
+	// may be older and refuses a field it does not know.
 	Deadline *time.Time `json:",omitempty"`
 }
 
@@ -306,6 +307,9 @@ func (r *Runner) runWorkerRequest(request workerRequest) (*workerEvent, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if deadline, ok := ctx.Deadline(); ok {
+		request.Deadline = &deadline
+	}
 	input, err := r.workerInput(ctx, request)
 	if err != nil {
 		return nil, err
@@ -372,9 +376,6 @@ func (r *Runner) workerInput(ctx context.Context, request workerRequest) ([]byte
 		request.Spec = &workerSpec{Layers: spec.Layers, Saved: spec.Saved, RequireModel: spec.RequireModel}
 	}
 	request.SlotLimits = r.options.ProcessRuntime.Slots
-	if deadline, ok := ctx.Deadline(); ok {
-		request.Deadline = &deadline
-	}
 	request.Prompts = r.options.Prompter != nil
 	request.PageExports = r.options.PageExporter != nil
 	input, err := json.Marshal(request)
