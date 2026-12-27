@@ -1,4 +1,5 @@
-import { Suspense, lazy, useContext, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   JsonSchemaForm, Tabs, defineFormExtension,
   type FieldTypeProps, type FormExtension, type JsonSchemaFormProps, type JsonSchemaObject, type JsonSchemaProperty,
@@ -8,13 +9,13 @@ import {
 } from '../fixtureFields';
 import { withKey } from '../fixtureSetup';
 import { fixtureStepRows } from '../fixtureSteps';
-import { withFixtureEditors } from '../fixtureEditors';
+import { withFixtureEditors, withPickers } from '../fixtureEditors';
 import { withoutDefaults } from '../schemaDefaults';
 import { ruledOut } from '../fixturePullRequest';
 import { FixtureReport } from './FixtureReport';
 import { FixtureCheckout } from './FixtureSetup';
 import { FixtureTraces } from './FixtureTraces';
-import { DocumentContext, FixtureEditorContext, StepContext, useLoaded } from './fixtureContext';
+import { DocumentContext, FixtureEditorContext, type HostedTab, StepContext, TabHostContext, useLoaded } from './fixtureContext';
 import { fixtureExtension } from './fixtureExtension';
 import { StepCrumbs } from './FixtureStepIdentity';
 
@@ -64,10 +65,12 @@ export function FixtureStepFields({ items, defs, step, onChange, lead, trail, ..
   const own = kinds.get(kind);
   const branch = useMemo(() => own && liftRuntimeEnv(own), [own]);
   const lifted = branch !== own;
-  const schema = useMemo(
+  const picks = useContext(FixtureEditorContext).loadOptions !== undefined;
+  const made = useMemo(
     () => branch && withFixtureEditors(withoutDefaults({ ...branch, title: '', description: '', properties: inBreadcrumb(branch.properties), $defs: { ...asValues(defs), ...asValues(branch.$defs) } } as JsonSchemaObject)),
     [branch, defs],
   );
+  const schema = useMemo(() => (made && picks ? withPickers(made, kind) : made), [made, picks, kind]);
   const tabs = useMemo(() => (branch ? stepTabs(kind, branch) : []), [kind, branch]);
 
   const setKind = (next: string) => {
@@ -89,15 +92,19 @@ export function FixtureStepFields({ items, defs, step, onChange, lead, trail, ..
     onChange(Object.fromEntries(Object.entries(all).filter(([key]) => !gone.includes(key))));
   };
 
+  const crumbs = useContext(TabHostContext)?.crumbs;
+  const bar = (
+    <div className={`flex min-w-0 flex-wrap items-center gap-1 ${!crumbs && (lead || trail) ? 'border-b border-border pb-2' : ''}`}>
+      {lead}
+      <StepCrumbs kinds={kinds} kind={kind} step={step} onKind={setKind} onField={(key, next) => onChange(withKey(step, key, next || undefined))} />
+      {trail}
+    </div>
+  );
   const context = useMemo(() => ({ step, kind }), [step, kind]);
   return (
     <StepContext.Provider value={context}>
       <div className="flex min-w-0 flex-col gap-3" data-fixture-step="">
-        <div className={`flex min-w-0 flex-wrap items-center gap-1 ${lead || trail ? 'border-b border-border pb-2' : ''}`}>
-          {lead}
-          <StepCrumbs kinds={kinds} kind={kind} step={step} onKind={setKind} onField={(key, next) => onChange(withKey(step, key, next || undefined))} />
-          {trail}
-        </div>
+        {crumbs ? createPortal(bar, crumbs) : bar}
         {schema
           ? <TabbedFields key={kind} {...form} label="Step" schema={schema} value={lifted ? readRuntimeEnv(step) : step} onChange={change} tabs={tabs} hidden={[...hiddenFields(kind), ...out]} />
           : <p role="alert" className="text-sm text-destructive">Unknown step kind {kind}. Choose another, or edit it in Source.</p>}
@@ -124,8 +131,17 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
 }) {
   const id = useId();
   const registered = useMemo(() => [...(extensions ?? []), fixtureExtension(form.lookupFetcher)], [extensions, form.lookupFetcher]);
-  const [picked, setPicked] = useState('');
+  const host = useContext(TabHostContext);
+  const [own, setPicked] = useState('');
+  const picked = host ? host.picked : own;
   const views = fieldTabViews({ tabs, schema, value, ...(hidden ? { hidden } : {}) });
+  const tabItems = views.map((tab, i): HostedTab => ({ id: tab.id, label: tab.label, ...(i === 0 ? {} : { count: tab.set }) }));
+  const report = host?.report;
+  const reported = JSON.stringify(tabItems);
+  useEffect(() => {
+    report?.(JSON.parse(reported) as HostedTab[]);
+    return () => report?.(null);
+  }, [report, reported]);
   const { loadRuntimes } = useContext(FixtureEditorContext);
   const catalog = useLoaded(schema.properties?.spec ? loadRuntimes : undefined);
   const view = views.find(tab => tab.id === picked) ?? views[0];
@@ -133,14 +149,12 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
   const properties = schema.properties ?? {};
   // Only an ai or todo_prompt step has a `spec`; its runtime is edited as one where the page knows the models.
   const runtime = loadRuntimes !== undefined && view.fields.includes('spec') && !catalog.error;
-  const report = view.fields.includes('formats') && properties.options !== undefined;
-  const inForm = view.fields.filter(key => !EDITORS.includes(key) && !(report && REPORT.includes(key)) && !(runtime && RUNTIME.includes(key)));
+  const reportFields = view.fields.includes('formats') && properties.options !== undefined;
+  const inForm = view.fields.filter(key => !EDITORS.includes(key) && !(reportFields && REPORT.includes(key)) && !(runtime && RUNTIME.includes(key)));
   return (
+    <TabHostContext.Provider value={null}>
     <div className="flex min-w-0 flex-col gap-3">
-      {views.length > 1 && (
-        <Tabs aria-label={`${label} settings`} value={view.id} onChange={setPicked}
-          tabs={views.map(tab => ({ id: tab.id, label: tab.label, ...(tab === views[0] ? {} : { count: tab.set }) }))} />
-      )}
+      {!host && views.length > 1 && <Tabs aria-label={`${label} settings`} value={view.id} onChange={setPicked} tabs={tabItems} />}
       <div {...(views.length > 1 ? { role: 'tabpanel', 'aria-label': view.label } : {})} className="flex min-w-0 flex-col gap-3">
         {runtime && (catalog.data ? (
           <Suspense fallback={null}><FixtureRuntime catalog={catalog.data} step={value} hasModel={properties.model !== undefined} onChange={onChange} /></Suspense>
@@ -164,9 +178,10 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
           pre={STEP_ROWS}
           extensions={registered}
         />}
-        {report && <FixtureReport step={value} onChange={onChange} />}
+        {reportFields && <FixtureReport step={value} onChange={onChange} />}
       </div>
     </div>
+    </TabHostContext.Provider>
   );
 }
 

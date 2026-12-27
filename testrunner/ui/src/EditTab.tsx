@@ -1,5 +1,5 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Button, ConfirmDialog, DropdownMenu, SegmentedControl, SplitButton, SplitPane } from '@flanksource/clicky-ui/components';
+import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button, ConfirmDialog, DropdownMenu, SplitButton, SplitPane, Tabs } from '@flanksource/clicky-ui/components';
 import { CodeDiff } from '@flanksource/clicky-ui/data';
 import { UiCopy, UiEdit, UiFolder, UiPlay, UiRefresh, UiSkipForward, UiTrash } from '@flanksource/clicky-ui/icons';
 import { DocumentForm, DocumentRichEditor, MonacoProvider } from '@flanksource/clicky-ui/monaco';
@@ -13,6 +13,7 @@ import {
   documentStep,
   editorSchema,
   evaluateFixtureCel,
+  fetchFixtureOptions,
   fetchFixturePrompts,
   fetchFixtureRuntimes,
   fetchFixtureSchema,
@@ -20,7 +21,6 @@ import {
   newFixtureContent,
   renameFixture,
   stepKey,
-  type FixtureEditDiagnostic,
   type FixtureEditDocument,
   type FixtureEditFile,
   type FixtureEditListing,
@@ -32,8 +32,10 @@ import { FixtureFileDialog, type FixtureFileRequest } from './components/Fixture
 import { FixtureSource, type Reveal } from './components/FixtureSource';
 import { StepFocusContext, fixtureForm } from './components/FixtureStepForm';
 import { FixtureTree } from './components/FixtureTree';
-import { FixtureEditorContext } from './components/fixtureContext';
+import { FixtureEditorContext, TabHostContext, type HostedTab } from './components/fixtureContext';
 import type { StepResult } from './fixtureEditors';
+import type { OptionsRequest } from './fixturePickers';
+import { readStep, stepSpan, withinStep, writeStep, type StepSpan } from './stepSource';
 import { useFixtureDocument, type FixtureDocumentState } from './hooks/use-fixture-document';
 import { installMonacoStyles } from './monacoStyles';
 
@@ -56,7 +58,8 @@ export interface EditTabProps {
   onReloadListing: () => void;
   /** Reports unsaved edits, so the page asks before it leaves the editor. */
   onDirtyChange: (file: string | null) => void;
-  mode: EditMode;
+  /** What the file is edited as; unset, its form, or a Markdown file's text. */
+  mode: EditMode | undefined;
   onModeChange: (mode: EditMode) => void;
   runBusy: boolean;
   scope?: Scope;
@@ -243,6 +246,21 @@ function useFocusedStep({ path, step, steps, checked }: { path: string | undefin
   return useMemo(() => ({ ...found, again }), [found, again]);
 }
 
+// useFormTabs holds the tabs the form reports. They stay on screen while the
+// text does not parse and there is no form to report them.
+function useFormTabs() {
+  const [formTabs, setFormTabs] = useState<HostedTab[]>([]);
+  const [showing, setShowing] = useState(false);
+  const [picked, setPicked] = useState('');
+  const [crumbs, setCrumbs] = useState<HTMLElement | null>(null);
+  const report = useCallback((tabs: HostedTab[] | null) => {
+    setShowing(tabs !== null);
+    if (tabs) setFormTabs(tabs);
+  }, []);
+  const host = useMemo(() => ({ report, picked, crumbs }), [report, picked, crumbs]);
+  return { host, formTabs, showing, setPicked, setCrumbs };
+}
+
 function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, onReload, onSelect, hasResults, stepResults, mode: wantedMode, onModeChange, runBusy, scope }: EditTabProps & {
   file: FixtureEditFile;
   state: FixtureDocumentState;
@@ -256,16 +274,28 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
   const { bundle, error: schemaError } = useFixtureSchema(scope);
   const Form = useMemo(() => fixtureForm(scope ?? {}), [scope]);
   const [problem, setProblem] = useState<Reveal | null>(null);
+  const stepSource = useStepSource({ state, line: steps[focus.index]?.line, id: `${file.path}.step${focus.index}` });
   useEffect(() => setProblem(null), [focus.reveal]);
+  const { host: tabHost, formTabs, showing, setPicked, setCrumbs } = useFormTabs();
+  // The form behind Source keeps its tabs and breadcrumbs right, but need not follow every key.
+  const settled = useDeferredValue(draft);
 
   const schema = editorSchema(bundle, file.format);
   const markdown = file.format === 'markdown';
-  const modes: { id: EditMode; label: string }[] = [
-    { id: 'source', label: 'Source' },
-    ...(markdown ? [{ id: 'rich' as const, label: 'Rich text' }] : []),
-    ...(schema ? [{ id: 'form' as const, label: markdown ? 'Frontmatter' : 'Form' }] : []),
+  const wanted = wantedMode ?? (markdown ? 'source' : 'form');
+  const mode = (wanted === 'form' && !schema && bundle) || (wanted === 'form' && schemaError) || (wanted === 'rich' && !markdown) ? 'source' : wanted;
+  const first = diagnostics.find(d => d.line);
+  const tabs = [
+    ...(schema ? formTabs.map(tab => ({ ...tab, disabled: !showing })) : []),
+    ...(markdown ? [{ id: 'rich', label: 'Rich text' }] : []),
+    { id: 'source', label: 'Source', count: diagnostics.length, countColor: 'bg-destructive' },
   ];
-  const mode = modes.some(m => m.id === wantedMode) ? wantedMode : 'source';
+  const active = mode === 'form' ? formTabs.find(tab => tab.id === tabHost.picked)?.id ?? formTabs[0]?.id ?? '' : mode;
+  const pick = (id: string) => {
+    if (id === 'source' || id === 'rich') onModeChange(id);
+    else { setPicked(id); onModeChange('form'); }
+    if (id === 'source' && first) setProblem({ line: first.line!, ...(first.column ? { column: first.column } : {}) });
+  };
 
   const stepFocus = useMemo(() => ({
     index: markdown ? -1 : documentStep(steps, focus.index),
@@ -278,6 +308,7 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
   const services = useMemo(() => ({
     evaluateCel: (cel: string, rows: unknown[]) => evaluateFixtureCel({ cel, rows }, scope),
     loadPrompts: () => fetchFixturePrompts(file.path, scope),
+    loadOptions: (request: OptionsRequest) => fetchFixtureOptions({ ...request, path: file.path }, scope),
     loadRuntimes: once(() => fetchFixtureRuntimes(scope)),
   }), [file.path, scope]);
   const host = useMemo(() => ({ ...services, results: stepResults(file) }), [services, stepResults, file]);
@@ -295,7 +326,6 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
         {listButton}
         <span className="min-w-0 truncate font-mono text-sm" title={file.path}>{file.rel}</span>
         {dirty && <span className="text-xs text-muted-foreground">unsaved</span>}
-        <SegmentedControl aria-label="Editor mode" size="sm" value={mode} options={modes} onChange={onModeChange} />
         <span className="flex-1" />
         {fileActions && (
           <DropdownMenu
@@ -335,25 +365,67 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
       {state.conflict && <Conflict state={state} disk={state.conflict} file={file} />}
       {state.error && <p role="alert" className="shrink-0 text-sm text-destructive">{state.error}</p>}
       {schemaError && <p role="alert" className="shrink-0 text-sm text-destructive">The form is unavailable: {schemaError}</p>}
-      {diagnostics.length > 0 && <Problems diagnostics={diagnostics} onReveal={reveal => { onModeChange('source'); setProblem(reveal); }} />}
+      {diagnostics.filter(d => !d.line).map(d => <p key={d.message} role="alert" className="shrink-0 text-sm text-destructive">{d.message}</p>)}
+      <div ref={setCrumbs} className="shrink-0 empty:hidden" />
+      {doc && <Tabs aria-label="Fixture views" className="shrink-0" value={active} onChange={pick} tabs={tabs} />}
       <div className="min-h-0 flex-1 overflow-auto [&>[data-slot=monaco-editor]]:h-full">
         {!doc ? !state.error && <p className="text-sm text-muted-foreground">Loading {file.rel}…</p>
           : mode === 'source' ? (
-            <FixtureSource path={doc.path} format={doc.format} value={draft} onChange={setDraft} diagnostics={diagnostics} reveal={problem ?? focus.reveal} />
+            stepSource === 'waiting' ? null : stepSource ? (
+              <div className="flex h-full flex-col gap-2">
+                {stepSource.elsewhere > 0 && (
+                  <p role="alert" className="flex shrink-0 items-center gap-2 text-sm text-destructive">
+                    {stepSource.elsewhere === 1 ? 'There is a problem' : `There are ${stepSource.elsewhere} problems`} outside this step.
+                    <Button type="button" size="sm" variant="outline" onClick={() => onSelect(file, undefined)}>Show the whole file</Button>
+                  </p>
+                )}
+                <div className="min-h-0 flex-1"><FixtureSource {...stepSource.editor} format={doc.format} /></div>
+              </div>
+            ) : <FixtureSource path={doc.path} format={doc.format} value={draft} onChange={setDraft} diagnostics={diagnostics} reveal={problem ?? focus.reveal} />
           ) : mode === 'rich' ? (
             <Suspense fallback={null}>
               <DocumentRichEditor path={doc.path} value={draft} onChange={setDraft} frontmatterSchema={schema} formOptions={FORM_OPTIONS} Form={Form} />
             </Suspense>
-          ) : schema && (
-            <StepFocusContext.Provider value={stepFocus}>
-              <FixtureEditorContext.Provider value={host}>
-                <DocumentForm path={doc.path} value={draft} onChange={setDraft} schema={schema} formOptions={FORM_OPTIONS} Form={Form} />
-              </FixtureEditorContext.Provider>
-            </StepFocusContext.Provider>
-          )}
+          ) : null}
+        {doc && schema && (
+          <div hidden={mode !== 'form'}>
+            <TabHostContext.Provider value={tabHost}>
+              <StepFocusContext.Provider value={stepFocus}>
+                <FixtureEditorContext.Provider value={host}>
+                  <DocumentForm path={doc.path} value={mode === 'form' ? draft : settled} onChange={setDraft} schema={schema} formOptions={FORM_OPTIONS} Form={Form} />
+                </FixtureEditorContext.Provider>
+              </StepFocusContext.Provider>
+            </TabHostContext.Provider>
+          </div>
+        )}
       </div>
     </>
   );
+}
+
+// useStepSource is the open step's own text, null when the whole file is shown. After an edit made elsewhere it waits
+// until the server has said where the steps are now; after one made here it knows.
+function useStepSource({ state, line, id }: { state: FixtureDocumentState; line: number | undefined; id: string }) {
+  const { doc, draft, setDraft, diagnostics, checked } = state;
+  const [own, setOwn] = useState<{ id: string; draft: string; span: StepSpan } | null>(null);
+  const kept = own?.id === id && own.draft === draft ? own.span : undefined;
+  const span = useMemo(
+    () => kept ?? (doc && line && checked && diagnostics.length === 0 ? stepSpan(draft, doc.format, line) : undefined),
+    [kept, doc, line, checked, diagnostics, draft],
+  );
+  const marks = useMemo(() => (span ? withinStep(diagnostics, span) : []), [diagnostics, span]);
+  if (!span) return line && !checked && doc?.format !== 'markdown' ? 'waiting' : null;
+  return {
+    elsewhere: diagnostics.filter(d => d.line).length - marks.length,
+    editor: {
+      path: id, value: readStep(draft, span), diagnostics: marks, reveal: null, firstLine: span.from,
+      onChange: (next: string) => {
+        const written = writeStep(draft, span, next);
+        setOwn({ id, draft: written.text, span: written.span });
+        setDraft(written.text);
+      },
+    },
+  };
 }
 
 // once keeps the first answer; a failure is asked again.
@@ -405,21 +477,5 @@ function DeleteFixture({ open, file, dirty, onClose, onDelete }: { open: boolean
         onDelete().then(close, (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setPending(false));
       }}
     />
-  );
-}
-
-function Problems({ diagnostics, onReveal }: { diagnostics: readonly FixtureEditDiagnostic[]; onReveal: (reveal: Reveal) => void }) {
-  return (
-    <ul aria-label="Problems" className="max-h-32 shrink-0 space-y-1 overflow-auto rounded border border-destructive/40 px-2 py-1 text-sm text-destructive">
-      {diagnostics.map((d, i) => (
-        <li key={i}>
-          {d.line ? (
-            <button type="button" className="text-left hover:underline" onClick={() => onReveal({ line: d.line!, ...(d.column ? { column: d.column } : {}) })}>
-              {`${d.line}${d.column ? `:${d.column}` : ''} ${d.message}`}
-            </button>
-          ) : d.message}
-        </li>
-      ))}
-    </ul>
   );
 }

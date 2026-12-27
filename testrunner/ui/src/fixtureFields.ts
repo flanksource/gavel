@@ -26,10 +26,12 @@ type Values = Record<string, unknown>;
 const COMMAND_FLAGS = [
   'csv', 'format', 'html', 'json', 'llm', 'markdown', 'markdown-shields', 'pdf', 'pretty', 'table', 'tree', 'yaml', 'filter', 'dump-schema',
   'json-logs', 'log-level', 'loglevel', 'log-to-stderr', 'report-caller', 'no-color', 'no-progress', 'timings', 'otel-collector', 'process-facets',
-  'dev', 'ui-listener-fd', 'ui-token', 'interactive', 'dry-run', 'prepare', 'properties', 'db-url', 'work-dir', 'graceful-timeout', 'max-retries', 'retry-delay',
+  'dev', 'ui-listener-fd', 'ui-token', 'interactive', 'dry-run', 'prepare', 'properties', 'db-url', 'graceful-timeout', 'max-retries', 'retry-delay',
   'remote', 'no-remote', 'access', 'api-url', 'fallback', 'mode', 'perms', 'resume-fallback', 'sandbox', 'failed', 'pr', 'nodes',
   'annotations', 'check-name', 'check-url', 'github-checks', 'max-annotations', 'max-findings', 'max-message-length', 'max-per-file',
   'uir-binary', 'uir-export', 'uir-input-context', 'uir-skip', 'uir-test-coverage',
+  // These two run in work-dir and never read cwd.
+  'cwd',
 ];
 const HIDDEN: Record<string, string[]> = {
   test: COMMAND_FLAGS,
@@ -67,8 +69,8 @@ export const FRONTMATTER_TABS: FieldTab[] = [
 const KIND_FIELDS: Record<string, string[]> = {
   exec: ['exec', 'script', 'args'],
   eval: ['eval', 'value'],
-  test: ['paths', 'framework', 'focus'],
-  lint: ['linters', 'files'],
+  test: ['work-dir', 'paths', 'framework', 'focus'],
+  lint: ['work-dir', 'linters', 'files'],
   ai: ['prompt', 'criteria', 'checklist'],
   query: ['connection', 'query'],
   services: ['services'],

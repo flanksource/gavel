@@ -1,5 +1,7 @@
 import type { JsonSchemaObject, JsonSchemaProperty } from '@flanksource/clicky-ui/components';
 import { withChoices } from './fixtureChoice';
+import { numberRange } from './fixtureNumbers';
+import { PICKERS } from './fixturePickers';
 import { withValuePicker } from './fixtureValue';
 import { DEFAULT_KEY, mapSchema, withoutDefaults } from './schemaDefaults';
 import type { Test } from './types';
@@ -21,6 +23,10 @@ export const QUESTIONS_FORMAT = 'fixture-questions';
 export const ACTION_FORMAT = 'fixture-pr-action';
 export const PR_URL_FORMAT = 'fixture-pr-url';
 export const DATA_FORMAT = 'fixture-data';
+export const PICKER_FORMAT = 'fixture-picker';
+export const OPERATION_PARAMS_FORMAT = 'fixture-operation-params';
+export const RANGE_FORMAT = 'fixture-range';
+export const SINCE_FORMAT = 'fixture-since';
 export const SERVICES_FORMAT = 'fixture-services';
 export const RECORDS_FORMAT = 'fixture-records';
 /** A switch that is on unless the file turns it off. */
@@ -53,6 +59,26 @@ const KIND_FORMATS: { has: string[]; formats: Record<string, string> }[] = [
   { has: ['action', 'headSha'], formats: { action: ACTION_FORMAT, url: PR_URL_FORMAT } },
 ];
 
+/** Marks the fields of a step of this kind whose values the page's server can list. */
+export function withPickers(schema: JsonSchemaObject, kind: string): JsonSchemaObject {
+  const properties = Object.fromEntries(Object.entries(schema.properties ?? {}).map(([name, field]) => {
+    if (kind === 'telltale' && name === 'params') return [name, { ...field, format: OPERATION_PARAMS_FORMAT }];
+    return [name, PICKERS[`${kind}.${name}`] ? { ...field, format: PICKER_FORMAT, 'x-picker': `${kind}.${name}` } : field];
+  }));
+  return { ...schema, properties };
+}
+
+const picker = (field: JsonSchemaProperty, id: string): JsonSchemaProperty => ({ ...field, format: PICKER_FORMAT, 'x-picker': id });
+
+// A hook names its kind, one the document declares, and the steps it wraps.
+function hookPickers(hook: Record<string, JsonSchemaProperty>): Record<string, JsonSchemaProperty> {
+  const on = hook.on!.properties!;
+  return {
+    ...hook, ...(hook.enabled ? { enabled: { ...hook.enabled, format: ON_FORMAT } } : {}), kind: picker(hook.kind!, 'hook.kind'), name: picker(hook.name!, 'hook.name'),
+    on: { ...hook.on!, properties: { ...on, kinds: picker(on.kinds!, 'hook.kinds'), steps: picker(on.steps!, 'hook.steps') } },
+  };
+}
+
 const usesConnections = (node: JsonSchemaProperty) =>
   node.type === 'array' && (node.items?.oneOf ?? []).some(branch => branch.properties?.connection && branch.properties.mode);
 
@@ -63,6 +89,15 @@ export function withFixtureEditors<T extends JsonSchemaProperty>(schema: T): T {
     if (!node.properties) return node;
     const { env, envVars, connections, prompt, export: exported } = node.properties;
     const properties = { ...node.properties };
+    for (const [name, field] of Object.entries(properties)) {
+      const range = numberRange(name, field);
+      if (range) properties[name] = { ...field, format: RANGE_FORMAT, 'x-range': range };
+    }
+    if (properties['work-dir'] && properties['changed-files']) {
+      properties['work-dir'] = { ...properties['work-dir'], title: 'Working directory', description: 'Where the step runs and its paths start. A relative one starts from the folder gavel is run in.', examples: ['The root of the repository'] };
+    }
+    if (properties.kind && properties.name && properties.on?.properties?.kinds && properties.on.properties.steps) Object.assign(properties, hookPickers(properties));
+    if (properties.since && properties['changed-files']) properties.since = { ...properties.since, format: SINCE_FORMAT, 'x-picker': 'since' };
     for (const name of SECTIONS) if (properties[name]?.properties) properties[name] = { ...properties[name], format: SECTION_FORMAT };
     for (const { has, formats } of KIND_FORMATS) {
       if (has.every(name => properties[name])) for (const [name, format] of Object.entries(formats)) if (properties[name]) properties[name] = { ...properties[name], format };

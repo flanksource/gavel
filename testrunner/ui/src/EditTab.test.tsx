@@ -79,11 +79,14 @@ function serve(routes: Record<string, Handler> = {}, tests: Test[] = []) {
   return calls;
 }
 
-const source = () => screen.findByLabelText<HTMLTextAreaElement>('Source text');
+const view = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('tab', { name }));
+const source = async () => {
+  if (!screen.queryByLabelText('Source text')) await view(/^Source/);
+  return screen.findByLabelText<HTMLTextAreaElement>('Source text');
+};
 const type = async (value: string) => fireEvent.change(await source(), { target: { value } });
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
 const press = (name: string | RegExp) => fireEvent.click(button(name));
-const mode = async (name: string) => fireEvent.click(await within(await screen.findByLabelText('Editor mode')).findByText(name));
 const tab = (name: RegExp) => fireEvent.click(screen.getByRole('tab', { name }));
 const treeRow = (name: string) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Fixture files' })).getByText(name));
 
@@ -179,13 +182,13 @@ describe('fixture editor', () => {
   it('returns to the same file, step and mode after a run', async () => {
     const calls = serve();
     open(`/edit/${A}?dir=%2Fw&step=two`);
-    await mode('Form');
     await screen.findByText('Step 2 of 2');
     press('Run');
     await waitFor(() => expect(window.location.pathname).toBe('/tests'));
     expect(calls.find(c => c.key === 'POST /api/rerun')?.body).toEqual({ fixture: `/w/${A}` });
     tab(/Edit/);
     await screen.findByText('Step 2 of 2');
+    expect(screen.queryByLabelText('Source text')).toBeNull();
     expect(window.location.search).toContain('step=two');
   });
 
@@ -204,23 +207,40 @@ describe('fixture editor', () => {
     await waitFor(async () => expect((await source()).dataset.line).toBe('16'));
   });
 
-  it('lists and marks problems in the unsaved text', async () => {
+  it('counts problems on the Source tab, marks them there, and keeps its place among the tabs while the text does not parse', async () => {
     serve({ 'POST /api/fixtures/check': () => json({ diagnostics: [{ line: 3, message: 'unknown kind' }] }) });
     open();
     await type('broken');
-    await screen.findByText('3 unknown kind');
-    expect((await source()).dataset.marks).toBe('3');
+    await waitFor(async () => expect((await source()).dataset.marks).toBe('3'));
+    expect(screen.getByRole('tab', { name: /^Source/ }).textContent).toBe('Source1');
+    expect(screen.getByRole<HTMLButtonElement>('tab', { name: 'Steps' }).disabled).toBe(true);
+    await type(text('a'));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('tab', { name: 'Steps' }).disabled).toBe(false));
   });
 
   it('edits one step in the form, keeping the others', async () => {
     serve();
     open(`/edit/${A}?dir=%2Fw&step=one`);
-    await mode('Form');
     const exec = await screen.findByDisplayValue('echo 1');
     expect(screen.queryByDisplayValue('echo 2')).toBeNull();
     fireEvent.change(exec, { target: { value: 'echo changed' } });
-    await mode('Source');
     expect((await source()).value).toBe(text('a').replace('echo 1', 'echo changed'));
+  });
+
+  it('shows only the selected step in Source, and the whole file without one', async () => {
+    const lines = JSON.stringify(JSON.parse(text('a')), null, 2);
+    const one = lines.split('\n').slice(3, 8).map(line => line.slice(4)).join('\n');
+    const steps = fixture(A).steps!.map((step, i) => ({ ...step, line: [4, 9][i]! }));
+    serve({
+      'GET /api/fixtures/file': () => json(fixture(A, { content: lines, steps })),
+      'POST /api/fixtures/check': body => json(String(body.content).includes('oops') ? { diagnostics: [{ line: 7, message: 'bad' }, { line: 1, message: 'elsewhere' }] } : { steps }),
+    });
+    open(`/edit/${A}?dir=%2Fw&step=one`);
+    expect((await source()).value).toBe(one);
+    await type(one.replace('echo 1', 'oops'));
+    await waitFor(async () => expect((await source()).dataset.marks).toBe('4'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show the whole file' }));
+    await waitFor(async () => expect((await source()).value).toBe(lines.replace('echo 1', 'oops')));
   });
 
   it('runs from the selected step once an earlier run has results', async () => {

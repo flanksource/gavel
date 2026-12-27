@@ -10,6 +10,6 @@ export function installMonacoStyles() {
   installed = true;
   const element = document.createElement('style');
   element.dataset.monaco = '';
-  element.textContent = styles;
+  element.textContent = `${styles}\n.gavel-source-problem { color: var(--color-destructive, var(--destructive)) !important; font-style: italic; }`;
   document.head.appendChild(element);
 }

@@ -3,12 +3,13 @@ import type { JsonSchemaObject } from '@flanksource/clicky-ui/components';
 type Values = Record<string, unknown>;
 const asValues = (value: unknown): Values => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Values : {});
 
-interface Rule { if?: { required?: string[]; properties?: Record<string, { const?: unknown }> }; then?: Values; else?: Values }
+interface Rule { properties?: Record<string, { const?: unknown }>; if?: { required?: string[]; properties?: Record<string, { const?: unknown }> }; then?: Values; else?: Values }
 
 /** The fields a step's schema rules out for the value it has, such as a commit's files on a push. */
 export function ruledOut(schema: JsonSchemaObject, value: Values): string[] {
   return ((schema.allOf ?? []) as Rule[]).flatMap(rule => {
-    if (!rule.if) return [];
+    // One that can only be off is nothing to choose.
+    if (!rule.if) return Object.entries(rule.properties ?? {}).filter(([, only]) => only.const === false).map(([key]) => key);
     const holds = (rule.if.required ?? []).every(key => value[key] !== undefined)
       && Object.entries(rule.if.properties ?? {}).every(([key, wanted]) => value[key] === undefined || value[key] === wanted.const);
     return Object.entries(asValues((holds ? rule.then : rule.else)?.properties)).filter(([, allowed]) => allowed === false).map(([key]) => key);

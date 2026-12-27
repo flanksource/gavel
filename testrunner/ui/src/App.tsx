@@ -275,7 +275,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const unsavedFixture = useRef<string | null>(null);
   const onEditorDirty = useCallback((file: string | null) => { unsavedFixture.current = file; }, []);
   const leaveEditor = useCallback(() => unsavedFixture.current === null || window.confirm(discardMessage(unsavedFixture.current)), []);
-  const [editMode, setEditMode] = useState<EditMode>('source');
+  const [editMode, setEditMode] = useState<EditMode>();
   const lastEdit = useRef<Pick<RouteState, 'selectedPath' | 'workDir' | 'step'>>({ selectedPath: '' });
   const shownRoute = useRef(route);
   useEffect(() => {
