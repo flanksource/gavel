@@ -213,9 +213,14 @@ describe('fixture editor', () => {
     await type('broken');
     await waitFor(async () => expect((await source()).dataset.marks).toBe('3'));
     expect(screen.getByRole('tab', { name: /^Source/ }).textContent).toBe('Source1');
-    expect(screen.getByRole<HTMLButtonElement>('tab', { name: 'Steps' }).disabled).toBe(true);
+    const opened = () => {
+      const steps = screen.getByRole('tab', { name: 'Steps' });
+      fireEvent.click(steps);
+      return steps.getAttribute('aria-selected');
+    };
+    expect(opened()).toBe('false');
     await type(text('a'));
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('tab', { name: 'Steps' }).disabled).toBe(false));
+    await waitFor(() => expect(opened()).toBe('true'));
   });
 
   it('edits one step in the form, keeping the others', async () => {
