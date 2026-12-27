@@ -28,8 +28,8 @@ require (
 	github.com/flanksource/commons-db/cmd/query v0.1.154
 	github.com/flanksource/commons-db/recordstore v0.1.154
 	github.com/flanksource/commons-db/tracing v0.1.154
-	github.com/flanksource/deps v1.0.71
-	github.com/flanksource/deps/start v1.0.71
+	github.com/flanksource/deps v1.0.72
+	github.com/flanksource/deps/start v1.0.72
 	github.com/flanksource/gavel/sdk v0.1.1
 	github.com/flanksource/gomplate/v4 v4.0.15
 	github.com/flanksource/mission-control-sdk/go v0.0.4
