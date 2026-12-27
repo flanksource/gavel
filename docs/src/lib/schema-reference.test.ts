@@ -21,7 +21,8 @@ describe("schema reference pages", () => {
     const shortcuts = [...format?.querySelectorAll(':scope > [role="group"] > [role="treeitem"] > div > span > .font-mono') ?? []].map(label => label.textContent);
     expect([...names.flat(), ...shortcuts].sort()).toEqual(Object.keys(branch.properties).sort());
     if (kind === "test" || kind === "lint") {
-      expect(names[0]).toEqual(expect.arrayContaining(["format", "no-color", "log-level", "loglevel", "no-progress", "max-concurrent", "cwd", "db-url", "properties"]));
+      expect(names[0]).toEqual(expect.arrayContaining(["format", "no-color", "log-level", "loglevel", "no-progress", "max-concurrent", "db-url", "properties"]));
+      expect(names[1]).toEqual(expect.arrayContaining(["cwd", "work-dir"]));
       expect(names[1]).not.toEqual(expect.arrayContaining(["json", "format", "no-progress"]));
       expect(shortcuts).toContain("json");
     }
