@@ -269,6 +269,12 @@ func addRunnerStepSchema(schema fixtureJSONSchema) {
 	if !ok {
 		return
 	}
+	properties["cwd"] = fixtureSchemaProperty{
+		"type":        "string",
+		"title":       "Working directory",
+		"description": "Directory the step runs in, relative to the fixture file or its prepared checkout. Defaults to the root of the git repository. Set this or work-dir, not both.",
+		"x-cli-group": "Command flags",
+	}
 	properties["show-failed"] = fixtureSchemaProperty{
 		"type":        "boolean",
 		"title":       "Show failed",

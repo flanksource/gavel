@@ -54,6 +54,8 @@ Install the selected test framework's toolchain and dependencies, and replace th
 
 Keys use test CLI spelling, with `paths` replacing positional arguments. Choose framework names from [Test execution](/docs/test-execution), and use real package paths. Embedded test steps do not recurse into fixture discovery or launch a separate UI.
 
+The step runs from the root of the fixture's git repository. Set `cwd` to run it elsewhere: a relative path starts from the fixture file, or from the prepared checkout when `setup` makes one, as it does for a command step, and `$GIT_ROOT_DIR/service` names a folder of the repository. `work-dir` is the command's own flag, whose relative path starts from where gavel runs, so set one or the other.
+
 ## Results and lifetime
 
 Runner results become children of this step. Available summary outputs include `total`, `passed`, `failed`, `warned`, and `skipped`; the run artifact points to the full snapshot. A failed suite fails the fixture verdict.
