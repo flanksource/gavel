@@ -370,9 +370,10 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 	emit.emitRuns(detail.Runs, detail.RunsError)
 
 	<-gavelDone
-	detail.GavelResults = append(detail.GavelResults, fetchGavelArtifacts(opts, unlinkedGavelArtifacts(artifacts, uploaded, runs))...)
+	chosen := prwatch.SelectArtifacts(pr.HeadRefOID, runs, artifacts, uploaded)
+	detail.GavelResults = append(detail.GavelResults, fetchGavelArtifacts(opts, unlinkedGavelArtifacts(artifacts, chosen, runs))...)
 	for _, summary := range detail.GavelResults {
-		summary.Outdated = !slices.Contains(runIDs, summary.RunID)
+		summary.Outdated = !slices.Contains(runIDs, summary.RunID) || !slices.ContainsFunc(chosen, func(a github.GavelArtifact) bool { return a.ArtifactID == summary.ArtifactID })
 		if !summary.Outdated && summary.Error != "" {
 			detail.artifactsIncomplete = true
 		}

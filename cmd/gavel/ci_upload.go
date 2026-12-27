@@ -52,13 +52,19 @@ func init() {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Uploaded %s as run %s.\n", file, runID)
+			if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GITHUB_OUTPUT") != "" {
+				if runID == "" || strings.ContainsAny(runID, "\r\n") {
+					return errors.New("invalid hosted run ID")
+				}
+				return actionOutput("ci_run_id", runID)
+			}
 			return nil
 		},
 	}
 	upload.Flags().StringVar(&server, "server", "", "The hosted gavel's URL, which is also the GitHub or GitLab token's audience")
 	upload.Flags().StringVar(&file, "file", "", "The results JSON to upload")
 	upload.Flags().StringVar(&run, "run", "", "Replace this run, the one gavel test streamed to the server while it ran, instead of adding a new run")
-	ciCmd.AddCommand(upload)
+	ciCmd.AddCommand(upload, ciCheckCommand(nil))
 	rootCmd.AddCommand(ciCmd)
 }
 

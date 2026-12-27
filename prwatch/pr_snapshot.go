@@ -56,10 +56,16 @@ func downloadPRSnapshot(opts github.Options, prNumber int, fetchPR prFetcher, do
 		return nil, fmt.Errorf("fetch PR #%d: %w", prNumber, err)
 	}
 
-	comments := append(append([]model.PRComment{}, pr.Comments...), pr.ReviewThreads...)
-	artifacts := github.FindGavelArtifacts(comments)
+	runs, err := fetchRuns(WatchOptions{Options: opts, WholePR: true}, pr)
+	if err != nil {
+		return nil, err
+	}
+	artifacts, err := ResolveArtifacts(opts, pr, runs)
+	if err != nil {
+		return nil, err
+	}
 	if len(artifacts) == 0 {
-		return nil, fmt.Errorf("PR #%d has no gavel result artifacts — no gavel sticky comment found on the PR", pr.Number)
+		return nil, fmt.Errorf("PR #%d has no gavel result artifacts for the current head", pr.Number)
 	}
 	merged, err := mergeArtifactSnapshots(opts, artifacts, download)
 	if err != nil {

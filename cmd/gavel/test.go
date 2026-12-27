@@ -550,6 +550,7 @@ func applyConfiguredTimeouts(cmd *cobra.Command, opts *testrunner.RunOptions) er
 }
 
 func bindTestCommandFlags(cmd *cobra.Command, flags *testCommandFlags) {
+	bindCheckFlags(cmd)
 	cmd.Flags().SetInterspersed(true)
 	cmd.Flags().BoolVar(&flags.Detach, "detach", false,
 		"With --ui, fork a detached UI server and exit. The child serves until --auto-stop (default 30m) or --idle-timeout (default 5m) fires.")
@@ -587,6 +588,7 @@ func splitTestPassThroughArgs(cmd *cobra.Command, opts *testrunner.RunOptions) e
 
 // runTestCommand runs a command with `gavel test`'s flags on the working tree, or on --ref.
 func runTestCommand(ctx context.Context, cmd *cobra.Command, opts testrunner.RunOptions, flags testCommandFlags) (any, error) {
+	ctx = context.WithValue(ctx, checkCommandKey{}, cmd)
 	run := func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
 		opts.Context = ctx
 		opts, detach, err := finalizeTestCommandOptions(ctx, cmd, opts, flags)

@@ -52,6 +52,7 @@ func gavelConfigSchema() map[string]any {
 			"comments":       commentsSchema(specSchema),
 			"edit":           editSchema(),
 			"status":         statusSchema(),
+			"github":         githubReportingSchema(),
 			"test":           testSchema(),
 			"pr":             prSchema(),
 			"storage":        storageSchema(),

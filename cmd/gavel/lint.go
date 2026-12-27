@@ -11,6 +11,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/github/checks"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
@@ -38,6 +39,7 @@ func init() {
 	lintCmd.Use = "lint [flags] [path...] [-- linter args...]"
 	lintCmd.Short = "Discover and run project linters"
 	bindLintSourceFlags(lintCmd)
+	bindCheckFlags(lintCmd)
 	registerLintLinterSubcommands(lintCmd)
 	registerLintShimCommands(lintCmd)
 	registerLintPromptCommand(lintCmd)
@@ -50,6 +52,7 @@ func init() {
 
 // runLintCommand lints the working tree, or --ref.
 func runLintCommand(ctx context.Context, cmd *cobra.Command, opts LintOptions) (any, error) {
+	ctx = context.WithValue(ctx, checkCommandKey{}, cmd)
 	if opts.Ref == "" {
 		return runLint(ctx, opts)
 	}
@@ -164,7 +167,16 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 			return nil, err
 		}
 	}
-	return executeLintCommand(lintResultOptions{Options: opts, Started: runStarted, ResultPipe: resultPipe, Stop: stop}, cancelRun)
+	check, err := startCommandCheck(ctx, opts.WorkDir, "", "", opts.Baseline, opts.ResultFD)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if runErr != nil {
+			runErr = errors.Join(runErr, check.Finish(stop, nil, runErr))
+		}
+	}()
+	return executeLintCommand(lintResultOptions{Check: check, Options: opts, Started: runStarted, ResultPipe: resultPipe, Stop: stop}, cancelRun)
 }
 
 func executeLintCommand(finished lintResultOptions, cancelRun context.CancelFunc) (value any, runErr error) {
@@ -406,6 +418,7 @@ func finishLintUIRun(srv *testui.Server, persist func(*testui.Snapshot) error, r
 // files and folders it was limited to (nil for the whole tree). ResultPipe is
 // the --result-fd pipe the finished run is also written to (nil when unset).
 type lintResultOptions struct {
+	Check      *checks.Run
 	Server     *testui.Server
 	Options    LintOptions
 	Files      []string
@@ -444,6 +457,9 @@ func finishLint(run lintResultOptions) (any, error) {
 	if _, err := lint.SaveSnapshot(opts.Dirs.StateRoot, snap); err != nil {
 		return nil, err
 	}
+	if err := run.Check.Finish(run.Stop, snap, nil); err != nil {
+		return nil, err
+	}
 	if err := emitResult(run.ResultPipe, snap, run.Server); err != nil {
 		return nil, err
 	}
@@ -460,6 +476,7 @@ func finishLint(run lintResultOptions) (any, error) {
 func recordLintError(run lintResultOptions, runErr error) error {
 	snap := lintSnapshot(run)
 	snap.Error = runErr.Error()
+	runErr = errors.Join(runErr, run.Check.Finish(run.Stop, snap, runErr))
 	path, err := snapshots.SavePerRun(run.Options.Dirs.StateRoot, snap, run.Started, "")
 	if err != nil {
 		return errors.Join(emitFailure(run.ResultPipe, snap, run.Server, runErr), fmt.Errorf("persist failed lint run: %w", err))

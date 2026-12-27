@@ -360,6 +360,9 @@ func decodeGavelConfig(path string, encoded []byte) (GavelConfig, error) {
 	if err := DecodeJSON(encoded, &gc, DecodeOptions{Source: path, Renames: legacyFieldHints}); err != nil {
 		return GavelConfig{}, err
 	}
+	if err := gc.GitHub.Checks.Validate(); err != nil {
+		return GavelConfig{}, fmt.Errorf("%s: %w", path, err)
+	}
 	if err := gc.Remote.Validate(); err != nil {
 		return GavelConfig{}, fmt.Errorf("%s: %w", path, err)
 	}

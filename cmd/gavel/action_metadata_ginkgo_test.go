@@ -44,6 +44,12 @@ func runGavelStep() (actionMetadata, actionStep) {
 }
 
 var _ = Describe("GitHub Action metadata", func() {
+	It("publishes native checks by default without a sticky comment", func() {
+		action, step := runGavelStep()
+		Expect(action.Inputs["checks"].Default).To(Equal("auto"))
+		Expect(action.Inputs["comment"].Default).To(Equal("false"))
+		Expect(step.Env["GAVEL_CHECK_OWNER"]).To(Equal("action"))
+	})
 	DescribeTable("selects sticky reports only from the publisher", func(publisher, want string) {
 		action, _ := runGavelStep()
 		var filter string
