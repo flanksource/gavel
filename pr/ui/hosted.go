@@ -280,7 +280,8 @@ type bufferedResponse struct {
 	// tail keeps only about the last tail bytes of the body, or up to twice as many; 0 keeps it whole.
 	tail int
 	// dropped counts the lines that ended in what tail left out.
-	dropped int
+	dropped   int
+	truncated bool
 }
 
 func (b *bufferedResponse) Header() http.Header    { return b.header }
@@ -289,6 +290,7 @@ func (b *bufferedResponse) WriteHeader(status int) { b.status = status }
 func (b *bufferedResponse) Write(p []byte) (int, error) {
 	written := len(p)
 	if left := len(p) - b.tail; b.tail > 0 && left > 0 {
+		b.truncated = true
 		b.dropped += bytes.Count(b.body.Bytes(), []byte("\n")) + bytes.Count(p[:left], []byte("\n"))
 		b.body.Reset()
 		p = p[left:]
@@ -303,6 +305,7 @@ func (b *bufferedResponse) Write(p []byte) (int, error) {
 // trim drops all but the last tail bytes.
 func (b *bufferedResponse) trim() {
 	if left := b.body.Len() - b.tail; left > 0 {
+		b.truncated = true
 		b.dropped += bytes.Count(b.body.Next(left), []byte("\n"))
 	}
 }
