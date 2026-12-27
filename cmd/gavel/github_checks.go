@@ -61,7 +61,7 @@ func checkConfig(cmd *cobra.Command, c checks.Config) (checks.Config, error) {
 
 func startCommandCheck(ctx context.Context, dir, cell, shard, baseline string, fd int) (*checks.Run, error) {
 	cmd, _ := ctx.Value(checkCommandKey{}).(*cobra.Command)
-	if cmd == nil || fd > 0 || os.Getenv("GAVEL_CHECK_OWNER") != "" {
+	if cmd == nil || fd > 0 {
 		return nil, nil
 	}
 	cfg, err := verify.LoadGavelConfig(dir)
@@ -72,7 +72,7 @@ func startCommandCheck(ctx context.Context, dir, cell, shard, baseline string, f
 		return nil, nil
 	}
 	c, err := checkConfig(cmd, cfg.GitHub.Checks)
-	if err != nil || c.Enabled == "false" {
+	if err != nil || c.Enabled == "false" || os.Getenv("GAVEL_CHECK_OWNER") != "" {
 		return nil, err
 	}
 	info := snapshots.GitInfo(dir)

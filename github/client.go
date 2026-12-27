@@ -284,7 +284,7 @@ func ExtractJobID(detailsURL string) (int64, error) {
 	return strconv.ParseInt(matches[1], 10, 64)
 }
 
-var runURLPattern = regexp.MustCompile(`^(?:https?://)?github\.com/([^/]+/[^/]+)/actions/runs/(\d+)(?:/attempts/\d+)?(?:/job/(\d+)|/artifacts/\d+)?/?(?:[?#].*)?$`)
+var runURLPattern = regexp.MustCompile(`^(?:https?://)?github\.com/([^/]+/[^/]+)/actions/runs/(\d+)(?:/attempts/\d+)?(?:/job/(\d+))?/?(?:[?#].*)?$`)
 
 // ParseRunURL parses a GitHub Actions run or job URL, e.g.
 // https://github.com/owner/repo/actions/runs/123/job/456. jobID is 0 for a

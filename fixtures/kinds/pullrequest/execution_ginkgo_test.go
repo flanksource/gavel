@@ -82,6 +82,15 @@ func pass(results []fixtures.FixtureResult) {
 }
 
 var _ = Describe("PR step execution", func() {
+	It("associates a native check with its run and rejects stale artifact evidence without a comment", func() {
+		in := readiness.Input{Snapshot: &model.StatusSnapshot{PR: &model.PRInfo{HeadRefOID: "head", StatusCheckRollup: model.StatusChecks{
+			{Name: "Gavel / Test", DetailsURL: "https://github.com/acme/example/actions/runs/123/artifacts/456"},
+		}}}}
+		Expect(populateEvidence(&in, github.Options{Repo: "acme/example"})).To(Succeed())
+		Expect(in.Snapshot.PR.StatusCheckRollup[0].RunID).To(Equal(int64(123)))
+		Expect(in.Evidence.Stale).To(Equal([]string{"Gavel / Test"}))
+	})
+
 	It("refuses evidence belonging to a different run before downloading the zip", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/repos/acme/example/actions/artifacts/456" {
