@@ -3305,6 +3305,65 @@
       },
       "type": "object"
     },
+    "github": {
+      "additionalProperties": false,
+      "description": "GitHub result reporting",
+      "properties": {
+        "checks": {
+          "additionalProperties": false,
+          "description": "Native Check Runs",
+          "properties": {
+            "annotations": {
+              "default": true,
+              "description": "Publish inline diagnostics",
+              "type": "boolean"
+            },
+            "enabled": {
+              "enum": [
+                "auto",
+                "required",
+                "false",
+                false
+              ]
+            },
+            "max-annotations": {
+              "default": 10,
+              "description": "Inline findings per check (up to 50)",
+              "type": "integer"
+            },
+            "max-findings": {
+              "default": 10,
+              "description": "Summary rows",
+              "type": "integer"
+            },
+            "max-message-length": {
+              "default": 500,
+              "description": "Characters per diagnostic",
+              "type": "integer"
+            },
+            "max-per-file": {
+              "default": 3,
+              "description": "Inline findings per file",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "comments": {
+          "additionalProperties": false,
+          "description": "Sticky PR summaries",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "description": "Post a PR comment",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "lint": {
       "additionalProperties": false,
       "description": "Settings for `gavel lint`.",

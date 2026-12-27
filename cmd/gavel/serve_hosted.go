@@ -397,7 +397,14 @@ func (h *hostedDashboards) newServer(ctx context.Context, scope tenant.Scope) (*
 	srv.SetOrg(scope.OrgID, h.db)
 	srv.SetBlobStore(h.blobs)
 	srv.SetHostedMode(true)
-	srv.SetHostedWorkspaces(ui.HostedWorkspaces{DB: h.db, Sources: h.sources})
+	srv.SetHostedWorkspaces(ui.HostedWorkspaces{DB: h.db, Sources: h.sources, PublicURL: h.opts.PublicURL})
+	if h.dispatcher != nil && h.account != nil {
+		go func() {
+			if err := srv.RecoverHostedChecks(ctx); err != nil {
+				logger.Errorf("recover hosted checks: %v", err)
+			}
+		}()
+	}
 	// Each org keeps its own git cache: a cache serves a commit it already holds without fetching
 	// it again, so a cache two orgs shared would let one read the other's repository.
 	srv.SetGitCache(&git.Cache{Root: filepath.Join(h.sources.DataDir, "git-cache", scope.OrgID.String())})

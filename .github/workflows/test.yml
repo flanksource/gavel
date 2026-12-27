@@ -125,8 +125,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      # The composite action keeps a sticky results comment on the PR.
-      pull-requests: write
+      checks: write
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -329,9 +329,7 @@ jobs:
             echo "GOFLAGS=-exec=${GITHUB_WORKSPACE}/.github/scripts/go-test-shadow.sh"
           } >> "$GITHUB_ENV"
 
-      # The shard runs through the repository's own composite action, so every
-      # run exercises it: each shard uploads its results artifact and keeps its
-      # own sticky PR comment.
+      # Each shard publishes its own check and full results artifact.
       - name: Run gavel
         if: steps.args.outputs.skip != 'true'
         uses: ./
@@ -340,7 +338,7 @@ jobs:
           version: source
           timeout-minutes: "30"
           artifact-name: gavel-results-${{ matrix.shard }}
-          comment-header: gavel-${{ matrix.shard }}
+          check-name: Gavel / Test / ${{ matrix.shard }}
           fail-on-error: "true"
 
       # The PostgreSQL binaries are the same for every shard, so one shard saves

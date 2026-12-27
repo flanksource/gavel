@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
+	"github.com/flanksource/gavel/prwatch"
 	"github.com/flanksource/gavel/todos/types"
 )
 
@@ -69,9 +70,12 @@ func (s *Server) handleLinkedPR(w http.ResponseWriter, r *http.Request) {
 	if client.Kind() == "github" {
 		opts := s.ghOpts
 		opts.Repo = detail.Repo
-		artifacts := github.FindGavelArtifacts(detail.Comments)
-		uploaded, _ := listUploadedGavelArtifacts(opts, headRunIDs(status.PR))
-		detail.GavelResults = fetchGavelArtifacts(opts, append(artifacts, unlinkedGavelArtifacts(artifacts, uploaded, status.Runs)...))
+		artifacts, err := prwatch.ResolveArtifacts(opts, status.PR, status.Runs)
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, err)
+			return
+		}
+		detail.GavelResults = fetchGavelArtifacts(opts, artifacts)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

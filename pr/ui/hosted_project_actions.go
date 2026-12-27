@@ -122,6 +122,11 @@ func (s *Server) startHostedProjectAction(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
+	config, err := s.hostedCheckConfig(r.Context(), repo, specs[0].SHA)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err)
+		return
+	}
 	// The jobs outlive the request that starts them.
 	ctx := context.WithoutCancel(r.Context())
 	started := make([]*sandbox.Run, 0, len(specs))
@@ -139,6 +144,13 @@ func (s *Server) startHostedProjectAction(w http.ResponseWriter, r *http.Request
 		started = append(started, run)
 		id := run.ID.String()
 		status.Runs = append(status.Runs, projectActionRun{RunID: id, Kind: spec.Kind, Cell: spec.Cell, Href: "/runs/" + id})
+	}
+	if err := s.publishHostedChecks(ctx, repo, specs, started, request.Action == hostedActionVerify, config); err != nil {
+		for _, run := range started {
+			err = errors.Join(err, run.Cancel(ctx))
+		}
+		writeJSONError(w, http.StatusBadGateway, err)
+		return
 	}
 	status.RunID, status.Href = status.Runs[0].RunID, status.Runs[0].Href
 	if group := specs[0].Group; group != nil {

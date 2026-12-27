@@ -27,8 +27,9 @@ var errNoHostedWorkspaces = errors.New("this hosted dashboard has no todo worksp
 
 // HostedWorkspaces resolves a hosted organization's repositories to todo workspaces.
 type HostedWorkspaces struct {
-	DB      *gorm.DB
-	Sources *sandbox.Sources
+	PublicURL string
+	DB        *gorm.DB
+	Sources   *sandbox.Sources
 }
 
 // repoQuery selects org's repositories, shaped as the sandbox reads them.

@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/github/checks"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/snapshots"
@@ -21,6 +22,7 @@ import (
 )
 
 type testCommandRun struct {
+	check       *checks.Run
 	opts        testrunner.RunOptions
 	started     time.Time
 	stop        context.Context
@@ -115,6 +117,15 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		run.succeeded = err == nil
 		return nil, err
 	}
+	run.check, err = startCommandCheck(opts.Context, opts.WorkDir, opts.Cell, opts.Shard, opts.Baseline, opts.ResultFD)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if runErr != nil {
+			runErr = errors.Join(runErr, run.check.Finish(stop, nil, runErr))
+		}
+	}()
 	run.offload, err = planTestOffload(run.opts, cfg.Remote)
 	if err != nil {
 		return nil, err

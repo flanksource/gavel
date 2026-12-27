@@ -232,18 +232,15 @@ func fetchGitHubSnapshot(ctx context.Context, opts WatchOptions) (*PRWatchResult
 	if err != nil {
 		return nil, err
 	}
-	allComments := append(append([]model.PRComment{}, pr.Comments...), pr.ReviewThreads...)
-	artifacts := github.FindGavelArtifacts(allComments)
-	if opts.WholePR {
-		artifacts = currentPRArtifacts(pr, artifacts)
-	}
-	gavelResultsCh := make(chan []*GavelResultsSummary, 1)
-	go func() { gavelResultsCh <- FetchGavelArtifacts(opts.Options, artifacts) }()
 	runs, err := fetchRuns(opts, pr)
-	gavelResults := <-gavelResultsCh
 	if err != nil {
 		return nil, err
 	}
+	artifacts, err := ResolveArtifacts(opts.Options, pr, runs)
+	if err != nil {
+		return nil, err
+	}
+	gavelResults := FetchGavelArtifacts(opts.Options, artifacts)
 	annotateReproduceCommands(gavelResults, opts.Repo, pr.Number)
 	comments := removeRenderedArtifactComments(MergeAndFilter(pr.Comments, pr.ReviewThreads), gavelResults)
 	clientOptions := opts.Options

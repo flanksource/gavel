@@ -377,6 +377,7 @@ func (f FixturesConfig) ResolvedFiles() []string {
 }
 
 type GavelConfig struct {
+	GitHub         GitHubConfig           `yaml:"github,omitempty" json:"github,omitempty"`
 	Slots          slots.Config           `yaml:"slots,omitempty" json:"slots,omitempty"`
 	ExternalIssues ExternalIssuesConfig   `yaml:"externalIssues,omitempty" json:"externalIssues,omitempty"`
 	Runtime        processruntime.Options `yaml:"runtime,omitempty" json:"runtime,omitempty"`
