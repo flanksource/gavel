@@ -40,17 +40,18 @@ func DecodeArtifactSnapshot(jsonBytes []byte) (testui.Snapshot, error) {
 }
 
 type prFetcher func(github.Options, int) (*model.PRInfo, error)
+type HostedResults func(string, *model.PRInfo) ([]json.RawMessage, error)
 
 // DownloadPRSnapshot merges every gavel artifact published on a PR into a
 // single snapshot, so `gavel test --pr` / `gavel lint --pr` can narrow to the
 // PR's failures the same way `--failed` narrows to a local run's. Matrix shards
 // upload one artifact each; their trees are concatenated because a failure in
 // any shard is a failure to re-run.
-func DownloadPRSnapshot(opts github.Options, prNumber int) (*testui.Snapshot, error) {
-	return downloadPRSnapshot(opts, prNumber, github.FetchPR, github.DownloadArtifact)
+func DownloadPRSnapshot(opts github.Options, prNumber int, hosted HostedResults) (*testui.Snapshot, error) {
+	return hosted.downloadPRSnapshot(opts, prNumber, github.FetchPR, github.DownloadArtifact)
 }
 
-func downloadPRSnapshot(opts github.Options, prNumber int, fetchPR prFetcher, download artifactDownloader) (*testui.Snapshot, error) {
+func (hosted HostedResults) downloadPRSnapshot(opts github.Options, prNumber int, fetchPR prFetcher, download artifactDownloader) (*testui.Snapshot, error) {
 	pr, err := fetchPR(opts, prNumber)
 	if err != nil {
 		return nil, fmt.Errorf("fetch PR #%d: %w", prNumber, err)
@@ -64,12 +65,34 @@ func downloadPRSnapshot(opts github.Options, prNumber int, fetchPR prFetcher, do
 	if err != nil {
 		return nil, err
 	}
-	if len(artifacts) == 0 {
+	var snapshots []json.RawMessage
+	if hosted != nil {
+		snapshots, err = hosted(opts.Repo, pr)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(artifacts) == 0 && len(snapshots) == 0 {
 		return nil, fmt.Errorf("PR #%d has no gavel result artifacts for the current head", pr.Number)
 	}
-	merged, err := mergeArtifactSnapshots(opts, artifacts, download)
-	if err != nil {
-		return nil, fmt.Errorf("PR #%d: %w", pr.Number, err)
+	merged := &testui.Snapshot{}
+	if len(artifacts) > 0 {
+		merged, err = mergeArtifactSnapshots(opts, artifacts, download)
+		if err != nil {
+			return nil, fmt.Errorf("PR #%d: %w", pr.Number, err)
+		}
+	}
+	for _, raw := range snapshots {
+		snapshot, err := DecodeArtifactSnapshot(raw)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.Error != "" {
+			return nil, fmt.Errorf("hosted result: %s", snapshot.Error)
+		}
+		if err := appendPRSnapshot(merged, snapshot); err != nil {
+			return nil, err
+		}
 	}
 	return merged, nil
 }
@@ -123,21 +146,28 @@ func mergeArtifactSnapshots(opts github.Options, artifacts []github.GavelArtifac
 		if err != nil {
 			return nil, fmt.Errorf("artifact %d (%s): %w", artifact.ArtifactID, artifact.StickyID, err)
 		}
-		if err := normalizeArtifactSnapshot(&snap); err != nil {
-			return nil, fmt.Errorf("artifact %d (%s): %w", artifact.ArtifactID, artifact.StickyID, err)
-		}
-		if err := mergeSnapshotGit(merged, snap.Git); err != nil {
+		if err := appendPRSnapshot(merged, snap); err != nil {
 			return nil, fmt.Errorf("artifact %d (%s): %w", artifact.ArtifactID, artifact.StickyID, err)
 		}
 		found++
-		merged.Tests = append(merged.Tests, snap.Tests...)
-		merged.Lint = append(merged.Lint, snap.Lint...)
-		merged.Status.LintRun = merged.Status.LintRun || len(snap.Lint) > 0
 	}
 	if found == 0 {
 		return nil, fmt.Errorf("none of the %d gavel artifacts contained a results payload", len(artifacts))
 	}
 	return merged, nil
+}
+
+func appendPRSnapshot(merged *testui.Snapshot, snap testui.Snapshot) error {
+	if err := normalizeArtifactSnapshot(&snap); err != nil {
+		return err
+	}
+	if err := mergeSnapshotGit(merged, snap.Git); err != nil {
+		return err
+	}
+	merged.Tests = append(merged.Tests, snap.Tests...)
+	merged.Lint = append(merged.Lint, snap.Lint...)
+	merged.Status.LintRun = merged.Status.LintRun || len(snap.Lint) > 0
+	return nil
 }
 
 func normalizeArtifactSnapshot(snapshot *testui.Snapshot) error {
