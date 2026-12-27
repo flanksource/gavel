@@ -106,6 +106,9 @@ var _ = g.Describe("fixture document schema", func() {
 			branch := raw.(map[string]any)
 			branches[branch["title"].(string)] = branch["properties"].(map[string]any)
 		}
+		for _, kind := range []string{"test", "lint"} {
+			o.Expect(branches[kind]["cwd"]).To(o.HaveKeyWithValue("description", o.ContainSubstring("relative to the fixture file")), kind)
+		}
 		for _, kind := range fixtures.DefaultKinds.Names() {
 			o.Expect(branches).To(o.HaveKey(kind))
 			o.Expect(branches[kind]["kind"]).To(o.Equal(map[string]any{"const": kind}))
