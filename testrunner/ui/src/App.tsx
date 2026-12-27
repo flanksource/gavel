@@ -680,7 +680,10 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   );
   // The editor's server runs nothing until asked, so it has no run to report on.
   const neverRan = fixtureEdit.enabled && tests.length === 0 && !snapshotStatus.running && !runError;
-  const status = notice ?? streamError ?? (neverRan ? '' : statusText);
+  const detailStatus = selectedDetail.error
+    ? `Could not load the step detail: ${selectedDetail.error}`
+    : selectedDetail.loading ? 'Loading the step detail…' : undefined;
+  const status = notice ?? streamError ?? detailStatus ?? (neverRan ? '' : statusText);
   const { __gavelBackTo: backTo, __gavelShards: shards } = window as unknown as { __gavelBackTo?: string; __gavelShards?: ResultsShards | null };
 
   return (

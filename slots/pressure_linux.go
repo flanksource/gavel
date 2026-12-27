@@ -57,7 +57,9 @@ func readCPUQuota(root fs.FS, group string) (cpus float64, limited bool, err err
 	return float64(quota) / float64(period), true, nil
 }
 
-func sampleHost(ctx context.Context) (pressureSample, error) {
+func hostSampler(string) func(context.Context) (pressureSample, error) { return timedProbe }
+
+func probeHost(ctx context.Context) (pressureSample, error) {
 	if err := ctx.Err(); err != nil {
 		return pressureSample{}, err
 	}

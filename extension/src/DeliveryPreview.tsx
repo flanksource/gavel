@@ -54,7 +54,7 @@ export function useDeliveryPreview(options: {
       );
     }, body ? 250 : 0);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [client, key, url, title, sessionId, body, mentionId, explicitSessionId, signal]);
+  }, [client, key, url, title, sessionId, defaultTarget, body, mentionId, explicitSessionId, signal]);
   return state?.key === key ? state : {};
 }
 

@@ -238,6 +238,23 @@ table "todo_issues" {
     autovacuum_vacuum_cost_delay    = 0
   }
 
+  column "create_key" {
+    null = true
+    type = text
+  }
+  column "create_hash" {
+    null = true
+    type = text
+  }
+  column "create_result" {
+    null = true
+    type = jsonb
+  }
+  index "todo_issues_create_key_idx" {
+    unique = true
+    columns = [column.create_key]
+  }
+
   # Organization ownership is inherited from workspace_id.
   column "created_by_user_id" {
     null = true

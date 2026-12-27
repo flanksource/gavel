@@ -38,14 +38,30 @@ function renderPRDetail(children: ReactNode) {
 }
 
 describe('PRDetailPanel', () => {
-  it.each([[true, false, 'Draft'], [false, true, 'OPEN']])("labels the PR by its detail's draft state (%s) over a stale list row", (isDraft, stale, label) => {
-    const pr = makePR({ isDraft: stale });
+  it('separates Git conflicts, branch requirements and failed checks with a shared header checklist', async () => {
+    const pr = makePR({ mergeable: 'MERGEABLE' });
     const info = {
       number: pr.number, title: pr.title, url: pr.url, author: { login: pr.author },
-      headRefName: 'feature', baseRefName: 'main', state: 'OPEN', isDraft, reviewDecision: '', mergeable: 'MERGEABLE',
+      headRefName: 'feature', baseRefName: 'main', state: 'OPEN', isDraft: false, reviewDecision: '',
+      mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      mergeRules: [{ type: 'required_status_checks', parameters: {
+        strict_required_status_checks_policy: false, required_status_checks: [{ context: 'Test', integration_id: 15368 }],
+      } }],
+      statusCheckRollup: ['Go Format Check', 'Test'].map(name => ({ name, appId: 15368, status: 'COMPLETED', conclusion: 'FAILURE' })),
     };
     renderPRDetail(<PRDetailPanel pr={pr} detail={{ pr: info }} loading={false} />);
-    expect([screen.queryByText('Draft'), screen.queryByText('OPEN')].map(el => el?.textContent).filter(Boolean)).toEqual([label]);
+    expect(screen.queryByText('MERGEABLE')).toBeNull();
+    const trigger = screen.getByRole('button', { name: /No Git conflicts.*1 required check failed.*1 other failure/i });
+    fireEvent.mouseEnter(trigger);
+    expect((await screen.findByRole('tooltip')).textContent).toContain('Go Format Check');
+    fireEvent.click(trigger);
+    fireEvent.mouseLeave(trigger);
+    const dropdown = await screen.findByRole('menu', { name: 'Merge details' });
+    expect(Array.from(dropdown.querySelectorAll('li'), row => row.textContent)).toEqual([
+      'Git conflictsNone', 'Required checks0/1 passed', 'TestFailed', 'Other failing checks1', 'Go Format CheckFailed',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close' }));
+    expect(screen.queryByRole('menu', { name: 'Merge details' })).toBeNull();
   });
 
   it.each([[true, false, 'Draft'], [false, true, 'OPEN']])("labels the PR by its detail's draft state (%s) over a stale list row", (isDraft, stale, label) => {

@@ -219,6 +219,10 @@ func (r *Repository) ListPRLinkedIssues(ctx context.Context, query PRLinkedIssue
 	if err != nil {
 		return nil, err
 	}
+	runtimes, err := latestRunRuntimes(db, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]PRLinkedIssue, 0, len(links))
 	for _, link := range links {
 		issue, ok := issues[link.IssueID]

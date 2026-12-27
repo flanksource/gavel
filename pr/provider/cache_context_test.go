@@ -1,10 +1,11 @@
 package provider
 
 import (
+	"strings"
+
 	"github.com/flanksource/commons-db/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"strings"
 )
 
 var _ = Describe("PR cache attribution", func() {
@@ -12,6 +13,7 @@ var _ = Describe("PR cache attribution", func() {
 		sha := strings.Repeat("a", 40)
 		t := RunTarget{HeadSHA: sha, Branch: "topic"}
 		Expect(t.CacheEnvironment(link, 14)).To(Equal([]types.EnvVar{
+			{Name: "GAVEL_PR_HOST", ValueStatic: "example.org"},
 			{Name: "GAVEL_PR_NUMBER", ValueStatic: "14"}, {Name: "GAVEL_PR_REPO", ValueStatic: repo},
 			{Name: "GAVEL_PR_SHA", ValueStatic: sha}, {Name: "GAVEL_PR_BRANCH", ValueStatic: "topic"},
 		}))

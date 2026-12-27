@@ -32,7 +32,7 @@ var _ = Describe("PR signal verification", func() {
 		Expect(strings.Index(combined, "--whole-pr")).To(BeNumerically("<", strings.Index(combined, "```yaml fixture")))
 		Expect(todos.PRVerificationFixture(pr, combined)).To(Equal(combined))
 		Expect(strings.Count(combined, "kind: pull_request")).To(Equal(1))
-		root, err := fixtures.ParseMarkdownDocument("signals", combined, GinkgoT().TempDir())
+		root, err := fixtures.ParseMarkdownDocument("signals", combined, GinkgoT().TempDir(), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		var steps []*fixtures.StepSpec
 		root.Walk(func(node *fixtures.FixtureNode) {

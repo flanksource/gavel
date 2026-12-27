@@ -51,7 +51,10 @@ export function grabberPlugin(options: GrabberPluginOptions): Plugin {
     context.cleanup();
     const image = capture(context.element).then((result) => {
       if (result.status !== "captured") throw new Error(`screenshot ${result.reason}`);
-      return fetch(result.dataUrl).then((response) => response.blob());
+      return fetch(result.dataUrl).then((response) => {
+        if (!response.ok) throw new Error(`Screenshot fetch failed (HTTP ${response.status})`);
+        return response.blob();
+      });
     });
     writeClipboard(text, image).catch((error: unknown) => {
       console.error("[gavel] Copy screenshot failed:", error);

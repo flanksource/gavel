@@ -25,6 +25,7 @@ func (t *RunTarget) CacheEnvironment(link string, number int) []types.EnvVar {
 		return nil
 	}
 	return []types.EnvVar{
+		{Name: "GAVEL_PR_HOST", ValueStatic: strings.ToLower(u.Host)},
 		{Name: "GAVEL_PR_NUMBER", ValueStatic: n},
 		{Name: "GAVEL_PR_REPO", ValueStatic: repo},
 		{Name: "GAVEL_PR_SHA", ValueStatic: t.HeadSHA},

@@ -80,6 +80,13 @@ describe('useTestRun (SSE transport)', () => {
     expect(fetch).toHaveBeenCalledWith('/results/x/api/tests', expect.anything());
   });
 
+  it('defers large details in both the initial snapshot and the stream', async () => {
+    renderHook(() => useTestRun({ baseUrl: '/results/x', deferDetails: true }));
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    expect(FakeEventSource.last().url).toBe('/results/x/api/tests/stream?details=deferred');
+    expect(fetch).toHaveBeenCalledWith('/results/x/api/tests?details=deferred', expect.anything());
+  });
+
   it('scopes the stream under <baseUrl>/<runId> when runId is set', async () => {
     renderHook(() => useTestRun({ baseUrl: '/live', runId: 'run a/b' }));
     await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));

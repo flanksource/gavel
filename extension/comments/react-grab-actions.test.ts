@@ -7,7 +7,10 @@ import { copyContextMarkdown } from "./copy-context";
 vi.mock("./clipboard", () => ({ writeClipboard: vi.fn(() => Promise.resolve()) }));
 vi.mock("./copy-context", () => ({ copyContextMarkdown: vi.fn(() => Promise.resolve("context markdown")) }));
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const element = document.createElement("button");
 function context(overrides: Partial<ContextMenuActionContext> = {}) {
@@ -63,7 +66,7 @@ describe("grabberPlugin", () => {
   });
 
   it("copies the element's PNG together with its context and closes the menu first", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ blob: () => Promise.resolve(new Blob(["png"], { type: "image/png" })) })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("png", { headers: { "Content-Type": "image/png" } })));
     const { plugin, capture } = build();
     const target = context();
     action(plugin, "gavel-copy-screenshot").onAction?.(target);
@@ -73,7 +76,12 @@ describe("grabberPlugin", () => {
     const [text, image] = vi.mocked(writeClipboard).mock.calls[0]!;
     await expect(text).resolves.toBe("context markdown");
     await expect(image?.then((blob) => blob.type)).resolves.toBe("image/png");
-    vi.unstubAllGlobals();
+  });
+
+  it("rejects an HTTP error instead of copying its body as a screenshot", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("not found", { status: 404 })));
+    action(build().plugin, "gavel-copy-screenshot").onAction?.(context());
+    await expect(vi.mocked(writeClipboard).mock.calls[0]![1]).rejects.toThrow("404");
   });
 
   it("fails the clipboard image with the recorded reason when capture is unavailable", async () => {

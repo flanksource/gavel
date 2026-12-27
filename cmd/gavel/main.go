@@ -341,6 +341,13 @@ func gavelMCPFormatIgnoredParams() []string {
 }
 
 func main() {
+	if served, err := slots.ServeDaemonFromEnv(); served {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	// AWS connections without static keys (shared profiles, SSO,
 	// credential_process) resolve through the SDK chain, in the CLI and in the
 	// fixture worker alike.

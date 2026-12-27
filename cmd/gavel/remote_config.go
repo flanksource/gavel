@@ -29,17 +29,18 @@ type RemoteAddOptions struct {
 	Args    []string `json:"-" args:"true"`
 	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, docker, podman, kubernetes, proxy or https; default ssh when a host is given"`
 	// ssh: provisioning a new runner.
-	Port         int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
-	System       bool   `json:"system,omitempty" flag:"system" help:"ssh: install a service that starts at boot, via sudo, instead of a user-level service: a systemd unit, or a macOS LaunchDaemon"`
-	Identity     string `json:"identity,omitempty" flag:"identity" help:"ssh: private key to authorize; default ~/.ssh/id_ed25519, else the first ssh-agent key"`
-	CreateKey    bool   `json:"createKey,omitempty" flag:"create-key" help:"ssh: when the runner accepts no existing key, create ~/.ssh/id_ed25519 WITHOUT A PASSPHRASE and without asking (for scripts); on a terminal add asks first and ssh-keygen lets you pick a passphrase"`
-	Dependencies bool   `json:"dependencies,omitempty" flag:"dependencies" help:"ssh: have the runner upgrade an old git (Debian and Ubuntu: git-core PPA or backports, via sudo apt-get) without asking; on a terminal add asks first"`
-	Binary       string `json:"binary,omitempty" flag:"binary" help:"ssh: gavel binary to upload, skipping the build or download"`
-	Version      string `json:"version,omitempty" flag:"version" help:"ssh: release tag to download; default this gavel's version"`
-	SSHConfig    string `json:"sshConfig,omitempty" flag:"ssh-config" help:"ssh: config file for the bootstrap ssh/scp (ssh -F); default ~/.ssh/config"`
-	DryRun       bool   `json:"dryRun,omitempty" flag:"dry-run" help:"ssh: run only the read-only checks and report what would change"`
-	Only         string `json:"only,omitempty" flag:"only" help:"ssh: run only these comma-separated steps: binary, authorize, host-key, install, config"`
-	Skip         string `json:"skip,omitempty" flag:"skip" help:"ssh: skip these comma-separated steps: binary, authorize, host-key, install, config"`
+	DashboardPort *int   `json:"dashboardPort,omitempty" flag:"dashboard-port" help:"Private dashboard port served on the SSH runner host"`
+	Port          int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
+	System        bool   `json:"system,omitempty" flag:"system" help:"ssh: install a service that starts at boot, via sudo, instead of a user-level service: a systemd unit, or a macOS LaunchDaemon"`
+	Identity      string `json:"identity,omitempty" flag:"identity" help:"ssh: private key to authorize; default ~/.ssh/id_ed25519, else the first ssh-agent key"`
+	CreateKey     bool   `json:"createKey,omitempty" flag:"create-key" help:"ssh: when the runner accepts no existing key, create ~/.ssh/id_ed25519 WITHOUT A PASSPHRASE and without asking (for scripts); on a terminal add asks first and ssh-keygen lets you pick a passphrase"`
+	Dependencies  bool   `json:"dependencies,omitempty" flag:"dependencies" help:"ssh: have the runner upgrade an old git (Debian and Ubuntu: git-core PPA or backports, via sudo apt-get) without asking; on a terminal add asks first"`
+	Binary        string `json:"binary,omitempty" flag:"binary" help:"ssh: gavel binary to upload, skipping the build or download"`
+	Version       string `json:"version,omitempty" flag:"version" help:"ssh: release tag to download; default this gavel's version"`
+	SSHConfig     string `json:"sshConfig,omitempty" flag:"ssh-config" help:"ssh: config file for the bootstrap ssh/scp (ssh -F); default ~/.ssh/config"`
+	DryRun        bool   `json:"dryRun,omitempty" flag:"dry-run" help:"ssh: run only the read-only checks and report what would change"`
+	Only          string `json:"only,omitempty" flag:"only" help:"ssh: run only these comma-separated steps: binary, authorize, host-key, install, config"`
+	Skip          string `json:"skip,omitempty" flag:"skip" help:"ssh: skip these comma-separated steps: binary, authorize, host-key, install, config"`
 	// https, and editing an ssh runner.
 	Workspace string `json:"workspace,omitempty" flag:"workspace" help:"Proxy workspace to retain across executions; omitted for disposable runs"`
 	URL       string `json:"url,omitempty" flag:"url" help:"https: the endpoint's https:// url; edit of an ssh runner: its ssh:// url"`
