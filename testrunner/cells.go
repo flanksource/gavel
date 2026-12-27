@@ -37,6 +37,7 @@ type cellScope struct {
 // Roots run sequentially within one cell and share its shard allocation.
 type shardDraw struct {
 	assigned, elsewhere bool
+	delegated           map[rerunPackage]bool
 }
 
 func (s cellScope) narrows() bool { return len(s.claimed) > 0 || s.shards > 1 }
@@ -134,7 +135,7 @@ func runCell(opts RunOptions) (any, error) {
 		}
 	}
 	result, err := runPaths(opts)
-	if err == nil && opts.Failed != "" && !opts.DryRun && opts.scope.shards < 2 {
+	if err == nil && opts.Failed != "" && !opts.DryRun {
 		tests, _ := result.([]parsers.Test)
 		err = opts.checkRerun(tests)
 	}
@@ -168,18 +169,30 @@ func (opts RunOptions) cells() ([]verify.TestCell, error) {
 	if err != nil {
 		return nil, err
 	}
-	if name != "" {
-		cell, err := config.Test.Cell(name)
-		if opts.rerunsChosenTests() {
-			cell = settingsOf(cell)
-		}
-		return []verify.TestCell{cell}, err
-	}
 	local := config.Test
 	local.Shards = 0
 	local.Partitions = slices.Clone(local.Partitions)
 	for i := range local.Partitions {
 		local.Partitions[i].Shards = 0
+	}
+	if name != "" {
+		if opts.Rerun.Cell != "" {
+			cells, err := localCellIndex(local)
+			if err != nil {
+				return nil, err
+			}
+			if cell, ok := cells[name]; ok {
+				if opts.rerunsChosenTests() {
+					cell = settingsOf(cell)
+				}
+				return []verify.TestCell{cell}, nil
+			}
+		}
+		cell, err := config.Test.Cell(name)
+		if opts.rerunsChosenTests() {
+			cell = settingsOf(cell)
+		}
+		return []verify.TestCell{cell}, err
 	}
 	if opts.Failed != "" {
 		if cells, err := opts.failedCells(local, config.Test); err != nil || len(cells) > 0 {
@@ -399,6 +412,14 @@ func cellNode(name string, tests []parsers.Test) parsers.Test {
 // cell has none of the failed packages of.
 func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]string) (failedElsewhere bool, err error) {
 	if !o.scope.narrows() {
+		if o.scope.draw != nil {
+			for _, pkgs := range packagesByFramework {
+				if len(pkgs) > 0 {
+					o.scope.draw.assigned = true
+					break
+				}
+			}
+		}
 		return false, nil
 	}
 	root, err := o.scopeRoot()
@@ -423,6 +444,16 @@ func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]strin
 		own := slices.DeleteFunc(slices.Clone(packages), func(pkg string) bool {
 			return !slices.Contains(taken, pkg) || o.scope.claims(framework, o.absolute(pkg))
 		})
+		if o.Failed != "" && o.scope.draw != nil {
+			for _, pkg := range packages {
+				if !slices.Contains(own, pkg) {
+					if o.scope.draw.delegated == nil {
+						o.scope.draw.delegated = map[rerunPackage]bool{}
+					}
+					o.scope.draw.delegated[o.rerunPackage(framework, o.WorkDir, pkg)] = true
+				}
+			}
+		}
 		if len(own) != len(packages) {
 			// The batch must name its packages rather than test ./...
 			o.configurationScoped = true
@@ -445,7 +476,7 @@ func (o *TestOrchestrator) failedElsewhere(all, own map[Framework][]string) (boo
 	if o.Failed == "" {
 		return false, nil
 	}
-	failed, _, err := o.scope.filterFailedPackages(all, o.remoteFrameworks)
+	failed, _, err := o.filterFailedPackages(all, o.remoteFrameworks)
 	if err != nil {
 		return false, err
 	}

@@ -165,7 +165,7 @@ var _ = Describe("--failed", func() {
 		if err != nil {
 			return nil, nil, err
 		}
-		return (cellScope{failures: failures, source: source}).filterFailedPackages(packages, remote)
+		return (RunOptions{scope: cellScope{failures: failures, source: source}}).filterFailedPackages(packages, remote)
 	}
 	writeSnapshot := func(tests ...parsers.Test) string {
 		data, err := json.Marshal(testui.Snapshot{Tests: tests})

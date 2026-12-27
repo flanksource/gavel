@@ -3,11 +3,33 @@ package testrunner
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/verify"
 )
+
+// Local runs combine shards and omit partitions when narrowed to paths.
+func localCellIndex(local verify.TestConfig) (map[string]verify.TestCell, error) {
+	available, err := local.Cells()
+	if err != nil {
+		return nil, err
+	}
+	if len(local.Partitions) > 0 {
+		local.Partitions = nil
+		narrowed, err := local.Cells()
+		if err != nil {
+			return nil, err
+		}
+		available = append(available, narrowed...)
+	}
+	byName := map[string]verify.TestCell{}
+	for _, cell := range available {
+		byName[cell.Name] = cell
+	}
+	return byName, nil
+}
 
 // Local runs combine shards. CI snapshots can instead name individual shards.
 func (opts RunOptions) failedCells(local, configured verify.TestConfig) ([]verify.TestCell, error) {
@@ -22,13 +44,9 @@ func (opts RunOptions) failedCells(local, configured verify.TestConfig) ([]verif
 	if len(names) == 0 {
 		return nil, nil
 	}
-	available, err := local.Cells()
+	byName, err := localCellIndex(local)
 	if err != nil {
 		return nil, err
-	}
-	byName := map[string]verify.TestCell{}
-	for _, cell := range available {
-		byName[cell.Name] = cell
 	}
 	var cells []verify.TestCell
 	for _, name := range slices.Sorted(maps.Keys(names)) {
@@ -56,16 +74,55 @@ func (s cellScope) failuresForCell() map[Framework][]parsers.Test {
 	return result
 }
 
+// A downloaded snapshot can come from a different checkout.
+func relativeFailureRoots(tests []parsers.Test, root string) error {
+	for i := range tests {
+		test := &tests[i]
+		if filepath.IsAbs(test.WorkDir) {
+			rel, err := filepath.Rel(root, test.WorkDir)
+			if err != nil {
+				return err
+			}
+			test.WorkDir = rel
+		}
+		if err := relativeFailureRoots(test.Children, root); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type rerunPackage struct {
+	framework Framework
+	path      string
+}
+
+func (opts RunOptions) rerunPackage(fw Framework, dir, pkg string) rerunPackage {
+	if dir == "" {
+		dir = opts.WorkDir
+	}
+	if filepath.IsAbs(dir) {
+		base := opts.Dirs.GitRoot
+		if base == "" {
+			base = opts.WorkDir
+		}
+		if rel, err := filepath.Rel(base, dir); err == nil {
+			dir = rel
+		}
+	}
+	return rerunPackage{fw, filepath.Join(dir, pkg)}
+}
+
 func (opts RunOptions) checkRerun(tests []parsers.Test) error {
 	type identity struct {
-		framework Framework
-		pkg, name string
+		rerunPackage
+		name string
 	}
 	ran := map[identity]bool{}
 	var visit func([]parsers.Test)
 	visit = func(nodes []parsers.Test) {
 		for _, t := range nodes {
-			ran[identity{t.Framework, t.PackagePath, t.FullName()}] = true
+			ran[identity{opts.rerunPackage(t.Framework, t.WorkDir, t.PackagePath), t.FullName()}] = true
 			visit(t.Children)
 		}
 	}
@@ -75,8 +132,12 @@ func (opts RunOptions) checkRerun(tests []parsers.Test) error {
 			continue
 		}
 		for _, test := range failures {
-			if !test.PackageInterruption && !ran[identity{fw, test.PackagePath, test.FullName()}] {
-				return fmt.Errorf("--failed: did not rerun %s %s %s", fw, test.PackagePath, test.FullName())
+			pkg := opts.rerunPackage(fw, test.WorkDir, test.PackagePath)
+			if opts.scope.draw != nil && opts.scope.draw.delegated[pkg] {
+				continue
+			}
+			if !test.PackageInterruption && !ran[identity{pkg, test.FullName()}] {
+				return fmt.Errorf("--failed: did not rerun %s %s %s", fw, pkg.path, test.FullName())
 			}
 		}
 	}
