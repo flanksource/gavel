@@ -27,7 +27,6 @@ var stepKindComparisons = regexp.MustCompile(`step_kind\s*(=|<>|!=|IN\s*\()`)
 var recordedScripts = []string{
 	"089_drop_captain_table_hooks.sql",
 	"090_prepare_runtime_state.sql",
-	"095_tenancy_prepare.sql",
 	"096_workflow_cache_prepare.sql",
 	"102_todo_prompt_run_step_kind.sql",
 	"115_backfill_todo_activity.sql",
