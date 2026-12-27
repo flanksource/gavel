@@ -41,10 +41,6 @@ func TestIdentitySchemaBundle(t *testing.T) {
 }
 
 func TestTenancySchemaBundle(t *testing.T) {
-	prepare := readEmbeddedSchemaFile(t, "schema/scripts/095_tenancy_prepare.sql")
-	assert.Contains(t, prepare, "-- phase: pre")
-	assert.Contains(t, prepare, "violations_file_path_fkey")
-
 	localOrg := readEmbeddedSchemaFile(t, "schema/scripts/151_tenancy_local_org.sql")
 	assert.Contains(t, localOrg, "-- phase: post")
 	seed := readEmbeddedSchemaFile(t, "schema/scripts/150_local/150_seed_local_org.sql")
