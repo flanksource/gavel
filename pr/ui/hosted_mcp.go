@@ -509,6 +509,8 @@ func (m *MCP) runLog(ctx context.Context, request mcp.CallToolRequest) (any, err
 	left := max(len(lines)-keep, 0)
 	if lines = lines[left:]; left+log.dropped > 0 {
 		lines = append([]string{fmt.Sprintf("(%d earlier lines left out)", left+log.dropped)}, lines...)
+	} else if log.truncated {
+		lines = append([]string{"(beginning of line truncated)"}, lines...)
 	}
 	return strings.Join(lines, "\n"), nil
 }

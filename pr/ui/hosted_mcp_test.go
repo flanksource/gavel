@@ -249,6 +249,9 @@ func TestHostedMCPReadsOnlyTheEndOfALog(t *testing.T) {
 		return strings.Split(text.(string), "\n")
 	}
 	assert.Equal(t, []string{"one", "two"}, read("one\ntwo\n", 5))
+	single := read(strings.Repeat("a", mcpMaxLogBytes+1), 5)
+	require.Len(t, single, 2)
+	assert.Equal(t, "(beginning of line truncated)", single[0])
 	assert.Equal(t, []string{"(1 earlier lines left out)", "two"}, read("one\ntwo\n", 1))
 	assert.Equal(t, []string{"(400000 earlier lines left out)", "last"}, read(strings.Repeat("line\n", 400_000)+"last\n", 1))
 
