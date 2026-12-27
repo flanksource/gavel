@@ -239,6 +239,21 @@ var _ = Describe("fixture editor API", func() {
 		Expect(filepath.Join(outside, "new.fixture.yaml")).NotTo(BeAnExistingFile())
 	})
 
+	It("creates through a linked folder that stays under the root, and leaves no temporary file after a save", func() {
+		Expect(os.Mkdir(filepath.Join(root, "real"), 0o755)).To(Succeed())
+		Expect(os.Symlink("real", filepath.Join(root, "alias"))).To(Succeed())
+		Expect(call(http.MethodPost, "/file", testui.FixtureEditCreate{Root: root, Rel: "alias/a.fixture.yaml", Content: "x"}).Code).To(Equal(http.StatusCreated))
+		created := filepath.Join(root, "real", "a.fixture.yaml")
+		Expect(os.Chmod(created, 0o640)).To(Succeed())
+		_, doc := read(created)
+		Expect(write(testui.FixtureEditWrite{Path: created, Content: editYAMLFixture, BaseModTime: doc.ModTime}).Code).To(Equal(http.StatusOK))
+		entries, err := os.ReadDir(filepath.Join(root, "real"))
+		Expect(err).NotTo(HaveOccurred())
+		info, err := os.Stat(created)
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{len(entries), info.Mode().Perm(), readFile(created)}).To(Equal([]any{1, os.FileMode(0o640), editYAMLFixture}))
+	})
+
 	It("refuses a create that a cross-site form could send", func() {
 		request := httptest.NewRequest(http.MethodPost, testui.FixtureEditMount+"/file", strings.NewReader(`{"root":"`+root+`","rel":"x.fixture.yaml"}`))
 		request.Header.Set("Content-Type", "text/plain")
