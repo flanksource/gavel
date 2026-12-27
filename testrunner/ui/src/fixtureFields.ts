@@ -28,6 +28,7 @@ const COMMAND_FLAGS = [
   'json-logs', 'log-level', 'loglevel', 'log-to-stderr', 'report-caller', 'no-color', 'no-progress', 'timings', 'otel-collector', 'process-facets',
   'dev', 'ui-listener-fd', 'ui-token', 'interactive', 'dry-run', 'prepare', 'properties', 'db-url', 'work-dir', 'graceful-timeout', 'max-retries', 'retry-delay',
   'remote', 'no-remote', 'access', 'api-url', 'fallback', 'mode', 'perms', 'resume-fallback', 'sandbox', 'failed', 'pr', 'nodes',
+  'annotations', 'check-name', 'check-url', 'github-checks', 'max-annotations', 'max-findings', 'max-message-length', 'max-per-file',
   'uir-binary', 'uir-export', 'uir-input-context', 'uir-skip', 'uir-test-coverage',
 ];
 const HIDDEN: Record<string, string[]> = {
@@ -87,7 +88,7 @@ const FEW_FIELDS = 8;
 
 const SELECTION: FieldTab = {
   id: 'selection', label: 'Selection',
-  fields: ['changed', 'since', 'changed-files', 'ignore', 'exclude', 'generated', 'recursive', 'tags', 'fixtures', 'fixture-files', 'baseline', 'cache', 'no-lint-cache'],
+  fields: ['changed', 'since', 'changed-files', 'ignore', 'exclude', 'generated', 'recursive', 'tags', 'fixtures', 'fixture-files', 'baseline', 'cache', 'no-lint-cache', 'ref', 'cell', 'shard', 'no-matrix'],
   primary: ['changed', 'since'],
 };
 const REPORT: FieldTab = { id: 'report', label: 'Report', fields: ['show-passed', 'show-failed', 'show-stdout', 'show-stderr'], primary: ['show-passed', 'show-failed'] };
