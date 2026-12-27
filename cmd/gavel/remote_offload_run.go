@@ -314,7 +314,8 @@ func (o *remoteOffload) runLocalTests(opts testrunner.RunOptions) (any, error) {
 	}
 	opts.RemoteFrameworks = o.remoteFrameworks()
 	result, err := testrunner.Run(opts)
-	if o != nil && len(o.frameworks) > 0 && errors.Is(err, testrunner.ErrNoTestsExecuted) {
+	// Only a bare empty local share is optional. Cell errors can also be joined with other failures.
+	if o != nil && len(o.frameworks) > 0 && opts.Cell == "" && opts.Shard == "" && err == testrunner.ErrNoTestsExecuted {
 		return result, nil
 	}
 	return result, err

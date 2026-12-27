@@ -12,25 +12,24 @@ import (
 // Returns the modified tree (mutated in place).
 func FilterNewTestFailures(tests []parsers.Test, baselineKeys map[TestKey]bool) []parsers.Test {
 	for i := range tests {
-		filterTestNode(&tests[i], baselineKeys)
+		filterTestNode(&tests[i], baselineKeys, "")
 	}
 	return tests
 }
 
-func filterTestNode(t *parsers.Test, baselineKeys map[TestKey]bool) {
+func filterTestNode(t *parsers.Test, baselineKeys map[TestKey]bool, cell string) {
+	key := testKey(*t)
+	if key.Cell == "" {
+		key.Cell = cell
+	}
 	if t.Failed {
-		key := TestKey{
-			Framework:   string(t.Framework),
-			PackagePath: t.PackagePath,
-			FullName:    t.FullName(),
-		}
 		if baselineKeys[key] {
 			t.Failed = false
 			t.Passed = true
 		}
 	}
 	for i := range t.Children {
-		filterTestNode(&t.Children[i], baselineKeys)
+		filterTestNode(&t.Children[i], baselineKeys, key.Cell)
 	}
 	// Clear cached summary so it gets recomputed from the mutated children.
 	t.Summary = nil

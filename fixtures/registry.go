@@ -49,6 +49,7 @@ func childEnv(scope *StepScope, opts RunOptions) map[string]string {
 // RunOptions provides configuration options for executing fixture tests.
 // It controls execution behavior including working directory, verbosity, and caching.
 type RunOptions struct {
+	TestCell       string
 	ProcessRuntime processruntime.Options
 	Args           []string
 	Context        context.Context `json:"-" yaml:"-"`

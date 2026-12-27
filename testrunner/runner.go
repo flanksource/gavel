@@ -220,6 +220,8 @@ type RunOptions struct {
 	OptionFields map[string]bool      `json:"-" yaml:"-" flag:"-"`
 	// RemoteFrameworks run on a remote runner for this run; the local run drops them.
 	RemoteFrameworks []string `flag:"-" json:"-" yaml:"-"`
+	// An assignment limits this runner without turning off configured partitions.
+	AssignedFrameworks []string `flag:"assigned-framework" hidden:"true" json:"-" yaml:"-"`
 }
 
 type fixtureOptions = fixtures.RunnerOptions
@@ -227,6 +229,7 @@ type fixtureOptions = fixtures.RunnerOptions
 // withFixtureForms hands runner the run's form prompter, prompt owner,
 // pre-supplied params and form prefill, where the run has them.
 func (opts RunOptions) withFixtureForms(runner fixtures.RunnerOptions) fixtures.RunnerOptions {
+	runner.TestCell = opts.scope.cell
 	if opts.FixturePrompter != nil {
 		runner.Prompter, runner.RunID = opts.FixturePrompter, opts.FixtureRunID
 	}
@@ -523,9 +526,7 @@ func Run(opts RunOptions) (any, error) {
 	if configDirErr != nil {
 		return nil, configDirErr
 	}
-	result, allowEmpty, err := runSuite(opts)
-	allowEmpty = allowEmpty || opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty
-	return requireExecutedTests(result, err, allowEmpty)
+	return runSuite(opts)
 }
 
 // runPaths runs the options' starting paths, each from its own execution root.
@@ -538,12 +539,31 @@ func runPaths(opts RunOptions) (any, error) {
 
 	// Split starting paths by execution root so each group runs with the
 	// correct WorkDir. Nested Go modules get their own groups.
-	groups, err := groupPathsByGitRoot(opts.WorkDir, opts.StartingPaths)
+	paths := opts.StartingPaths
+	if opts.scope.partitionPaths {
+		paths = slices.Clone(paths)
+		for _, path := range opts.StartingPaths {
+			dir := strings.TrimSuffix(filepath.ToSlash(path), "/...")
+			info, err := os.Stat(dir)
+			if err != nil {
+				return nil, fmt.Errorf("partition path %s: %w", path, err)
+			}
+			if info.IsDir() {
+				modules, err := findNestedGoModuleRoots(dir)
+				if err != nil {
+					return nil, err
+				}
+				paths = append(paths, modules...)
+			}
+		}
+	}
+	groups, err := groupPathsByGitRoot(opts.WorkDir, paths)
 	if err != nil {
 		return nil, err
 	}
 	var result any
 	if len(groups) > 1 {
+		opts.scope.multipleRoots = true
 		result, err = runMultiRoot(opts, groups)
 	} else if len(groups) == 1 {
 		// Single-root fast path: update WorkDir/StartingPaths from the
@@ -561,10 +581,20 @@ func requireExecutedTests(result any, err error, allowEmpty bool) (any, error) {
 		return result, err
 	}
 	tests, ok := result.([]parsers.Test)
-	if ok && parsers.Tests(tests).Sum().Total == 0 {
+	if ok && !slices.ContainsFunc(tests, executedTest) {
 		return result, ErrNoTestsExecuted
 	}
 	return result, nil
+}
+
+func executedTest(test parsers.Test) bool {
+	if len(test.Children) > 0 {
+		return slices.ContainsFunc(test.Children, executedTest)
+	}
+	if test.Framework == parsers.GoTest && emptyGoResult(test) {
+		return false
+	}
+	return test.Sum().Total > 0
 }
 
 // runMultiRoot handles the case where starting paths span multiple git roots
@@ -857,6 +887,19 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 		delete(detected, fw)
 		o.remoteFrameworks = append(o.remoteFrameworks, fw)
 	}
+	if len(o.AssignedFrameworks) > 0 {
+		assigned := make(map[Framework]*runners.TestOptions)
+		for _, name := range o.AssignedFrameworks {
+			fw, err := parsers.ParseFramework(name)
+			if err != nil {
+				return nil, err
+			}
+			if options, ok := detected[fw]; ok {
+				assigned[fw] = options
+			}
+		}
+		detected = assigned
+	}
 
 	ctx := o.Context
 	if ctx == nil {
@@ -972,34 +1015,34 @@ func failedTestsByFramework(stateRoot, failed string) (map[Framework][]parsers.T
 		return nil, "", err
 	}
 	byFramework := map[Framework][]parsers.Test{}
-	var walk func([]parsers.Test)
-	walk = func(tests []parsers.Test) {
+	var walk func([]parsers.Test, string)
+	walk = func(tests []parsers.Test, cell string) {
 		for _, test := range tests {
+			if test.Cell == "" {
+				test.Cell = cell
+			}
 			if test.Failed && test.Framework != "" {
 				node := test
 				node.Children = nil
 				byFramework[test.Framework] = append(byFramework[test.Framework], node)
 			}
-			walk(test.Children)
+			walk(test.Children, test.Cell)
 		}
 	}
-	walk(tests)
+	walk(tests, "")
 	if len(byFramework) == 0 {
 		return nil, "", fmt.Errorf("--failed: no failed tests found in %s", source)
 	}
 	return byFramework, source, nil
 }
 
-// applyFailedFilter loads the previous failures --failed names and narrows
+// filterFailedPackages narrows
 // packagesByFramework to only packages that had failures, returning the
 // de-duplicated failed test names per framework for the orchestrator to focus on.
 // Failures of remote frameworks are another runner's to re-run: when only they
 // failed, nothing is left to run locally.
-func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, failed string, remote []Framework) (map[Framework][]string, map[Framework][]string, error) {
-	byFramework, source, err := failedTestsByFramework(stateRoot, failed)
-	if err != nil {
-		return nil, nil, err
-	}
+func (s cellScope) filterFailedPackages(packagesByFramework map[Framework][]string, remote []Framework) (map[Framework][]string, map[Framework][]string, error) {
+	byFramework, source := s.failures, s.source
 	var local []parsers.Test
 	wholePackage := map[Framework]bool{}
 	for fw, tests := range byFramework {
@@ -1035,7 +1078,7 @@ func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, fa
 			}
 		}
 	}
-	if len(filtered) == 0 {
+	if len(filtered) == 0 && !s.multipleRoots {
 		return nil, nil, fmt.Errorf("--failed: %d failed test packages in %s did not match any detected packages", failedPackageCount, source)
 	}
 	for fw, names := range namesByFramework {
@@ -1118,7 +1161,7 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	// Narrow to previously-failed packages/tests when --failed is set.
 	if o.Failed != "" {
 		var failedNames map[Framework][]string
-		packagesByFramework, failedNames, err = applyFailedFilter(packagesByFramework, o.Dirs.StateRoot, o.Failed, o.remoteFrameworks)
+		packagesByFramework, failedNames, err = o.scope.filterFailedPackages(packagesByFramework, o.remoteFrameworks)
 		if err != nil {
 			return nil, err
 		}

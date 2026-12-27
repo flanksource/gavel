@@ -84,7 +84,7 @@ test:
 
 		unit, err := config.Test.Cell("DB=postgres,partition=unit,shard=2/2")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(unit.Claimed).To(Equal(e2e.Partition.Paths), "a partition without paths leaves the others theirs")
+		Expect(unit.Claimed["go test"]).To(Equal(e2e.Partition.Paths), "a partition without paths leaves the others theirs")
 
 		_, err = config.Test.Cell("DB=oracle")
 		Expect(err).To(MatchError(ContainSubstring("DB=postgres,partition=e2e")))

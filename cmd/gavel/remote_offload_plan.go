@@ -67,6 +67,8 @@ func planTestOffload(opts testrunner.RunOptions, cfg verify.RemoteConfig) (*remo
 func testOffloadJobs(opts testrunner.RunOptions) (testJob, lintJob job.Job, err error) {
 	root := opts.Dirs.GitRoot
 	testJob = job.Job{Tags: opts.Tags, PassThrough: opts.PassThroughArgs, Focus: opts.Focus, ExtraArgs: opts.ExtraArgs, Bench: opts.Bench}
+	testJob.Cell, testJob.Shard, testJob.NoMatrix = opts.Cell, opts.Shard, opts.NoMatrix
+	testJob.AssignedFrameworks = !opts.OptionFields["framework"] || opts.Cell != ""
 	if opts.Timeout > 0 {
 		testJob.Timeout = opts.Timeout.String()
 	}

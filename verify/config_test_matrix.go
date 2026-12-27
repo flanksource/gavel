@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/flanksource/gavel/testrunner/parsers"
 )
 
 // MaxTestCells caps the cells one `gavel test` configuration may expand to. Hosted gavel starts a
@@ -68,7 +70,7 @@ type TestCell struct {
 	// Partition is nil when test.partitions is empty.
 	Partition *TestPartition
 	// Claimed are the other partitions' paths, which a partition without paths leaves to them.
-	Claimed []string
+	Claimed map[parsers.Framework][]string
 	// Shard counts from 1 to Shards; both are 0 for an unsharded cell.
 	Shard, Shards int
 }
@@ -111,6 +113,10 @@ func (c TestConfig) Cells() ([]TestCell, error) {
 			partitions = append(partitions, &c.Partitions[i])
 		}
 	}
+	claimed, err := c.claimedPaths()
+	if err != nil {
+		return nil, err
+	}
 	var cells []TestCell
 	seen := map[string]bool{}
 	for _, axes := range combinations {
@@ -122,7 +128,7 @@ func (c TestConfig) Cells() ([]TestCell, error) {
 			for shard := 1; shard <= max(shards, 1); shard++ {
 				cell := TestCell{Axes: axes, Partition: partition}
 				if partition != nil && len(partition.Paths) == 0 {
-					cell.Claimed = c.claimedPaths()
+					cell.Claimed = claimed
 				}
 				if shards > 1 {
 					cell.Shard, cell.Shards = shard, shards
@@ -178,12 +184,30 @@ func (c TestCell) name() string {
 	return strings.Join(parts, ",")
 }
 
-func (c TestConfig) claimedPaths() []string {
-	var claimed []string
+func (c TestConfig) claimedPaths() (map[parsers.Framework][]string, error) {
+	claimed := make(map[parsers.Framework][]string)
 	for _, partition := range c.Partitions {
-		claimed = append(claimed, partition.Paths...)
+		if len(partition.Paths) == 0 {
+			continue
+		}
+		frameworks := parsers.AllFrameworks
+		if len(partition.Frameworks) > 0 {
+			frameworks = nil
+			for _, name := range partition.Frameworks {
+				fw, err := parsers.ParseFramework(name)
+				if err != nil {
+					return nil, fmt.Errorf("partition %s: %w", partition.Name, err)
+				}
+				frameworks = append(frameworks, fw)
+			}
+		}
+		for _, fw := range frameworks {
+			claimed[fw] = append(claimed[fw], partition.Paths...)
+		}
+		// Fixture discovery runs alongside the selected frameworks.
+		claimed[parsers.Fixture] = append(claimed[parsers.Fixture], partition.Paths...)
 	}
-	return claimed
+	return claimed, nil
 }
 
 // combinations is the product of the axes without the excluded combinations, then the included ones.

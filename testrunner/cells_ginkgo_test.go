@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/workspace"
 	. "github.com/onsi/ginkgo/v2"
@@ -151,6 +152,81 @@ var _ = Describe("test cells", func() {
 				Expect(slices.Contains(shard[parsers.Ginkgo], pkg)).To(Equal(slices.Contains(shard[parsers.GoTest], pkg)))
 			}
 		}
+	})
+
+	It("fails a populated shard when the focus matches no tests", func() {
+		pkg("one", "TestOne", "")
+		pkg("two", "TestTwo", "")
+		_, err := run(RunOptions{Shard: "1/2", Focus: "NoSuchTest"})
+		Expect(err).To(MatchError(ErrNoTestsExecuted))
+	})
+
+	It("reports an empty partition alongside a passing one", func() {
+		write(".gavel.yaml", "test: {partitions: [{name: api, paths: [./api]}, {name: rest}]}\n")
+		pkg("api", "TestOne", "")
+		_, err := run(RunOptions{})
+		Expect(err).To(MatchError(ContainSubstring("partition=rest")))
+		Expect(err).To(MatchError(ErrNoTestsExecuted))
+	})
+
+	It("leaves Go packages to rest under a browser-only path", func() {
+		write(".gavel.yaml", "test: {partitions: [{name: browser, paths: [./web], framework: [playwright]}, {name: rest}]}\n")
+		pkg("web", "TestAPI", "")
+		pkg("other", "TestOther", "")
+		tests, err := run(RunOptions{Cell: "partition=rest"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(tests)).To(ConsistOf("TestAPI", "TestOther"))
+	})
+
+	It("discovers modules nested below a partition directory only in that partition", func() {
+		write(".gavel.yaml", "test: {partitions: [{name: services, paths: [./services]}, {name: rest}]}\n")
+		pkg("services", "TestRoot", "")
+		pkg("other", "TestOther", "")
+		write("services/api/go.mod", "module example.com/api\n\ngo 1.22\n")
+		pkg("services/api", "TestNested", "")
+		tests, err := run(RunOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(tests[:1])).To(ConsistOf("TestNested", "TestRoot"))
+		Expect(leaves(tests[1:])).To(Equal([]string{"TestOther"}))
+	})
+
+	It("uses the matrix axis over inherited runtime defaults", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [sqlite]}}}\n")
+		pkg("db", "TestDB", `if os.Getenv("DB") != "sqlite" { t.Fatal(os.Getenv("DB")) }`)
+		tests, err := run(RunOptions{Runtime: processruntime.Options{Env: map[string]string{"DB": "postgres"}}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(tests)).To(Equal([]string{"TestDB"}))
+	})
+
+	It("reruns only recorded failing cells with their partition environment and tags", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [a, b]}}, partitions: [{name: api, paths: [./api], tags: [integration], env: {MODE: slow}}, {name: rest}]}\n")
+		write("api/api_test.go", "//go:build integration\n\npackage api\nimport (\"testing\"; \"os\")\nfunc TestAPI(t *testing.T) { if os.Getenv(\"DB\") == \"b\" && os.Getenv(\"MODE\") == \"slow\" { t.Fatal() } }\n")
+		pkg("other", "TestOther", `if os.Getenv("DB") == "a" { t.Fatal() }`)
+		first, err := run(RunOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(first)).To(ContainElements("TestAPI!", "TestOther!"))
+		data, err := json.Marshal(map[string]any{"tests": first})
+		Expect(err).NotTo(HaveOccurred())
+		saved := filepath.Join(GinkgoT().TempDir(), "failed.json")
+		Expect(os.WriteFile(saved, data, 0o600)).To(Succeed())
+		pkg("other", "TestOther", "")
+		tests, err := run(RunOptions{Failed: saved})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leaves(tests)).To(ConsistOf("TestAPI!", "TestOther"))
+	})
+
+	It("fails when a previously failing test disappears from an otherwise passing cell", func() {
+		write(".gavel.yaml", "test: {matrix: {axes: {DB: [sqlite]}}}\n")
+		pkg("api", "TestStillHere", "")
+		saved := filepath.Join(GinkgoT().TempDir(), "failed.json")
+		writeFailure := func(name string) parsers.Test {
+			return parsers.Test{Cell: "DB=sqlite", Name: name, PackagePath: "./api", Framework: parsers.GoTest, Failed: true}
+		}
+		data, err := json.Marshal(map[string]any{"tests": []parsers.Test{writeFailure("TestStillHere"), writeFailure("TestMissing")}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(saved, data, 0o600)).To(Succeed())
+		_, err = run(RunOptions{Failed: saved})
+		Expect(err).To(MatchError(ContainSubstring("TestMissing")))
 	})
 
 	It("passes a shard that drew no packages", func() {

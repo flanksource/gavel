@@ -17,9 +17,9 @@ import (
 )
 
 // ProtocolVersion is the version of this wire contract. A client and a runner
-// that speak different protocols refuse to run a job together. Version 3
-// carries the job's environment in the Job itself.
-const ProtocolVersion = 3
+// that speak different protocols refuse to run a job together. Version 4
+// preserves test cells, shards and implicit framework assignments.
+const ProtocolVersion = 4
 
 const (
 	KindTest = "test"
@@ -51,10 +51,14 @@ type Job struct {
 	// Paths are git-root-relative test paths or lint files, passed positionally.
 	Paths []string `json:"paths,omitempty"`
 	// PassThrough are the arguments after --.
-	PassThrough []string `json:"passThrough,omitempty"`
-	Focus       string   `json:"focus,omitempty"`     // test only
-	ExtraArgs   []string `json:"extraArgs,omitempty"` // test only
-	Bench       string   `json:"bench,omitempty"`     // test only
+	PassThrough        []string `json:"passThrough,omitempty"`
+	Focus              string   `json:"focus,omitempty"`     // test only
+	ExtraArgs          []string `json:"extraArgs,omitempty"` // test only
+	Bench              string   `json:"bench,omitempty"`     // test only
+	Cell               string   `json:"cell,omitempty"`
+	Shard              string   `json:"shard,omitempty"`
+	NoMatrix           bool     `json:"noMatrix,omitempty"`
+	AssignedFrameworks bool     `json:"assignedFrameworks,omitempty"`
 	// Failed is the snapshot JSON of the tests to re-run, resolved by the
 	// client (test only); the child gets it as --failed=<file>.
 	Failed json.RawMessage `json:"failed,omitempty"`
@@ -127,8 +131,10 @@ func (j Job) Validate() error {
 		return fmt.Errorf("test job lists linters %v: send them as a lint job", j.Linters)
 	case j.Kind == KindLint && len(j.Frameworks) > 0:
 		return fmt.Errorf("lint job lists frameworks %v: send them as a test job", j.Frameworks)
-	case j.Kind == KindLint && (j.Focus != "" || len(j.ExtraArgs) > 0 || j.Bench != "" || len(j.Failed) > 0):
-		return fmt.Errorf("lint job sets a test selector (focus, extraArgs, bench or failed)")
+	case j.Kind == KindLint && (j.Focus != "" || len(j.ExtraArgs) > 0 || j.Bench != "" || len(j.Failed) > 0 || j.Cell != "" || j.Shard != "" || j.NoMatrix || j.AssignedFrameworks):
+		return fmt.Errorf("lint job sets a test selector")
+	case j.Cell != "" && (j.NoMatrix || j.Shard != ""):
+		return fmt.Errorf("job cell conflicts with shard or noMatrix")
 	}
 	return j.ValidateValues()
 }
@@ -238,7 +244,16 @@ func SelectorArgs(j Job) []string {
 			}
 		}
 	}
-	add("framework", j.Frameworks...)
+	if j.AssignedFrameworks {
+		add("assigned-framework", j.Frameworks...)
+	} else {
+		add("framework", j.Frameworks...)
+	}
+	add("cell", j.Cell)
+	add("shard", j.Shard)
+	if j.NoMatrix {
+		args = append(args, "--no-matrix")
+	}
 	add("linters", j.Linters...)
 	add("tags", j.Tags...)
 	add("changed-files", j.ChangedFiles...)
