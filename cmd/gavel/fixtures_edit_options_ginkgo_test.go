@@ -65,6 +65,17 @@ var _ = Describe("fixture editor options", func() {
 		Expect(values(testui.FixtureEditOptionsRequest{Field: "step-kinds"})).To(ContainElements("exec", "test"))
 	})
 
+	It("lists from the step's cwd, which starts from the fixture's folder", func() {
+		for _, cwd := range []string{"../b", "$GIT_ROOT_DIR/b", "{{.GIT_ROOT_DIR}}/b", filepath.Join(root, "b")} {
+			options, err := fixtureEditorOptions(context.Background(), testui.FixtureEditOptionsRequest{Path: filepath.Join(root, "checks"), Field: "root-files", Step: map[string]any{"cwd": cwd}})
+			Expect(err).NotTo(HaveOccurred(), cwd)
+			Expect(options).To(HaveLen(1), cwd)
+			Expect(options[0].Value).To(Equal("b_test.go"), cwd)
+		}
+		_, err := fixtureEditorOptions(context.Background(), testui.FixtureEditOptionsRequest{Path: root, Field: "root-files", Step: map[string]any{"cwd": "{{.steps.build.dir}}"}})
+		Expect(err).To(MatchError(ContainSubstring("only known when the fixture runs")))
+	})
+
 	It("lists from the step's working directory, and says when that is not a folder", func() {
 		Expect(values(testui.FixtureEditOptionsRequest{Field: "root-files", Step: map[string]any{"work-dir": filepath.Join(root, "b")}})).To(Equal([]string{"b_test.go"}))
 		_, err := fixtureEditorOptions(context.Background(), testui.FixtureEditOptionsRequest{Path: root, Field: "packages", Step: map[string]any{"work-dir": filepath.Join(root, "none")}})
