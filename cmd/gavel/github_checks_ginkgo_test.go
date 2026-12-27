@@ -18,6 +18,7 @@ import (
 
 var _ = Describe("native checks", func() {
 	It("validates check limits on test, lint and verify before executing", func() {
+		GinkgoT().Setenv("GAVEL_CHECK_OWNER", "action")
 		repo := newRefRepo()
 		for _, command := range []string{"test", "lint", "verify"} {
 			out, stderr, code := repo.run(nil, command, "--github-checks", "--max-annotations=51")

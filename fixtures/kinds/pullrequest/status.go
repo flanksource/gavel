@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/gavel/forge"
@@ -59,11 +60,17 @@ func (r *request) status(ctx context.Context) (readiness.Status, error) {
 
 func populateEvidence(in *readiness.Input, opts github.Options) error {
 	snapshot := in.Snapshot
+	artifacts := github.FindGavelArtifacts(snapshot.PR.Comments)
 	for i, check := range snapshot.PR.StatusCheckRollup {
 		if !strings.Contains(check.DetailsURL, "/actions/runs/") {
 			continue
 		}
-		repo, id, _, err := github.ParseRunURL(check.DetailsURL)
+		parse := github.ParseRunURL
+		isArtifact := strings.Contains(check.DetailsURL, "/artifacts/")
+		if isArtifact {
+			parse = github.ParseArtifactURL
+		}
+		repo, id, artifactID, err := parse(check.DetailsURL)
 		if err != nil {
 			return err
 		}
@@ -71,9 +78,13 @@ func populateEvidence(in *readiness.Input, opts github.Options) error {
 			return fmt.Errorf("check %s belongs to another repository", check.Name)
 		}
 		snapshot.PR.StatusCheckRollup[i].RunID = id
+		if isArtifact && strings.HasPrefix(check.Name, "Gavel / ") &&
+			!slices.ContainsFunc(artifacts, func(a github.GavelArtifact) bool { return a.ArtifactID == artifactID }) {
+			artifacts = append(artifacts, github.GavelArtifact{StickyID: check.Name, RunID: id, ArtifactID: artifactID, ArtifactURL: check.DetailsURL})
+		}
 	}
 	active := readiness.CurrentRuns(snapshot)
-	for _, a := range github.FindGavelArtifacts(snapshot.PR.Comments) {
+	for _, a := range artifacts {
 		repo, _, _, err := github.ParseArtifactURL(a.ArtifactURL)
 		if err != nil {
 			return err
