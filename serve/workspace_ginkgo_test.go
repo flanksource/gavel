@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/slots"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -244,6 +246,45 @@ var _ = Describe("gavel __workspace", func() {
 			WorkspaceInfo{Repo: repo, Name: "feat-x-1a2b3c", Path: open, LastUsed: at},
 			WorkspaceInfo{Repo: repo, Name: name, Path: synced, Busy: true, Synced: true},
 		))
+	})
+
+	It("reports the machine, its disk, workspaces and which jobs are running", func() {
+		synced, err := w.sync(context.Background(), workspaceSync{Repo: repo, Name: name, Ref: push()})
+		Expect(err).NotTo(HaveOccurred())
+		running, src, err := w.job(context.Background(), repo, push(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		release, err := holdWorkspace(filepath.Dir(src), time.Now(), 0)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(release)
+		finished, idle, err := w.job(context.Background(), repo, push(), nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		out, err := command("status")
+		Expect(err).NotTo(HaveOccurred())
+		var status RunnerStatus
+		Expect(json.Unmarshal([]byte(out), &status)).To(Succeed())
+		Expect(status.Disk.Used).To(And(BeNumerically(">", 0), BeNumerically("<=", status.Disk.Capacity)))
+		Expect(status.Disk.Available).To(And(BeNumerically(">", 0), BeNumerically("<", status.Disk.Capacity)))
+		Expect(status.Workspaces).To(ConsistOf(HaveField("Path", synced)))
+		for i, job := range status.Jobs {
+			Expect(job.Started).To(BeTemporally("~", time.Now(), time.Minute))
+			status.Jobs[i].Started = time.Time{}
+		}
+		Expect(status.Jobs).To(ConsistOf(RunnerJob{ID: running, Repo: repo, Running: true}, RunnerJob{ID: finished, Repo: repo}))
+		Expect(workspaceLockPath(filepath.Dir(idle), execLock)).NotTo(BeAnExistingFile(), "looking at a job must not leave a lock behind")
+	})
+
+	It("reports CPU and memory, or why it cannot measure them", func() {
+		percent := 37.5
+		Expect(usageStatus(slots.Usage{CPUs: 4, CPUPercent: percent, Memory: 8, MemoryUsed: 3}, nil)).
+			To(Equal(RunnerStatus{CPUs: 4, CPUPercent: &percent, Memory: &Capacity{Capacity: 8, Used: 3, Available: 5}}))
+		Expect(usageStatus(slots.Usage{}, errors.New("no cgroup v2 mount"))).To(Equal(RunnerStatus{UsageError: "no cgroup v2 mount"}))
+	})
+
+	It("reports an unused runner with empty lists", func() {
+		w.workRoot = filepath.Join(w.workRoot, "new")
+		Expect(os.Mkdir(w.workRoot, 0o755)).To(Succeed())
+		Expect(command("status")).To(ContainSubstring(`"workspaces":[],"jobs":[]`))
 	})
 
 	It("removes a workspace and its worktree, but not while it is busy, keeping its locks outside it for a later sync", func() {

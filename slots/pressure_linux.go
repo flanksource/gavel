@@ -120,7 +120,26 @@ func (sample *pressureSample) readCgroups(root fs.FS) error {
 }
 
 func cgroupHeadroom(root fs.FS, group string) (float64, error) {
-	var ceiling uint64
+	memory, err := readCgroupMemory(root, group)
+	switch {
+	case err != nil:
+		return 0, err
+	case !memory.limited:
+		return 1, nil
+	case memory.limit == 0:
+		return 0, nil
+	}
+	return float64(memory.limit-min(memory.limit, memory.used)) / float64(memory.limit), nil
+}
+
+// cgroupMemory is a cgroup's lowest memory limit and what it uses, leaving out reclaimable file cache.
+type cgroupMemory struct {
+	limited     bool
+	limit, used uint64
+}
+
+func readCgroupMemory(root fs.FS, group string) (cgroupMemory, error) {
+	var memory cgroupMemory
 	for _, key := range []string{"memory.high", "memory.max"} {
 		name := path.Join(group, key)
 		data, err := fs.ReadFile(root, name)
@@ -128,38 +147,35 @@ func cgroupHeadroom(root fs.FS, group string) (float64, error) {
 			continue
 		}
 		if err != nil {
-			return 0, err
+			return memory, err
 		}
 		if raw := strings.TrimSpace(string(data)); raw != "max" {
 			limit, err := strconv.ParseUint(raw, 10, 64)
 			if err != nil {
-				return 0, fmt.Errorf("%s: %w", name, err)
+				return memory, fmt.Errorf("%s: %w", name, err)
 			}
-			if limit == 0 {
-				return 0, nil
-			}
-			if ceiling == 0 || limit < ceiling {
-				ceiling = limit
+			if !memory.limited || limit < memory.limit {
+				memory.limited, memory.limit = true, limit
 			}
 		}
 	}
-	if ceiling == 0 {
-		return 1, nil
+	if memory.limit == 0 {
+		return memory, nil
 	}
 	data, err := fs.ReadFile(root, path.Join(group, "memory.current"))
 	if err != nil {
-		return 0, err
+		return memory, err
 	}
 	current, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("%s/memory.current: %w", group, err)
+		return memory, fmt.Errorf("%s/memory.current: %w", group, err)
 	}
 	reclaimable, err := readCounters(root, path.Join(group, "memory.stat"), "inactive_file")
 	if err != nil {
-		return 0, err
+		return memory, err
 	}
-	used := current - min(current, reclaimable["inactive_file"])
-	return float64(ceiling-min(ceiling, used)) / float64(ceiling), nil
+	memory.used = current - min(current, reclaimable["inactive_file"])
+	return memory, nil
 }
 
 func readCounters(root fs.FS, file string, keys ...string) (map[string]uint64, error) {

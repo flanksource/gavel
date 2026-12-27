@@ -20,12 +20,13 @@ import (
 //	gavel __workspace release <repo> <job-id>
 //	gavel __workspace list [<repo>]                                       prints one WorkspaceInfo JSON per line
 //	gavel __workspace rm <repo> <name>
+//	gavel __workspace status                                              prints one RunnerStatus JSON
 //
 // The server's directories come from RepoDirEnv and WorkRootEnv.
 const WorkspaceCommand = "__workspace"
 
 const workspaceUsage = "usage: gavel " + WorkspaceCommand + " open <repo> <name> | sync <repo> <name> <ref> [--base <sha> [--main <sha>]] | " +
-	"job <repo> <ref> [--base <sha> [--main <sha>]] | release <repo> <job-id> | list [<repo>] | rm <repo> <name>"
+	"job <repo> <ref> [--base <sha> [--main <sha>]] | release <repo> <job-id> | list [<repo>] | rm <repo> <name> | status"
 
 // RunWorkspaceCommand is WorkspaceCommand: args follow it.
 func RunWorkspaceCommand(ctx context.Context, args []string, stdout io.Writer) error {
@@ -54,6 +55,12 @@ func RunWorkspaceCommand(ctx context.Context, args []string, stdout io.Writer) e
 		return w.printList(stdout, strings.Join(positional, ""))
 	case verb == "rm" && n == 2 && base == nil:
 		return w.remove(ctx, positional[0], positional[1])
+	case verb == "status" && n == 0 && base == nil:
+		status, err := w.status(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(status)
 	}
 	return fmt.Errorf("%s (got %q)", workspaceUsage, args)
 }
