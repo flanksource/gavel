@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INBOX_FILTERS, projectScope, type NativeListItem } from '@flanksource/clicky-ui/comments/gavel';
 import { CommentsDetailPane } from './CommentsView';
@@ -219,10 +219,13 @@ describe('dashboard comments', () => {
       return listingResponse([{ ...thread('later-page', uiScope), scopeUri: uiScope }, { ...thread('api', apiScope), scopeUri: apiScope }], { total });
     });
     vi.stubGlobal('fetch', fetcher);
-    show();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}><EventSourceProvider value={openEventStream}>{children}</EventSourceProvider></QueryClientProvider>;
+    const { result } = renderHook(() => useCommentListings({ projects, filters: EMPTY_INBOX_FILTERS, enabled: true }), { wrapper });
 
-    await screen.findByText('Review later-page');
-    expect(screen.getByText('Review api')).toBeTruthy();
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.errors).toEqual([]);
+    expect(result.current.listings.map(({ project, threads }) => [project, threads.length, threads.at(-1)!.id])).toEqual([['Acme UI', pageSize + 1, 'later-page'], ['API', 1, 'api']]);
     expect(fetcher.mock.calls.map(([input]) => listingParams(input).get('offset'))).toEqual(['0', String(pageSize)]);
     expect(new Set(fetcher.mock.calls.map(([input]) => listingParams(input).get('scopeUri'))).size).toBe(1);
   });

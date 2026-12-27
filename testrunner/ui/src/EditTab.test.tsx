@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from './App';
 import type { FixtureEditDocument } from './fixture-edit';
@@ -97,6 +97,9 @@ function open(url = `/edit/${A}?dir=%2Fw`) {
 
 describe('fixture editor', () => {
   const confirm = vi.fn(() => false);
+
+  // App loads the editor on first use, which on a busy machine outlasts the first test's wait for it.
+  beforeAll(async () => { await import('./EditTab'); }, 60_000);
 
   beforeEach(() => {
     vi.stubGlobal('EventSource', FakeEventSource);
