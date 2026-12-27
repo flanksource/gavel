@@ -26,16 +26,12 @@ import (
 const maxFixtureEditFiles = 20000
 
 // fixtureEditorOptions lists what a field of a step can be. Test and lint steps
-// run from the repository's root, and the other kinds name files from the
+// run from the repository's root unless they name a directory, and the other kinds name files from the
 // fixture's own folder, which req.Path is.
 func fixtureEditorOptions(ctx context.Context, req testui.FixtureEditOptionsRequest) ([]testui.FixtureEditOption, error) {
-	root := cmp.Or(repomap.FindGitRoot(req.Path), req.Path)
-	if dir := stepText(req.Step, "work-dir"); dir != "" {
-		abs, err := editorWorkDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		root = abs
+	root, err := editorStepDir(req)
+	if err != nil {
+		return nil, err
 	}
 	switch req.Field {
 	case "tests", "packages":
@@ -67,6 +63,23 @@ func fixtureEditorOptions(ctx context.Context, req testui.FixtureEditOptionsRequ
 		return telltaleOptions(ctx, req)
 	}
 	return nil, fmt.Errorf("no options for %q", req.Field)
+}
+
+// editorStepDir is where a test or lint step runs: its cwd from the fixture's
+// folder, its work-dir from gavel's own, or the root of the repository.
+func editorStepDir(req testui.FixtureEditOptionsRequest) (string, error) {
+	root := cmp.Or(repomap.FindGitRoot(req.Path), req.Path)
+	if dir := stepText(req.Step, "cwd"); dir != "" {
+		dir = strings.NewReplacer("{{.GIT_ROOT_DIR}}", root, "${GIT_ROOT_DIR}", root, "$GIT_ROOT_DIR", root).Replace(dir)
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(req.Path, dir)
+		}
+		return editorWorkDir(dir)
+	}
+	if dir := stepText(req.Step, "work-dir"); dir != "" {
+		return editorWorkDir(dir)
+	}
+	return root, nil
 }
 
 // editorWorkDir is where a step's work-dir is for a run the editor starts:

@@ -93,8 +93,9 @@ export function withFixtureEditors<T extends JsonSchemaProperty>(schema: T): T {
       const range = numberRange(name, field);
       if (range) properties[name] = { ...field, format: RANGE_FORMAT, 'x-range': range };
     }
-    if (properties['work-dir'] && properties['changed-files']) {
-      properties['work-dir'] = { ...properties['work-dir'], title: 'Working directory', description: 'Where the step runs and its paths start. A relative one starts from the folder gavel is run in.', examples: ['The root of the repository'] };
+    if (properties.cwd && properties['work-dir'] && properties['changed-files']) {
+      properties.cwd = { ...properties.cwd, title: 'Working directory', examples: ['The root of the repository'] };
+      properties['work-dir'] = { ...properties['work-dir'], description: 'Where the step runs and its paths start. A relative one starts from the folder gavel is run in.' };
     }
     if (properties.kind && properties.name && properties.on?.properties?.kinds && properties.on.properties.steps) Object.assign(properties, hookPickers(properties));
     if (properties.since && properties['changed-files']) properties.since = { ...properties.since, format: SINCE_FORMAT, 'x-picker': 'since' };

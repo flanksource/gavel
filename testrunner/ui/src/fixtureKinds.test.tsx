@@ -24,7 +24,7 @@ const schema = {
       kind('form', { title: text, schema: { type: 'object' }, page: text, runtime: text }),
       kind('facet', { template: text, data: {}, mode: text, format: { type: 'string', enum: ['html', 'pdf', 'png'] }, formats: list, options: { type: 'object', additionalProperties: true } }),
       kind('telltale', { server: text, agent: text, operation: text, params: { type: 'object', additionalProperties: true } }),
-      kind('test', { 'work-dir': text, 'changed-files': list, since: text, retry: { type: 'object', properties: { attempts: { type: 'integer', minimum: 1 } } }, hooks: hookList, paths: list, focus: text, framework: list, runtime: { type: 'object', properties: { env: map, mem: { ...text, title: 'mem' } } } }),
+      kind('test', { cwd: text, 'work-dir': text, 'changed-files': list, since: text, retry: { type: 'object', properties: { attempts: { type: 'integer', minimum: 1 } } }, hooks: hookList, paths: list, focus: text, framework: list, runtime: { type: 'object', properties: { env: map, mem: { ...text, title: 'mem' } } } }),
       kind('pull_request', { action: { enum: ['status', 'commit', 'push', 'resolve'] }, url: text, headSha: text, readiness: { oneOf: [{ type: 'object', properties: { $cel: text } }, { type: 'object', properties: { checks: text } }] }, files: list, threads: list }, { allOf: [
         { if: { properties: { action: { const: 'status' } } }, then: { properties: { files: false } } },
         { if: { required: ['action'], properties: { action: { const: 'commit' } } }, then: { properties: { url: false, headSha: false, threads: false } } },
@@ -175,9 +175,18 @@ describe('services', () => {
 });
 
 describe('a test step', () => {
+  it('keeps the work-dir a file sets, without offering cwd beside it', () => {
+    open({ kind: 'test', 'work-dir': 'service' });
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: /^work.dir/i }).value).toBe('service');
+    expect(screen.queryByRole('textbox', { name: /^Working directory/ })).toBeNull();
+  });
+
   it('has its working directory first, a slider for a number, and a time for what it counts changes from', () => {
     open({ kind: 'test', retry: { attempts: 30 } });
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: /^Working directory/ }).placeholder).toBe('The root of the repository');
+    expect(screen.queryByRole('textbox', { name: /^work.dir/i })).toBeNull();
+    type(/^Working directory/, '../service');
+    expect([steps()[0]!.cwd, steps()[0]!['work-dir']]).toEqual(['../service', undefined]);
     fireEvent.click(screen.getByRole('tab', { name: 'Selection' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Time ago' }));
     expect(steps()[0]!.since).toBe('HEAD@{1.day.ago}');

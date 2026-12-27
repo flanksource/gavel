@@ -30,8 +30,8 @@ const COMMAND_FLAGS = [
   'remote', 'no-remote', 'access', 'api-url', 'fallback', 'mode', 'perms', 'resume-fallback', 'sandbox', 'failed', 'pr', 'nodes',
   'annotations', 'check-name', 'check-url', 'github-checks', 'max-annotations', 'max-findings', 'max-message-length', 'max-per-file',
   'uir-binary', 'uir-export', 'uir-input-context', 'uir-skip', 'uir-test-coverage',
-  // The form sets these two's directory as work-dir; a step cannot have cwd as well.
-  'cwd',
+  // The command's own way to name the step's cwd.
+  'work-dir',
 ];
 const HIDDEN: Record<string, string[]> = {
   test: COMMAND_FLAGS,
@@ -46,6 +46,8 @@ const COSMETIC = ['icon'];
 
 // A field that only means something once another is set is offered then.
 const NEEDS: Record<string, string> = { concurrency: 'foreach', override: 'export', sync: 'runsOn', input: 'terminal', 'fixture-files': 'fixtures' };
+// A field that cannot be set beside another is not offered while that one is.
+const INSTEAD: Record<string, string> = { cwd: 'work-dir' };
 
 export const DOCUMENT_TABS: FieldTab[] = [
   { id: 'steps', label: 'Steps', fields: ['name', 'steps', 'defaults'], primary: ['steps'] },
@@ -69,8 +71,8 @@ export const FRONTMATTER_TABS: FieldTab[] = [
 const KIND_FIELDS: Record<string, string[]> = {
   exec: ['exec', 'script', 'args'],
   eval: ['eval', 'value'],
-  test: ['work-dir', 'paths', 'framework', 'focus'],
-  lint: ['work-dir', 'linters', 'files'],
+  test: ['cwd', 'work-dir', 'paths', 'framework', 'focus'],
+  lint: ['cwd', 'work-dir', 'linters', 'files'],
   ai: ['prompt', 'criteria', 'checklist'],
   query: ['connection', 'query'],
   services: ['services'],
@@ -145,7 +147,7 @@ export function fieldTabViews({ tabs, schema, value, hidden = [] }: {
   const properties = schema.properties ?? {};
   // A const says which schema this is; it is not a field to fill in.
   const keys = Object.keys(properties).filter(key => properties[key]!.const === undefined && properties[key]!['x-hidden'] !== true
-    && (!hidden.includes(key) || value[key] !== undefined));
+    && (value[key] !== undefined || !(hidden.includes(key) || value[INSTEAD[key] ?? ''] !== undefined)));
   const claimed = new Set(tabs.flatMap(tab => tab.fields));
   return tabs.map((tab, i) => {
     const own = [...tab.fields.filter(key => keys.includes(key)), ...(i === 0 ? keys.filter(key => !claimed.has(key)) : [])];
