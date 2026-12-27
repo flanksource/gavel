@@ -1,3 +1,4 @@
+import type { OptionsRequest, PickerOption } from './fixturePickers';
 import type { JsonSchemaObject } from '@flanksource/clicky-ui/components';
 import { apiUrl } from './config';
 import type { LibraryPrompt, RuntimeCatalog } from './components/fixtureContext';
@@ -116,6 +117,13 @@ export async function evaluateFixtureCel(request: { cel: string; rows: unknown[]
   const res = await send({ method: 'POST', path: '/cel', body: request }, scope);
   if (!res.ok) throw await failure(res, 'evaluate CEL');
   return res.json() as Promise<{ results: { index: number; value?: unknown; type?: string; error?: string }[] }>;
+}
+
+/** What a field of a step in this fixture can be. */
+export async function fetchFixtureOptions(request: OptionsRequest & { path: string }, scope?: Scope): Promise<PickerOption[]> {
+  const res = await send({ method: 'POST', path: '/options', body: { ...request } }, scope);
+  if (!res.ok) throw await refusal(res, 'list options');
+  return res.json() as Promise<PickerOption[]>;
 }
 
 /** The library prompts an ai step of this fixture can name. */

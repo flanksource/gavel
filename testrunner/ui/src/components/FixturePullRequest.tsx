@@ -24,8 +24,6 @@ export function ActionField({ field, value, onChange, readOnly }: FieldTypeProps
   );
 }
 
-const EMPTY: Record<UrlSource, string> = { link: '', step: 'No earlier step reads a pull request', param: 'The fixture has no text parameters', cel: '' };
-
 /** Which pull request: a link, one an earlier step or a parameter names, or an expression. */
 export function PullRequestUrlField({ field, value, onChange, fieldId, readOnly }: FieldTypeProps) {
   const document = useContext(DocumentContext);
@@ -43,10 +41,8 @@ export function PullRequestUrlField({ field, value, onChange, fieldId, readOnly 
     if (next === 'link') onChange('');
     else onChange({ $cel: next === 'cel' ? cel : (next === 'param' ? params : steps)[0]!.cel });
   };
-  const options = ([['link', 'Link'], ['param', 'Parameter'], ['step', 'Earlier step'], ['cel', 'CEL']] as const).map(([id, label]) => {
-    const none = (id === 'param' && params.length === 0) || (id === 'step' && steps.length === 0);
-    return { id, label, disabled: readOnly || none, ...(none ? { title: EMPTY[id] } : {}) };
-  });
+  const options = ([['link', 'Link'], ['param', 'Parameter'], ['step', 'Earlier step'], ['cel', 'CEL']] as const)
+    .filter(([id]) => (id === 'param' ? params.length > 0 : id !== 'step' || steps.length > 0)).map(([id, label]) => ({ id, label, disabled: readOnly }));
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <SegmentedControl aria-label={`${field.label} source`} size="sm" value={shown} onChange={pick} options={options} />

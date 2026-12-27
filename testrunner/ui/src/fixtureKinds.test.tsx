@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { JsonSchemaObject, JsonSchemaProperty } from '@flanksource/clicky-ui/components';
 import { FixtureForm } from './components/FixtureForm';
+import { FixtureEditorContext, type FixtureEditorHost } from './components/fixtureContext';
 import { pasteItems } from './fixtureLists';
 import { ruledOut, stepUrls } from './fixturePullRequest';
 import { changeQuestionType, questionType, readQuestions, writeQuestions } from './fixtureQuestions';
@@ -12,6 +13,7 @@ const text = { type: 'string' } as const;
 const list: JsonSchemaProperty = { type: 'array', items: text };
 const kind = (title: string, properties: Record<string, JsonSchemaProperty>, rest: Record<string, unknown> = {}) => ({ type: 'object', title, required: ['kind'], properties: { kind: { const: title }, id: text, name: text, ...properties }, ...rest });
 const map: JsonSchemaProperty = { type: 'object', additionalProperties: text };
+const hookList: JsonSchemaProperty = { type: 'array', items: { type: 'object', properties: { enabled: { type: 'boolean' }, kind: text, name: text, on: { type: 'object', properties: { kinds: list, steps: list } } } } };
 const schema = {
   type: 'object',
   properties: {
@@ -21,25 +23,26 @@ const schema = {
       kind('agent-browser', { commands: list, session: text }, { required: ['kind', 'commands'] }),
       kind('form', { title: text, schema: { type: 'object' }, page: text, runtime: text }),
       kind('facet', { template: text, data: {}, mode: text, format: { type: 'string', enum: ['html', 'pdf', 'png'] }, formats: list, options: { type: 'object', additionalProperties: true } }),
-      kind('test', { paths: list, runtime: { type: 'object', properties: { env: map, mem: { ...text, title: 'mem' } } } }),
+      kind('telltale', { server: text, agent: text, operation: text, params: { type: 'object', additionalProperties: true } }),
+      kind('test', { 'work-dir': text, 'changed-files': list, since: text, retry: { type: 'object', properties: { attempts: { type: 'integer', minimum: 1 } } }, hooks: hookList, paths: list, focus: text, framework: list, runtime: { type: 'object', properties: { env: map, mem: { ...text, title: 'mem' } } } }),
       kind('pull_request', { action: { enum: ['status', 'commit', 'push', 'resolve'] }, url: text, headSha: text, readiness: { oneOf: [{ type: 'object', properties: { $cel: text } }, { type: 'object', properties: { checks: text } }] }, files: list, threads: list }, { allOf: [
         { if: { properties: { action: { const: 'status' } } }, then: { properties: { files: false } } },
         { if: { required: ['action'], properties: { action: { const: 'commit' } } }, then: { properties: { url: false, headSha: false, threads: false } } },
       ] }),
       kind('services', { services: { oneOf: [map, list] } }, { definitions: { stringMap: map, entry: { type: 'object', properties: {
-        deps: { type: 'string', examples: ['postgres'] }, version: text, exec: text, ready: { type: 'object' }, git: { type: 'object' }, dbtest: { type: 'object', properties: {} }, export: { $ref: '#/definitions/stringMap' },
+        deps: { type: 'string', examples: ['postgres'] }, version: text, exec: text, ready: { type: 'object' }, git: { type: 'object' }, dbtest: { type: 'object', properties: {} }, export: { $ref: '#/definitions/stringMap' }, runtime: { type: 'string', enum: ['binary', 'docker'] },
       } } } }),
     ] } },
   },
 } as unknown as JsonSchemaObject;
 
-function Form({ initial }: { initial: Record<string, unknown> }) {
+function Form({ initial, host = { results: [] } }: { initial: Record<string, unknown>; host?: FixtureEditorHost }) {
   const [value, setValue] = useState(initial);
-  return <><FixtureForm schema={schema} value={value} onChange={setValue} /><output>{JSON.stringify(value)}</output></>;
+  return <FixtureEditorContext.Provider value={host}><FixtureForm schema={schema} value={value} onChange={setValue} /><output>{JSON.stringify(value)}</output></FixtureEditorContext.Provider>;
 }
 const steps = () => (JSON.parse(document.querySelector('output')!.textContent!) as { steps: Record<string, unknown>[] }).steps;
-const open = (step: Record<string, unknown>, rest: Record<string, unknown> = {}) => {
-  render(<Form initial={{ ...rest, steps: [{ id: 'one', ...step }] }} />);
+const open = (step: Record<string, unknown>, rest: Record<string, unknown> = {}, host?: FixtureEditorHost) => {
+  render(<Form initial={{ ...rest, steps: [{ id: 'one', ...step }] }} {...(host ? { host } : {})} />);
   fireEvent.click(screen.getAllByRole('button', { name: /one/ }).find(button => button.hasAttribute('aria-expanded'))!);
 };
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -145,12 +148,13 @@ describe('a pull request step', () => {
 
   it('takes its URL from a link, a parameter or an earlier step', () => {
     open({ kind: 'pull_request', url: 'https://x/pull/1' }, { params: { properties: { pr: { type: 'object', properties: { url: { type: 'string' } } } } } });
-    expect(screen.getByRole<HTMLButtonElement>('radio', { name: 'Earlier step' }).disabled).toBe(true);
+    expect(screen.queryByRole('radio', { name: 'Earlier step' })).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Parameter' }));
     expect(steps()[0]!.url).toEqual({ $cel: 'params.pr.url' });
     const second = { id: 'b', kind: 'pull_request' };
     expect(stepUrls({ steps: [{ id: 'a', kind: 'pull_request' }, second] }, second)).toEqual([{ label: 'a', cel: 'a.pr.url' }]);
     expect(ruledOut({ type: 'object' }, {})).toEqual([]);
+    expect(ruledOut({ allOf: [{ properties: { background: { const: false }, action: {} } }] } as never, {})).toEqual(['background']);
   });
 });
 
@@ -162,8 +166,101 @@ describe('services', () => {
     type('Command', './server');
     fireEvent.click(screen.getByRole('radio', { name: 'Port opens' }));
     type('Service name', 'api');
+    expect(steps()[0]!.services).toBeUndefined();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add service' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(steps()[0]!.services).toEqual({ api: { exec: './server', ready: { tcp: '127.0.0.1:{{.port}}' } } });
     expect([screen.queryByLabelText('Version'), screen.getByRole('button', { name: 'More settings' }).getAttribute('aria-expanded')]).toEqual([null, 'false']);
+  });
+});
+
+describe('a test step', () => {
+  it('has its working directory first, a slider for a number, and a time for what it counts changes from', () => {
+    open({ kind: 'test', retry: { attempts: 30 } });
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: /^Working directory/ }).placeholder).toBe('The root of the repository');
+    fireEvent.click(screen.getByRole('tab', { name: 'Selection' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Time ago' }));
+    expect(steps()[0]!.since).toBe('HEAD@{1.day.ago}');
+    type('How long ago', '3');
+    fireEvent.click(screen.getByRole('radio', { name: 'hours' }));
+    expect(steps()[0]!.since).toBe('HEAD@{3.hours.ago}');
+    fireEvent.click(screen.getByRole('radio', { name: 'Git ref' }));
+    expect(steps()[0]!.since).toBeUndefined();
+    fireEvent.click(screen.getByRole('tab', { name: /^Flow/ }));
+    expect([screen.getByLabelText<HTMLInputElement>('attempts').value, screen.getByLabelText<HTMLInputElement>('attempts slider').value]).toEqual(['30', '20']);
+    type('attempts slider', '4');
+    expect(steps()[0]!.retry).toEqual({ attempts: 4 });
+    type('attempts', '0');
+    expect([steps()[0]!.retry, screen.getByLabelText('attempts').getAttribute('aria-invalid')]).toEqual([{ attempts: 4 }, 'true']);
+    type('attempts', '');
+    expect(steps()[0]!.retry ?? {}).toEqual({});
+  });
+});
+
+describe('ready-made services', () => {
+  it('are picked from the catalog, one that is not in it by name, and going back keeps the file as it was', () => {
+    open({ kind: 'services' });
+    press('Add service');
+    fireEvent.click(screen.getByText('Ready-made service'));
+    type('Search services', 'redis');
+    expect(screen.queryByText('Postgres')).toBeNull();
+    press('Use “redis”');
+    expect(screen.getByLabelText<HTMLInputElement>('Service name').value).toBe('redis');
+    press('Previous');
+    fireEvent.click(screen.getByText('Postgres'));
+    press('More settings');
+    fireEvent.click(screen.getByRole('radio', { name: 'Docker' }));
+    expect(steps()[0]!.services).toBeUndefined();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add service' }));
+    expect(steps()[0]!.services).toEqual({ postgres: { deps: 'postgres', runtime: 'docker' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Automatic' }));
+    expect(steps()[0]!.services).toEqual({ postgres: { deps: 'postgres' } });
+  });
+});
+
+describe('hooks', () => {
+  it('pick their steps and names from the file itself', async () => {
+    open({ kind: 'test', hooks: [{ kind: 'github', on: { steps: [] } }] }, { hooks: [{ kind: 'github', name: 'summary' }] }, { results: [], loadOptions: () => Promise.reject(new Error('not asked')) });
+    fireEvent.click(screen.getByRole('tab', { name: /^Flow/ }));
+    if (!screen.queryByRole('combobox', { name: 'name' })) fireEvent.click(screen.getByRole('button', { name: 'Item 1' }));
+    expect(screen.getByRole('switch', { name: 'enabled' }).getAttribute('aria-checked')).toBe('true');
+    const pick = screen.getByRole('combobox', { name: 'name' });
+    fireEvent.focus(pick);
+    fireEvent.click(pick);
+    fireEvent.mouseDown(await screen.findByText('summary'));
+    expect(steps()[0]!.hooks).toEqual([{ kind: 'github', on: { steps: [] }, name: 'summary' }]);
+  });
+});
+
+describe('fields the server can list', () => {
+  const asked: unknown[] = [];
+  const host = (answer: Record<string, unknown[]>): FixtureEditorHost => ({ results: [], loadOptions: async request => { asked.push(request); return (answer[request.field] ?? []) as never; } });
+
+  it('are asked for when first used, and add a test to those already focused', async () => {
+    asked.length = 0;
+    open({ kind: 'test', paths: ['./a'], focus: '^TestOne$' }, {}, host({ tests: [{ value: '^TestTwo$', label: 'TestTwo' }] }));
+    expect(asked).toEqual([]);
+    const pick = screen.getByRole('combobox', { name: 'Add a test' });
+    fireEvent.focus(pick);
+    fireEvent.click(pick);
+    fireEvent.mouseDown(await screen.findByText('TestTwo'));
+    expect(asked[0]).toEqual({ field: 'tests', step: { paths: ['./a'] }, env: {} });
+    expect(steps()[0]!.focus).toBe('^TestOne$|^TestTwo$');
+  });
+
+  it('say when there is nothing to pick, and show params no agent describes as they are', async () => {
+    open({ kind: 'telltale', agent: 'api', operation: 'gc', params: { source: 'x' } }, {}, host({}));
+    fireEvent.focus(screen.getByRole('combobox', { name: 'agent' }));
+    await screen.findByText('Nothing to pick from: no agent is connected');
+    expect(JSON.parse(screen.getByLabelText<HTMLTextAreaElement>('params').value)).toEqual({ source: 'x' });
+  });
+
+  it('describe the params of the Telltale operation picked, on the server the file names', async () => {
+    asked.length = 0;
+    open({ kind: 'telltale', agent: 'api', operation: 'gc' }, { env: { TELLTALE_URL: 'http://t' } }, host({ operations: [{ value: 'gc', label: 'gc', schema: { type: 'object', properties: { full: { type: 'string', title: 'Full' } } } }] }));
+    fireEvent.change(await screen.findByLabelText('Full'), { target: { value: 'yes' } });
+    expect(asked[0]).toEqual({ field: 'operations', step: { agent: 'api' }, env: { TELLTALE_URL: 'http://t' } });
+    expect(steps()[0]!.params).toEqual({ full: 'yes' });
   });
 });
 

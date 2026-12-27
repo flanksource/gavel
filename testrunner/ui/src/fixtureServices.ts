@@ -2,6 +2,9 @@ import type { JsonSchemaObject, JsonSchemaProperty } from '@flanksource/clicky-u
 
 type Values = Record<string, unknown>;
 
+/** An optional choice of a few names, with one for leaving it to gavel. */
+export const SEGMENTS_FORMAT = 'fixture-segments';
+
 /** One sort of service: what to ask for first, and what most leave out. */
 export interface ServiceType {
   /** The entry's key that makes it one. */
@@ -59,6 +62,7 @@ export function serviceFields(entry: JsonSchemaProperty, type: ServiceType, keys
   const properties = Object.fromEntries(keys.flatMap(key => {
     const field = entry.properties?.[key];
     if (!field) return [];
+    if (key === 'runtime') return [[key, { ...field, format: SEGMENTS_FORMAT }]];
     return [[key, type.id === 'deps' && key === 'wait' ? { ...field, properties: { timeout: field.properties!.timeout! } } : field]];
   }));
   return { type: 'object', properties, 'x-order': [...keys] } as JsonSchemaObject;

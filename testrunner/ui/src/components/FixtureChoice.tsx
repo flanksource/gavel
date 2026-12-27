@@ -53,6 +53,14 @@ export function ChoiceField({ field, value, onChange, fieldId, readOnly, lookupF
   );
 }
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The names of an optional enum as segments, after one that leaves it out. */
+export function SegmentsField({ field, value, onChange, readOnly }: FieldTypeProps) {
+  const options = ['', ...(field.schema.enum ?? []).map(String)].map(id => ({ id, label: id === '' ? 'Automatic' : capital(id), disabled: readOnly }));
+  return <div><SegmentedControl aria-label={field.label} size="sm" wrap value={String(value ?? '')} options={options} onChange={next => onChange(next === '' ? undefined : next)} /></div>;
+}
+
 function Settings({ id, spec, value, onChange, readOnly, lookupFetcher }: {
   id: string; spec: JsonSchemaProperty; value: Values; onChange: (value: Values) => void; readOnly: boolean; lookupFetcher?: LookupFetcher | undefined;
 }) {
