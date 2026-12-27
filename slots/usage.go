@@ -3,6 +3,7 @@ package slots
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
@@ -79,8 +80,8 @@ type cpuTime struct{ used, total float64 }
 
 func (c container) cpuTime(ctx context.Context, cpus int) (cpuTime, error) {
 	if c.CPUGroup != "" {
-		used, err := cgroupCPUTime(c.CPUGroup)
-		return cpuTime{used: used.Seconds(), total: time.Since(processStart).Seconds() * c.cpuCapacity(cpus)}, err
+		used, err := cgroupCPUSeconds(os.DirFS("/"), c.CPUGroup)
+		return cpuTime{used: used, total: time.Since(processStart).Seconds() * c.cpuCapacity(cpus)}, err
 	}
 	times, err := cpu.TimesWithContext(ctx, false)
 	if err != nil {
