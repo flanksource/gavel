@@ -4,7 +4,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"time"
 )
 
 func hostContainerLimits(hostMemory uint64) (container, error) {
@@ -38,7 +37,8 @@ func containerLimits(root fs.FS, hostMemory uint64) (container, error) {
 	return limits, nil
 }
 
-func cgroupCPUTime(group string) (time.Duration, error) {
-	stat, err := readCounters(os.DirFS("/"), path.Join(group, "cpu.stat"), "usage_usec")
-	return time.Duration(stat["usage_usec"]) * time.Microsecond, err
+// cgroupCPUSeconds is the CPU time group used so far, a float as its counter can exceed a time.Duration.
+func cgroupCPUSeconds(root fs.FS, group string) (float64, error) {
+	stat, err := readCounters(root, path.Join(group, "cpu.stat"), "usage_usec")
+	return float64(stat["usage_usec"]) / 1e6, err
 }

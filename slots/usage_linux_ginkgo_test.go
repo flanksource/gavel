@@ -64,6 +64,15 @@ var _ = Describe("Usage of a limited container", func() {
 		Expect(limits).To(Equal(container{}))
 	})
 
+	DescribeTable("reads a group's CPU time in seconds", func(usec string, want float64) {
+		used, err := cgroupCPUSeconds(files(map[string]string{"sys/fs/cgroup/cpu.stat": "usage_usec " + usec + "\n"}), "sys/fs/cgroup")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(used).To(Equal(want))
+	},
+		Entry("in fractions", "1500000", 1.5),
+		Entry("above what a signed counter holds", "18446744073709551615", 18446744073709.551615),
+	)
+
 	It("refuses a malformed limit", func() {
 		_, err := containerLimits(files(map[string]string{"sys/fs/cgroup/runner/memory.max": "lots\n"}), 64000)
 		Expect(err).To(MatchError(ContainSubstring("sys/fs/cgroup/runner/memory.max")))
