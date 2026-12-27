@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"runtime"
@@ -20,30 +21,40 @@ func EffectiveCPUs() (int, error) {
 	}
 	cores := runtime.NumCPU()
 	for _, group := range groups {
-		name := path.Join(group, "cpu.max")
-		data, err := fs.ReadFile(root, name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		quota, limited, err := readCPUQuota(root, group)
 		if err != nil {
 			return 0, err
 		}
-		values := strings.Fields(string(data))
-		if len(values) != 2 {
-			return 0, fmt.Errorf("%s: expected CPU quota and period", name)
+		if limited {
+			cores = int(math.Ceil(min(float64(cores), quota)))
 		}
-		if values[0] == "max" {
-			continue
-		}
-		quota, quotaErr := strconv.ParseUint(values[0], 10, 64)
-		period, periodErr := strconv.ParseUint(values[1], 10, 64)
-		if quotaErr != nil || periodErr != nil || quota == 0 || period == 0 {
-			return 0, fmt.Errorf("%s: invalid CPU quota %q", name, strings.TrimSpace(string(data)))
-		}
-		rounded := 1 + (quota-1)/period
-		cores = int(min(uint64(cores), rounded))
 	}
 	return cores, nil
+}
+
+// readCPUQuota is how many CPUs, in fractions, a cgroup may use; limited is false without a quota.
+func readCPUQuota(root fs.FS, group string) (cpus float64, limited bool, err error) {
+	name := path.Join(group, "cpu.max")
+	data, err := fs.ReadFile(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	values := strings.Fields(string(data))
+	if len(values) != 2 {
+		return 0, false, fmt.Errorf("%s: expected CPU quota and period", name)
+	}
+	if values[0] == "max" {
+		return 0, false, nil
+	}
+	quota, quotaErr := strconv.ParseUint(values[0], 10, 64)
+	period, periodErr := strconv.ParseUint(values[1], 10, 64)
+	if quotaErr != nil || periodErr != nil || quota == 0 || period == 0 {
+		return 0, false, fmt.Errorf("%s: invalid CPU quota %q", name, strings.TrimSpace(string(data)))
+	}
+	return float64(quota) / float64(period), true, nil
 }
 
 func sampleHost(ctx context.Context) (pressureSample, error) {

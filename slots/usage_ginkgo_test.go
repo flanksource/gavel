@@ -33,6 +33,14 @@ var _ = Describe("SampleUsage", func() {
 		Expect(usage.MemoryUsed).To(And(BeNumerically(">", 0), BeNumerically("<=", usage.Memory)))
 	})
 
+	DescribeTable("takes a container's CPU use as a share of", func(quota float64, cpus int, want float64) {
+		Expect(container{CPUGroup: "runner", CPUQuota: quota}.cpuCapacity(cpus)).To(Equal(want))
+	},
+		Entry("half a CPU", 0.5, 1, 0.5),
+		Entry("one and a half CPUs", 1.5, 2, 1.5),
+		Entry("the machine when the quota is above it", 8.0, 4, 4.0),
+	)
+
 	It("stops when its caller does", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
