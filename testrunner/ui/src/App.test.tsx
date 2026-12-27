@@ -204,6 +204,19 @@ describe('App', () => {
       expect(written).toEqual(copied);
     });
 
+    it('names the test cell when it asks for a command', async () => {
+      const cells = (children: Test[]) => snapshot({ tests: ['DB=a', 'DB=b'].map(cell => ({ name: cell, cell, children: [{ name: 'purge.fixture.yaml', framework: 'fixture', file: fixtureFile, children }] })) });
+      const query = new URLSearchParams({ fixture: fixtureFile, from_step: 'stage', cell: 'DB=b' });
+      serve(cells([fixtureStep('seed'), fixtureStep('stage')]), { [`GET /api/rerun/command?${query}`]: () => new Response('no command reruns a fixture in its test cell\n', { status: 501 }) });
+      open('/');
+      fireEvent.click((await screen.findAllByText('stage'))[1]!);
+
+      fireEvent.click(within(await detailHeader()).getByRole('button', { name: /More ways to rerun/ }));
+      fireEvent.click(await screen.findByText('Copy rerun command'));
+
+      await waitFor(() => expect(screen.getByText(/Cannot copy the rerun command: no command reruns a fixture in its test cell/)).toBeTruthy());
+    });
+
     it.each([
       ['a node that is not a fixture step', fixtureRun([fixtureStep('seed'), fixtureStep('plain', { framework: 'go test' })]), 'plain'],
       ['a fixture node without a step id', fixtureRun([fixtureStep('seed'), fixtureStep('stage', { detail: { step: { kind: 'exec' } } })]), 'stage'],

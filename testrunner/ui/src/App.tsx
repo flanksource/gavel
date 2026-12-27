@@ -454,7 +454,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
 
   const onCopyRerunCommand = useCallback(async (node: Test, stepId: string) => {
     try {
-      await copyText(await run.rerunCommand(node.file ?? '', stepId));
+      await copyText(await run.rerunCommand(node.file ?? '', stepId, node.cell));
       say('Rerun command copied');
     } catch (e: unknown) {
       say(`Cannot copy the rerun command: ${e instanceof Error ? e.message : String(e)}`);
