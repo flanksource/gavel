@@ -14,6 +14,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/flanksource/gavel/internal/safefs"
 )
 
 var _ = Describe("Slots daemon protocol", func() {
@@ -75,12 +77,13 @@ var _ = Describe("Slots daemon protocol", func() {
 			cache string
 			ended chan error
 		)
+		remove := func() error { return safefs.SafeRemove(cache, safefs.RemoveContext{AllowedRoot: "/tmp"}) }
 		BeforeEach(func(ctx SpecContext) {
 			var err error
 			// A socket's path has to be short.
 			cache, err = os.MkdirTemp("/tmp", "slots")
 			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(os.RemoveAll, cache)
+			DeferCleanup(remove)
 			serving, stop := context.WithCancel(context.Background())
 			DeferCleanup(stop)
 			ended = make(chan error, 1)
@@ -90,7 +93,7 @@ var _ = Describe("Slots daemon protocol", func() {
 		})
 
 		It("is gone, exits, since nobody can reach it", func() {
-			Expect(os.RemoveAll(cache)).To(Succeed())
+			Expect(remove()).To(Succeed())
 			Eventually(ended).Should(Receive(BeNil()))
 		})
 
