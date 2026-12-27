@@ -81,7 +81,7 @@ func (r *Runner) addDocumentTasks(group task.TypedGroup[FixtureResult], parent c
 	byNode := map[*FixtureNode]queuedFixture{}
 	rebuild := map[*documentRun]bool{}
 	for _, doc := range docs {
-		doc.scope = NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{doc.node}), r.fileTraceEnv(file)))
+		doc.scope = NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{doc.node}), r.options.ProcessRuntime.Env, r.fileTraceEnv(file)))
 		doc.scope.recordsFile = nodeFile(file) + "#" + doc.name
 		if resume := r.options.Resume; resume != nil {
 			for _, need := range doc.needs {
@@ -172,7 +172,7 @@ func (r *Runner) queueFixture(group task.TypedGroup[FixtureResult], parent conte
 // newFileScope is the StepScope file's steps share, its record store named
 // after the file.
 func (r *Runner) newFileScope(file *FixtureNode) *StepScope {
-	scope := NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{file}), r.fileTraceEnv(file)))
+	scope := NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{file}), r.options.ProcessRuntime.Env, r.fileTraceEnv(file)))
 	scope.recordsFile = nodeFile(file)
 	return scope
 }
