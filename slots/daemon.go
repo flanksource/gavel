@@ -1,11 +1,13 @@
 package slots
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/signal"
@@ -105,6 +107,9 @@ type DaemonOptions struct {
 	Cache string
 	// Stdio serves one session over stdin and stdout instead of the socket.
 	Stdio bool
+	// CheckSocket is how often the daemon looks whether its socket is still there,
+	// or 0 for every 30 seconds.
+	CheckSocket time.Duration
 }
 
 // DaemonSocket is where the machine's slots daemon for cache listens.
@@ -142,10 +147,22 @@ func ServeDaemon(ctx context.Context, opts DaemonOptions) error {
 	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove stale slots daemon socket: %w", err)
 	}
-	listener, err := net.Listen("unix", socket)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		return fmt.Errorf("listen on slots daemon socket: %w", err)
 	}
+	own, err := os.Lstat(socket)
+	if err != nil {
+		return errors.Join(fmt.Errorf("read slots daemon socket: %w", err), listener.Close())
+	}
+	ctx, unreachable := context.WithCancel(ctx)
+	defer unreachable()
+	go watchSocket(ctx, socket, own, cmp.Or(opts.CheckSocket, 30*time.Second), func() {
+		logger.Infof("Slots daemon %d exits: %s is gone", os.Getpid(), socket)
+		// Another daemon may have a socket there now.
+		listener.SetUnlinkOnClose(false)
+		unreachable()
+	})
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stop()
 	defer func() { _ = listener.Close() }()
@@ -164,6 +181,26 @@ func ServeDaemon(ctx context.Context, opts DaemonOptions) error {
 				logger.Warnf("Slots daemon client: %v", err)
 			}
 		}()
+	}
+}
+
+// watchSocket calls gone once path is no longer the socket that a daemon listens
+// on. Nobody can reach the daemon then, so it has no reason to run: its directory
+// was a temporary one, or another daemon has taken its place.
+func watchSocket(ctx context.Context, path string, own os.FileInfo, every time.Duration, gone func()) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		now, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !os.SameFile(own, now) {
+			gone()
+			return
+		}
 	}
 }
 
