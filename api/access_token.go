@@ -69,6 +69,12 @@ func (v *AccessTokenVerifier) Verify(ctx context.Context, raw string) (string, e
 	if typ, _ := token.Header["typ"].(string); typ != accessTokenType {
 		return "", invalidToken("not an OAuth access token (typ %q)", typ)
 	}
+	return v.verifyClaims(ctx, raw, claims)
+}
+
+// verifyClaims checks the client and revocation status after signature, issuer,
+// lifetime and access token type have been verified.
+func (v *AccessTokenVerifier) verifyClaims(ctx context.Context, raw string, claims *accessTokenClaims) (string, error) {
 	if claims.ClientID == "" || !slices.Contains(v.clients, claims.ClientID) && !slices.Contains(v.clients, AnyClient) {
 		return "", invalidToken("access token was issued to OAuth client %q, not %q", claims.ClientID, strings.Join(v.clients, ", "))
 	}

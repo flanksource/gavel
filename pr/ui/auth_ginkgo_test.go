@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 
 	"github.com/flanksource/commons-db/dbtest"
@@ -96,6 +97,29 @@ func withSessionCookie(req *http.Request, token string) *http.Request {
 	return req
 }
 
+var _ = Describe("dashboard bearer verification", func() {
+	It("rejects invalid session and OAuth signatures before contacting the Clerk backend", func(ctx SpecContext) {
+		clerk := clerktest.New(GinkgoT(), "cli", clerktest.User{ID: "user_ada"})
+		jwks := api.NewJWKSCache(clerk.URL+"/.well-known/jwks.json", clerk.Client(), time.Minute)
+		backend := api.ClerkOrganizations{SecretKey: clerktest.SecretKey, HTTPClient: clerk.BackendClient()}
+		auth := Authenticator{
+			Session: api.SessionVerifier{Issuer: clerk.URL, AuthorizedParties: []string{authPublicURL}, JWKS: jwks},
+			Access:  api.NewAccessTokenVerifier(clerk.URL, "cli", jwks, backend, time.Minute),
+		}
+		expiry := time.Now().Add(time.Hour)
+		for _, raw := range []string{clerk.SessionToken(authPublicURL, expiry), clerk.AccessToken(expiry)} {
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/config", nil)
+			req.Header.Set("Authorization", "Bearer "+raw[:strings.LastIndexByte(raw, '.')+1]+"AAAA")
+			identity, failure := auth.verify(req)
+			Expect(identity).To(BeZero())
+			Expect(failure).NotTo(BeNil())
+			Expect(failure.status).To(Equal(http.StatusUnauthorized))
+			Expect(failure.message).To(ContainSubstring("signature"))
+		}
+		Expect(clerk.BackendRequests()).To(BeEmpty())
+	})
+})
+
 var _ = Describe("hosted auth middleware", func() {
 	var f authFixture
 	BeforeEach(func() { f = newAuthFixture() })
@@ -159,6 +183,14 @@ var _ = Describe("hosted auth middleware", func() {
 		code, message := authError(rec)
 		Expect(code).To(Equal("no_active_org"))
 		Expect(message).To(ContainSubstring("choose an organization"))
+	})
+
+	It("rejects an OAuth access token in the browser session cookie", func() {
+		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		req.Header.Set("X-Gavel-Org", "beta")
+		rec := f.serve(withSessionCookie(req, f.clerk.AccessToken(time.Now().Add(time.Hour))))
+		Expect(rec.Code).To(Equal(http.StatusUnauthorized))
+		Expect(f.scopes).To(BeEmpty())
 	})
 
 	It("scopes a CLI access token to the org it names, and refuses another", func() {
