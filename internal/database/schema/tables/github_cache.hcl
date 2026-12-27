@@ -10,6 +10,12 @@ table "workflow_run_caches" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "workflow_run_caches_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   foreign_key "workflow_run_caches_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -66,6 +72,12 @@ table "job_log_caches" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "job_log_caches_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   foreign_key "job_log_caches_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -107,6 +119,12 @@ table "workflow_def_caches" {
     null    = false
     type    = uuid
     default = local.org_default
+  }
+  foreign_key "workflow_def_caches_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
   }
   foreign_key "workflow_def_caches_user_id_fkey" {
     columns = [column.user_id]
@@ -161,6 +179,12 @@ table "seen_prs" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "seen_prs_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   foreign_key "seen_prs_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -203,6 +227,12 @@ table "pull_requests" {
     null    = false
     type    = uuid
     default = local.org_default
+  }
+  foreign_key "pull_requests_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
   }
   foreign_key "pull_requests_user_id_fkey" {
     columns = [column.user_id]
@@ -321,6 +351,12 @@ table "test_run_caches" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "test_run_caches_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   foreign_key "test_run_caches_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -427,6 +463,12 @@ table "test_run_cursors" {
     null    = false
     type    = uuid
     default = local.org_default
+  }
+  foreign_key "test_run_cursors_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
   }
   foreign_key "test_run_cursors_user_id_fkey" {
     columns = [column.user_id]

@@ -10,6 +10,12 @@ table "file_scans" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "file_scans_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   foreign_key "file_scans_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -45,6 +51,12 @@ table "violations" {
     null    = false
     type    = uuid
     default = local.org_default
+  }
+  foreign_key "violations_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
   }
   column "id" {
     null = false
@@ -121,6 +133,12 @@ table "linter_executions" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "linter_executions_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   foreign_key "linter_executions_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -178,6 +196,12 @@ table "debounce_metadata" {
     null    = false
     type    = uuid
     default = local.org_default
+  }
+  foreign_key "debounce_metadata_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
   }
   foreign_key "debounce_metadata_user_id_fkey" {
     columns = [column.user_id]

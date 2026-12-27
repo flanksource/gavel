@@ -1,11 +1,9 @@
 package database
 
 import (
-	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestIdentitySchemaBundle(t *testing.T) {
@@ -37,24 +35,12 @@ func TestIdentitySchemaBundle(t *testing.T) {
 	cache := readEmbeddedSchemaFile(t, "schema/tables/github_cache.hcl")
 	assert.NotContains(t, cache, "http_cache_entries")
 	assert.Contains(t, cache, "workflow_run_caches_user_id_fkey")
-	assert.NotContains(t, cache, "_org_id_fkey", "org FKs on existing tables are installed by 151_tenancy_local_org.sql")
 }
 
 func TestTenancySchemaBundle(t *testing.T) {
-	localOrg := readEmbeddedSchemaFile(t, "schema/scripts/151_tenancy_local_org.sql")
-	assert.Contains(t, localOrg, "-- phase: post")
 	seed := readEmbeddedSchemaFile(t, "schema/scripts/150_local/150_seed_local_org.sql")
+	assert.Contains(t, seed, "-- phase: post")
 	assert.Contains(t, seed, "'00000000-0000-0000-0000-000000000001', 'local', 'local', 'local', 'Local'")
-
-	list := regexp.MustCompile(`(?s)FOREACH tbl IN ARRAY ARRAY\[(.*?)\]`).FindStringSubmatch(localOrg)
-	require.Len(t, list, 2, "151 lists its tables in one FOREACH array")
-	tables := regexp.MustCompile(`'(\w+)'`).FindAllStringSubmatch(list[1], -1)
-	require.NotEmpty(t, tables)
-	for _, table := range tables {
-		// Atlas drops constraints it inspects but the HCL doesn't declare, so each
-		// SQL-installed FK must be excluded or it churns on every migration.
-		assert.Contains(t, schemaExclusions, table[1]+"."+table[1]+"_org_id_fkey")
-	}
 
 	tenancy := readEmbeddedSchemaFile(t, "schema/tables/tenancy.hcl")
 	for _, name := range []string{"org_memberships", "user_ssh_keys", "repos", "github_installations", "org_settings", "org_model_keys", "org_budgets", "sandbox_runs"} {

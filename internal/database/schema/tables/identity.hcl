@@ -161,6 +161,12 @@ table "session_owners" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "session_owners_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   # The sandbox run whose transcript the session is, so its calls spend the model keys the run
   # started with; NULL for sessions not of a run.
   column "run_id" {
@@ -200,6 +206,12 @@ table "api_token_owners" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "api_token_owners_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   primary_key { columns = [column.token_id] }
   foreign_key "api_token_owners_user_id_fkey" {
     columns = [column.user_id]
@@ -226,6 +238,12 @@ table "runtime_profile_owners" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "runtime_profile_owners_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   primary_key { columns = [column.profile_id] }
   foreign_key "runtime_profile_owners_user_id_fkey" {
     columns = [column.user_id]
@@ -251,6 +269,12 @@ table "runtime_preset_owners" {
     null    = false
     type    = uuid
     default = local.org_default
+  }
+  foreign_key "runtime_preset_owners_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
   }
   primary_key { columns = [column.preset_id] }
   foreign_key "runtime_preset_owners_user_id_fkey" {

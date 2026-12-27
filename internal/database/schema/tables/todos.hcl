@@ -10,6 +10,12 @@ table "todo_workspaces" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "todo_workspaces_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   foreign_key "todo_workspaces_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -124,6 +130,12 @@ table "todo_labels" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "todo_labels_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   column "updated_by_user_id" {
     null = true
     type = uuid
@@ -215,6 +227,16 @@ table "todo_labels" {
 
 table "todo_issues" {
   schema = schema.public
+
+  # Rows are updated in place: on every status, label and body edit.
+  # The table stays too small for autovacuum's default 20% threshold, and
+  # without free room in a page each rewrite moves the row to another one.
+  storage_params {
+    fillfactor                      = 70
+    autovacuum_vacuum_scale_factor  = 0.02
+    autovacuum_analyze_scale_factor = 0.02
+    autovacuum_vacuum_cost_delay    = 0
+  }
 
   # Organization ownership is inherited from workspace_id.
   column "created_by_user_id" {
@@ -685,6 +707,16 @@ table "todo_issue_events" {
 table "todo_issue_prompt_runs" {
   schema = schema.public
 
+  # Rows are updated in place: by every ownership heartbeat while a run is in flight.
+  # The table stays too small for autovacuum's default 20% threshold, and
+  # without free room in a page each rewrite moves the row to another one.
+  storage_params {
+    fillfactor                      = 70
+    autovacuum_vacuum_scale_factor  = 0.02
+    autovacuum_analyze_scale_factor = 0.02
+    autovacuum_vacuum_cost_delay    = 0
+  }
+
   column "requested_by_user_id" {
     null = true
     type = uuid
@@ -767,8 +799,9 @@ table "todo_issue_prompt_runs" {
 
   # Lifecycle steps are project-defined data, so only the shape of the name is a
   # database concern. Which names are legal belongs to the lifecycle definition.
-  # Mirrored verbatim by 140_todo_prompt_run_step_open.sql — Atlas never plans a
-  # ModifyCheck for an expression-only change.
+  # 140_todo_prompt_run_step_open.sql installs this same check on every new
+  # database, after the schema. To change the expression, also add a script that
+  # depends on 140 and replaces the check. Editing 140 would run 141 again.
   check "todo_issue_prompt_runs_step_kind_check" {
     expr = "step_kind <> '' AND step_kind = lower(btrim(step_kind))"
   }
