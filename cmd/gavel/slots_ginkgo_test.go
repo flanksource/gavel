@@ -82,10 +82,10 @@ var _ = Describe("gavel slots rows", func() {
 		}
 	})
 	It("renders the host CPU split, memory and swap as bounded bars", func() {
-		host := slots.HostUsage{User: 30, Kernel: 20, Idle: 50, Memory: slots.Usage{Used: 8 << 30, Total: 16 << 30}, Swap: slots.Usage{Used: 1 << 30, Total: 4 << 30}}
+		host := slots.HostUsage{User: 30, Kernel: 20, Idle: 50, Memory: slots.MemoryUsage{Used: 8 << 30, Total: 16 << 30}, Swap: slots.MemoryUsage{Used: 1 << 30, Total: 4 << 30}}
 		rendered := slotUsage(host, 10).String()
 		Expect(rendered).To(And(ContainSubstring("CPU [█████░░░░░]"), ContainSubstring("30.0% user"), ContainSubstring("20.0% kernel"), ContainSubstring("50.0% idle"), ContainSubstring("MEM [█████░░░░░]"), ContainSubstring("SWP [███░░░░░░░]")))
-		host.Swap = slots.Usage{}
+		host.Swap = slots.MemoryUsage{}
 		host.Memory.Err = fmt.Errorf("memory unavailable")
 		Expect(slotUsage(host, 10).String()).To(And(ContainSubstring("SWP no swap"), ContainSubstring("MEM memory unavailable")))
 	})

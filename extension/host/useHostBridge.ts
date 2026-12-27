@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useCommentRailWidth } from "@flanksource/clicky-ui/comments";
 import { sidebarWidth } from "./host-resize";
 import { matchesBookmarkletParent } from "./origin";
@@ -61,6 +61,17 @@ export function useHostBridge() {
   const [error, setError] = useState("");
   const [presentation, setPresentation] = useState<Presentation>("compact");
   const [draftBox, setDraftBox] = useState<DraftBox>();
+  const resize = useEffectEvent((value: unknown) => setWidth(sidebarWidth(value)));
+  const ready = useEffectEvent(() => {
+    try {
+      sendToHost({ type: "ready", width, ...storedPresentation() });
+    } catch (cause) {
+      setError(`The remembered panel layout is invalid, so it was reset: ${cause instanceof Error ? cause.message : String(cause)}`);
+      localStorage.removeItem(MODE_KEY);
+      localStorage.removeItem(HOVER_KEY);
+      sendToHost({ type: "ready", width });
+    }
+  });
   useEffect(() => {
     if (!connection || window.parent === window) {
       setError("Open the grabber by enabling the Gavel extension on this site.");
@@ -90,7 +101,7 @@ export function useHostBridge() {
         } else if (message["type"] === "fab-position") {
           localStorage.setItem("playground.bookmarklet.position", JSON.stringify(parseFabPosition(message)));
         } else if (message["type"] === "sidebar-width") {
-          setWidth(sidebarWidth(message["width"]));
+          resize(message["width"]);
         } else if (message["type"] === "state") {
           setState(parseHostState(message["state"], parentOrigin));
           setAnchors([]);
@@ -110,14 +121,7 @@ export function useHostBridge() {
       }
     };
     window.addEventListener("message", receive);
-    try {
-      sendToHost({ type: "ready", width, ...storedPresentation() });
-    } catch (cause) {
-      setError(`The remembered panel layout is invalid, so it was reset: ${cause instanceof Error ? cause.message : String(cause)}`);
-      localStorage.removeItem(MODE_KEY);
-      localStorage.removeItem(HOVER_KEY);
-      sendToHost({ type: "ready", width });
-    }
+    ready();
     try {
       const stored = localStorage.getItem("playground.bookmarklet.position");
       if (stored) sendToHost({ type: "fab-position", ...JSON.parse(stored) as { x: number; y: number } });

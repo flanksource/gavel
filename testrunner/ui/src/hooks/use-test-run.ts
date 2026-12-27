@@ -237,7 +237,7 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
       es.close();
       if (rerunning.current) recheck = setTimeout(() => setStreamToken((n) => n + 1), RERUN_RECHECK_MS);
     };
-    fetch(`${base}/api/tests`, { headers: { Accept: 'application/json' } })
+    fetch(`${base}/api/tests${details}`, { headers: { Accept: 'application/json' } })
       .then((r) => {
         if (!r.ok) throw new Error(`GET /api/tests: ${r.status}`);
         return r.json();

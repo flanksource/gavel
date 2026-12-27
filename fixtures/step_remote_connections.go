@@ -63,15 +63,6 @@ func (r *remoteStep) hasCredentialFiles(seed *ScopeSeed) bool {
 	return false
 }
 
-func (r *remoteStep) hasCredentialFiles(seed *ScopeSeed) bool {
-	for _, name := range r.credentialVars() {
-		if filepath.IsAbs(seed.Env[name]) {
-			return true
-		}
-	}
-	return false
-}
-
 // rejectLocalAzure fails a remote step under a setup whose Azure connection
 // is prepared on the host: `az login` writes the host's Azure config, which a
 // runner cannot use.

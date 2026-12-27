@@ -509,7 +509,7 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
           <span className="text-muted-foreground mx-1">→</span>
           <BranchLink pr={pr} projects={projects} branch={pr.target} />
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className={stateColor(pr.state, isDraft)}>
             {isDraft ? 'Draft' : pr.state}
           </span>

@@ -39,7 +39,7 @@ func slotUsage(h slots.HostUsage, width int) api.Text {
 	}
 	for _, row := range []struct {
 		label, style string
-		usage        slots.Usage
+		usage        slots.MemoryUsage
 	}{{"MEM ", "text-green-400", h.Memory}, {"SWP ", "text-amber-500", h.Swap}} {
 		t = t.NewLine().Append(row.label, "font-bold")
 		u := row.usage

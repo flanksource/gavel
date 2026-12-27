@@ -23,11 +23,11 @@ require (
 	github.com/flanksource/clicky v1.21.140
 	github.com/flanksource/clicky/aichat v1.21.135
 	github.com/flanksource/clicky/valkey v1.21.135
-	github.com/flanksource/commons v1.67.0
-	github.com/flanksource/commons-db v0.1.157
-	github.com/flanksource/commons-db/cmd/query v0.1.154
-	github.com/flanksource/commons-db/recordstore v0.1.154
-	github.com/flanksource/commons-db/tracing v0.1.154
+	github.com/flanksource/commons v1.67.3
+	github.com/flanksource/commons-db v0.1.171
+	github.com/flanksource/commons-db/cmd/query v0.1.171
+	github.com/flanksource/commons-db/recordstore v0.1.171
+	github.com/flanksource/commons-db/tracing v0.1.171
 	github.com/flanksource/deps v1.0.72
 	github.com/flanksource/deps/start v1.0.72
 	github.com/flanksource/gavel/sdk v0.1.1
@@ -42,7 +42,6 @@ require (
 	github.com/flanksource/telltale/sdk/commonslog v0.0.8
 	github.com/flanksource/telltale/sdk/otel v0.0.8
 	github.com/flanksource/uir v1.17.2
-	github.com/fsnotify/fsevents v0.2.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/ghodss/yaml v1.0.0
 	github.com/gliderlabs/ssh v0.3.8
@@ -211,6 +210,7 @@ require (
 	github.com/flanksource/clicky/cache/swr v1.21.135 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
+	github.com/fsnotify/fsevents v0.2.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/go-faster/city v1.0.1 // indirect

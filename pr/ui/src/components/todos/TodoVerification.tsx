@@ -5,7 +5,7 @@ import type { JsonSchemaObject } from '@flanksource/clicky-ui/components';
 import { FixtureEditor } from '@flanksource/clicky-ui/data';
 import type { FixtureFenceOption, FixtureFenceSchemas } from '@flanksource/clicky-ui/data';
 import { UiBeaker, UiCopy } from '@flanksource/clicky-ui/icons';
-import type { TodoItem, TodoRunOptions, TodoSessionDetailResponse } from '../../types';
+import type { TodoItem, TodoRunOptions, TodoSessionDetailResponse, TodoVerificationFormat } from '../../types';
 import { currentAuthMode, fetchJSON } from '../../query';
 import { todoQuery } from './format';
 import { AcceptanceCriteria } from './AcceptanceCriteria';

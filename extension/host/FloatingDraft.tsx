@@ -12,7 +12,7 @@ import { sendToHost } from "./useHostBridge";
  */
 export function FloatingDraft({ selection, config, onDiscard, box }: { selection: Selection; config: CommentConfig; onDiscard: () => void; box?: DraftBox | undefined }) {
   const ctx = useCommentContext();
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDialogElement>(null);
   const [overlay, setOverlay] = useState(false);
   useEffect(() => {
     document.body.toggleAttribute("data-floating-draft", true);
@@ -42,11 +42,11 @@ export function FloatingDraft({ selection, config, onDiscard, box }: { selection
     };
   }, []);
   return (
-    <div
+    <dialog
       ref={ref}
-      role="dialog"
+      open
       aria-label={`New comment on ${selection.label}`}
-      className="rounded-lg border border-primary/50 bg-card text-foreground"
+      className="static m-0 w-full max-w-none rounded-lg border border-primary/50 bg-card p-0 text-foreground"
       style={overlay && box ? { position: "fixed", left: box.left, top: box.top, width: box.width } : undefined}
     >
       <div className="flex justify-end">
@@ -83,6 +83,6 @@ export function FloatingDraft({ selection, config, onDiscard, box }: { selection
           ctx.focusAnchor(selection.anchor);
         }}
       />
-    </div>
+    </dialog>
   );
 }

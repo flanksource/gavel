@@ -122,6 +122,12 @@ describe("GavelPanel settings card", () => {
     expect(PREVIEW.mock.lastCall?.[0].sessionId).toBe(expected);
   });
 
+  it("previews the new session when the host changes the target", () => {
+    const panel = render(<GavelPanel target={target({ pageSession: "s-page" })} />);
+    panel.rerender(<GavelPanel target={target({ sessionTarget: "global", globalSession: "s-global" })} />);
+    expect(PREVIEW.mock.lastCall?.[0].sessionId).toBe("s-global");
+  });
+
   it("starts the global session through the background worker, not the page's own storage", async () => {
     render(<GavelPanel target={target({ sessionTarget: "global", pageSession: "s-1" })} />);
     openSettings();
