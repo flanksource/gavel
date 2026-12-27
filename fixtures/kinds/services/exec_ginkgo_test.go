@@ -246,6 +246,24 @@ steps:
 		Expect(strings.Fields(string(order))).To(Equal([]string{"slow"}))
 	})
 
+	It("gives a service what its env reads with valueFrom, and leaves it out of the outputs", func() {
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "op"), []byte("#!/bin/sh\nprintf hunter2\n"), 0o700)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		GinkgoT().Setenv("OP_SERVICE_ACCOUNT_TOKEN", "test")
+		step := newStep("stack", fmt.Sprintf(`{"services": {"api": {
+			"exec": "%s --addr 127.0.0.1:{{.port}}",
+			"env": {"UPSTREAM": {"valueFrom": {"onePassword": "op://v/api/key"}}, "PLAIN": "1"},
+			"ready": {"tcp": "127.0.0.1:{{.port}}"}
+		}}}`, svcBin))
+
+		outcome, err := execute(step)
+		Expect(err).NotTo(HaveOccurred())
+		api := entryOutputs(outcome, "api")
+		Expect(api["env"]).To(Equal(map[string]any{"PLAIN": "1"}))
+		Expect(os.ReadFile(api["log"].(string))).To(ContainSubstring("upstream=\"hunter2\""))
+	})
+
 	It("renders later entries against earlier entries' outputs in declaration order", func() {
 		step := newStep("stack", fmt.Sprintf(`{"services": {
 			"zeta": {"exec": "%[1]s --label zeta --addr 127.0.0.1:{{.port}}", "ready": {"tcp": "127.0.0.1:{{.port}}"}},

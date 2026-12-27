@@ -24,6 +24,8 @@ type OutlineReport struct {
 }
 
 type OutlineNode struct {
+	// ID is a typed step's id, which `--from-step` names.
+	ID         string         `json:"id,omitempty"`
 	Name       string         `json:"name"`
 	Type       string         `json:"type"`
 	Kind       string         `json:"kind,omitempty"`
@@ -147,6 +149,9 @@ func buildOutlineNode(node *FixtureNode, report *OutlineReport) *OutlineNode {
 	}
 	if node.Test != nil {
 		out.Kind = OutlineKind(*node.Test)
+		if node.Test.Step != nil {
+			out.ID = node.Test.Step.ID
+		}
 		out.Summary = outlineSummary(*node.Test)
 		out.Children = outlineSyntheticChildren(*node.Test)
 		report.Fixtures++

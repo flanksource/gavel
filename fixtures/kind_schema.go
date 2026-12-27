@@ -57,6 +57,9 @@ func validateConfigSchema(owner, name string, schema, config json.RawMessage) er
 	return nil
 }
 
+// celFormat marks a field holding a CEL expression, which an editor can offer to try.
+const celFormat = "cel"
+
 // HooksSchema is the JSON schema of a `hooks:` list on a document or a step:
 // the envelope keys; every other key is the hook kind's config, validated at
 // load against its StepHook.Schema.
@@ -97,8 +100,8 @@ func WaitPolicySchema() map[string]any {
 		"description": "Poll the step's observable state until a CEL verdict.",
 		"properties": map[string]any{
 			"attempts": map[string]any{"type": "integer", "minimum": 1},
-			"until":    map[string]any{"type": "string", "description": "CEL over the step's outputs (+ env, steps); success when true."},
-			"failWhen": map[string]any{"type": "string", "description": "CEL that ends the wait early, loudly."},
+			"until":    map[string]any{"type": "string", "format": celFormat, "description": "CEL over the step's outputs (+ env, steps); success when true."},
+			"failWhen": map[string]any{"type": "string", "format": celFormat, "description": "CEL that ends the wait early, loudly."},
 			"interval": durationSchema, "backoff": backoffSchema, "jitter": jitterSchema, "timeout": durationSchema,
 		},
 	}
@@ -111,7 +114,7 @@ func RetryPolicySchema() map[string]any {
 		"description": "Re-run Execute while `when` holds over the failed result.",
 		"properties": map[string]any{
 			"attempts": map[string]any{"type": "integer", "minimum": 1},
-			"when":     map[string]any{"type": "string", "description": "CEL over error, exitCode, outputs, status (and the outputs as roots)."},
+			"when":     map[string]any{"type": "string", "format": celFormat, "description": "CEL over error, exitCode, outputs, status (and the outputs as roots)."},
 			"delay":    durationSchema, "backoff": backoffSchema, "jitter": jitterSchema,
 		},
 	}
@@ -151,15 +154,15 @@ func stepEnvelopeProperties(traces map[string]any) map[string]any {
 		"id":              map[string]any{"type": "string", "description": "Step id; later steps read its outputs as steps.<id>."},
 		"name":            map[string]any{"type": "string"},
 		"icon":            map[string]any{"type": "string", "minLength": 1, "description": "Runtime icon name for the step in the execution tree and detail badge."},
-		"if":              map[string]any{"type": "string", "description": "CEL gate over env, steps, needs and earlier steps' outputs by id, or a ${{ }} expression of the registered expression language; false skips the step. After an earlier failure only a status-aware gate runs: one calling always(), failure() or cancelled() (success() is the implicit default)."},
-		"cel":             map[string]any{"type": "string", "description": "CEL verdict over the step's outputs, env and steps."},
+		"if":              map[string]any{"type": "string", "format": celFormat, "description": "CEL gate over env, steps, needs and earlier steps' outputs by id, or a ${{ }} expression of the registered expression language; false skips the step. After an earlier failure only a status-aware gate runs: one calling always(), failure() or cancelled() (success() is the implicit default)."},
+		"cel":             map[string]any{"type": "string", "format": celFormat, "description": "CEL verdict over the step's outputs, env and steps."},
 		"export":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Env vars for later steps: NAME: "{{.outputs.x}}"; "*" exports a map; "" suppresses a kind default.`},
 		"override":        map[string]any{"type": "boolean", "description": "Allow re-exporting a name an earlier step exported."},
 		"background":      map[string]any{"type": "boolean", "description": "Run for the rest of the fixture; the verdict is collected at teardown."},
 		"runsOn":          RunsOnSchema(),
 		"sync":            stepSyncSchema(),
 		"continueOnError": map[string]any{"type": "boolean", "description": "Report this step's failure without skipping the steps after it, which do not depend on it."},
-		"foreach":         map[string]any{"type": "string", "minLength": 1, "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}."},
+		"foreach":         map[string]any{"type": "string", "format": celFormat, "minLength": 1, "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}."},
 		"concurrency":     map[string]any{"type": "integer", "minimum": 1, "description": "How many foreach items run at once (default 1)."},
 		"wait":            WaitPolicySchema(),
 		"retry":           RetryPolicySchema(),
@@ -201,7 +204,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			}
 			props["interval"], props["initialDelay"] = durationSchema, durationSchema
 			props["fresh"] = map[string]any{"type": "boolean"}
-			props["finishWhen"] = map[string]any{"type": "string"}
+			props["finishWhen"] = map[string]any{"type": "string", "format": celFormat}
 			props["records"] = map[string]any{"type": "object", "required": []string{"kind"}, "additionalProperties": false, "properties": map[string]any{"kind": map[string]any{"type": "string", "minLength": 1}}}
 			probe["required"] = append(probe["required"].([]any), "id")
 			if probe["$id"] != nil {
@@ -239,14 +242,14 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			"defaults": defaults,
 			"setup":    map[string]any{"type": "object", "description": "Same as the markdown front-matter setup:."},
 			"params":   map[string]any{"type": "object", "description": "JSON Schema of the run parameters, asked as a leading `params` form step unless --param/--params satisfy it."},
-			"env":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": []string{"string", "number", "boolean"}}},
+			"env":      EnvSchema(),
 			"traces":   traces,
 			"runsOn":   RunsOnSchema(),
 			"include":  IncludeSchema(),
 			"hooks":    HooksSchema(),
 			"id":       map[string]any{"type": "string", "minLength": 1, "description": "Document id: other documents name it in needs: and read needs.<id>.result and needs.<id>.outputs. Declaring id, needs, if, outputs or group on any document runs the file as a DAG: a scope per document, documents side by side once their needs are done (gavel fixtures <file> only)."},
 			"needs":    map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "description": "Ids of the documents that must finish first. The document is skipped when any did not succeed, unless its if: is status-aware (always(), failure())."},
-			"if":       map[string]any{"type": "string", "description": "Gate of the whole document: CEL over env and needs, with success(), failure(), always() and cancelled(); or a ${{ }} expression of the registered expression language. False skips every step."},
+			"if":       map[string]any{"type": "string", "format": celFormat, "description": "Gate of the whole document: CEL over env and needs, with success(), failure(), always() and cancelled(); or a ${{ }} expression of the registered expression language. False skips every step."},
 			"outputs":  map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Values rendered when the document ends — Go templates over its steps ({{.steps.build.version}}) or ${{ }} expressions — read by dependents as needs.<id>.outputs.<name>."},
 			"group": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name"}, "description": "Schedules documents together, as a matrix's cells; every member declares the same group.",
 				"properties": map[string]any{

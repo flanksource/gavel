@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/processruntime"
+	ghodss "github.com/ghodss/yaml"
 )
 
 // The kinds this package owns: every markdown fence/row lowers to one of them,
@@ -203,9 +204,9 @@ var execSchema = json.RawMessage(`{
     "cleanup": {"type": "string", "description": "Shell script run with bash -c at fixture teardown, on every exit path once this step ran (passed or failed), with the step's env and cwd. A non-zero exit fails the teardown."},
     "exec": {"type": "string", "description": "Executable to run."},
     "args": {"type": "array", "items": {"oneOf": ` + execTextInputs + `}},
-    "env": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
+    "env": ` + fixtures.EnvSchemaJSON + `,
     "cwd": {"type": "string"},
-    "terminal": {"type": "string", "enum": ["", "pty"]},
+    "terminal": {"type": "string", "enum": ["", "pty"], "description": "pty runs the command in a pseudo-terminal, as a person would, for programs that draw or prompt. Its stdout and stderr become one stream, and stdin cannot be set: script what is typed with input."},
     "input": {
       "type": "array",
       "description": "Script a terminal: pty session. Each item waits until expect appears in the output (ANSI stripped, after the previous match), then types send followed by keys.",
@@ -274,11 +275,30 @@ func (k runnerKind) Schema() json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"type": "object", "description": "Options of `+"`gavel %s`"+`, as the YAML keys of a `+"`yaml %s`"+` fence; see gavel fixtures --schema for the full option set."}`, k.name, k.name))
 }
 
+// runnerConfig is a runner step's options without what its runtime.env reads
+// from elsewhere, which its processes get from the step.
+func runnerConfig(config string) (string, error) {
+	if !strings.Contains(config, "valueFrom") {
+		return config, nil
+	}
+	encoded, err := ghodss.YAMLToJSON([]byte(config))
+	if err != nil {
+		return "", err
+	}
+	literal, err := fixtures.WithoutEnvReferences(encoded)
+	return string(literal), err
+}
+
 func (k runnerKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {
 	test := step.Test
 	if test.RunnerStep == nil {
 		test.RunnerStep = &fixtures.RunnerStepSpec{Kind: k.name, Config: string(step.Spec.Config)}
 	}
+	config, err := runnerConfig(test.RunnerStep.Config)
+	if err != nil {
+		return fixtures.StepOutcome{}, fmt.Errorf("%s step %q: %w", k.name, step.Spec.ID, err)
+	}
+	test.RunnerStep = &fixtures.RunnerStepSpec{Kind: test.RunnerStep.Kind, Config: config}
 	opts := step.Opts
 	opts.Context = ctx
 	opts.Progress = step.Progress

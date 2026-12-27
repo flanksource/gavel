@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   FixtureEditConflict,
+  copyName,
+  documentStep,
+  editableFixture,
   editorSchema,
   fetchFixtureListing,
+  findStep,
   fixtureFolders,
   fixtureTree,
+  hasFixtureResults,
   saveFixture,
+  stepKey,
   type FixtureEditFile,
   type FixtureTreeNode,
 } from './fixture-edit';
@@ -53,6 +59,35 @@ describe('fixture editor helpers', () => {
       ['folder', '.', ['a.fixture.yaml']],
       ['folder', 'x', ['b.fixture.yaml']],
     ]);
+  });
+
+  it('names a step by its id, or its place when it has none', () => {
+    const steps = [{ id: 'build', name: 'Build', type: 'test', depth: 0 }, { name: 'untitled', type: 'test', depth: 0 }];
+    expect([stepKey(steps, 0), stepKey(steps, 1), findStep(steps, 'build'), findStep(steps, '2'), findStep(steps, '3'), findStep(steps, 'gone')])
+      .toEqual(['build', '2', 0, 1, -1, -1]);
+  });
+
+  it('finds a step\'s place in the document past monitors, and none for nested steps', () => {
+    const steps = [
+      { name: 'watch', type: 'monitor', depth: 0 }, { name: 'one', type: 'test', depth: 0 },
+      { name: 'watch', type: 'monitor', depth: 1 }, { name: 'two', type: 'test', depth: 0 }, { name: 'nested', type: 'test', depth: 1 },
+    ];
+    expect(steps.map((_, i) => documentStep(steps, i))).toEqual([-1, 0, -1, 1, -1]);
+  });
+
+  it('matches a result to its file by absolute path, only under the editor\'s roots', () => {
+    const listing = { roots: [{ path: '/w', dir: true }], files: [file('/w', 'x/a.fixture.yaml')] };
+    const result = (over: object) => ({ name: 's', framework: 'fixture', file: 'a.fixture.yaml', work_dir: '/w/x', detail: {}, ...over });
+    expect([
+      editableFixture(listing, result({}))?.rel, editableFixture(listing, result({ file: '/w/x/a.fixture.yaml', work_dir: '/other' }))?.rel,
+      editableFixture(listing, result({ work_dir: '/other' })), editableFixture(null, result({})),
+      hasFixtureResults([{ name: 'root', children: [result({})] }], '/w/x/a.fixture.yaml'), hasFixtureResults([result({})], '/w/b.fixture.yaml'),
+    ]).toEqual(['x/a.fixture.yaml', 'x/a.fixture.yaml', undefined, undefined, true, false]);
+  });
+
+  it('names a copy after its file, skipping names in use', () => {
+    const files = [file('/w', 'x/a.fixture.yaml'), file('/w', 'x/a-copy.fixture.yaml')];
+    expect([copyName(files[0]!, [files[0]!]), copyName(files[0]!, files)]).toEqual(['x/a-copy.fixture.yaml', 'x/a-copy-2.fixture.yaml']);
   });
 
   it('reads a 404 listing as an editor that is not enabled', async () => {

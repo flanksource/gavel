@@ -614,7 +614,9 @@ func (r *Runner) executionSteps() []ExecutionStep {
 }
 
 func (r *Runner) hasSetup() bool {
-	return len(declaredSetups(r.tree.Children)) > 0
+	// An invalid one is reported when it is prepared.
+	declared, err := declaredSetups(r.tree.Children)
+	return err != nil || len(declared) > 0
 }
 
 func (r *Runner) startProgressStep(ctx context.Context, kind ExecutionKind) error {

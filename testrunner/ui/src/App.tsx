@@ -59,7 +59,9 @@ import { fetchProcessMetricsFromSamples } from './processMetrics';
 import { useProcessTrace } from './hooks/use-process-trace';
 import { useRunHistory } from './hooks/use-run-history';
 import { useFixtureEdit } from './hooks/use-fixture-edit';
-import type { FixtureEditFile } from './fixture-edit';
+import { discardMessage, editableFixture, hasFixtureResults, resultFile, type FixtureEditFile } from './fixture-edit';
+import { stepResults } from './fixtureEditors';
+import type { EditMode } from './EditTab';
 import { useTestRun } from './hooks/use-test-run';
 import { buildLintRerunBody } from './lintRerun';
 import {
@@ -268,11 +270,32 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     else window.history.pushState({}, '', url);
   }, []);
 
+  // The fixture editor's unsaved file, which leaving the editor asks about, and
+  // the file it last had open, which returning to it opens again.
+  const unsavedFixture = useRef<string | null>(null);
+  const onEditorDirty = useCallback((file: string | null) => { unsavedFixture.current = file; }, []);
+  const leaveEditor = useCallback(() => unsavedFixture.current === null || window.confirm(discardMessage(unsavedFixture.current)), []);
+  const [editMode, setEditMode] = useState<EditMode>('source');
+  const lastEdit = useRef<Pick<RouteState, 'selectedPath' | 'workDir' | 'step'>>({ selectedPath: '' });
+  const shownRoute = useRef(route);
   useEffect(() => {
-    const onPopState = () => setRoute(parseRoute(window.location));
+    shownRoute.current = route;
+    if (route.tab !== 'edit') return;
+    lastEdit.current = { selectedPath: route.selectedPath, ...(route.workDir ? { workDir: route.workDir } : {}), ...(route.step ? { step: route.step } : {}) };
+  }, [route]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseRoute(window.location);
+      const shown = shownRoute.current;
+      const sameFile = next.tab === shown.tab && next.selectedPath === shown.selectedPath && next.workDir === shown.workDir;
+      if (sameFile || leaveEditor()) setRoute(next);
+      // The browser already moved: put the kept page's URL back.
+      else window.history.pushState({}, '', buildRoute(shown));
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [leaveEditor]);
 
   // A fixture benchmark or profile run opens on its Bench tab.
   useEffect(() => {
@@ -386,9 +409,10 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   }, [route, selectedTest, selectedLint, selectedProcess, tests.length, done, lintRun, lint, trace.nodes.length, rootProcess, commitRoute]);
 
   const onTabChange = useCallback((tab: string) => {
-    const { workDir: _workDir, line: _line, folder: _folder, ...rest } = route;
-    commitRoute({ ...rest, tab: tab as TabKey, selectedPath: '' });
-  }, [route, commitRoute]);
+    if (tab === route.tab || !leaveEditor()) return;
+    const { workDir: _workDir, line: _line, folder: _folder, step: _step, ...rest } = route;
+    commitRoute({ ...rest, tab: tab as TabKey, selectedPath: '', ...(tab === 'edit' ? lastEdit.current : {}) });
+  }, [route, commitRoute, leaveEditor]);
   const onSelectTest = useCallback((node: ClickyTest | null) => commitRoute({ ...route, selectedPath: node?.route_path ?? '' }), [route, commitRoute]);
   const onFiltersChange = useCallback((filters: TestFilters) => commitRoute({ ...route, tab: 'tests', filters, selectedPath: '' }), [route, commitRoute]);
   const onLintFiltersChange = useCallback((lintFilters: LintFilters) => commitRoute({ ...route, tab: 'lint', lintFilters, selectedPath: '' }), [route, commitRoute]);
@@ -443,16 +467,22 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     }
   }, [rerunBusy, run, say]);
 
-  const onSelectFixture = useCallback((file: FixtureEditFile) => {
-    const { line: _line, folder: _folder, ...rest } = route;
-    commitRoute({ ...rest, tab: 'edit', selectedPath: file.rel, workDir: file.root });
+  const onSelectFixture = useCallback((file: Pick<FixtureEditFile, 'rel' | 'root'> | null, step?: string) => {
+    const { line: _line, folder: _folder, workDir: _workDir, step: _step, ...rest } = route;
+    commitRoute({ ...rest, tab: 'edit', selectedPath: file?.rel ?? '', ...(file ? { workDir: file.root } : {}), ...(step ? { step } : {}) });
   }, [route, commitRoute]);
   // The run streams into the Tests tab, which the editor hands over to.
-  const onRunFixture = useCallback((file: FixtureEditFile) => {
-    const { workDir: _workDir, line: _line, folder: _folder, ...rest } = route;
+  const onRunFixture = useCallback((file: FixtureEditFile, fromStep?: string) => {
+    const { workDir: _workDir, line: _line, folder: _folder, step: _step, ...rest } = route;
     commitRoute({ ...rest, tab: 'tests', selectedPath: '' });
-    void startRerun({ fixture: file.path }, file.rel);
+    void startRerun({ fixture: file.path, ...(fromStep ? { from_step: fromStep } : {}) }, fromStep ? `${file.rel} from step ${fromStep}` : file.rel);
   }, [route, commitRoute, startRerun]);
+  const hasResults = useCallback((file: FixtureEditFile) => hasFixtureResults(tests, file.path), [tests]);
+  const resultsOf = useCallback((file: FixtureEditFile) => stepResults(tests, test => resultFile(test) === file.path), [tests]);
+  const editStep = useCallback((node: Test, stepId: string) => {
+    const file = editableFixture(fixtureEdit.listing, node);
+    return file && (() => onSelectFixture(file, stepId));
+  }, [fixtureEdit.listing, onSelectFixture]);
 
   const onRerun = useCallback((node: ClickyTest) => {
     if (node.framework === 'task') return;
@@ -586,11 +616,12 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     onTestEdit,
     testEditBusy,
     onRetryFromStep: snapshotStatus.read_only ? undefined : onRetryFromStep,
+    editStep: snapshotStatus.read_only ? undefined : editStep,
     onCopyRerunCommand: (node: Test, stepId: string) => void onCopyRerunCommand(node, stepId),
     rerunBusy,
     runInProgress: snapshotStatus.running,
     runFile: runMeta?.saved_run_path,
-  }), [route, snapshotStatus.test_edit_supported, snapshotStatus.read_only, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, onCopyRerunCommand, rerunBusy, runMeta?.saved_run_path]);
+  }), [route, snapshotStatus.test_edit_supported, snapshotStatus.read_only, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, editStep, onCopyRerunCommand, rerunBusy, runMeta?.saved_run_path]);
 
   const registry = useMemo(
     () => gavelRegistry({ traces, processes: selectedRemoteTest ? [] : localTrace.nodes, onOpenProcess: onOpenLocalProcess, actions, scope, promptOwner: runMeta?.prompt_owner, base }),
@@ -639,7 +670,9 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       />
     </>
   );
-  const status = notice ?? streamError ?? statusText;
+  // The editor's server runs nothing until asked, so it has no run to report on.
+  const neverRan = fixtureEdit.enabled && tests.length === 0 && !snapshotStatus.running && !runError;
+  const status = notice ?? streamError ?? (neverRan ? '' : statusText);
   const { __gavelBackTo: backTo, __gavelShards: shards } = window as unknown as { __gavelBackTo?: string; __gavelShards?: ResultsShards | null };
 
   return (
@@ -767,9 +800,14 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
                 <Suspense fallback={<FilesLoading />}>
                   <EditTab
                     listing={fixtureEdit.listing}
-                    selected={route.selectedPath ? { rel: route.selectedPath, ...(route.workDir ? { root: route.workDir } : {}) } : null}
+                    selected={route.selectedPath ? { rel: route.selectedPath, ...(route.workDir ? { root: route.workDir } : {}), ...(route.step ? { step: route.step } : {}) } : null}
                     onSelect={onSelectFixture}
                     onRun={onRunFixture}
+                    hasResults={hasResults}
+                    stepResults={resultsOf}
+                    onDirtyChange={onEditorDirty}
+                    mode={editMode}
+                    onModeChange={setEditMode}
                     onReloadListing={fixtureEdit.reload}
                     runBusy={rerunBusy || !!snapshotStatus.running}
                     scope={scope}

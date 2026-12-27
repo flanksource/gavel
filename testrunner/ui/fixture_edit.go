@@ -32,11 +32,17 @@ const maxFixtureFileBytes = 4 << 20
 type FixtureEditOptions struct {
 	Roots  []string
 	Schema func() (map[string]any, error)
+	// Prompts lists what an ai step of a fixture in dir can name, and Runtimes
+	// the models and runtimes it can run on. Without them the form takes text.
+	Prompts  func(ctx context.Context, dir string) ([]FixtureEditPrompt, error)
+	Runtimes func(ctx context.Context) (any, error)
 }
 
 type fixtureEdit struct {
-	roots  []fixtureEditRoot
-	schema func() (map[string]any, error)
+	roots    []fixtureEditRoot
+	schema   func() (map[string]any, error)
+	prompts  func(ctx context.Context, dir string) ([]FixtureEditPrompt, error)
+	runtimes func(ctx context.Context) (any, error)
 }
 
 type fixtureEditRoot struct {
@@ -58,8 +64,10 @@ type FixtureEditFile struct {
 }
 
 // FixtureEditStep is one node of a file's outline, depth-first: a step, or a
-// markdown section or table holding steps. Icon is its kind's icon.
+// markdown section or table holding steps. ID is what a rerun resumes from, and
+// Icon its kind's icon.
 type FixtureEditStep struct {
+	ID    string `json:"id,omitempty"`
 	Name  string `json:"name"`
 	Type  string `json:"type"`
 	Kind  string `json:"kind,omitempty"`
@@ -106,7 +114,7 @@ func (s *Server) SetFixtureEdit(opts FixtureEditOptions) error {
 	if opts.Schema == nil {
 		return fmt.Errorf("fixture editor needs a schema source")
 	}
-	edit := &fixtureEdit{schema: opts.Schema}
+	edit := &fixtureEdit{schema: opts.Schema, prompts: opts.Prompts, runtimes: opts.Runtimes}
 	for _, root := range opts.Roots {
 		resolved, err := canonicalPath(root)
 		if err != nil {
@@ -145,6 +153,13 @@ func (s *Server) registerFixtureEdit(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+FixtureEditMount, s.fixtureEditHandler(s.handleFixtureList))
 	mux.HandleFunc("GET "+FixtureEditMount+"/file", s.fixtureEditHandler(s.handleFixtureRead))
 	mux.HandleFunc("PUT "+FixtureEditMount+"/file", s.fixtureEditHandler(s.handleFixtureWrite))
+	mux.HandleFunc("POST "+FixtureEditMount+"/file", s.fixtureEditHandler(s.handleFixtureCreate))
+	mux.HandleFunc("DELETE "+FixtureEditMount+"/file", s.fixtureEditHandler(s.handleFixtureDelete))
+	mux.HandleFunc("POST "+FixtureEditMount+"/rename", s.fixtureEditHandler(s.handleFixtureRename))
+	mux.HandleFunc("POST "+FixtureEditMount+"/check", s.fixtureEditHandler(s.handleFixtureCheck))
+	mux.HandleFunc("POST "+FixtureEditMount+"/cel", s.fixtureEditHandler(s.handleFixtureCEL))
+	mux.HandleFunc("GET "+FixtureEditMount+"/prompts", s.fixtureEditHandler(s.handleFixturePrompts))
+	mux.HandleFunc("GET "+FixtureEditMount+"/runtimes", s.fixtureEditHandler(s.handleFixtureRuntimes))
 	mux.HandleFunc("GET "+FixtureEditMount+"/schema", s.fixtureEditHandler(s.handleFixtureSchema))
 }
 
@@ -197,23 +212,19 @@ func (s *Server) handleFixtureWrite(w http.ResponseWriter, r *http.Request, edit
 		return
 	}
 	if !file.ModTime.Equal(req.BaseModTime) {
-		http.Error(w, fmt.Sprintf("%s changed on disk at %s since the editor read it at %s; reload before saving",
-			file.Rel, file.ModTime.Format(time.RFC3339Nano), req.BaseModTime.Format(time.RFC3339Nano)), http.StatusConflict)
+		http.Error(w, changedOnDisk(file, req.BaseModTime).Error(), http.StatusConflict)
 		return
 	}
 	if err := writeFileAtomic(file.Path, []byte(req.Content)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	file, err = edit.stat(file.Path, file.Root)
-	if err == nil {
-		var doc FixtureEditDocument
-		if doc, err = readFixtureDocument(file); err == nil {
-			writeJSON(w, http.StatusOK, doc)
-			return
-		}
-	}
-	http.Error(w, err.Error(), http.StatusInternalServerError)
+	writeFixtureDocument(w, http.StatusOK, edit, file.Path, file.Root)
+}
+
+func changedOnDisk(file FixtureEditFile, base time.Time) error {
+	return fmt.Errorf("%s changed on disk at %s since the editor read it at %s",
+		file.Rel, file.ModTime.Format(time.RFC3339Nano), base.Format(time.RFC3339Nano))
 }
 
 func (s *Server) handleFixtureSchema(w http.ResponseWriter, _ *http.Request, edit *fixtureEdit) {
@@ -236,7 +247,11 @@ func (e *fixtureEdit) list() ([]FixtureEditFile, error) {
 		seen[path] = true
 		file, err := e.stat(path, root)
 		if err == nil {
-			parseFixtureSteps(&file)
+			if data, readErr := os.ReadFile(path); readErr != nil {
+				file.ParseError = readErr.Error()
+			} else {
+				parseFixtureSteps(&file, data)
+			}
 			files = append(files, file)
 		}
 		return err
@@ -360,14 +375,14 @@ func readFixtureDocument(file FixtureEditFile) (FixtureEditDocument, error) {
 		return FixtureEditDocument{}, err
 	}
 	doc := FixtureEditDocument{FixtureEditFile: file, Content: string(data)}
-	doc.Diagnostics = parseFixtureSteps(&doc.FixtureEditFile)
+	doc.Diagnostics = parseFixtureSteps(&doc.FixtureEditFile, data)
 	return doc, nil
 }
 
-// parseFixtureSteps fills file's steps from its outline, or records why it
+// parseFixtureSteps fills file's steps from the outline of data, its text, or records why it
 // does not parse and returns that as the editor's problems.
-func parseFixtureSteps(file *FixtureEditFile) []FixtureEditDiagnostic {
-	tree, err := fixtures.ParseFixtureFile(file.Path, fixtures.ParseOptions{})
+func parseFixtureSteps(file *FixtureEditFile, data []byte) []FixtureEditDiagnostic {
+	tree, err := fixtures.ParseFixtureContent(file.Path, data, fixtures.ParseOptions{})
 	if err != nil {
 		file.ParseError = err.Error()
 		return fixtureDiagnostics(err)
@@ -384,7 +399,7 @@ func outlineSteps(nodes []*fixtures.OutlineNode, depth int) []FixtureEditStep {
 			steps = append(steps, outlineSteps(node.Children, depth)...)
 			continue
 		}
-		steps = append(steps, FixtureEditStep{Name: node.Name, Type: node.Type, Kind: node.Kind, Icon: kindIcon(node.Kind), Line: node.Line, Depth: depth})
+		steps = append(steps, FixtureEditStep{ID: node.ID, Name: node.Name, Type: node.Type, Kind: node.Kind, Icon: kindIcon(node.Kind), Line: node.Line, Depth: depth})
 		steps = append(steps, outlineSteps(node.Children, depth+1)...)
 	}
 	return steps

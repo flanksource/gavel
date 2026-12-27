@@ -268,7 +268,10 @@ func (r *remoteStep) request(ctx context.Context) (workerRequest, error) {
 // environment is in the seed, its tree synced) and its paths under the
 // runner's SourceDir.
 func (r *remoteStep) node(ctx context.Context) (*FixtureNode, error) {
-	test := r.step.Test
+	test, err := withoutEnvReferences(r.step.Test)
+	if err != nil {
+		return nil, err
+	}
 	if test.Step != nil {
 		spec := *test.Step
 		spec.RunsOn = ""

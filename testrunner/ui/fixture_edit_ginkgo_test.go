@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "github.com/flanksource/gavel/fixtures/types" // registers the exec step kind the fixtures use
@@ -115,7 +116,7 @@ var _ = Describe("fixture editor API", func() {
 		response, doc := read(yamlPath)
 		Expect(response.Code).To(Equal(http.StatusOK))
 		Expect([]any{doc.Content, doc.ParseError, doc.Steps}).To(Equal([]any{editYAMLFixture, "", []testui.FixtureEditStep{
-			{Name: "echo prints its argument", Type: "test", Kind: "exec", Icon: "terminal", Line: 4, Depth: 0},
+			{ID: "greet", Name: "echo prints its argument", Type: "test", Kind: "exec", Icon: "terminal", Line: 4, Depth: 0},
 		}}))
 	})
 
@@ -173,6 +174,100 @@ var _ = Describe("fixture editor API", func() {
 		Expect([]any{response.Code, string(onDisk)}).To(Equal([]any{http.StatusConflict, editYAMLFixture}))
 	})
 
+	call := func(method, path string, body any) *httptest.ResponseRecorder {
+		raw, err := json.Marshal(body)
+		Expect(err).NotTo(HaveOccurred())
+		request := httptest.NewRequest(method, testui.FixtureEditMount+path, bytes.NewReader(raw))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(response, request)
+		return response
+	}
+
+	It("checks unsaved text without writing it", func() {
+		check := func(path, content string) testui.FixtureEditCheck {
+			response := call(http.MethodPost, "/check", testui.FixtureEditCheckRequest{Path: path, Content: content})
+			Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+			var result testui.FixtureEditCheck
+			Expect(json.Unmarshal(response.Body.Bytes(), &result)).To(Succeed())
+			return result
+		}
+		moved := check(yamlPath, "# a new first line\n"+editYAMLFixture)
+		Expect(moved).To(Equal(testui.FixtureEditCheck{Steps: []testui.FixtureEditStep{
+			{ID: "greet", Name: "echo prints its argument", Type: "test", Kind: "exec", Icon: "terminal", Line: 5, Depth: 0},
+		}}))
+		Expect(check(yamlPath, "kind: Fixture\nsteps:\n  - kind: [\n").Diagnostics).NotTo(BeEmpty())
+		Expect(check(mdPath, "# Docs\n\n### command: renamed\n\n```bash\necho hi\n```\n").Steps).To(ContainElement(HaveField("Name", ContainSubstring("renamed"))))
+		Expect([]any{readFile(yamlPath), call(http.MethodPost, "/check", testui.FixtureEditCheckRequest{Path: filepath.Join(outside, "other.fixture.yaml")}).Code}).
+			To(Equal([]any{editYAMLFixture, http.StatusForbidden}))
+	})
+
+	It("evaluates CEL over samples as a run would, an error per sample", func() {
+		response := call(http.MethodPost, "/cel", map[string]any{
+			"cel": `json.items.map(i, i * 2)`, "rows": []any{map[string]any{"json": map[string]any{"items": []int{1, 2}}}, map[string]any{}, 3},
+		})
+		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+		var result struct{ Results []testui.FixtureEditCELResult }
+		Expect(json.Unmarshal(response.Body.Bytes(), &result)).To(Succeed())
+		Expect(result.Results[0]).To(Equal(testui.FixtureEditCELResult{Index: 0, Value: []any{2.0, 4.0}, Type: "list"}))
+		Expect([]string{result.Results[1].Error, result.Results[2].Error}).To(Equal([]string{"got 'types.Null', expected iterable type", "the sample must be an object of variables, got int"}))
+	})
+
+	It("creates a fixture under a root, with its folders", func() {
+		response := call(http.MethodPost, "/file", testui.FixtureEditCreate{Root: root, Rel: "new/api.fixture.yaml", Content: editYAMLFixture})
+		Expect(response.Code).To(Equal(http.StatusCreated), response.Body.String())
+		var doc testui.FixtureEditDocument
+		Expect(json.Unmarshal(response.Body.Bytes(), &doc)).To(Succeed())
+		Expect([]any{doc.Rel, doc.Content, len(doc.Steps), readFile(filepath.Join(root, "new", "api.fixture.yaml"))}).
+			To(Equal([]any{"new/api.fixture.yaml", editYAMLFixture, 1, editYAMLFixture}))
+	})
+
+	It("refuses to create over a file, outside the roots, through a symlink, or a non-fixture", func() {
+		Expect(os.Symlink(outside, filepath.Join(root, "escape"))).To(Succeed())
+		for rel, status := range map[string]int{
+			"checks.fixture.yaml":     http.StatusConflict,
+			"link.fixture.yaml":       http.StatusConflict,
+			"../up.fixture.yaml":      http.StatusBadRequest,
+			"/abs.fixture.yaml":       http.StatusBadRequest,
+			"escape/new.fixture.yaml": http.StatusForbidden,
+			"plain.yaml":              http.StatusBadRequest,
+		} {
+			Expect(call(http.MethodPost, "/file", testui.FixtureEditCreate{Root: root, Rel: rel, Content: "x"}).Code).To(Equal(status), rel)
+		}
+		Expect(call(http.MethodPost, "/file", testui.FixtureEditCreate{Root: outside, Rel: "new.fixture.yaml"}).Code).To(Equal(http.StatusForbidden))
+		Expect(readFile(yamlPath)).To(Equal(editYAMLFixture))
+		Expect(filepath.Join(outside, "new.fixture.yaml")).NotTo(BeAnExistingFile())
+	})
+
+	It("refuses a create that a cross-site form could send", func() {
+		request := httptest.NewRequest(http.MethodPost, testui.FixtureEditMount+"/file", strings.NewReader(`{"root":"`+root+`","rel":"x.fixture.yaml"}`))
+		request.Header.Set("Content-Type", "text/plain")
+		response := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(response, request)
+		Expect(response.Code).To(Equal(http.StatusUnsupportedMediaType))
+	})
+
+	It("renames a fixture unless the name is taken or the file changed", func() {
+		_, doc := read(yamlPath)
+		rename := func(rel string, base time.Time) int {
+			return call(http.MethodPost, "/rename", testui.FixtureEditRename{Path: yamlPath, Rel: rel, BaseModTime: base}).Code
+		}
+		Expect([]int{rename("link.fixture.yaml", doc.ModTime), rename("a.fixture.yaml", doc.ModTime.Add(-time.Second)), rename("a.fixture.json", doc.ModTime)}).
+			To(Equal([]int{http.StatusConflict, http.StatusConflict, http.StatusBadRequest}))
+		Expect(rename("moved/a.fixture.yaml", doc.ModTime)).To(Equal(http.StatusOK))
+		Expect(yamlPath).NotTo(BeAnExistingFile())
+		Expect(readFile(filepath.Join(root, "moved", "a.fixture.yaml"))).To(Equal(editYAMLFixture))
+	})
+
+	It("deletes a fixture unless it changed since it was read", func() {
+		_, doc := read(yamlPath)
+		remove := func(base time.Time) int {
+			return call(http.MethodDelete, "/file", testui.FixtureEditDelete{Path: yamlPath, BaseModTime: base}).Code
+		}
+		Expect([]int{remove(doc.ModTime.Add(-time.Second)), remove(doc.ModTime)}).To(Equal([]int{http.StatusConflict, http.StatusNoContent}))
+		Expect(yamlPath).NotTo(BeAnExistingFile())
+	})
+
 	It("serves the schema bundle", func() {
 		response := get(srv.Handler(), testui.FixtureEditMount+"/schema")
 		Expect([]any{response.Code, response.Body.String()}).To(Equal([]any{http.StatusOK, "{\"schemaVersion\":1}\n"}))
@@ -186,3 +281,9 @@ var _ = Describe("fixture editor API", func() {
 		Expect(err).To(MatchError(ContainSubstring("README.txt")))
 	})
 })
+
+func readFile(path string) string {
+	data, err := os.ReadFile(path)
+	Expect(err).NotTo(HaveOccurred())
+	return string(data)
+}

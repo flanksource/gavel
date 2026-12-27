@@ -2,7 +2,9 @@ package fixtures
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -183,7 +185,7 @@ func parseFixtureDuration(value string) (time.Duration, error) {
 }
 
 // parseFrontMatter extracts YAML front-matter from a markdown file
-func parseFrontMatter(file *os.File) (*FrontMatter, string, error) {
+func parseFrontMatter(file io.ReadSeeker) (*FrontMatter, string, error) {
 	scanner := bufio.NewScanner(file)
 
 	// Check for front-matter delimiter
@@ -352,18 +354,18 @@ func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *
 
 // ParseMarkdownFixturesWithTree parses markdown files into a hierarchical tree structure
 func ParseMarkdownFixturesWithTree(filePath string, opts ParseOptions) (*FixtureNode, error) {
-	// Get the directory containing the fixture file
-	sourceDir := filepath.Dir(filePath)
-
-	// Parse the file
-	file, err := os.Open(filePath)
+	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file: %w", err)
 	}
-	defer func() { _ = file.Close() }()
+	return parseMarkdownFixture(filePath, data, opts)
+}
 
-	// Parse front-matter and get content
-	frontMatter, content, err := parseFrontMatter(file)
+// parseMarkdownFixture parses data as the markdown fixture file at filePath.
+func parseMarkdownFixture(filePath string, data []byte, opts ParseOptions) (*FixtureNode, error) {
+	sourceDir := filepath.Dir(filePath)
+
+	frontMatter, content, err := parseFrontMatter(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse front-matter: %w", err)
 	}
@@ -371,15 +373,9 @@ func ParseMarkdownFixturesWithTree(filePath string, opts ParseOptions) (*Fixture
 		frontMatter.CleanMetadata()
 	}
 
-	// If no content after front-matter, read the entire file
+	// If no content after front-matter, use the entire file
 	if content == "" {
-		_, _ = file.Seek(0, 0)
-		scanner := bufio.NewScanner(file)
-		var lines []string
-		for scanner.Scan() {
-			lines = append(lines, scanner.Text())
-		}
-		content = strings.Join(lines, "\n")
+		content = strings.TrimSuffix(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	}
 
 	fileTree, err := ParseMarkdownContentWithTree(filepath.Base(filePath), content, sourceDir, frontMatter, opts)

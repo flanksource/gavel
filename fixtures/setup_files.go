@@ -3,6 +3,7 @@ package fixtures
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/flanksource/clicky/task"
@@ -24,7 +25,8 @@ type fileSetups struct {
 	deferred map[string]deferredSetup
 }
 
-// declaredSetup is the `setup:` one file declared, with the markdown path to
+// declaredSetup is the `setup:` one file declared, and what its `env:` reads
+// from elsewhere, with the markdown path to
 // key it on and the directory to anchor its relative paths against.
 type declaredSetup struct {
 	spec      *SetupSpec
@@ -32,32 +34,46 @@ type declaredSetup struct {
 	sourceDir string
 	// connections is the file's `connections:`, which the setup may use.
 	connections *ConnectionSet
+	fileEnv     map[string]any
 }
 
 // declaredSetups lists, in tree order, the setup each file under nodes
-// declared. Frontmatter is file-level, so it is reachable only through the
+// declared, or needs for an `env:` read from elsewhere. Frontmatter is file-level, so it is reachable only through the
 // tests that carry it; the first test of a file wins because every test in a
 // file shares the same parsed frontmatter.
 //
 // A file whose tests were all filtered out contributes no node to walk and so
 // gets no setup prepared: `--filter` should not clone a repo it has no tests for.
-func declaredSetups(nodes []*FixtureNode) []declaredSetup {
+func declaredSetups(nodes []*FixtureNode) ([]declaredSetup, error) {
 	var declared []declaredSetup
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, root := range nodes {
 		root.Walk(func(node *FixtureNode) {
-			if node.Test == nil || node.Test.Setup == nil {
+			if node.Test == nil {
 				return
 			}
 			file := nodeFile(node)
-			if seen[file] {
-				return
+			at, found := seen[file]
+			if !found {
+				at, seen[file] = len(declared), len(declared)
+				declared = append(declared, declaredSetup{mdPath: file, sourceDir: node.Test.SourceDir, fileEnv: EnvReferences(node.Test.FrontMatter.Env)})
 			}
-			seen[file] = true
-			declared = append(declared, declaredSetup{spec: node.Test.Setup, mdPath: file, sourceDir: node.Test.SourceDir, connections: node.Test.Connections})
+			if own := node.Test; own.Setup != nil && declared[at].spec == nil {
+				declared[at].spec, declared[at].sourceDir, declared[at].connections = own.Setup, own.SourceDir, own.Connections
+			}
 		})
 	}
-	return declared
+	for i := range declared {
+		if len(declared[i].fileEnv) == 0 {
+			continue
+		}
+		spec, err := declared[i].spec.withEnv(declared[i].fileEnv)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", declared[i].mdPath, err)
+		}
+		declared[i].spec = spec
+	}
+	return slices.DeleteFunc(declared, func(d declaredSetup) bool { return d.spec == nil }), nil
 }
 
 // nodeFile is the markdown file a node came from, empty when it never touched
@@ -74,7 +90,11 @@ func nodeFile(node *FixtureNode) string {
 // the run into a worktree, and a build that ran in the original repo would
 // build tree A while the tests exercise tree B — and pass.
 func (s *fileSetups) prepare(ctx flanksourceContext.Context, nodes []*FixtureNode) error {
-	for _, declared := range declaredSetups(nodes) {
+	setups, err := declaredSetups(nodes)
+	if err != nil {
+		return err
+	}
+	for _, declared := range setups {
 		waits, err := declared.waitsForParams()
 		if err != nil {
 			return fmt.Errorf("%s: setup: %w", declared.mdPath, err)
@@ -92,6 +112,7 @@ func (s *fileSetups) prepare(ctx flanksourceContext.Context, nodes []*FixtureNod
 		if err := declared.connect(ctx, prepared, setupVars(nil), s.host); err != nil {
 			return errors.Join(err, prepared.Cleanup())
 		}
+		prepared.fileEnv = declared.fileEnv
 		s.store(declared.mdPath, prepared)
 	}
 	return nil
@@ -177,6 +198,7 @@ func (s *fileSetups) afterParams(ctx flanksourceContext.Context, test FixtureTes
 	}
 	prepared, err := prepareParamsSetup(ctx, deferred, scope, s.host)
 	if err == nil {
+		prepared.fileEnv = deferred.fileEnv
 		s.store(file, prepared)
 		err = exportSetupEnv(scope, prepared)
 	}

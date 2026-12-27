@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -181,6 +182,8 @@ type PreparedSetup struct {
 	// given is what the setup's connections list was given, whose variables
 	// are also in Env.
 	given *prepare.Prepared
+	// fileEnv are the references of the file's `env:` that Env holds the values of.
+	fileEnv map[string]any
 
 	cleanup func() error
 	once    sync.Once
@@ -285,6 +288,10 @@ func setupContext(ctx flanksourceContext.Context, sourceDir string, resolved *sh
 		return *catalog, nil
 	}
 	dbCtx := dbcontext.NewContext(ctx)
+	if resolved.Checkout == nil && reflect.DeepEqual(resolved.Connections, connection.ExecConnections{}) {
+		// Variables read with valueFrom name no stored connection.
+		return dbCtx, nil
+	}
 	var db *gorm.DB
 	if SetupDBProvider != nil {
 		if db = SetupDBProvider(ctx); db != nil {

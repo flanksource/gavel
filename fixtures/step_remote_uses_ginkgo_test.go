@@ -99,6 +99,24 @@ var _ = Describe("connections of a remote step", func() {
 		Expect(json.Marshal(request.Nodes[0].Test.Step.Connections)).To(MatchJSON(`["own"]`))
 	})
 
+	It("sends what env reads with valueFrom as its value, for each item, and never the reference", func() {
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "op"), []byte("#!/bin/sh\nfor a; do case $a in op://*) printf 'got %s' \"$a\" ;; esac; done\n"), 0o700)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		GinkgoT().Setenv("OP_SERVICE_ACCOUNT_TOKEN", "test")
+		step := StepSpec{ID: "remote", Kind: "exec", Foreach: "['a','b']", Config: json.RawMessage(`{"exec":"true","env":{"PLAIN":"1","TOKEN":{"valueFrom":{"onePassword":"op://v/{{.item}}/f"}}}}`)}
+		test, err := withoutEnvReferences(FixtureTest{Step: &step})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(test.Step.Config).To(MatchJSON(`{"exec":"true","env":{"PLAIN":"1"}}`))
+
+		r := &remoteStep{runner: runner, step: &StepContext{Test: FixtureTest{Step: &step}, Spec: step, WorkDir: GinkgoT().TempDir(), Scope: NewStepScope(nil), given: &given{}}}
+		request := workerRequest{Nodes: []*FixtureNode{{Test: &test}}, ScopeSeed: &ScopeSeed{Env: map[string]string{}}}
+		cleanup, err := r.materializeConnections(context.Background(), &request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cleanup(context.Background())).To(Succeed())
+		Expect(request.Connections).To(Equal([]map[string]string{{"TOKEN": "got op://v/a/f"}, {"TOKEN": "got op://v/b/f"}}))
+	})
+
 	It("refuses a proxied one, which a runner cannot reach", func() {
 		_, _, err := send(`{"connections":[{"connection":"connection://box/uat","mode":"proxied"}]}`, nil)
 		Expect(err).To(MatchError(ContainSubstring("not available on a runner")))

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -40,9 +39,10 @@ func (AIKind) Schema() json.RawMessage { return aiSchema }
 
 func (k AIKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {
 	test := step.Test
+	var prompt api.Prompt
 	if test.Step != nil {
 		var err error
-		if test, err = applyAIConfig(step); err != nil {
+		if test, prompt, err = applyAIConfig(ctx, step); err != nil {
 			return fixtures.StepOutcome{}, err
 		}
 	}
@@ -57,7 +57,7 @@ func (k AIKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtur
 		opts.Runtime = &runtime
 	}
 	if plain {
-		return runAIPrompt(ctx, step, test, opts)
+		return runAIPrompt(ctx, step, test, opts, prompt)
 	}
 	result := k.grade(test, opts)
 	outputs := map[string]any{"passed": result.Status == task.StatusPASS}
@@ -76,40 +76,46 @@ func (k AIKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtur
 type aiStepConfig struct {
 	Model       string    `json:"model,omitempty"`
 	Spec        *api.Spec `json:"spec,omitempty"`
-	Prompt      string    `json:"prompt,omitempty"`
+	Prompt      aiPrompt  `json:"prompt,omitzero"`
 	Description string    `json:"description,omitempty"`
 	Criteria    []string  `json:"criteria,omitempty"`
 	Checklist   []string  `json:"checklist,omitempty"`
 }
 
-func applyAIConfig(step *fixtures.StepContext) (fixtures.FixtureTest, error) {
+// applyAIConfig is the step's test with its config applied, and its prompt as
+// it is sent when there is no checklist to grade.
+func applyAIConfig(ctx context.Context, step *fixtures.StepContext) (fixtures.FixtureTest, api.Prompt, error) {
 	cfg, err := fixtures.KindConfig[aiStepConfig](step)
 	if err != nil {
-		return step.Test, err
+		return step.Test, api.Prompt{}, err
 	}
 	var items []fixtures.ChecklistItem
 	for _, text := range slices.Concat(cfg.Criteria, cfg.Checklist) {
 		items = append(items, fixtures.ChecklistItem{Text: text})
 	}
-	if len(items) == 0 && strings.TrimSpace(cfg.Prompt) == "" {
-		return step.Test, fmt.Errorf("ai step %q declares neither a prompt nor criteria", step.Spec.ID)
+	if len(items) == 0 && cfg.Prompt.empty() {
+		return step.Test, api.Prompt{}, fmt.Errorf("ai step %q declares neither a prompt nor criteria", step.Spec.ID)
+	}
+	prompt, err := cfg.Prompt.resolve(ctx, fixtureRepoPath(step.Test, step.Opts))
+	if err != nil {
+		return step.Test, api.Prompt{}, fmt.Errorf("ai step %q: %w", step.Spec.ID, err)
 	}
 	test := step.Test
 	test.AI = &fixtures.FixtureAIConfig{Model: cfg.Model, Spec: cfg.Spec}
-	test.AIStep = &fixtures.AIStepSpec{Prompt: cfg.Prompt, Description: cfg.Description, Criteria: items}
-	return test, nil
+	test.AIStep = &fixtures.AIStepSpec{Prompt: prompt.User, Description: cfg.Description, Criteria: items}
+	return test, prompt, nil
 }
 
 // runAIPrompt sends a plain prompt and exposes the reply as `output.text`
 // (and `output.data` for structured output). Its verdict is the step's `cel:`.
 // The prompt is recorded on the step before it is sent and the reply as its
 // stdout, so a reply the step then fails on is still shown.
-func runAIPrompt(ctx context.Context, step *fixtures.StepContext, test fixtures.FixtureTest, opts fixtures.RunOptions) (fixtures.StepOutcome, error) {
+func runAIPrompt(ctx context.Context, step *fixtures.StepContext, test fixtures.FixtureTest, opts fixtures.RunOptions, prompt api.Prompt) (fixtures.StepOutcome, error) {
 	now := time.Now()
 	if err := step.SetDetail("prompt", map[string]any{"prompt": test.AIStep.Prompt}); err != nil {
 		return fixtures.StepOutcome{}, err
 	}
-	runtime, config, err := resolveAISpec(test, opts, "fixture.prompt", api.Prompt{User: test.AIStep.Prompt, Source: "fixtures.ai-prompt"})
+	runtime, config, err := resolveAISpec(test, opts, "fixture.prompt", prompt)
 	if err != nil {
 		return fixtures.StepOutcome{}, fmt.Errorf("resolve AI fixture runtime: %w", err)
 	}
@@ -145,7 +151,13 @@ var aiSchema = json.RawMessage(`{
   "properties": {
     "model": {"type": "string", "description": "Model, e.g. cli:sonnet or api:gpt-5."},
     "spec": {"type": "object", "description": "Complete Captain runtime spec; replaces runner defaults."},
-    "prompt": {"type": "string"},
+    "prompt": {"description": "What to ask, or a library prompt by name with the args its schema takes. A library prompt gives its instructions and output schema; its other settings do not apply.", "oneOf": [
+      {"type": "string"},
+      {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {
+        "name": {"type": "string", "minLength": 1, "description": "A prompt of the repository's .captain/prompts, your own captain prompts, or gavel's library."},
+        "args": {"type": "object", "description": "The prompt's inputs, as its input schema declares them."}
+      }}
+    ]},
     "description": {"type": "string"},
     "criteria": {"type": "array", "items": {"type": "string"}},
     "checklist": {"type": "array", "items": {"type": "string"}}

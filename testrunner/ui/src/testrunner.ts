@@ -49,6 +49,9 @@ export { FixtureBenchView } from './components/FixtureBenchView';
 export { RunActions, TimeoutPills } from './components/RunActions';
 export { CopyAIPromptButton, DownloadMenu } from './components/ExportControls';
 
+// How a fixture's steps read as form rows, shared with a todo's verification editor.
+export { FixtureForm } from './components/FixtureForm';
+
 // Run helpers.
 export { apiBase, apiUrl, basePath } from './config';
 export { buildLintRerunBody } from './lintRerun';

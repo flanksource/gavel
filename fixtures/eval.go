@@ -17,6 +17,7 @@ type evalKind struct{}
 
 func init()                          { RegisterKind(evalKind{}) }
 func (evalKind) Name() string        { return "eval" }
+func (evalKind) Icon() string        { return "function" }
 func (evalKind) RunsOnHost()         {}
 func (evalKind) TemplatesOwnConfig() {}
 func (evalKind) Schema() json.RawMessage {
@@ -24,7 +25,7 @@ func (evalKind) Schema() json.RawMessage {
   "type":"object", "additionalProperties":false,
   "oneOf":[{"required":["eval"]},{"required":["value"]}],
   "properties":{
-   "eval":{"type":"string","minLength":1,"description":"CEL expression or CEL Script. Exposes its typed result as value."},
+   "eval":{"type":"string","format":"cel","minLength":1,"description":"CEL expression or CEL Script. Exposes its typed result as value."},
    "value":{"description":"Literal or template tree with {$cel: expression} or {$file: path, format: text|json|yaml} values."},
    "records":{"type":"object","additionalProperties":false,"properties":{
      "kind":{"type":"string","minLength":1},

@@ -62,7 +62,9 @@ func (r *testCommandRun) serveFixtureEditor() (any, error) {
 	if !r.opts.UI {
 		return nil, fmt.Errorf("the fixture editor is served by the --ui dashboard; it needs --ui")
 	}
-	err := uiServer.SetFixtureEdit(testui.FixtureEditOptions{Roots: r.opts.FixtureEditRoots, Schema: fixtureEditorSchema(r.opts.WorkDir)})
+	err := uiServer.SetFixtureEdit(testui.FixtureEditOptions{
+		Roots: r.opts.FixtureEditRoots, Schema: fixtureEditorSchema(r.opts.WorkDir), Prompts: fixtureEditorPrompts, Runtimes: fixtureEditorRuntimes,
+	})
 	if err != nil {
 		return nil, err
 	}
