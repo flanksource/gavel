@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/slots"
 	. "github.com/onsi/ginkgo/v2"
@@ -318,14 +319,14 @@ var _ = Describe("gavel __workspace", func() {
 	It("lists the other workspaces and jobs while some are removed", func() {
 		src, err := w.open(repo, name)
 		Expect(err).NotTo(HaveOccurred())
-		churned := make(chan error)
+		churned, work := make(chan error), safefs.RemoveContext{AllowedRoot: w.workRoot}
 		go func() {
 			var errs []error
 			for range 300 {
 				_, err := w.open(repo, "short-lived")
 				job := w.jobDir(repo, "short-lived")
 				errs = append(errs, err, markWorkspace(job, repo, time.Now()),
-					os.RemoveAll(w.workspaceDir(repo, "short-lived")), os.RemoveAll(job))
+					safefs.SafeRemove(w.workspaceDir(repo, "short-lived"), work), safefs.SafeRemove(job, work))
 			}
 			churned <- errors.Join(errs...)
 		}()
