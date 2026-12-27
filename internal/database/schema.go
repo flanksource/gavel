@@ -30,35 +30,13 @@ var schemaFS embed.FS
 var hostedSchemaFS embed.FS
 
 // schemaExclusions are objects the shared apply must neither compare nor drop,
-// besides those Captain's bundle names: what the artifact store owns, and
-// constraints and sequences installed by scripts because HCL cannot declare them.
+// besides those Captain's bundle names: a retired table, and a sequence installed
+// by a script because HCL cannot declare one.
 //
 // Functions, views and triggers in the schema that match no exclusion and that
 // neither Captain nor schema/definitions declares are dropped.
 var schemaExclusions = []string{
-	"artifacts", // Managed by commons-db/artifact/schema.
-	// Installed by 151_tenancy_local_org.sql.
-	"todo_workspaces.todo_workspaces_org_id_fkey",
-	"todo_labels.todo_labels_org_id_fkey",
-	"session_owners.session_owners_org_id_fkey",
-	"api_token_owners.api_token_owners_org_id_fkey",
-	"runtime_profile_owners.runtime_profile_owners_org_id_fkey",
-	"runtime_preset_owners.runtime_preset_owners_org_id_fkey",
-	"git_agent_task_owners.git_agent_task_owners_org_id_fkey",
-	"http_cache_entries", // Retired response cache. Leave existing installations untouched.
-	"workflow_run_caches.workflow_run_caches_org_id_fkey",
-	"job_log_caches.job_log_caches_org_id_fkey",
-	"workflow_def_caches.workflow_def_caches_org_id_fkey",
-	"seen_prs.seen_prs_org_id_fkey",
-	"pull_requests.pull_requests_org_id_fkey",
-	"test_run_caches.test_run_caches_org_id_fkey",
-	"test_run_cursors.test_run_cursors_org_id_fkey",
-	"file_scans.file_scans_org_id_fkey",
-	"violations.violations_org_id_fkey",
-	"linter_executions.linter_executions_org_id_fkey",
-	"debounce_metadata.debounce_metadata_org_id_fkey",
-	"task_run_history.task_run_history_org_id_fkey",
-	"git_repos.git_repos_org_id_fkey",
+	"http_cache_entries",      // Retired response cache. Leave existing installations untouched.
 	"git_repo_generation_seq", // Installed by 171_git_repo_overview.sql.
 }
 

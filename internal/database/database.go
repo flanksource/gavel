@@ -146,7 +146,7 @@ func Migrate(ctx context.Context, dsn string) error { return migrateDatabase(ctx
 func migrateDatabase(ctx context.Context, dsn string) error {
 	return withMigrationAdvisoryLock(ctx, dsn, func() error {
 		// All of it runs under one cross-process lifecycle lock. The artifact
-		// store has its own schema, and a Gavel script extends its table.
+		// store has its own schema, and Gavel's adds a foreign key to its table.
 		if err := artifactschema.Migrate(ctx, dsn, migrate.WithExclude("artifacts.artifacts_tenant_fk")); err != nil {
 			return fmt.Errorf("migrate artifact store: %w", err)
 		}

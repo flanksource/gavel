@@ -16,6 +16,12 @@ table "git_repos" {
     type    = uuid
     default = local.org_default
   }
+  foreign_key "git_repos_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
+  }
   foreign_key "git_repos_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]

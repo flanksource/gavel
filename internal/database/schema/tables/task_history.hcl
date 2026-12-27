@@ -1,6 +1,19 @@
 table "task_run_history" {
   schema = schema.public
 
+  # An update-in-place ring: a few dozen live rows whose run and snapshots
+  # documents are rewritten continuously as a run progresses. Measured before
+  # these settings: 475,081 updates against one insert and 40 live rows, leaving
+  # 1,734 dead tuples over 387 heap pages and driving 109 autovacuum cycles.
+  # Room in each page keeps a rewrite HOT, and the low scale factors make
+  # autovacuum start on a table too small for the default 20% threshold.
+  storage_params {
+    fillfactor                      = 70
+    autovacuum_vacuum_scale_factor  = 0.01
+    autovacuum_analyze_scale_factor = 0.01
+    autovacuum_vacuum_cost_delay    = 0
+  }
+
   column "user_id" {
     null = true
     type = uuid
@@ -9,6 +22,12 @@ table "task_run_history" {
     null    = false
     type    = uuid
     default = local.org_default
+  }
+  foreign_key "task_run_history_org_id_fkey" {
+    columns     = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete   = RESTRICT
+    on_update   = NO_ACTION
   }
   foreign_key "task_run_history_user_id_fkey" {
     columns = [column.user_id]

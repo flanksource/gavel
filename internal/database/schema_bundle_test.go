@@ -32,13 +32,10 @@ var recordedScripts = []string{
 	"115_backfill_todo_activity.sql",
 	"116_backfill_triage_step_kind.sql",
 	"120_backfill_todo_labels.sql",
-	"130_task_history_storage_params.sql",
-	"131_todo_storage_params.sql",
 	"140_todo_prompt_run_step_open.sql",
 	"141_deselect_rejected_plans.sql",
 	"150_drop_commit_stat_caches.sql",
 	"150_local/150_seed_local_org.sql",
-	"151_tenancy_local_org.sql",
 	"160_backfill_todo_pr_links.sql",
 	"170_git_worktree_overview.sql",
 	"171_git_repo_overview.sql",
@@ -47,7 +44,6 @@ var recordedScripts = []string{
 	"183_drop_comment_routes.sql",
 	"184_comment_agent_sessions_per_session.sql",
 	"185_backfill_todo_archived_at.sql",
-	"186_artifact_tenant.sql",
 	"186_named_model_keys.sql",
 	"186_reroll_usage_hours_for_run_seconds.sql",
 	"187_merge_anthropic_key_kinds.sql",
@@ -191,12 +187,10 @@ func TestSchemaBundleIncludesCaptainProjectionSQL(t *testing.T) {
 	backfillSQL := readEmbeddedSchemaFile(t, "schema/scripts/115_backfill_todo_activity.sql")
 	assert.Contains(t, backfillSQL, "GREATEST(issue.updated_at, activity.activity_at)")
 
-	// Atlas leaves a renamed-nothing CHECK alone even when its expression
-	// changed, so the declared step_kind domain only reaches an existing
-	// database through an explicit reconciliation script. 102 is the historical
-	// one: it exists solely to admit 'triage' so the 116 backfill can write it,
-	// and it is superseded by 140. Its literal is deliberately frozen rather
-	// than compared against todos.hcl, which now declares the open domain.
+	// The schema step now changes the CHECK by itself, but 116 and 141 name 102
+	// and 140 in their headers, and editing those would run them again, and 120
+	// with them, on existing databases. So both stay, with frozen text. 102 admits
+	// 'triage' so the 116 backfill can write it, and is superseded by 140.
 	stepKindSQL := readEmbeddedSchemaFile(t, "schema/scripts/102_todo_prompt_run_step_kind.sql")
 	assert.Contains(t, stepKindSQL, "-- phase: post")
 	assert.Contains(t, stepKindSQL,
@@ -208,8 +202,8 @@ func TestSchemaBundleIncludesCaptainProjectionSQL(t *testing.T) {
 
 	// Lifecycle steps are project-defined data, so step_kind is an open string
 	// column: 140 replaces the closed enum with a shape constraint. It has to
-	// land after the triage backfill, and — because Atlas will never plan the
-	// ModifyCheck itself — has to spell the declaration in todos.hcl exactly.
+	// land after the triage backfill, and, because it runs after the schema on a
+	// new database, has to spell the declaration in todos.hcl exactly.
 	stepOpenSQL := readEmbeddedSchemaFile(t, "schema/scripts/140_todo_prompt_run_step_open.sql")
 	assert.Contains(t, stepOpenSQL, "-- phase: post")
 	assert.Contains(t, stepOpenSQL, "-- dependsOn: 116_backfill_triage_step_kind.sql")
@@ -222,14 +216,6 @@ func TestSchemaBundleIncludesCaptainProjectionSQL(t *testing.T) {
 	assert.Contains(t, taskHistorySchema, `table "task_run_history"`)
 	assert.Contains(t, taskHistorySchema, `type = jsonb`)
 	assert.Contains(t, taskHistorySchema, `index "idx_task_run_history_expires_at"`)
-
-	// Atlas OSS cannot express storage parameters, so the update-in-place churn
-	// settings for task_run_history live in post-phase SQL rather than the HCL.
-	storageParamsSQL := readEmbeddedSchemaFile(t, "schema/scripts/130_task_history_storage_params.sql")
-	assert.Contains(t, storageParamsSQL, "-- phase: post")
-	assert.Contains(t, storageParamsSQL, "ALTER TABLE public.task_run_history SET (")
-	assert.Contains(t, storageParamsSQL, "fillfactor = 70")
-	assert.NotContains(t, taskHistorySchema, "fillfactor")
 }
 
 // declaredCheckExpr returns the expr of the named check block in todos.hcl, so
