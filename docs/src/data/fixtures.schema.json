@@ -11890,10 +11890,10 @@
                   "x-cli-group": "Formatting"
                 },
                 "cwd": {
-                  "description": "Working directory",
-                  "title": "Cwd",
+                  "description": "Directory the step runs in, relative to the fixture file or its prepared checkout. Defaults to the root of the git repository. Set this or work-dir, not both.",
+                  "title": "Working directory",
                   "type": "string",
-                  "x-cli-group": "Global flags"
+                  "x-cli-group": "Command flags"
                 },
                 "db-url": {
                   "description": "PostgreSQL database URL (overrides environment and db.json)",
@@ -19276,10 +19276,10 @@
                   "x-cli-group": "Formatting"
                 },
                 "cwd": {
-                  "description": "Working directory",
-                  "title": "Cwd",
+                  "description": "Directory the step runs in, relative to the fixture file or its prepared checkout. Defaults to the root of the git repository. Set this or work-dir, not both.",
+                  "title": "Working directory",
                   "type": "string",
-                  "x-cli-group": "Global flags"
+                  "x-cli-group": "Command flags"
                 },
                 "db-url": {
                   "description": "PostgreSQL database URL (overrides environment and db.json)",
@@ -23901,10 +23901,10 @@
             "x-cli-group": "Formatting"
           },
           "cwd": {
-            "description": "Working directory",
-            "title": "Cwd",
+            "description": "Directory the step runs in, relative to the fixture file or its prepared checkout. Defaults to the root of the git repository. Set this or work-dir, not both.",
+            "title": "Working directory",
             "type": "string",
-            "x-cli-group": "Global flags"
+            "x-cli-group": "Command flags"
           },
           "db-url": {
             "description": "PostgreSQL database URL (overrides environment and db.json)",
@@ -25720,10 +25720,10 @@
             "x-cli-group": "Formatting"
           },
           "cwd": {
-            "description": "Working directory",
-            "title": "Cwd",
+            "description": "Directory the step runs in, relative to the fixture file or its prepared checkout. Defaults to the root of the git repository. Set this or work-dir, not both.",
+            "title": "Working directory",
             "type": "string",
-            "x-cli-group": "Global flags"
+            "x-cli-group": "Command flags"
           },
           "db-url": {
             "description": "PostgreSQL database URL (overrides environment and db.json)",
