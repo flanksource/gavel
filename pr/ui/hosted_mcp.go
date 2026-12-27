@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -100,13 +101,17 @@ func (m *MCP) serve(w http.ResponseWriter, r *http.Request, auth *Authenticator,
 		writeAuthFailure(w, authFailure{http.StatusForbidden, "cross_site_request", "the MCP endpoint takes no requests from web pages"})
 		return
 	}
-	caller, failure := caller{}, &authFailure{http.StatusUnauthorized, "unauthenticated", "sign in with OAuth to use Gavel over MCP"}
-	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		// A dashboard session is no MCP client's credential.
-		if tokenType(strings.TrimSpace(token)) == "at+jwt" {
-			caller, failure = auth.verify(r)
+	var caller api.ClerkIdentity
+	var failure *authFailure
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		failure = &authFailure{http.StatusUnauthorized, "unauthenticated", "sign in with OAuth to use Gavel over MCP"}
+	} else {
+		user, err := auth.Access.Verify(r.Context(), strings.TrimSpace(token))
+		if err != nil {
+			failure = classifyAuthError(r, err)
 		} else {
-			failure.message = "the bearer token is not an OAuth access token"
+			caller.UserID = user
 		}
 	}
 	if org := r.PathValue("org"); org != "" {

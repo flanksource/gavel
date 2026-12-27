@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -27,9 +28,8 @@ type SessionClaims struct {
 }
 
 type sessionTokenClaims struct {
-	jwt.RegisteredClaims
+	accessTokenClaims
 	AuthorizedParty string `json:"azp"`
-	ClientID        string `json:"client_id"`
 	Status          string `json:"sts"`
 	OrgID           string `json:"org_id"`
 	OrgSlug         string `json:"org_slug"`
@@ -41,6 +41,34 @@ type sessionTokenClaims struct {
 	} `json:"o"`
 }
 
+// ClerkIdentity is the verified user and, for browser sessions, the active organization.
+type ClerkIdentity struct {
+	UserID  string
+	Session *SessionClaims
+}
+
+// VerifyBearer accepts either kind of dashboard credential from the same Clerk instance.
+// Only a signed, issuer-checked token can select the OAuth validation path.
+func (v SessionVerifier) VerifyBearer(ctx context.Context, raw string, access *AccessTokenVerifier) (ClerkIdentity, error) {
+	if access == nil || access.issuer != v.Issuer || access.jwks != v.JWKS {
+		return ClerkIdentity{}, errors.New("dashboard token verifiers must share a Clerk issuer and signing keys")
+	}
+	claims := &sessionTokenClaims{}
+	token, err := parseSigned(ctx, v.JWKS, raw, claims, jwt.WithIssuer(v.Issuer))
+	if err != nil {
+		return ClerkIdentity{}, err
+	}
+	if token.Header["typ"] == accessTokenType {
+		user, err := access.verifyClaims(ctx, raw, &claims.accessTokenClaims)
+		return ClerkIdentity{UserID: user}, err
+	}
+	session, err := v.session(claims)
+	if err != nil {
+		return ClerkIdentity{}, err
+	}
+	return ClerkIdentity{UserID: session.UserID, Session: &session}, nil
+}
+
 // Verify checks raw and returns its claims. OAuth access tokens are rejected, and
 // so are pending sessions, which Clerk treats as signed out.
 func (v SessionVerifier) Verify(ctx context.Context, raw string) (SessionClaims, error) {
@@ -49,7 +77,14 @@ func (v SessionVerifier) Verify(ctx context.Context, raw string) (SessionClaims,
 	if err != nil {
 		return SessionClaims{}, err
 	}
-	if typ, _ := token.Header["typ"].(string); typ == accessTokenType || claims.ClientID != "" {
+	if token.Header["typ"] == accessTokenType {
+		return SessionClaims{}, invalidToken("an OAuth access token is not a browser session token")
+	}
+	return v.session(claims)
+}
+
+func (v SessionVerifier) session(claims *sessionTokenClaims) (SessionClaims, error) {
+	if claims.ClientID != "" {
 		return SessionClaims{}, invalidToken("an OAuth access token is not a browser session token")
 	}
 	if claims.Subject == "" {
