@@ -325,6 +325,7 @@ func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (
 	if lintErr != nil {
 		result.err = errors.Join(result.err, fmt.Errorf("lint: %w", lintErr))
 	}
+	result.err = runTimeoutError(opts.Context, opts.Timeout, result.err)
 	return r.finish(result)
 }
 

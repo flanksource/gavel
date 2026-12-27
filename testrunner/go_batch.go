@@ -366,14 +366,12 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 		switch {
 		case deadlines != nil && deadlines.TimedOut(importPath):
 			inFlight = true
-			if !markGoPackageTimedOut(packageSuites, fmt.Sprintf("exceeded its --test-timeout %s", budget)) && len(packageSuites) > 0 {
-				packageSuites[0].Tests = append(packageSuites[0].Tests, parsers.Test{
-					Name: "go test Timeout", Package: importPath, Failed: true, TimedOut: true,
-					Message: fmt.Sprintf("exceeded its --test-timeout %s", budget), Stdout: parsers.GoTestOutputText(packageSuites[0].Stdout),
-				})
+			if message := fmt.Sprintf("exceeded its --test-timeout %s", budget); !markGoPackageTimedOut(packageSuites, message) {
+				addPackageTimeout(packageSuites, importPath, message)
 			}
 		case stop.Supervised && !notRun:
-			inFlight = markGoPackageTimedOut(packageSuites, marker)
+			_, ran := binaryOf(o.WorkDir, pkgPath, dumped)
+			inFlight = cutShort(packageSuites, importPath, marker, ran)
 		}
 		dedupeGinkgoBootstraps(packageSuites)
 		for i := range packageSuites {
@@ -408,10 +406,8 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 		slices.Sort(undumped)
 		logger.Warnf("%s", undumpedPackagesWarning(undumped))
 	}
-	if result.ExitCode != 0 && suites.All().Sum().Failed == 0 && stop.notRunReason() == "" {
-		suites = append(suites, parsers.TestResults{Framework: parsers.GoTest, Stderr: result.Stderr, Tests: parsers.Tests{{
-			Name: "Go test execution", Failed: true, Message: fmt.Sprintf("go test exited %d without reporting a failure", result.ExitCode),
-			Stdout: parsers.GoTestOutputText(result.Stdout)}}})
+	if result.ExitCode != 0 && suites.All().Sum().Failed == 0 {
+		suites = append(suites, stop.batchFailure(result))
 	}
 	var firstFail *parsers.Test
 	if suites.All().Sum().Failed > 0 {

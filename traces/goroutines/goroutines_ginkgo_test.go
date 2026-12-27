@@ -2,6 +2,7 @@ package goroutines_test
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -155,6 +156,15 @@ r0      0x104
   2× chan receive, 7-9 minutes  created by github.com/flanksource/clicky/task.(*Group).Start
       github.com/flanksource/gavel/remote/runner.runExecJob  runner/runjob.go:212
 `))
+	})
+
+	It("reads every dump of an output, however much other output is between them, and returns that output", func() {
+		one := "goroutine 7 [select]:\nexample.com/acme.run()\n\t/src/acme/run.go:12 +0x1d\n\n"
+		between := strings.Repeat("ordinary output\n", 10_000)
+		summary, err := goroutines.Summarize(one+between+one+"FAIL\n", goroutines.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(summary.Goroutines).To(Equal(2))
+		Expect(summary.Rest).To(Equal(between + "FAIL\n"))
 	})
 
 	It("cuts a deep stack to its innermost frames", func() {

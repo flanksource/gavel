@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/testrunner/runners"
 	. "github.com/onsi/ginkgo/v2"
@@ -352,6 +353,24 @@ var _ = Describe("a go test batch killed before it finished", func() {
 		}}}
 		Expect(markGoPackageTimedOut(suites, marker)).To(BeFalse())
 		Expect(suites[0].Tests).To(Equal(parsers.Tests{{Name: "TestA", Passed: true}, {Name: "TestB", Failed: true, Message: "want 2, got 3"}}))
+	})
+
+	It("fails a batch stopped before any package started, so the run cannot pass", func() {
+		failure := goBatchStop{Supervised: true, RunTimedOut: true}.batchFailure(&exec.ExecResult{ExitCode: 1})
+		Expect(failure.Tests).To(HaveExactElements(SatisfyAll(HaveField("Failed", true), HaveField("TimedOut", true))))
+	})
+
+	It("keeps the results of a package that finished before the stop, unfinished test and all", func() {
+		tests := parsers.Tests{{Name: "TestExits"}, {Name: parsers.PackageFailedTest, Failed: true, Message: "exit status 3"}}
+		suites := parsers.TestSuiteResults{{Framework: parsers.GoTest, Tests: slices.Clone(tests)}}
+		Expect(cutShort(suites, "example.com/acme", marker, false)).To(BeFalse())
+		Expect(suites[0].Tests).To(Equal(tests))
+	})
+
+	It("adds a timeout to a package stopped before its first test, as in TestMain", func() {
+		suites := parsers.TestSuiteResults{{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: parsers.PackageFailedTest, Failed: true}}}}
+		Expect(cutShort(suites, "example.com/acme", marker, true)).To(BeTrue())
+		Expect(suites[0].Tests).To(HaveExactElements(SatisfyAll(HaveField("Name", "go test Timeout"), HaveField("TimedOut", true), HaveField("Message", marker))))
 	})
 
 	It("drops the package failure go test reports for a package whose running test the kill cut short", func() {

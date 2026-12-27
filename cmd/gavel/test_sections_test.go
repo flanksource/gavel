@@ -51,6 +51,32 @@ func TestMessageGroupLinesNameAFewTestsAndCountTheRest(t *testing.T) {
 	}
 }
 
+func TestMessageGroupLinesTrimALongMessage(t *testing.T) {
+	group := messageGroup{Message: strings.Repeat("line\n", sectionOutputLines) + "last", Names: []string{"a"}}
+
+	got := group.lines(1)[0]
+
+	if strings.Contains(got, "last") || !strings.HasSuffix(got, "… 1 more lines in the JSON report") {
+		t.Fatalf("message was not trimmed: %q", got)
+	}
+}
+
+func TestOnlyMessageKeepsTestsWithDetailsOfTheirOwnApart(t *testing.T) {
+	for name, test := range map[string]parsers.Test{
+		"output":         {Message: "same", Stdout: "out"},
+		"detail":         {Message: "same", Detail: map[string]any{"rows": 2}},
+		"failure detail": {Message: "same", FailureDetail: &parsers.FailureDetail{Actual: "3"}},
+		"source line":    {Message: "same", Failed: true, File: "widget_test.go"},
+	} {
+		if onlyMessage(test) {
+			t.Errorf("a test with %s of its own was grouped", name)
+		}
+	}
+	if !onlyMessage(parsers.Test{Message: "same", Skipped: true}) {
+		t.Error("a test with only a message was not grouped")
+	}
+}
+
 func TestTrimForTerminalGroupsTheGoroutineDumpOfAKilledTest(t *testing.T) {
 	stdout := "=== RUN   TestHung\nSIGQUIT: quit\nPC=0x180a3950c m=0 sigcode=0\n\n" +
 		"goroutine 7 [chan receive, 1 minutes]:\nexample.com/acme/widget.TestHung(0xc000100000)\n\t/src/acme/widget/hung_test.go:12 +0x1d\n" +
@@ -66,7 +92,8 @@ func TestTrimForTerminalGroupsTheGoroutineDumpOfAKilledTest(t *testing.T) {
 		"goroutines: 2 in 2 stacks; 1 parked in library code (1 stack) not shown\n" +
 		"  1× chan receive, 1 minute\n" +
 		"      example.com/acme/widget.TestHung  widget/hung_test.go:12\n" +
-		"      testing.tRunner  testing/testing.go:1792\n"
+		"      testing.tRunner  testing/testing.go:1792\n" +
+		"FAIL\texample.com/acme/widget\t46s\n"
 	if got != want {
 		t.Fatalf("stdout =\n%s\nwant\n%s", got, want)
 	}

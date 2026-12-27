@@ -52,13 +52,34 @@ func (w *processWorker) openAnswers() (io.WriteCloser, error) {
 	return writer, err
 }
 
+// workerReportGrace is how long past the run's deadline a worker, which ends
+// its own work then, has to report before it is interrupted. It outlasts the
+// 5s a command gets to stop and the 2s its output gets to close.
+const workerReportGrace = 10 * time.Second
+
+// reportingContext is ctx for a worker sent the run's deadline: it ends with
+// ctx when the run is stopped, and workerReportGrace later at the deadline.
+func reportingContext(ctx context.Context) (context.Context, func()) {
+	worker, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			time.AfterFunc(workerReportGrace, cancel)
+			return
+		}
+		cancel()
+	})
+	return worker, func() { stop(); cancel() }
+}
+
 func (w *processWorker) run(ctx context.Context, wire workerWire) (err error) {
 	defer func() { err = errors.Join(err, w.answers.Close()) }()
+	workerCtx, release := reportingContext(ctx)
+	defer release()
 	args := []string{WorkerCommand}
 	if prmutation.Allowed(ctx) {
 		args = append(args, WorkerMutationsFlag)
 	}
-	p := cexec.NewExec(w.options.ExecutablePath, args...).WithCwd(w.options.WorkDir).WithContext(ctx).WithProcessGroup().
+	p := cexec.NewExec(w.options.ExecutablePath, args...).WithCwd(w.options.WorkDir).WithContext(workerCtx).WithProcessGroup().
 		WithStdin(bytes.NewReader(wire.input)).WithExtraFiles([]*os.File{wire.events, w.answers})
 	if err := w.options.ProcessRuntime.Apply(p); err != nil {
 		return err
@@ -72,7 +93,10 @@ func (w *processWorker) run(ctx context.Context, wire workerWire) (err error) {
 	w.mu.Lock()
 	w.process = p
 	w.mu.Unlock()
-	return p.Run().Result().Error
+	if err := p.Run().Result().Error; err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func (w *processWorker) kill() error {

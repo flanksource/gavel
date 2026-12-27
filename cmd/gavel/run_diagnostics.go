@@ -40,9 +40,9 @@ type diagnosticsTrace interface {
 const diagnosticsCheckpointTimeout = 10 * time.Second
 
 // goroutineFocus is the code a diagnostics capture prints the goroutines of:
-// gavel and the flanksource libraries it runs on. Stacks only in the standard
-// library and other modules are counted, not printed.
-var goroutineFocus = []string{"github.com/flanksource/"}
+// gavel, its commands (package main) and the flanksource libraries it runs on.
+// Stacks only in the standard library and other modules are counted, not printed.
+var goroutineFocus = []string{"github.com/flanksource/", "main."}
 
 type runDiagnosticsReporter struct {
 	options runDiagnosticsOptions
@@ -99,8 +99,9 @@ func (r *runDiagnosticsReporter) Capture(reason string) {
 
 	output := r.options.Output
 	var captured bytes.Buffer
+	full := io.Discard
 	if r.stream != nil {
-		r.options.Output = io.MultiWriter(output, &captured)
+		r.options.Output, full = io.MultiWriter(output, &captured), &captured
 		defer func() {
 			r.options.Output = output
 			r.stream.Diagnostics(captured.String())
@@ -112,7 +113,7 @@ func (r *runDiagnosticsReporter) Capture(reason string) {
 	if err := r.options.CaptureStack(&dump); err != nil {
 		fmt.Fprintf(r.options.Output, "stack capture failed: %v\n", err)
 	} else {
-		r.writeGoroutines(dump.String(), reason)
+		r.writeGoroutines(goroutineCapture{Dump: dump.String(), Reason: reason, Log: output, Full: full})
 	}
 
 	tasks, tasksReady := boundedProbe(r.options.ProbeTimeout, r.options.CaptureTasks)
@@ -121,23 +122,31 @@ func (r *runDiagnosticsReporter) Capture(reason string) {
 	fmt.Fprintln(r.options.Output, "=== end Gavel diagnostics ===")
 }
 
-// writeGoroutines prints dump grouped by stack, first-party stacks only
-// (traces/goroutines), leaving out the stacks the previous capture already
-// showed with the same count. The full dump is the process trace's (record).
-// A dump that cannot be grouped is printed as captured, after the reason it
-// could not be.
-func (r *runDiagnosticsReporter) writeGoroutines(dump, reason string) {
-	summary, err := goroutines.Summarize(dump, goroutines.Options{Focus: goroutineFocus})
+// goroutineCapture is one capture's dump: Log is the run's own log, which has
+// the captures before it, and Full the CI stream, which keeps only the latest.
+type goroutineCapture struct {
+	Dump, Reason string
+	Log, Full    io.Writer
+}
+
+// writeGoroutines prints the dump grouped by stack, first-party stacks only
+// (traces/goroutines), leaving out of the log the stacks the previous capture
+// already showed with the same count. The full dump is the process trace's
+// (record). A dump that cannot be grouped is printed as captured, after the
+// reason it could not be.
+func (r *runDiagnosticsReporter) writeGoroutines(c goroutineCapture) {
+	summary, err := goroutines.Summarize(c.Dump, goroutines.Options{Focus: goroutineFocus})
 	if err != nil {
-		fmt.Fprintf(r.options.Output, "could not group the goroutines (%v); the dump as captured:\n%s\n", err, strings.TrimRight(dump, "\n"))
+		fmt.Fprintf(r.options.Output, "could not group the goroutines (%v); the dump as captured:\n%s\n", err, strings.TrimRight(c.Dump, "\n"))
 		return
 	}
+	summary.Write(c.Full)
 	shown := summary
 	if r.last.reason != "" {
 		shown = summary.Since(r.last.summary, fmt.Sprintf("the %s capture %s ago", r.last.reason, time.Since(r.last.at).Round(time.Second)))
 	}
-	shown.Write(r.options.Output)
-	r.last = lastGoroutines{summary: summary, reason: reason, at: time.Now()}
+	shown.Write(c.Log)
+	r.last = lastGoroutines{summary: summary, reason: c.Reason, at: time.Now()}
 }
 
 // record checkpoints the capture into the run's process trace — gavel's

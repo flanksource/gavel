@@ -74,7 +74,7 @@ var _ = Describe("Fixture runtime isolation", func() {
 	It("marks a build the run's deadline cut short timed out, and the fixtures it held back not run because of it", func() {
 		dir := GinkgoT().TempDir()
 		path := filepath.Join(dir, "deadline.md")
-		document := "---\nbuild: sleep 30\n---\n\n| Name | Command |\n| --- | --- |\n| first | true |\n| second | true |\n"
+		document := "---\nbuild: sleep 30; true\n---\n\n| Name | Command |\n| --- | --- |\n| first | true |\n| second | true |\n"
 		Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
 		executable, err := os.Executable()
 		Expect(err).NotTo(HaveOccurred())
