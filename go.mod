@@ -19,7 +19,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.144
+	github.com/flanksource/captain v0.0.147
 	github.com/flanksource/clicky v1.21.140
 	github.com/flanksource/clicky/aichat v1.21.135
 	github.com/flanksource/clicky/valkey v1.21.135
