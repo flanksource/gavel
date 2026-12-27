@@ -17,6 +17,8 @@ import (
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/flanksource/gavel/utils"
+	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/parser"
 )
 
 // FixtureEditMount is the API the fixture editor (`gavel fixtures --ui
@@ -36,6 +38,8 @@ type FixtureEditOptions struct {
 	// the models and runtimes it can run on. Without them the form takes text.
 	Prompts  func(ctx context.Context, dir string) ([]FixtureEditPrompt, error)
 	Runtimes func(ctx context.Context) (any, error)
+	// Options lists what a field of a step can be.
+	Options func(ctx context.Context, req FixtureEditOptionsRequest) ([]FixtureEditOption, error)
 }
 
 type fixtureEdit struct {
@@ -43,6 +47,7 @@ type fixtureEdit struct {
 	schema   func() (map[string]any, error)
 	prompts  func(ctx context.Context, dir string) ([]FixtureEditPrompt, error)
 	runtimes func(ctx context.Context) (any, error)
+	options  func(ctx context.Context, req FixtureEditOptionsRequest) ([]FixtureEditOption, error)
 }
 
 type fixtureEditRoot struct {
@@ -114,7 +119,7 @@ func (s *Server) SetFixtureEdit(opts FixtureEditOptions) error {
 	if opts.Schema == nil {
 		return fmt.Errorf("fixture editor needs a schema source")
 	}
-	edit := &fixtureEdit{schema: opts.Schema, prompts: opts.Prompts, runtimes: opts.Runtimes}
+	edit := &fixtureEdit{schema: opts.Schema, prompts: opts.Prompts, runtimes: opts.Runtimes, options: opts.Options}
 	for _, root := range opts.Roots {
 		resolved, err := canonicalPath(root)
 		if err != nil {
@@ -160,6 +165,7 @@ func (s *Server) registerFixtureEdit(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+FixtureEditMount+"/cel", s.fixtureEditHandler(s.handleFixtureCEL))
 	mux.HandleFunc("GET "+FixtureEditMount+"/prompts", s.fixtureEditHandler(s.handleFixturePrompts))
 	mux.HandleFunc("GET "+FixtureEditMount+"/runtimes", s.fixtureEditHandler(s.handleFixtureRuntimes))
+	mux.HandleFunc("POST "+FixtureEditMount+"/options", s.fixtureEditHandler(s.handleFixtureOptions))
 	mux.HandleFunc("GET "+FixtureEditMount+"/schema", s.fixtureEditHandler(s.handleFixtureSchema))
 }
 
@@ -385,6 +391,9 @@ func parseFixtureSteps(file *FixtureEditFile, data []byte) []FixtureEditDiagnost
 	tree, err := fixtures.ParseFixtureContent(file.Path, data, fixtures.ParseOptions{})
 	if err != nil {
 		file.ParseError = err.Error()
+		if problem := syntaxDiagnostic(file.Path, data); problem != nil {
+			return []FixtureEditDiagnostic{*problem}
+		}
 		return fixtureDiagnostics(err)
 	}
 	file.Steps = outlineSteps(fixtures.BuildOutline(tree, file.Root).Tree, 0)
@@ -434,6 +443,21 @@ func fixtureDiagnostics(err error) []FixtureEditDiagnostic {
 		out = append(out, FixtureEditDiagnostic{Line: v.Line, Column: v.Column, Path: v.Path, Message: message})
 	}
 	return out
+}
+
+// syntaxDiagnostic is where data, the text of a YAML or JSON fixture, stops
+// being YAML. An include's syntax error is not this file's, so it has none.
+func syntaxDiagnostic(path string, data []byte) *FixtureEditDiagnostic {
+	if !fixtures.IsStructuredFixtureFile(path) {
+		return nil
+	}
+	_, err := parser.ParseBytes(data, 0)
+	var syntax *yaml.SyntaxError
+	if !errors.As(err, &syntax) || syntax.Token == nil || syntax.Token.Position == nil {
+		return nil
+	}
+	at := syntax.Token.Position
+	return &FixtureEditDiagnostic{Line: at.Line, Column: at.Column, Message: syntax.Message}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
