@@ -8,6 +8,18 @@ import { FixtureEditorContext, type FixtureEditorHost } from './components/fixtu
 import { celSamples, formatConnection, parseConnection, promptArgsSchema, readRuntime, stepResults, writeRuntime } from './fixtureEditors';
 import type { Test } from './types';
 
+// clicky-ui's playground takes longer to load on a busy machine than a test may take. What it is given is checked here.
+vi.mock('@flanksource/clicky-ui/profiles', () => ({
+  CelEditorDialog: ({ value, rows, scope, onChange, onClose }: {
+    value: string; rows: unknown[]; scope: { evaluate: (cel: string, rows: unknown[]) => unknown; predicate: boolean }; onChange: (next: string) => void; onClose: () => void;
+  }) => (
+    <div role="dialog" aria-label="Playground" data-predicate={scope.predicate}>
+      <button type="button" onClick={() => void scope.evaluate(value, rows)}>Evaluate</button>
+      <button type="button" onClick={() => { onChange('exitCode == 0'); onClose(); }}>Apply</button>
+    </div>
+  ),
+}));
+
 const cel: JsonSchemaProperty = { type: 'object', properties: { $cel: { type: 'string' } } };
 const env: JsonSchemaProperty = { type: 'object', additionalProperties: { type: 'string' } };
 const connections: JsonSchemaProperty = { type: 'array', items: { oneOf: [{ type: 'string' }, cel, {
@@ -197,9 +209,12 @@ describe('CEL', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Checks/ }));
     expect(screen.getByLabelText('exitCode')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Test cel' }));
-    await vi.waitFor(() => expect(evaluateCel).toHaveBeenCalled(), { timeout: 25_000 });
+    expect((await screen.findByRole('dialog', { name: 'Playground' })).dataset.predicate).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Evaluate' }));
     expect([evaluateCel.mock.calls[0]![0], (evaluateCel.mock.calls[0]![1][0] as Record<string, unknown>).stdout]).toEqual(['stdout == "ok"', 'ok']);
-  }, 30_000); // The playground loads on first use.
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect([written().steps[0]!.cel, screen.queryByRole('dialog', { name: 'Playground' })]).toEqual(['exitCode == 0', null]);
+  });
 });
 
 describe('ai steps', () => {
