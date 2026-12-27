@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"runtime/debug"
 
-	"github.com/flanksource/captain/migrations"
 	"github.com/flanksource/gavel/tenant"
 )
 
@@ -17,13 +16,9 @@ import (
 // versions of the modules that apply them. Tests that share a migrated database
 // (internal/database/databasetest) key it by this.
 func SchemaFingerprint() (string, error) {
-	captain, err := migrations.Bundle(migrations.DefaultSchema)
+	bundle, err := newSchemaBundle(tenant.Hosted())
 	if err != nil {
-		return "", fmt.Errorf("read Captain schema: %w", err)
-	}
-	gavel := schemaFS
-	if tenant.Hosted() {
-		gavel = hostedSchemaFS
+		return "", err
 	}
 	hash := sha256.New()
 	_, _ = fmt.Fprintf(hash, "hosted=%t guards=%+v\n", tenant.Hosted(), captainDeleteGuards)
@@ -32,10 +27,8 @@ func SchemaFingerprint() (string, error) {
 			_, _ = fmt.Fprintf(hash, "%s %s %+v\n", module.Path, module.Version, module.Replace)
 		}
 	}
-	for _, files := range []fs.FS{captain.FS, gavel} {
-		if err := hashFiles(hash, files); err != nil {
-			return "", fmt.Errorf("fingerprint schema: %w", err)
-		}
+	if err := hashFiles(hash, bundle.Files); err != nil {
+		return "", fmt.Errorf("fingerprint schema: %w", err)
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }

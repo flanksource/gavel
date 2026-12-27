@@ -20,6 +20,7 @@ import (
 	"github.com/flanksource/commons-db/secret"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
@@ -94,9 +95,9 @@ func readRun(t *testing.T, db *gorm.DB, id uuid.UUID) sandboxRunRow {
 
 func newDispatcher(t *testing.T, executor Executor) (*Dispatcher, *gorm.DB, blob.Store, uuid.UUID) {
 	t.Helper()
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_sandbox_dispatch"}).DSN())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_sandbox_dispatch")).DSN())
 	t.Setenv(database.EnvDisable, "")
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	db := opened.Gorm()
