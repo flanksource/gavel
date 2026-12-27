@@ -11,14 +11,17 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/deps/start"
 
 	"github.com/flanksource/gavel/fixtures"
 )
@@ -39,7 +42,16 @@ func (Kind) Icon() string { return "services" }
 // `.services.<name>` only exist while the entries start, one after another.
 func (Kind) TemplatesOwnConfig() {}
 
-func (Kind) Schema() json.RawMessage { return schema }
+func (Kind) Schema() json.RawMessage { return schemaWithCatalog() }
+
+// schemaWithCatalog is the schema with the names deps can start as examples.
+var schemaWithCatalog = sync.OnceValue(func() json.RawMessage {
+	names, err := json.Marshal(start.ServiceNames())
+	if err != nil {
+		panic(fmt.Sprintf("services: catalog names: %v", err))
+	}
+	return bytes.Replace(schema, []byte(`"deps": { "type": "string",`), []byte(`"deps": { "type": "string", "examples": `+string(names)+`,`), 1)
+})
 
 // Execute starts every entry in order, rendering each against the outputs of
 // the entries before it, and fails fast — stopping what it already started —
@@ -101,7 +113,7 @@ func (Kind) Observe(ctx context.Context, _ *fixtures.StepContext, handle any) (m
 }
 
 func startEntry(ctx context.Context, step *fixtures.StepContext, raw rawEntry, started map[string]any) (*startedEntry, error) {
-	entry, port, err := renderEntry(step, raw, started)
+	entry, port, err := renderEntry(ctx, step, raw, started)
 	if err != nil {
 		return nil, err
 	}

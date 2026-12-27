@@ -92,6 +92,7 @@ export interface ActionResult {
 }
 
 const DEFAULT_POLL_MS = 2_000;
+const RERUN_RECHECK_MS = 500;
 const IDLE_STATUS: SnapshotStatus = { running: false };
 
 function defaultCreateEventSource(url: string): EventSourceLike {
@@ -183,6 +184,10 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
   const [error, setError] = useState<string | undefined>(undefined);
   const [streamToken, setStreamToken] = useState(0);
   const doneRef = useRef(false);
+  // A rerun answers when it ends, and the server reports the last run as over
+  // until the new one starts. So while one is outstanding, an ended stream is
+  // looked at again rather than taken for the rerun's end.
+  const rerunning = useRef(false);
   // Held in a ref (rather than an effect dependency) so an inline
   // `createEventSource` function passed by the host doesn't cause the
   // subscription effect below to tear down and re-open on every render.
@@ -220,6 +225,11 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
 
     // SSE transport (default): seed once via /api/tests then follow the stream.
     let closed = false;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
+    const end = () => {
+      es.close();
+      if (rerunning.current) recheck = setTimeout(() => setStreamToken((n) => n + 1), RERUN_RECHECK_MS);
+    };
     fetch(`${base}/api/tests`, { headers: { Accept: 'application/json' } })
       .then((r) => {
         if (!r.ok) throw new Error(`GET /api/tests: ${r.status}`);
@@ -234,13 +244,13 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
     const onMessage = (e: Event) => {
       const snap = JSON.parse((e as MessageEvent).data) as Snapshot;
       apply(snap);
-      if (!snap.status?.running) es.close();
+      if (!snap.status?.running) end();
     };
     const onDone = () => {
       doneRef.current = true;
       setDone(true);
       setSnapshot((prev) => (prev ? { ...prev, status: { ...prev.status, running: false } } : prev));
-      es.close();
+      end();
     };
     es.addEventListener('message', onMessage);
     es.addEventListener('done', onDone);
@@ -249,6 +259,7 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
     };
     return () => {
       closed = true;
+      clearTimeout(recheck);
       es.removeEventListener('message', onMessage);
       es.removeEventListener('done', onDone);
       es.close();
@@ -260,11 +271,12 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
       doneRef.current = false;
       setDone(false);
       setStreamToken((n) => n + 1);
+      rerunning.current = true;
       const res = await fetch(`${base}/api/rerun`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-      });
+      }).finally(() => { rerunning.current = false; });
       if (res.status === 409) return { ok: false, status: 409, conflict: true, message: 'Another rerun is in progress' };
       if (!res.ok) {
         const message = (await res.text()).trim();

@@ -1,44 +1,74 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentType, type KeyboardEvent } from 'react';
-import { Button, JsonSchemaForm } from '@flanksource/clicky-ui/components';
-import { Icon, Tree } from '@flanksource/clicky-ui/data';
-import { UiPlay, UiRefresh } from '@flanksource/clicky-ui/icons';
-import { DocumentEditor, MonacoProvider, type DocumentSchemaFormProps } from '@flanksource/clicky-ui/monaco';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button, ConfirmDialog, DropdownMenu, SegmentedControl, SplitButton, SplitPane } from '@flanksource/clicky-ui/components';
+import { CodeDiff } from '@flanksource/clicky-ui/data';
+import { UiCopy, UiEdit, UiFolder, UiPlay, UiRefresh, UiSkipForward, UiTrash } from '@flanksource/clicky-ui/icons';
+import { DocumentForm, DocumentRichEditor, MonacoProvider } from '@flanksource/clicky-ui/monaco';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker&inline';
 import JSONWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker&inline';
 import {
-  FixtureEditConflict,
+  copyName,
+  createFixture,
+  deleteFixture,
+  discardMessage,
+  documentStep,
   editorSchema,
+  evaluateFixtureCel,
+  fetchFixturePrompts,
+  fetchFixtureRuntimes,
   fetchFixtureSchema,
-  fixtureTree,
-  readFixture,
-  saveFixture,
+  findStep,
+  newFixtureContent,
+  renameFixture,
+  stepKey,
+  type FixtureEditDiagnostic,
   type FixtureEditDocument,
   type FixtureEditFile,
   type FixtureEditListing,
+  type FixtureEditStep,
   type FixtureSchemaBundle,
   type FixtureTreeNode,
 } from './fixture-edit';
-import { connectionLookupFetcher, connectionsBase } from './prompts';
+import { FixtureFileDialog, type FixtureFileRequest } from './components/FixtureFileDialog';
+import { FixtureSource, type Reveal } from './components/FixtureSource';
+import { StepFocusContext, fixtureForm } from './components/FixtureStepForm';
+import { FixtureTree } from './components/FixtureTree';
+import { FixtureEditorContext } from './components/fixtureContext';
+import type { StepResult } from './fixtureEditors';
+import { useFixtureDocument, type FixtureDocumentState } from './hooks/use-fixture-document';
+import { installMonacoStyles } from './monacoStyles';
 
 type Scope = { baseUrl?: string; runId?: string };
 
+export type EditMode = 'source' | 'form' | 'rich';
+
 export interface EditTabProps {
   listing: FixtureEditListing;
-  /** The open file, as its root and root-relative path (`?dir=` and the route path). */
-  selected: { root?: string; rel: string } | null;
-  onSelect: (file: FixtureEditFile) => void;
-  /** Runs the saved file; the run shows in the Tests tab. */
-  onRun: (file: FixtureEditFile) => void;
+  /** The open file, as its root and root-relative path (`?dir=` and the route path), and its step (`?step=`). */
+  selected: { root?: string; rel: string; step?: string } | null;
+  /** Opens a file, at a step when one is named, or closes the open one. */
+  onSelect: (file: Pick<FixtureEditFile, 'rel' | 'root'> | null, step?: string) => void;
+  /** Runs the saved file, from a step when one is named; the run shows in the Tests tab. */
+  onRun: (file: FixtureEditFile, fromStep?: string) => void;
+  /** Whether the run on screen has results of this file, which running from a step reuses. */
+  hasResults: (file: FixtureEditFile) => boolean;
+  /** What the steps of this file gave in the run on screen, to try CEL on. */
+  stepResults: (file: FixtureEditFile) => StepResult[];
   onReloadListing: () => void;
+  /** Reports unsaved edits, so the page asks before it leaves the editor. */
+  onDirtyChange: (file: string | null) => void;
+  mode: EditMode;
+  onModeChange: (mode: EditMode) => void;
   runBusy: boolean;
   scope?: Scope;
 }
 
 const getWorker = (label: string) => (label === 'json' ? new JSONWorker() : new EditorWorker());
+const FORM_OPTIONS = { layout: { mode: 'inline', valueMaxWidth: '1200px' } } as const;
 
 // EditTab is the fixture editor (`gavel fixtures --ui --edit`). App loads it with
 // React.lazy so Monaco and its workers stay out of the entry bundle.
 export default function EditTab(props: EditTabProps) {
+  installMonacoStyles();
   return (
     <MonacoProvider getWorker={getWorker}>
       <FixtureEditor {...props} />
@@ -46,215 +76,345 @@ export default function EditTab(props: EditTabProps) {
   );
 }
 
-// fixtureForm renders the Form view with the run server's connection catalog
-// behind its `format: connection` pickers.
-function fixtureForm(scope: Scope): ComponentType<DocumentSchemaFormProps> {
-  const lookupFetcher = connectionLookupFetcher(scope);
-  const connectionApiBase = connectionsBase(scope);
-  return function FixtureForm(props: DocumentSchemaFormProps) {
-    return <JsonSchemaForm {...props} lookupFetcher={lookupFetcher} connectionApiBase={connectionApiBase} />;
-  };
-}
-
-function FixtureEditor({ listing, selected, onSelect, onRun, onReloadListing, runBusy, scope }: EditTabProps) {
+function FixtureEditor(props: EditTabProps) {
+  const { listing, selected, onSelect, onRun, onReloadListing, onDirtyChange, scope } = props;
   const file = useMemo(
     () => listing.files.find(f => f.rel === selected?.rel && (!selected?.root || f.root === selected.root)) ?? null,
     [listing.files, selected?.rel, selected?.root],
   );
-  const [bundle, setBundle] = useState<FixtureSchemaBundle | null>(null);
-  const [schemaError, setSchemaError] = useState('');
-  const [doc, setDoc] = useState<FixtureEditDocument | null>(null);
-  const [draft, setDraft] = useState('');
-  const [error, setError] = useState('');
-  const [conflict, setConflict] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [reveal, setReveal] = useState<{ line: number } | undefined>();
-  // A step picked in another file reveals once that file has loaded.
-  const [pendingReveal, setPendingReveal] = useState<{ path: string; line: number } | null>(null);
-  const dirty = doc !== null && draft !== doc.content;
-  const Form = useMemo(() => fixtureForm(scope ?? {}), [scope]);
+  const state = useFixtureDocument(file?.path, scope);
+  const { doc, dirty, steps, checked, save } = state;
+  const confirmNavigation = useCallback(() => !dirty || window.confirm(discardMessage(file?.rel ?? '')), [dirty, file?.rel]);
+  const focus = useFocusedStep({ path: doc?.path, step: selected?.step, steps, checked });
+  // The tree's narrow-screen page, and whether a wide screen shows it beside the editor.
+  const [listOpen, setListOpen] = useState(false);
+  const [treeHidden, setTreeHidden] = useState(false);
+  const [dialog, setDialog] = useState<FixtureFileRequest | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    fetchFixtureSchema(scope).then(setBundle, (e: unknown) => setSchemaError(e instanceof Error ? e.message : String(e)));
-  }, [scope]);
-
-  const load = useCallback((target: FixtureEditFile) => {
-    setError('');
-    setConflict('');
-    readFixture(target.path, scope).then(
-      next => { setDoc(next); setDraft(next.content); },
-      (e: unknown) => { setDoc(null); setError(e instanceof Error ? e.message : String(e)); },
-    );
-  }, [scope]);
+    onDirtyChange(dirty && file ? file.rel : null);
+    return () => onDirtyChange(null);
+  }, [dirty, file, onDirtyChange]);
 
   useEffect(() => {
-    if (file) load(file);
-    else setDoc(null);
-  }, [file?.path, load]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!dirty) return;
+    const onLeave = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
+  }, [dirty]);
 
   useEffect(() => {
-    if (!pendingReveal || doc?.path !== pendingReveal.path) return;
-    setReveal({ line: pendingReveal.line });
-    setPendingReveal(null);
-  }, [doc?.path, pendingReveal]);
+    // On the document, so it saves wherever the focus is on the tab.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      void save();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [save]);
 
-  const save = useCallback(async (): Promise<boolean> => {
-    if (!doc || saving) return false;
-    setSaving(true);
-    setError('');
-    try {
-      const next = await saveFixture({ path: doc.path, content: draft, base_mod_time: doc.mod_time }, scope);
-      setDoc(next);
-      setDraft(current => (current === draft ? next.content : current));
-      return true;
-    } catch (e: unknown) {
-      if (e instanceof FixtureEditConflict) setConflict(e.message);
-      else setError(e instanceof Error ? e.message : String(e));
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  }, [doc, draft, saving, scope]);
-
-  const run = useCallback(async () => {
-    if (!file || (dirty && !(await save()))) return;
-    onRun(file);
-  }, [file, dirty, save, onRun]);
+  const run = useCallback(async (fromStep?: string) => {
+    if (file && await save()) onRun(file, fromStep);
+  }, [file, save, onRun]);
 
   const open = useCallback((node: FixtureTreeNode) => {
     const target = node.file;
-    if (!target) return;
-    const line = node.step?.line;
-    if (target.path === file?.path) {
-      if (line) setReveal({ line });
-      return;
-    }
-    if (dirty && !window.confirm(`Discard unsaved changes to ${file?.rel}?`)) return;
-    if (line) setPendingReveal({ path: target.path, line });
-    onSelect(target);
-  }, [dirty, file, onSelect]);
+    if (!target || (target.path !== file?.path && !confirmNavigation())) return;
+    const index = node.step ? target.steps?.indexOf(node.step) ?? -1 : -1;
+    setListOpen(false);
+    if (target.path === file?.path) focus.again();
+    onSelect(target, index >= 0 ? stepKey(target.steps!, index) : undefined);
+  }, [file?.path, confirmNavigation, focus, onSelect]);
 
-  // The open file's steps are those it saved last; every other file's, the listing's.
+  // The open file's steps are its draft's; every other file's, the listing's.
   const files = useMemo(
-    () => listing.files.map(f => (doc && f.path === doc.path ? doc : f)),
-    [listing.files, doc],
+    () => listing.files.map(f => (doc && f.path === doc.path ? { ...f, steps, parse_error: state.diagnostics[0]?.message } : f)),
+    [listing.files, doc, steps, state.diagnostics],
   );
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault();
-      void save();
-    }
+  const roots = useMemo(() => listing.roots.filter(root => root.dir).map(root => root.path), [listing.roots]);
+  const ask = (request: Omit<FixtureFileRequest, 'submit'>, change: (target: { root: string; rel: string }) => Promise<FixtureEditDocument>) => {
+    setDialog({
+      ...request,
+      submit: async target => {
+        const next = await change(target);
+        onReloadListing();
+        onSelect(next);
+      },
+    });
+  };
+  const create = () => {
+    if (!confirmNavigation()) return;
+    const folder = file ? file.rel.slice(0, file.rel.lastIndexOf('/') + 1) : '';
+    ask({ title: 'New fixture', submitLabel: 'Create', roots: file ? [file.root, ...roots.filter(r => r !== file.root)] : roots, rel: `${folder}new.fixture.yaml` },
+      target => createFixture({ ...target, content: newFixtureContent(target.rel) }, scope));
+  };
+  const duplicate = () => {
+    if (!doc || !file) return;
+    ask({ title: `Duplicate ${file.rel}`, submitLabel: 'Duplicate', roots: [file.root], rel: copyName(file, listing.files) },
+      target => createFixture({ ...target, content: doc.content }, scope));
+  };
+  const rename = () => {
+    if (!doc || !file) return;
+    ask({ title: `Rename ${file.rel}`, submitLabel: 'Rename', roots: [file.root], rel: file.rel },
+      target => renameFixture({ path: doc.path, rel: target.rel, base_mod_time: doc.mod_time }, scope));
   };
 
-  return (
-    <div className="flex h-full min-h-0" onKeyDown={onKeyDown}>
-      <FixtureTree files={files} roots={listing.roots.length} openPath={file?.path} onOpen={open} onReload={onReloadListing} />
-      <div className="flex min-w-0 flex-1 flex-col gap-2 p-density-2">
-        {file ? (
-          <>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <span className="min-w-0 truncate font-mono text-sm" title={file.path}>{file.rel}</span>
-              {dirty && <span className="text-xs text-muted-foreground">unsaved</span>}
-              <span className="flex-1" />
-              <Button type="button" size="sm" variant="outline" onClick={() => load(file)} title="Reload the file from disk">
-                <UiRefresh className="mr-1" />Reload
-              </Button>
-              <Button type="button" size="sm" variant="outline" disabled={!dirty || saving} onClick={() => void save()} title="Save (⌘S)">
-                {saving ? 'Saving…' : 'Save'}
-              </Button>
-              <Button type="button" size="sm" disabled={runBusy || saving || !doc} onClick={() => void run()} title={dirty ? 'Save, then run this fixture file' : 'Run this fixture file'}>
-                <UiPlay className="mr-1" />{runBusy ? 'Running…' : 'Run'}
-              </Button>
-            </div>
-            {conflict && (
-              <p role="alert" className="flex shrink-0 items-center gap-2 text-sm text-destructive">
-                {conflict}
-                <Button type="button" size="sm" variant="outline" onClick={() => load(file)}>Reload from disk</Button>
-              </p>
-            )}
-            {error && <p role="alert" className="shrink-0 text-sm text-destructive">{error}</p>}
-            {doc?.diagnostics?.length ? <Problems doc={doc} dirty={dirty} onReveal={line => setReveal({ line })} /> : null}
-            <div className="min-h-0 flex-1">
-              {doc && (
-                <DocumentEditor
-                  path={doc.path}
-                  value={draft}
-                  onChange={setDraft}
-                  schema={editorSchema(bundle, doc.format)}
-                  {...(schemaError ? { schemaError } : {})}
-                  {...(reveal ? { reveal } : {})}
-                  formOptions={{ layout: { mode: 'inline', valueMaxWidth: '1200px' } }}
-                  Form={Form}
-                />
-              )}
-            </div>
-          </>
-        ) : (
-          <p className="p-density-4 text-sm text-muted-foreground">
-            {listing.files.length === 0 ? 'No *.fixture.{md,yaml,yml,json} files under the editor’s roots.' : 'Select a fixture file or one of its steps to edit.'}
-          </p>
-        )}
-      </div>
-    </div>
+  const listButton = (
+    <>
+      <Button type="button" size="sm" variant="outline" className="@3xl/split-pane:hidden" onClick={() => setListOpen(true)} title="Show the fixture files">
+        <UiFolder className="mr-1" />Files
+      </Button>
+      <Button type="button" size="sm" variant="outline" className="@max-3xl/split-pane:hidden" onClick={() => setTreeHidden(hidden => !hidden)}
+        aria-pressed={!treeHidden} aria-label="Fixture files" title={treeHidden ? 'Show the fixture files' : 'Hide the fixture files'}>
+        <UiFolder />
+      </Button>
+    </>
   );
-}
 
-function FixtureTree({ files, roots, openPath, onOpen, onReload }: {
-  files: FixtureEditFile[];
-  roots: number;
-  openPath: string | undefined;
-  onOpen: (node: FixtureTreeNode) => void;
-  onReload: () => void;
-}) {
-  const nodes = useMemo(() => fixtureTree(files, roots), [files, roots]);
-  const selected = useMemo(() => findNode(nodes, node => node.type === 'file' && node.file?.path === openPath), [nodes, openPath]);
   return (
-    <nav aria-label="Fixture files" className="flex w-72 shrink-0 flex-col border-r border-border">
-      <Tree<FixtureTreeNode>
-        roots={nodes}
-        getChildren={node => node.children}
-        getKey={node => node.key}
-        selected={selected}
-        onSelect={onOpen}
-        defaultOpen={node => node.type === 'folder' || node.file?.path === openPath}
-        ariaLabel="Fixtures"
-        searchLabel="Filter fixtures and steps"
-        className="min-h-0 flex-1 overflow-auto"
-        actions={(
-          <button type="button" className="rounded p-1 hover:bg-muted" onClick={onReload} title="Refresh the file list" aria-label="Refresh the file list">
-            <UiRefresh />
-          </button>
+    <>
+      <SplitPane
+        stackOnMobile
+        mobilePane={file && !listOpen ? 'right' : 'left'}
+        defaultSplit={22}
+        minLeft={12}
+        leftClass={treeHidden ? '@3xl/split-pane:hidden!' : ''}
+        rightClass="overflow-hidden!"
+        left={(
+          <FixtureTree files={files} roots={listing.roots.length} openPath={file?.path} openStep={focus.index}
+            onOpen={open} onReload={onReloadListing} onCreate={roots.length > 0 ? create : undefined} />
         )}
-        renderRow={({ node }) => (
-          <span className="flex min-w-0 flex-1 items-center gap-1.5" title={node.file?.parse_error ?? node.step?.kind ?? node.file?.path ?? node.label}>
-            <Icon name={node.icon} className={node.file?.parse_error && node.type === 'file' ? 'shrink-0 text-destructive' : 'shrink-0 text-muted-foreground'} />
-            <span className={`min-w-0 flex-1 truncate ${node.type === 'file' ? 'font-medium' : ''}`}>{node.label}</span>
-            {node.step?.kind && <span className="shrink-0 text-xs text-muted-foreground">{node.step.kind}</span>}
-          </span>
+        right={(
+          <div className="flex h-full min-w-0 flex-col gap-2 p-density-2">
+            {file ? (
+              <OpenFixture {...props} key={file.path} file={file} state={state} focus={focus} listButton={listButton} onRunFile={run}
+                onReload={() => { if (confirmNavigation()) state.reload(); }}
+                fileActions={roots.includes(file.root) ? { duplicate, rename, remove: () => setDeleting(true) } : null} />
+            ) : (
+              <>
+                <div className="flex">{listButton}</div>
+                <p className="p-density-4 text-sm text-muted-foreground">
+                  {listing.files.length === 0 ? 'No *.fixture.{md,yaml,yml,json} files under the editor’s roots.' : 'Select a fixture file or one of its steps to edit.'}
+                </p>
+              </>
+            )}
+          </div>
         )}
       />
-    </nav>
+      {dialog && <FixtureFileDialog request={dialog} onClose={() => setDialog(null)} />}
+      {doc && file && (
+        <DeleteFixture open={deleting} file={file} dirty={dirty} onClose={() => setDeleting(false)} onDelete={async () => {
+          await deleteFixture({ path: doc.path, base_mod_time: doc.mod_time }, scope);
+          onSelect(null);
+          onReloadListing();
+        }} />
+      )}
+    </>
   );
 }
 
-function findNode(nodes: FixtureTreeNode[], match: (node: FixtureTreeNode) => boolean): FixtureTreeNode | null {
-  for (const node of nodes) {
-    if (match(node)) return node;
-    const found = findNode(node.children, match);
-    if (found) return found;
-  }
-  return null;
+interface FocusedStep {
+  /** The step's place in the outline, or -1 for the whole file. */
+  index: number;
+  reveal: Reveal | null;
+  /** Shows the selected step again, for a second click on it. */
+  again: () => void;
 }
 
-function Problems({ doc, dirty, onReveal }: { doc: FixtureEditDocument; dirty: boolean; onReveal: (line: number) => void }) {
+// useFocusedStep finds the step the URL names once the text on screen has been
+// checked, so its line is the draft's. It then keeps the step's place, so
+// editing the step's own id does not lose it.
+function useFocusedStep({ path, step, steps, checked }: { path: string | undefined; step: string | undefined; steps: FixtureEditStep[]; checked: boolean }): FocusedStep {
+  const [request, setRequest] = useState(0);
+  const [found, setFound] = useState<{ index: number; reveal: Reveal | null }>({ index: -1, reveal: null });
+  const wanted = JSON.stringify([path, step, request]);
+  const settled = useRef('');
+  useEffect(() => {
+    if (!path || !checked || settled.current === wanted) return;
+    settled.current = wanted;
+    const index = step ? findStep(steps, step) : -1;
+    const line = steps[index]?.line;
+    setFound({ index, reveal: line ? { line } : null });
+  }, [path, step, steps, checked, wanted]);
+  const again = useCallback(() => setRequest(n => n + 1), []);
+  return useMemo(() => ({ ...found, again }), [found, again]);
+}
+
+function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, onReload, onSelect, hasResults, stepResults, mode: wantedMode, onModeChange, runBusy, scope }: EditTabProps & {
+  file: FixtureEditFile;
+  state: FixtureDocumentState;
+  focus: FocusedStep;
+  listButton: ReactNode;
+  fileActions: { duplicate: () => void; rename: () => void; remove: () => void } | null;
+  onRunFile: (fromStep?: string) => Promise<void>;
+  onReload: () => void;
+}) {
+  const { doc, draft, setDraft, dirty, saving, steps, diagnostics } = state;
+  const { bundle, error: schemaError } = useFixtureSchema(scope);
+  const Form = useMemo(() => fixtureForm(scope ?? {}), [scope]);
+  const [problem, setProblem] = useState<Reveal | null>(null);
+  useEffect(() => setProblem(null), [focus.reveal]);
+
+  const schema = editorSchema(bundle, file.format);
+  const markdown = file.format === 'markdown';
+  const modes: { id: EditMode; label: string }[] = [
+    { id: 'source', label: 'Source' },
+    ...(markdown ? [{ id: 'rich' as const, label: 'Rich text' }] : []),
+    ...(schema ? [{ id: 'form' as const, label: markdown ? 'Frontmatter' : 'Form' }] : []),
+  ];
+  const mode = modes.some(m => m.id === wantedMode) ? wantedMode : 'source';
+
+  const stepFocus = useMemo(() => ({
+    index: markdown ? -1 : documentStep(steps, focus.index),
+    onChange: (position: number) => {
+      const index = steps.findIndex((_, i) => documentStep(steps, i) === position);
+      onSelect(file, position >= 0 && index >= 0 ? stepKey(steps, index) : undefined);
+    },
+  }), [markdown, steps, focus.index, onSelect, file]);
+
+  const services = useMemo(() => ({
+    evaluateCel: (cel: string, rows: unknown[]) => evaluateFixtureCel({ cel, rows }, scope),
+    loadPrompts: () => fetchFixturePrompts(file.path, scope),
+    loadRuntimes: once(() => fetchFixtureRuntimes(scope)),
+  }), [file.path, scope]);
+  const host = useMemo(() => ({ ...services, results: stepResults(file) }), [services, stepResults, file]);
+
+  const step = steps[focus.index];
+  const blocked = !step ? 'Select a step to run from it'
+    : !step.id ? 'Give the step an id to run from it'
+      : !hasResults(file) ? 'Run the whole file first: running from a step reuses the earlier steps’ results'
+        : diagnostics.length > 0 ? 'Fix the problems first' : '';
+  const cannotRun = runBusy || saving || !doc;
+
   return (
-    <ul role="alert" aria-label="Problems" className="max-h-32 shrink-0 space-y-1 overflow-auto rounded border border-destructive/40 px-2 py-1 text-sm text-destructive">
-      {dirty && <li className="text-xs text-muted-foreground">As last saved:</li>}
-      {doc.diagnostics!.map((d, i) => (
+    <>
+      <div className="flex shrink-0 flex-wrap items-center gap-2" data-fixture-toolbar="">
+        {listButton}
+        <span className="min-w-0 truncate font-mono text-sm" title={file.path}>{file.rel}</span>
+        {dirty && <span className="text-xs text-muted-foreground">unsaved</span>}
+        <SegmentedControl aria-label="Editor mode" size="sm" value={mode} options={modes} onChange={onModeChange} />
+        <span className="flex-1" />
+        {fileActions && (
+          <DropdownMenu
+            align="right"
+            menuLabel="File actions"
+            trigger={<Button type="button" size="sm" variant="outline" disabled={!doc}>File</Button>}
+            items={[
+              { label: 'Duplicate', icon: UiCopy, disabled: dirty, onSelect: fileActions.duplicate, ...(dirty ? { title: 'Save or reload first' } : {}) },
+              { label: 'Rename', icon: UiEdit, disabled: dirty, onSelect: fileActions.rename, ...(dirty ? { title: 'Save or reload first' } : {}) },
+              { label: 'Delete', icon: UiTrash, onSelect: fileActions.remove },
+            ]}
+          />
+        )}
+        <Button type="button" size="sm" variant="outline" onClick={onReload} title="Reload the file from disk">
+          <UiRefresh className="mr-1" />Reload
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={!dirty || saving} onClick={() => void state.save()} title="Save (⌘S)">
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+        <SplitButton
+          size="sm"
+          align="right"
+          icon={UiPlay}
+          label={runBusy ? 'Running…' : 'Run'}
+          title="More ways to run"
+          primaryDisabled={cannotRun}
+          onClick={() => void onRunFile()}
+          items={[{
+            label: step ? `Run from ${step.name}` : 'Run from a step',
+            icon: UiSkipForward,
+            disabled: cannotRun || blocked !== '',
+            title: blocked || 'Save, then run from this step, reusing the earlier steps’ results',
+            onSelect: () => void onRunFile(step?.id),
+          }]}
+        />
+      </div>
+      {state.conflict && <Conflict state={state} disk={state.conflict} file={file} />}
+      {state.error && <p role="alert" className="shrink-0 text-sm text-destructive">{state.error}</p>}
+      {schemaError && <p role="alert" className="shrink-0 text-sm text-destructive">The form is unavailable: {schemaError}</p>}
+      {diagnostics.length > 0 && <Problems diagnostics={diagnostics} onReveal={reveal => { onModeChange('source'); setProblem(reveal); }} />}
+      <div className="min-h-0 flex-1 overflow-auto [&>[data-slot=monaco-editor]]:h-full">
+        {!doc ? !state.error && <p className="text-sm text-muted-foreground">Loading {file.rel}…</p>
+          : mode === 'source' ? (
+            <FixtureSource path={doc.path} format={doc.format} value={draft} onChange={setDraft} diagnostics={diagnostics} reveal={problem ?? focus.reveal} />
+          ) : mode === 'rich' ? (
+            <Suspense fallback={null}>
+              <DocumentRichEditor path={doc.path} value={draft} onChange={setDraft} frontmatterSchema={schema} formOptions={FORM_OPTIONS} Form={Form} />
+            </Suspense>
+          ) : schema && (
+            <StepFocusContext.Provider value={stepFocus}>
+              <FixtureEditorContext.Provider value={host}>
+                <DocumentForm path={doc.path} value={draft} onChange={setDraft} schema={schema} formOptions={FORM_OPTIONS} Form={Form} />
+              </FixtureEditorContext.Provider>
+            </StepFocusContext.Provider>
+          )}
+      </div>
+    </>
+  );
+}
+
+// once keeps the first answer; a failure is asked again.
+function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let loaded: Promise<T> | undefined;
+  return () => (loaded ??= load().catch((cause: unknown) => { loaded = undefined; throw cause; }));
+}
+
+function useFixtureSchema(scope?: Scope) {
+  const [bundle, setBundle] = useState<FixtureSchemaBundle | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    fetchFixtureSchema(scope).then(setBundle, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  }, [scope]);
+  return { bundle, error };
+}
+
+function Conflict({ state, disk, file }: { state: FixtureDocumentState; disk: FixtureEditDocument; file: FixtureEditFile }) {
+  return (
+    <section role="alert" aria-label="Save conflict" className="flex max-h-[50%] shrink-0 flex-col gap-2 rounded border border-destructive/40 p-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1">{file.rel} changed on disk since you opened it, so your changes were not saved.</p>
+        <Button type="button" size="sm" variant="outline" disabled={state.saving} onClick={state.takeDisk} title="Discard your changes and load the file on disk">Use disk version</Button>
+        <Button type="button" size="sm" disabled={state.saving} onClick={() => void state.keepDraft()} title="Overwrite the file on disk with your changes">Keep mine</Button>
+      </div>
+      <div className="min-h-0 overflow-auto">
+        <CodeDiff original={disk.content} modified={state.draft} originalLabel="On disk" modifiedLabel="Yours" language={file.format} />
+      </div>
+    </section>
+  );
+}
+
+function DeleteFixture({ open, file, dirty, onClose, onDelete }: { open: boolean; file: FixtureEditFile; dirty: boolean; onClose: () => void; onDelete: () => Promise<void> }) {
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const close = () => { setError(''); onClose(); };
+  return (
+    <ConfirmDialog
+      open={open}
+      title={`Delete ${file.rel}?`}
+      message={dirty ? 'This deletes the file from disk, with your unsaved changes.' : 'This deletes the file from disk.'}
+      confirmLabel="Delete"
+      variant="destructive"
+      pending={pending}
+      error={error}
+      onCancel={close}
+      onConfirm={() => {
+        setPending(true);
+        onDelete().then(close, (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setPending(false));
+      }}
+    />
+  );
+}
+
+function Problems({ diagnostics, onReveal }: { diagnostics: readonly FixtureEditDiagnostic[]; onReveal: (reveal: Reveal) => void }) {
+  return (
+    <ul aria-label="Problems" className="max-h-32 shrink-0 space-y-1 overflow-auto rounded border border-destructive/40 px-2 py-1 text-sm text-destructive">
+      {diagnostics.map((d, i) => (
         <li key={i}>
           {d.line ? (
-            <button type="button" className="text-left hover:underline" onClick={() => onReveal(d.line!)}>
+            <button type="button" className="text-left hover:underline" onClick={() => onReveal({ line: d.line!, ...(d.column ? { column: d.column } : {}) })}>
               {`${d.line}${d.column ? `:${d.column}` : ''} ${d.message}`}
             </button>
           ) : d.message}

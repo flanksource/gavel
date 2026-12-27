@@ -128,7 +128,7 @@ func depsOutputs(entry Entry, instance *start.Instance, port int) (map[string]an
 	return map[string]any{
 		"type": "deps", "source": "provisioned", "ready": true, "url": conn.URL, "port": port, "host": endpoint.Hostname(),
 		"username": conn.Username, "password": conn.Password, "connection": connection,
-		"runtime": string(instance.Runtime), "log": instance.State.LogFile, "env": stringMap(entry.Env),
+		"runtime": string(instance.Runtime), "log": instance.State.LogFile, "env": entry.reportedEnv(),
 	}, nil
 }
 

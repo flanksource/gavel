@@ -10,6 +10,8 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/flanksource/commons-db/tracing"
+	"github.com/flanksource/commons-db/tracing/goprof"
+	"github.com/flanksource/commons-db/tracing/stacks"
 
 	"github.com/flanksource/gavel/traces"
 )
@@ -199,6 +201,22 @@ func (spec TraceSpec) validate(kinds *tracing.Kinds) error {
 	return nil
 }
 
+// traceNotes says whose activity each kind records in a fixture, which the
+// catalog's titles leave open: `http` and `sql_statements` watch gavel itself.
+var traceNotes = map[string]string{
+	"http":            "Requests gavel itself sends, not the step's commands.",
+	"http_proxy":      "Requests the step's commands send, through a recording proxy.",
+	"pg_proxy":        "Statements the step's commands run, through a proxy in front of the database.",
+	"process_samples": "CPU and memory samples of the processes the step starts.",
+	"process_tree":    "Every process the step starts.",
+	"sql_statements":  "Statements gavel itself runs, not the step's commands.",
+	"terminal":        "The command's terminal session. For command steps.",
+}
+
+// runTraceKinds are filled by the run itself (stack dumps, and the profiles
+// goProfiles: declares), so an editor does not offer them to a fixture.
+var runTraceKinds = []string{goprof.Kind, stacks.Kind}
+
 // TracesSchema is the JSON schema of a `traces:` declaration: the compact
 // string, or a list of kinds and {kind, params, scope, require} entries whose
 // params are validated against the kind's own params schema.
@@ -212,18 +230,25 @@ func TracesSchema() (map[string]any, error) {
 		return nil, err
 	}
 	names := make([]string, 0, len(infos))
+	titles := make(map[string]string, len(infos))
 	byKind := make([]any, 0, len(infos))
 	for _, info := range infos {
 		names = append(names, info.Name)
+		titles[info.Name] = info.Title
+		then := map[string]any{"params": info.Params}
+		if info.Name == terminalTraceKind {
+			then["scope"] = map[string]any{"enum": []string{string(TraceScopeTest)}}
+		}
 		byKind = append(byKind, map[string]any{
 			"if":   map[string]any{"properties": map[string]any{"kind": map[string]any{"const": info.Name}}, "required": []string{"kind"}},
-			"then": map[string]any{"properties": map[string]any{"params": info.Params}},
+			"then": map[string]any{"properties": then},
 		})
 	}
 	entry := map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"kind"}, "allOf": byKind,
 		"properties": map[string]any{
-			"kind":    map[string]any{"enum": names, "description": "A trace kind the run's trace host serves."},
+			"kind": map[string]any{"enum": names, "description": "A trace kind the run's trace host serves.",
+				"x-enum-labels": titles, "x-enum-descriptions": traceNotes, "x-run-kinds": runTraceKinds},
 			"params":  map[string]any{"type": "object", "description": "The kind's params; omitted keys take the kind's defaults."},
 			"scope":   map[string]any{"enum": []string{string(TraceScopeTest), string(TraceScopeFile), string(TraceScopeRun)}, "default": string(TraceScopeTest), "description": "test: around this fixture; file: the file's steps share one capture, windowed per fixture; run: the whole run shares one."},
 			"require": map[string]any{"type": "string", "description": "CEL over the kind's summary of the fixture's window (its keys, and the root `trace`); false fails a fixture that otherwise passed.", "examples": []string{"count > 0"}},

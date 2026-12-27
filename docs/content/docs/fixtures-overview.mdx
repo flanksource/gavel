@@ -109,9 +109,34 @@ gavel fixtures --ui --edit                 # every *.fixture.* file under the wo
 gavel fixtures --ui --edit fixtures smoke.fixture.yaml
 ```
 
-`--edit` opens the test report UI on an **Edit** tab and runs nothing until you ask. The left pane lists the `*.fixture.{md,yaml,yml,json}` files under each directory you name, plus any fixture file you name directly. The editor switches between **Source**, **Rich text** for Markdown, and **Form**, which edits a YAML or JSON fixture (or a Markdown file's frontmatter) against the [fixture schema bundle](/docs/fixture-reference). Each form edit is written back into the file in place, so comments and formatting are kept. The right pane lists the steps the saved file parses to, along with any parse problems; select one to jump to its line.
+`--edit` opens the test report UI on an **Edit** tab and runs nothing until you ask. The file list shows the `*.fixture.{md,yaml,yml,json}` files under each directory you name, plus any fixture file you name directly, each with its steps. Drag its edge to resize it, or hide it with the folder button. On a narrow screen it has its own page, which **Files** opens.
 
-**Save** (or ⌘S) writes the file. A save is refused when the file has changed on disk since you opened it; reload it and edit again. **Run** saves the file, runs only that file, and opens its live execution tree on the **Tests** tab, where **Retry from here** resumes a step as usual. The editor only reads, writes and runs fixture files under the paths it was started with. `--edit` needs `--ui` and cannot be combined with `--detach`.
+The editor switches between **Source**, **Rich text** for Markdown, and **Form**, which edits a YAML or JSON fixture (or a Markdown file's frontmatter) against the [fixture schema bundle](/docs/fixture-reference). Each form edit is written back into the file in place, so comments and formatting are kept. Selecting a step goes to its line in **Source**, or shows that step alone in **Form**; **Whole file** returns to the full form. The page's URL names the file and step, so you can share it.
+
+The form groups a step's fields into **Step**, **Checks**, **Flow**, **Environment**, **Outputs** and **Traces** tabs, and a test or lint step's file selection and report settings into two more. A step's kind, id and name are at the top: click one to change it. Each tab puts the usual fields first and the rest below them, and a field that depends on another appears once that one is set. The output, logging and runner flags of `gavel test` and `gavel lint` are left to **Source** unless the file sets one. Settings that most steps leave out, such as `retry` and `wait`, are behind a switch: turning it off removes them from the file. **Setup** picks the git checkout and worktree the fixture runs in. Under **Traces**, **Add trace** lists the [traces](/docs/fixture-formats#traces-and-profiling) a step can record, each with its own settings and what must hold over it.
+
+Some fields have an editor of their own:
+
+- **Values** such as an argument or `stdin` can be **Text**, a **CEL** expression, or a **File**.
+- **Choices** such as `sync` are picked directly, **git** or **folder**, with anything else they take under **Settings**.
+- **CEL** fields have a **Test** button. It opens the expression on what the last run gave: the step's outputs, earlier steps by id, and `env`. Before a run, it starts from empty outputs.
+- **Connections** are picked from those the fixture declares and those this machine knows. **Settings** chooses a stored or temporary credential, who holds it, and the variables it is read from.
+- **Variables**, wherever they are set, can be text or read from a Kubernetes secret or config map, 1Password, a Helm release or a service account.
+- A **services step** is built by type: a ready-made service, your own server, a test database or a git repository. Each asks for what it needs, with the rest under **More settings**.
+- A **test or lint step** shows `runtime.env` as `env` under **Environment**, and the time, memory and CPU limits of `runtime` under **Flow**. The file keeps both under `runtime`.
+- A command's **records** say what it must print, whether the last run did, and offer the columns that run printed.
+- A **form step** is built as a list of questions, or as JSON Schema.
+- A **report step** has a switch for each format, with that format's options under it.
+- A **pull request step** shows only the fields its action uses, and takes its URL from a link, a parameter, an earlier step or CEL.
+- An **AI step** has a bar for its model, effort, budget and permissions, and its prompt is written there or picked from the prompt library, with a form for the inputs it takes. Setting only the model keeps the project's other AI settings; setting anything else replaces them.
+
+Problems are found as you type, before you save. They are marked on their lines and listed above the text.
+
+**Save** (or ⌘S) writes the file. The editor asks before anything drops unsaved changes. If the file changed on disk since you opened it, the save is refused and both versions are shown: **Keep mine** overwrites the file, and **Use disk version** discards your changes.
+
+**Run** saves the file, runs only that file, and opens its live execution tree on the **Tests** tab. Its menu also runs from the selected step, reusing the earlier steps' results. That needs an earlier run of the file on screen and an `id` on the step. On the **Tests** tab, **Edit step** opens a result's step in the editor, and **Retry from here** resumes from it as usual.
+
+**New fixture** in the file list creates a file, and the **File** menu duplicates, renames or deletes the open one. These work under the directories the editor was started on, not for a file you named directly. The editor only reads, writes and runs fixture files under the paths it was started with. `--edit` needs `--ui` and cannot be combined with `--detach`.
 
 ## Setup, execution, and teardown
 

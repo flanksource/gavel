@@ -30,7 +30,10 @@ type Entry struct {
 	Git    *GitSeed      `json:"git,omitempty"`
 	DBTest *DBTestConfig `json:"dbtest,omitempty"`
 
-	Env  map[string]string    `json:"env,omitempty"`
+	Env map[string]string `json:"env,omitempty"`
+	// secretEnv are the variables of Env read with valueFrom.
+	secretEnv map[string]bool
+
 	Wait *fixtures.WaitPolicy `json:"wait,omitempty"`
 	// Export maps env names to templates over this entry's outputs; the key
 	// "*" exports every key of the map output it references.

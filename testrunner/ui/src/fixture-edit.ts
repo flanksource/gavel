@@ -1,5 +1,7 @@
 import type { JsonSchemaObject } from '@flanksource/clicky-ui/components';
 import { apiUrl } from './config';
+import type { LibraryPrompt, RuntimeCatalog } from './components/fixtureContext';
+import type { Test } from './types';
 
 type Scope = { baseUrl?: string; runId?: string };
 
@@ -7,6 +9,8 @@ export type FixtureFormat = 'yaml' | 'json' | 'markdown';
 
 /** One node of a file's outline, depth-first (Go testui.FixtureEditStep). */
 export interface FixtureEditStep {
+  /** A typed step's id, which a rerun resumes from. */
+  id?: string;
   name: string;
   /** test for a step; section or table for a markdown group of steps. */
   type: string;
@@ -58,6 +62,14 @@ export class FixtureEditConflict extends Error {}
 
 export const FIXTURE_EDIT_MOUNT = '/api/fixtures';
 
+function send({ method, path, body }: { method: string; path: string; body: unknown }, scope?: Scope): Promise<Response> {
+  return fetch(apiUrl(`${FIXTURE_EDIT_MOUNT}${path}`, scope), {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
 async function failure(res: Response, what: string): Promise<Error> {
   const body = (await res.text()).trim();
   return new Error(`${what}: ${res.status} ${body || res.statusText}`);
@@ -81,14 +93,64 @@ export async function saveFixture(
   request: { path: string; content: string; base_mod_time: string },
   scope?: Scope,
 ): Promise<FixtureEditDocument> {
-  const res = await fetch(apiUrl(`${FIXTURE_EDIT_MOUNT}/file`, scope), {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
+  const res = await send({ method: 'PUT', path: '/file', body: request }, scope);
   if (res.status === 409) throw new FixtureEditConflict((await res.text()).trim());
   if (!res.ok) throw await failure(res, `save ${request.path}`);
   return res.json() as Promise<FixtureEditDocument>;
+}
+
+/** The steps and problems of text that has not been saved. */
+export interface FixtureEditCheck {
+  steps?: FixtureEditStep[];
+  diagnostics?: FixtureEditDiagnostic[];
+}
+
+export async function checkFixture(request: { path: string; content: string }, scope?: Scope): Promise<FixtureEditCheck> {
+  const res = await send({ method: 'POST', path: '/check', body: request }, scope);
+  if (!res.ok) throw await failure(res, `check ${request.path}`);
+  return res.json() as Promise<FixtureEditCheck>;
+}
+
+/** Evaluates CEL on gavel's engine, once per sample. */
+export async function evaluateFixtureCel(request: { cel: string; rows: unknown[] }, scope?: Scope): Promise<{ results: { index: number; value?: unknown; type?: string; error?: string }[] }> {
+  const res = await send({ method: 'POST', path: '/cel', body: request }, scope);
+  if (!res.ok) throw await failure(res, 'evaluate CEL');
+  return res.json() as Promise<{ results: { index: number; value?: unknown; type?: string; error?: string }[] }>;
+}
+
+/** The library prompts an ai step of this fixture can name. */
+export async function fetchFixturePrompts(path: string, scope?: Scope): Promise<LibraryPrompt[]> {
+  const res = await fetch(apiUrl(`${FIXTURE_EDIT_MOUNT}/prompts?${new URLSearchParams({ path })}`, scope));
+  if (!res.ok) throw await failure(res, 'list prompts');
+  return res.json() as Promise<LibraryPrompt[]>;
+}
+
+export async function fetchFixtureRuntimes(scope?: Scope): Promise<RuntimeCatalog> {
+  const res = await fetch(apiUrl(`${FIXTURE_EDIT_MOUNT}/runtimes`, scope));
+  if (!res.ok) throw await failure(res, 'list models');
+  return res.json() as Promise<RuntimeCatalog>;
+}
+
+// refusal is why a file change was refused: a 4xx body is already a sentence for the reader.
+async function refusal(res: Response, what: string): Promise<Error> {
+  return res.status < 500 ? new Error((await res.text()).trim()) : failure(res, what);
+}
+
+export async function createFixture(request: { root: string; rel: string; content: string }, scope?: Scope): Promise<FixtureEditDocument> {
+  const res = await send({ method: 'POST', path: '/file', body: request }, scope);
+  if (!res.ok) throw await refusal(res, `create ${request.rel}`);
+  return res.json() as Promise<FixtureEditDocument>;
+}
+
+export async function renameFixture(request: { path: string; rel: string; base_mod_time: string }, scope?: Scope): Promise<FixtureEditDocument> {
+  const res = await send({ method: 'POST', path: '/rename', body: request }, scope);
+  if (!res.ok) throw await refusal(res, `rename ${request.path}`);
+  return res.json() as Promise<FixtureEditDocument>;
+}
+
+export async function deleteFixture(request: { path: string; base_mod_time: string }, scope?: Scope): Promise<void> {
+  const res = await send({ method: 'DELETE', path: '/file', body: request }, scope);
+  if (!res.ok) throw await refusal(res, `delete ${request.path}`);
 }
 
 export async function fetchFixtureSchema(scope?: Scope): Promise<FixtureSchemaBundle> {
@@ -174,4 +236,63 @@ function stepNodes(file: FixtureEditFile): FixtureTreeNode[] {
     open.push({ depth: step.depth, node });
   });
   return roots;
+}
+
+/** What the page asks before it drops a file's unsaved edits. */
+export const discardMessage = (rel: string) => `Discard unsaved changes to ${rel}?`;
+
+/** What names a step in the editor's URL: its id, or its 1-based place in the file's outline. */
+export function stepKey(steps: readonly FixtureEditStep[], index: number): string {
+  return steps[index]?.id || String(index + 1);
+}
+
+export function findStep(steps: readonly FixtureEditStep[], key: string): number {
+  const byId = steps.findIndex(step => step.id === key);
+  if (byId >= 0) return byId;
+  const index = /^\d+$/.test(key) ? Number(key) - 1 : -1;
+  return index < steps.length ? index : -1;
+}
+
+/**
+ * An outline entry's place in a YAML or JSON document's `steps:`, or -1 when it
+ * is not one of them: a monitor, or a step of a file with several documents.
+ */
+export function documentStep(steps: readonly FixtureEditStep[], index: number): number {
+  const isStep = (step: FixtureEditStep) => step.type === 'test' && step.depth === 0;
+  if (!steps[index] || !isStep(steps[index])) return -1;
+  return steps.slice(0, index).filter(isStep).length;
+}
+
+export function resultFile(node: Test): string {
+  if (!node.file || node.file.startsWith('/') || !node.work_dir) return node.file ?? '';
+  return `${node.work_dir.replace(/\/$/, '')}/${node.file.replace(/^\.\//, '')}`;
+}
+
+/** The editor's file a fixture step ran from, when the editor offers it. */
+export function editableFixture(listing: FixtureEditListing | null, node: Test): FixtureEditFile | undefined {
+  if (!listing || node.framework !== 'fixture' || !node.file) return undefined;
+  const path = resultFile(node);
+  return listing.files.find(file => file.path === path);
+}
+
+/** Whether the run on screen holds results of this file for a rerun to resume from. */
+export function hasFixtureResults(tests: readonly Test[], path: string): boolean {
+  return tests.some(test => (test.framework === 'fixture' && test.detail != null && resultFile(test) === path) || hasFixtureResults(test.children ?? [], path));
+}
+
+/** What a new fixture starts from: one step that runs and passes. */
+export function newFixtureContent(rel: string): string {
+  if (/\.md$/i.test(rel)) return '# New fixture\n\n### command: say hello\n\n```bash\necho hello\n```\n';
+  if (/\.json$/i.test(rel)) return `${JSON.stringify({ kind: 'Fixture', steps: [{ id: 'hello', name: 'say hello', exec: 'echo hello' }] }, null, 2)}\n`;
+  return 'kind: Fixture\nsteps:\n  - id: hello\n    name: say hello\n    exec: echo hello\n';
+}
+
+/** A free name beside a file: checks.fixture.yaml, checks-copy.fixture.yaml, checks-copy-2.fixture.yaml. */
+export function copyName(file: Pick<FixtureEditFile, 'rel' | 'root'>, files: readonly Pick<FixtureEditFile, 'rel' | 'root'>[]): string {
+  const [, stem = file.rel, suffix = ''] = /^(.*?)(\.fixture\.[^.]+)$/i.exec(file.rel) ?? [];
+  const taken = new Set(files.filter(f => f.root === file.root).map(f => f.rel));
+  for (let n = 1; ; n++) {
+    const rel = `${stem}-copy${n > 1 ? `-${n}` : ''}${suffix}`;
+    if (!taken.has(rel)) return rel;
+  }
 }

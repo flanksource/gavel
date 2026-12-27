@@ -30,12 +30,18 @@ func IsStructuredFixtureFile(path string) bool {
 // ParseFixtureFile parses one fixture file into a FileNode tree, choosing the
 // frontend by extension: markdown, or a YAML/JSON fixture document.
 func ParseFixtureFile(path string, opts ParseOptions) (*FixtureNode, error) {
-	if !IsStructuredFixtureFile(path) {
-		return ParseMarkdownFixturesWithTree(path, opts)
-	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read fixture file: %w", err)
+	}
+	return ParseFixtureContent(path, data, opts)
+}
+
+// ParseFixtureContent is ParseFixtureFile over data in place of what path
+// holds, such as an editor's unsaved text. Paths in it resolve from path.
+func ParseFixtureContent(path string, data []byte, opts ParseOptions) (*FixtureNode, error) {
+	if !IsStructuredFixtureFile(path) {
+		return parseMarkdownFixture(path, data, opts)
 	}
 	return ParseFixtureDocuments(path, data, opts)
 }

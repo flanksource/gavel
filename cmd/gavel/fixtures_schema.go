@@ -150,17 +150,51 @@ func fixturesSchemaDocument() (map[string]any, error) {
 
 // fixtureDocumentSchema is the YAML/JSON fixture document schema: a step oneOf
 // over every registered kind, with the test and lint steps taking the same
-// option sets as their `yaml test` / `yaml lint` fences.
+// option sets as their `yaml test` / `yaml lint` fences, and setup: the fields of
+// the Markdown front matter's.
 func fixtureDocumentSchema(testSchema, lintSchema fixtureJSONSchema) (map[string]any, error) {
 	overrides := map[string]json.RawMessage{}
 	for name, schema := range map[string]fixtureJSONSchema{"test": testSchema, "lint": lintSchema} {
-		raw, err := json.Marshal(schema)
+		raw, err := withRuntimeEnv(schema)
 		if err != nil {
 			return nil, fmt.Errorf("encode %s step schema: %w", name, err)
 		}
 		overrides[name] = raw
 	}
-	return fixtures.DocumentSchema(overrides)
+	document, err := fixtures.DocumentSchema(overrides)
+	if err != nil {
+		return nil, err
+	}
+	document["properties"].(map[string]any)["setup"] = fixtureSetupSchema()
+	return document, nil
+}
+
+// withRuntimeEnv is a test or lint step's schema, whose `runtime.env` reads
+// values from elsewhere as every step's `env:` does.
+func withRuntimeEnv(schema fixtureJSONSchema) (json.RawMessage, error) {
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return nil, err
+	}
+	var step struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &step); err != nil {
+		return nil, err
+	}
+	runtime, ok := step.Properties["runtime"].(map[string]any)
+	if !ok {
+		return raw, nil
+	}
+	env := fixtures.EnvSchema()
+	env["description"] = "Variables of the step's processes. Keys merge with those of .gavel.yaml; an empty value clears an inherited one."
+	runtime["properties"].(map[string]any)["env"] = env
+	var tree map[string]any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return nil, err
+	}
+	tree["properties"] = step.Properties
+	return json.Marshal(tree)
 }
 
 func schemaCommand(name string) (*cobra.Command, error) {
@@ -384,13 +418,10 @@ func stringArrayProp(title, description string) fixtureSchemaProperty {
 	}
 }
 
-func stringMapProp(title, description string) fixtureSchemaProperty {
-	return fixtureSchemaProperty{
-		"type":                 "object",
-		"title":                title,
-		"description":          description,
-		"additionalProperties": fixtureSchemaProperty{"type": "string"},
-	}
+func envProp(title, description string) fixtureSchemaProperty {
+	property := fixtureSchemaProperty(fixtures.EnvSchema())
+	property["title"], property["description"] = title, description
+	return property
 }
 
 func enumProp(title, description string, values []string) fixtureSchemaProperty {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { sum, type CopyItem, type Test as ClickyTest } from '@flanksource/clicky-ui/data';
-import { ConfirmDialog, DropdownMenu, SplitButton } from '@flanksource/clicky-ui/components';
-import { UiCopy, UiFile, UiRestart, UiSkipForward, UiSparkles, UiTrash } from '@flanksource/clicky-ui/icons';
+import { Button, ConfirmDialog, DropdownMenu, SplitButton } from '@flanksource/clicky-ui/components';
+import { UiCopy, UiEdit, UiFile, UiRestart, UiSkipForward, UiSparkles, UiTrash } from '@flanksource/clicky-ui/icons';
 import { DownloadMenu } from '../components/ExportControls';
 import { buildAgentPrompt } from '../export';
 import type { RouteState } from '../routes';
@@ -20,6 +20,8 @@ export interface NodeActionsConfig {
   testEditBusy: boolean;
   /** Reruns a fixture file from the given step, reusing the last run's earlier steps. */
   onRetryFromStep?: ((node: Test, stepId: string) => void) | undefined;
+  /** What opens a fixture step in the editor; undefined when the editor does not offer its file. */
+  editStep?: ((node: Test, stepId: string) => (() => void) | undefined) | undefined;
   /** Copies the command that does the same from a terminal. */
   onCopyRerunCommand: (node: Test, stepId: string) => void;
   /** A rerun is already running: the server accepts one at a time. */
@@ -110,13 +112,14 @@ export function aiPromptCopyItems(node: Test, config: NodeActionsConfig): CopyIt
 /**
  * The header actions of a test node: download of its export and of the files
  * its step attached, and, for a Go, Ginkgo or vitest test with a source file,
- * the Skip / Delete source edits, and, for a fixture step, Retry from here.
+ * the Skip / Delete source edits, and, for a fixture step, Edit step and Retry from here.
  */
 export function NodeActions({ node, config, fileUrl }: { node: Test; config: NodeActionsConfig; fileUrl: (path: string) => string }) {
   const nodeRouteState = node.framework === 'task' ? undefined : config.nodeRouteState(node);
   const files = attachedFiles(node.detail).map(file => ({ ...file, url: fileUrl(file.path) }));
   const stepId = fixtureStepId(node);
   const retry = config.onRetryFromStep;
+  const edit = stepId ? config.editStep?.(node, stepId) : undefined;
   const loop = (node.detail as { foreach?: { count: number; completed: number } } | undefined)?.foreach;
   return (
     <>
@@ -124,6 +127,11 @@ export function NodeActions({ node, config, fileUrl }: { node: Test; config: Nod
         <span className="text-xs text-muted-foreground tabular-nums" role="status">
           {loop.count === 0 ? '0 items' : `${loop.completed} of ${loop.count} items complete`}
         </span>
+      )}
+      {edit && (
+        <Button type="button" size="sm" variant="outline" onClick={edit} title="Open this step in the fixture editor">
+          <UiEdit className="mr-1" />Edit step
+        </Button>
       )}
       {stepId && retry && (
         <SplitButton

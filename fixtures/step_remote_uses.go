@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,26 +20,27 @@ import (
 // this host's Kubernetes context for it.
 type kubeContexted interface{ KubeContext() string }
 
-// sendConnections gives the runner's processes the step's connections: each is
-// resolved here, its variables sent in the request and its private files copied
+// sendConnections gives the runner's processes the step's connections, and what
+// its `env:` reads from elsewhere: each is resolved here, its variables sent in the request and its private files copied
 // beneath dir. One declared runsOn: remote is left for the runner. A foreach
 // step's are prepared for each item. The returned func gives them back.
 func (r *remoteStep) sendConnections(ctx context.Context, request *workerRequest, dir string) (func(context.Context) error, error) {
 	none := func(context.Context) error { return nil }
-	if r.step.Spec.Connections == nil {
-		return none, nil
+	host := &ConnectionUses{}
+	if r.step.Spec.Connections != nil {
+		set, err := r.step.Connections()
+		if err != nil {
+			return none, err
+		}
+		var remote *ConnectionUses
+		host, remote = r.step.Spec.Connections.split(set)
+		sent := request.Nodes[0].Test.Step
+		sent.Connections = nil
+		if len(remote.entries) > 0 {
+			sent.Connections = remote
+		}
 	}
-	set, err := r.step.Connections()
-	if err != nil {
-		return none, err
-	}
-	host, remote := r.step.Spec.Connections.split(set)
-	sent := request.Nodes[0].Test.Step
-	sent.Connections = nil
-	if len(remote.entries) > 0 {
-		sent.Connections = remote
-	}
-	if len(host.entries) == 0 {
+	if len(host.entries) == 0 && len(r.step.envReferences()) == 0 {
 		return none, nil
 	}
 	runs := []*StepContext{r.step}
@@ -62,16 +64,23 @@ func (r *remoteStep) sendConnections(ctx context.Context, request *workerRequest
 	}
 	request.Connections = make([]map[string]string, len(runs))
 	for i, run := range runs {
+		env := map[string]string{}
 		prepared, err := r.prepareSent(ctx, run, host)
-		if err == nil {
+		if err == nil && prepared != nil {
 			given = append(given, prepared)
 			err = r.copyPathVars(ctx, prepared, path.Join(dir, "connections", strconv.Itoa(i)))
+			maps.Copy(env, prepared.Env)
+			r.granted = append(r.granted, prepared.Granted...)
+		}
+		var own map[string]string
+		if err == nil {
+			own, err = run.ResolveEnv(ctx, run.envReferences())
 		}
 		if err != nil {
 			return none, errors.Join(fmt.Errorf("step %s: %w", stepLabel(run), err), release(ctx))
 		}
-		request.Connections[i] = prepared.Env
-		r.granted = append(r.granted, prepared.Granted...)
+		maps.Copy(env, own)
+		request.Connections[i] = env
 	}
 	return release, nil
 }

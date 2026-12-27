@@ -97,6 +97,8 @@ func (s *StepContext) onDone(release func(context.Context) error) {
 // share it; each foreach item has its own.
 type given struct {
 	prepared *prepare.Prepared
+	// secrets are the values the step's `env:` was read as.
+	secrets []string
 
 	mu       sync.Mutex
 	releases []func(context.Context) error
@@ -134,11 +136,12 @@ func (s *StepContext) connecting(uses *ConnectionUses, target plugin.Target) (co
 	return connecting{uses: rendered, catalog: request, target: target, reason: s.connectionReason(), caller: s.Opts.RunID}, err
 }
 
-// connect gives the step's processes its connections (ConnectionEnv), beside
+// connect gives the step's processes its connections and what its `env:` reads
+// from elsewhere (ConnectionEnv), beside
 // those the host sent with a remote step. An attempt after the first keeps
 // what the first was given, unless a credential would end before it does.
 func (s *StepContext) connect(ctx context.Context) error {
-	if s.Spec.Connections == nil && s.Opts.SentConnections == nil {
+	if s.Spec.Connections == nil && s.Opts.SentConnections == nil && len(s.envReferences()) == 0 {
 		return nil
 	}
 	given := s.connections()
@@ -181,7 +184,7 @@ func (s *StepContext) CommandConnections() (env map[string]string, secrets []str
 	if own := s.connections().prepared; own != nil {
 		secrets = append(secrets, own.Sensitive...)
 	}
-	return env, secrets
+	return env, append(secrets, s.connections().secrets...)
 }
 
 func (s *StepContext) newConnections(ctx context.Context) (*prepare.Prepared, map[string]string, error) {
@@ -212,6 +215,12 @@ func (s *StepContext) newConnections(ctx context.Context) (*prepare.Prepared, ma
 			env[name] = value
 		}
 	}
+	own, err := s.ResolveEnv(ctx, s.envReferences())
+	if err != nil {
+		return nil, nil, errors.Join(err, prepared.Release(ctx))
+	}
+	maps.Copy(env, own)
+	s.connections().secrets = slices.Collect(maps.Values(own))
 	return prepared, env, nil
 }
 

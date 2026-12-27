@@ -397,7 +397,7 @@ func (e ExecFixtureBase) AsMap() map[string]string {
 	if e.Terminal != "" {
 		envMap["TERMINAL"] = e.Terminal
 	}
-	for k, v := range e.Env {
+	for k, v := range literalEnv(e.Env) {
 		envMap[k] = fmt.Sprintf("%v", v)
 	}
 	return envMap

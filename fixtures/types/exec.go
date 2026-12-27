@@ -68,7 +68,11 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	// `$VAR` in exec and args expands to what the child will see: its
 	// environment, then the fixture's own `env:`, under the template variables.
 	expandEnv := maps.Clone(childEnv)
-	for name, value := range fixture.ExecBase().Env {
+	base := fixture.ExecBase()
+	if base.Env, err = opts.ResolvedEnv(base.Env); err != nil {
+		return result.Errorf(err, "read env")
+	}
+	for name, value := range base.Env {
 		expandEnv[name] = fmt.Sprint(value)
 	}
 	hookEnv := opts.HookEnv()
@@ -78,7 +82,7 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 			templateData[name] = value
 		}
 	}
-	exec, err := fixture.ExecBase().Template(templateData, expandEnv)
+	exec, err := base.Template(templateData, expandEnv)
 	if err != nil {
 		return result.Errorf(err, "failed to template exec base")
 	}

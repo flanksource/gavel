@@ -82,6 +82,32 @@ An entry is a name the fixture declares, a saved connection's name, a `connectio
 
 A run that `gavel serve` or `gavel ssh serve` starts for a pushed branch refuses `connections:` on its hooks, because whoever pushes writes `.gavel.yaml`.
 
+### Read one variable from a secret
+
+Any `env:` can read a variable with `valueFrom` in place of text: the file's, a step's, a Markdown command block's, a service entry's, or the `runtime.env` of a test or lint step.
+
+```yaml
+kind: Fixture
+env:
+  API_TOKEN: {valueFrom: {secretKeyRef: {name: api, key: token}}}
+steps:
+  - id: publish
+    exec: ./publish.sh
+    env:
+      REGION: eu-west-1
+      SIGNING_KEY: {valueFrom: {onePassword: "op://ci/signing/key"}}
+```
+
+| Source | Value |
+|---|---|
+| `secretKeyRef: {name, key}` | A key of a Kubernetes secret |
+| `configMapKeyRef: {name, key}` | A key of a Kubernetes config map |
+| `helmRef: {name, key}` | A value of a Helm release, by JSONPath |
+| `serviceAccount` | A token of a Kubernetes service account |
+| `onePassword` | An `op://vault/item/field` reference |
+
+The file's own are read once, before its first step, and every step sees them. A step's are read when it runs, for each `foreach` item, and a skipped step reads none. For a step on a remote runner, the host reads them and sends the values. A value that cannot be read fails the step and names the variable. The step's result keeps the reference, never the value, but a command that prints the value still puts it in its output. A service entry leaves these variables out of its `env` output.
+
 ### Keep the credential from the command
 
 `mode: proxied` gives the command a placeholder and a proxy that puts the real credential in on the way out. It works for `https` connections that authenticate with a header, when the command sends the placeholder as the whole header value, and for Kubernetes. Any other type fails; gavel never falls back to handing the credential over. It is not available for a step on a remote runner.

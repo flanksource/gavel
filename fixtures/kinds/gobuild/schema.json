@@ -36,7 +36,97 @@
     },
     "env": {
       "description": "Program environment rendered for each foreach item.",
-      "type": "object"
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "valueFrom"
+            ],
+            "properties": {
+              "valueFrom": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "maxProperties": 1,
+                "description": "Where the value is read from when the step runs. It is given to the process and left out of the results.",
+                "properties": {
+                  "secretKeyRef": {
+                    "type": "object",
+                    "description": "A key of a Kubernetes secret.",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "key"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "configMapKeyRef": {
+                    "type": "object",
+                    "description": "A key of a Kubernetes config map.",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "key"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "helmRef": {
+                    "type": "object",
+                    "description": "A value of a Helm release, by JSONPath.",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "key"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "serviceAccount": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A Kubernetes service account, for a token of it."
+                  },
+                  "onePassword": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A 1Password reference: op://vault/item/field."
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
     },
     "trimpath": {
       "description": "Pass -trimpath.",
