@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -67,6 +68,40 @@ var _ = Describe("Slots daemon protocol", func() {
 		_, err := request(ctx, client)
 		Expect(err).To(MatchError(errDaemonProtocol))
 		Expect(err).To(MatchError(ContainSubstring("the daemon speaks protocol 1, this client 2")))
+	})
+
+	Describe("once its socket", func() {
+		var (
+			cache string
+			ended chan error
+		)
+		BeforeEach(func(ctx SpecContext) {
+			var err error
+			// A socket's path has to be short.
+			cache, err = os.MkdirTemp("/tmp", "slots")
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(os.RemoveAll, cache)
+			serving, stop := context.WithCancel(context.Background())
+			DeferCleanup(stop)
+			ended = make(chan error, 1)
+			go func() { ended <- ServeDaemon(serving, DaemonOptions{Cache: cache, CheckSocket: 10 * time.Millisecond}) }()
+			Eventually(func() error { _, err := os.Lstat(DaemonSocket(cache)); return err }).Should(Succeed())
+			Consistently(ended, 100*time.Millisecond).ShouldNot(Receive(), "it stays while it can be reached")
+		})
+
+		It("is gone, exits, since nobody can reach it", func() {
+			Expect(os.RemoveAll(cache)).To(Succeed())
+			Eventually(ended).Should(Receive(BeNil()))
+		})
+
+		It("is another's, exits and leaves that alone", func() {
+			Expect(os.Rename(DaemonSocket(cache), DaemonSocket(cache)+".old")).To(Succeed())
+			other, err := net.Listen("unix", DaemonSocket(cache))
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(other.Close)
+			Eventually(ended).Should(Receive(BeNil()))
+			Expect(DaemonSocket(cache)).To(BeAnExistingFile())
+		})
 	})
 
 	It("rejects a malformed request", func() {
