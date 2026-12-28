@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from './App';
 import type { FixtureEditDocument } from './fixture-edit';
 import type { Test } from './types';
@@ -90,9 +90,11 @@ const press = (name: string | RegExp) => fireEvent.click(button(name));
 const tab = (name: RegExp) => fireEvent.click(screen.getByRole('tab', { name }));
 const treeRow = (name: string) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Fixture files' })).getByText(name));
 
-function open(url = `/edit/${A}?dir=%2Fw`) {
+async function open(url = `/edit/${A}?dir=%2Fw`) {
   window.history.replaceState({}, '', url);
   render(<App />);
+  // Preloading EditTab warms the module, but React.lazy still suspends on its first render.
+  await act(() => vi.dynamicImportSettled());
 }
 
 describe('fixture editor', () => {
@@ -113,7 +115,7 @@ describe('fixture editor', () => {
 
   it('asks before every way out drops unsaved edits, and keeps them when refused', async () => {
     serve();
-    open();
+    await open();
     await type('mine');
     press('Reload');
     tab(/Tests/);
@@ -127,7 +129,7 @@ describe('fixture editor', () => {
 
   it('asks nothing when nothing is unsaved', async () => {
     serve();
-    open();
+    await open();
     await source();
     const leave = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leave);
@@ -142,7 +144,7 @@ describe('fixture editor', () => {
     let finish = (_: Response) => {};
     const slow = new Promise<Response>(resolve => { finish = resolve; });
     serve({ 'GET /api/fixtures/file': body => (body.path === `/w/${A}` ? slow : json(fixture(B))) });
-    open();
+    await open();
     await screen.findByText(`Loading ${A}…`);
     treeRow(B);
     await source();
@@ -159,7 +161,7 @@ describe('fixture editor', () => {
       'PUT /api/fixtures/file': body => (body.base_mod_time === 't9'
         ? json({ ...disk, content: body.content, mod_time: 't10' }) : new Response('changed', { status: 409 })),
     });
-    open();
+    await open();
     await type('mine');
     press('Save');
     const conflict = await screen.findByRole('alert', { name: 'Save conflict' });
@@ -173,7 +175,7 @@ describe('fixture editor', () => {
   it('saves from anywhere on the tab, and only when something changed', async () => {
     const calls = serve();
     const saves = () => calls.filter(c => c.key.startsWith('PUT')).length;
-    open();
+    await open();
     await source();
     fireEvent.keyDown(document.body, { key: 's', metaKey: true });
     expect(saves()).toBe(0);
@@ -184,7 +186,7 @@ describe('fixture editor', () => {
 
   it('returns to the same file, step and mode after a run', async () => {
     const calls = serve();
-    open(`/edit/${A}?dir=%2Fw&step=two`);
+    await open(`/edit/${A}?dir=%2Fw&step=two`);
     await screen.findByText('Step 2 of 2');
     press('Run');
     await waitFor(() => expect(window.location.pathname).toBe('/tests'));
@@ -197,14 +199,14 @@ describe('fixture editor', () => {
 
   it('reports no run before the first one', async () => {
     serve();
-    open();
+    await open();
     await source();
     expect(screen.queryByText(/run complete/i)).toBeNull();
   });
 
   it("goes to a step's line in the unsaved text", async () => {
     serve();
-    open();
+    await open();
     await type('moved');
     treeRow('a two');
     await waitFor(async () => expect((await source()).dataset.line).toBe('16'));
@@ -212,7 +214,7 @@ describe('fixture editor', () => {
 
   it('counts problems on the Source tab, marks them there, and keeps its place among the tabs while the text does not parse', async () => {
     serve({ 'POST /api/fixtures/check': () => json({ diagnostics: [{ line: 3, message: 'unknown kind' }] }) });
-    open();
+    await open();
     await type('broken');
     await waitFor(async () => expect((await source()).dataset.marks).toBe('3'));
     expect(screen.getByRole('tab', { name: /^Source/ }).textContent).toBe('Source1');
@@ -228,7 +230,7 @@ describe('fixture editor', () => {
 
   it('edits one step in the form, keeping the others', async () => {
     serve();
-    open(`/edit/${A}?dir=%2Fw&step=one`);
+    await open(`/edit/${A}?dir=%2Fw&step=one`);
     const exec = await screen.findByDisplayValue('echo 1');
     expect(screen.queryByDisplayValue('echo 2')).toBeNull();
     fireEvent.change(exec, { target: { value: 'echo changed' } });
@@ -243,7 +245,7 @@ describe('fixture editor', () => {
       'GET /api/fixtures/file': () => json(fixture(A, { content: lines, steps })),
       'POST /api/fixtures/check': body => json(String(body.content).includes('oops') ? { diagnostics: [{ line: 7, message: 'bad' }, { line: 1, message: 'elsewhere' }] } : { steps }),
     });
-    open(`/edit/${A}?dir=%2Fw&step=one`);
+    await open(`/edit/${A}?dir=%2Fw&step=one`);
     expect((await source()).value).toBe(one);
     await type(one.replace('echo 1', 'oops'));
     await waitFor(async () => expect((await source()).dataset.marks).toBe('4'));
@@ -253,7 +255,7 @@ describe('fixture editor', () => {
 
   it('runs from the selected step once an earlier run has results', async () => {
     const calls = serve({}, [{ name: 'a one', framework: 'fixture', file: A, work_dir: '/w', passed: true, detail: { step: { id: 'one', kind: 'exec' } } }]);
-    open(`/edit/${A}?dir=%2Fw&step=two`);
+    await open(`/edit/${A}?dir=%2Fw&step=two`);
     await source();
     press('More ways to run');
     fireEvent.click(await screen.findByText('Run from a two'));
@@ -265,7 +267,7 @@ describe('fixture editor', () => {
       { name: 'a one', framework: 'fixture', file: A, work_dir: '/w', passed: true, detail: { step: { id: 'one', kind: 'exec' } } },
       { name: 'a two', framework: 'fixture', file: A, work_dir: '/w', failed: true, detail: { step: { id: 'two', kind: 'exec' } } },
     ]);
-    open('/tests');
+    await open('/tests');
     fireEvent.click(await screen.findByText('a two'));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit step' }));
     await waitFor(async () => expect([window.location.pathname, window.location.search, (await source()).dataset.line])
@@ -274,7 +276,7 @@ describe('fixture editor', () => {
 
   it('keeps the dialog open with the reason when a new fixture is refused', async () => {
     const calls = serve({ 'POST /api/fixtures/file': () => new Response('new.fixture.yaml already exists\n', { status: 409 }) });
-    open();
+    await open();
     await source();
     press('New fixture');
     fireEvent.click(await screen.findByRole('button', { name: 'Create' }));
