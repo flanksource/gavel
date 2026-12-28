@@ -28,7 +28,7 @@ func (o *TestOrchestrator) checkWorkspace(workDir string) {
 		return
 	}
 	if !uses {
-		logger.Infof("%s does not use %s: its Go tests run with GOWORK=off", workspace, root)
+		logger.Infof("%s does not use %s: its Go tests run with GOWORK=off, unless their runtime sets GOWORK", workspace, root)
 		o.outsideWorkspace = true
 	}
 }
@@ -36,7 +36,7 @@ func (o *TestOrchestrator) checkWorkspace(workDir string) {
 // activeWorkspace is the go.work that Go uses in dir, or "" for none.
 func activeWorkspace(dir string) string {
 	switch path := os.Getenv("GOWORK"); path {
-	case "":
+	case "", "auto":
 	case "off":
 		return ""
 	default:

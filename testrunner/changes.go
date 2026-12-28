@@ -48,11 +48,15 @@ func (o *TestOrchestrator) selectChanges(packages map[Framework][]string) error 
 		if err != nil || !needed {
 			return err
 		}
-		if o.outsideWorkspace {
+		runtime, _, err := o.runtimeFor(parsers.GoTest, "")
+		if err != nil {
+			return err
+		}
+		if workspace, ok := runtime.Env["GOWORK"]; ok {
 			if toolchain.Env == nil {
 				toolchain.Env = os.Environ()
 			}
-			toolchain.Env = append(toolchain.Env, "GOWORK=off")
+			toolchain.Env = append(toolchain.Env, "GOWORK="+workspace)
 		}
 		o.selector, err = newSelectorContext(o.WorkDir, o.Tags, toolchain)
 		if err != nil {
