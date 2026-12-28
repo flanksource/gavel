@@ -36,13 +36,13 @@ var _ = Describe("dashboard debug console", func() {
 		Expect(json.NewDecoder(resp.Body).Decode(&rows)).To(Succeed())
 		Expect(rows).To(ConsistOf(
 			HaveField("Resource", "prs"), HaveField("Resource", "pr-details"), HaveField("Resource", "projects"),
-			HaveField("Resource", "todos"), HaveField("Resource", "comments"), HaveField("Resource", "github-example-1m0s"),
+			HaveField("Resource", "todos"), HaveField("Resource", "comments"), HaveField("Resource", "github-example"),
 		))
 		for _, row := range rows {
 			Expect(row.Scopes).To(HaveLen(1), row.Resource)
 			Expect(row.Scopes[0].Tiers).To(HaveLen(3), row.Resource)
 		}
-		statsURL := base + "/api/cache-data/github-example-1m0s"
+		statsURL := base + "/api/cache-data/github-example"
 		stats := doRequest(newRequest(http.MethodGet, statsURL, nil, nil))
 		Expect(stats.StatusCode).To(Equal(http.StatusOK))
 		body, err := io.ReadAll(stats.Body)
