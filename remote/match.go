@@ -3,6 +3,7 @@
 package remote
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -177,6 +178,12 @@ type compiledRule struct {
 	match *bool
 }
 
+// ValidateRules refuses a rule that a run with cfg would fail on.
+func ValidateRules(cfg verify.RemoteConfig) error {
+	_, err := compileRules(cfg)
+	return err
+}
+
 // compileRules validates every rule up front — runner names, globs and when
 // expressions — so a broken rule fails the run even when no input reaches it.
 func compileRules(cfg verify.RemoteConfig) ([]*compiledRule, error) {
@@ -222,19 +229,49 @@ func compileRule(env *cel.Env, cfg verify.RemoteConfig, index int, rule verify.R
 	if rule.When == "" {
 		return out, nil
 	}
-	ast, issues := env.Compile(rule.When)
-	if issues != nil && issues.Err() != nil {
-		return nil, fmt.Errorf("remote rule %q: when %q: %w", label, rule.When, issues.Err())
-	}
-	if ast.OutputType() != cel.BoolType {
-		return nil, fmt.Errorf("remote rule %q: when must be a bool, %q is %s", label, rule.When, ast.OutputType())
-	}
-	program, err := env.Program(ast)
+	program, err := compileWhen(env, rule.When)
 	if err != nil {
-		return nil, fmt.Errorf("remote rule %q: when %q: %w", label, rule.When, err)
+		return nil, fmt.Errorf("remote rule %q: %w", label, err)
 	}
 	out.when = program
 	return out, nil
+}
+
+func compileWhen(env *cel.Env, expression string, opts ...cel.ProgramOption) (cel.Program, error) {
+	ast, issues := env.Compile(expression)
+	if issues != nil && issues.Err() != nil {
+		return nil, fmt.Errorf("when %q: %w", expression, issues.Err())
+	}
+	if ast.OutputType() != cel.BoolType {
+		return nil, fmt.Errorf("when must be a bool, %q is %s", expression, ast.OutputType())
+	}
+	program, err := env.Program(ast, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("when %q: %w", expression, err)
+	}
+	return program, nil
+}
+
+// previewCostLimit stops an expression that a dashboard request asks to evaluate.
+const previewCostLimit = 100_000
+
+// PreviewWhen evaluates a rule's when expression on sample alone, as if on sampleOS.
+func PreviewWhen(expression, sampleOS string, sample PlanInput) (bool, error) {
+	if strings.TrimSpace(expression) == "" || strings.TrimSpace(sampleOS) == "" {
+		return false, errors.New("an expression and a sample OS are required")
+	}
+	env, err := whenEnv()
+	if err != nil {
+		return false, err
+	}
+	program, err := compileWhen(env, expression, cel.CostLimit(previewCostLimit))
+	if err != nil {
+		return false, err
+	}
+	vars := celVars(sample)
+	vars["os"] = sampleOS
+	rule := compiledRule{RemoteRule: verify.RemoteRule{When: expression}, when: program}
+	return rule.evaluate(sample.Changed, vars)
 }
 
 // matches evaluates the rule's paths and when conditions once per Plan; the

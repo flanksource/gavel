@@ -35,7 +35,7 @@ var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url
 // https, image, sync and the container or pod fields for docker, podman and
 // kubernetes.
 func RunnerFormSchema(opts RunnerFormOptions) json.RawMessage {
-	props := map[string]any{"runtime": runnerRuntimeProp(opts.Runtimes)}
+	props := map[string]any{"runtime": runnerRuntimeProp(opts)}
 	required := []any{"runtime"}
 	if opts.AskName {
 		props["name"] = map[string]any{"type": "string", "title": "Name", "pattern": runnerNamePattern.String(),
@@ -131,13 +131,17 @@ func runtimeBranch(predicate, props map[string]any, required string) map[string]
 	}
 }
 
-func runnerRuntimeProp(descriptions map[string]string) map[string]any {
+func runnerRuntimeProp(opts RunnerFormOptions) map[string]any {
+	ssh := "Install gavel on a host over ssh"
+	if opts.Edit {
+		ssh = "Use a host that runs gavel ssh serve"
+	}
 	prop := map[string]any{"type": "string", "title": "Runtime",
 		"enum": []any{RuntimeSSH, RuntimeDocker, RuntimePodman, RuntimeKubernetes, RuntimeHTTPS, RuntimeProxy},
-		"description": "Install gavel on a host over ssh, run a docker or podman container or a kubernetes pod, " +
+		"description": ssh + ", run a docker or podman container or a kubernetes pod, " +
 			"or register an https gavel endpoint (test and lint offload only)."}
-	if len(descriptions) > 0 {
-		prop["x-enum-descriptions"] = descriptions
+	if len(opts.Runtimes) > 0 {
+		prop["x-enum-descriptions"] = opts.Runtimes
 	}
 	return prop
 }

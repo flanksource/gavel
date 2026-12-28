@@ -145,6 +145,10 @@ func (s *Server) handleSettingsGavel(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if err := validateRemoteSettings(path, cfg.Remote); err != nil {
+			respondError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if err := verify.SaveGavelConfig(path, cfg); err != nil {
 			respondError(w, http.StatusInternalServerError, err.Error())
 			return

@@ -136,6 +136,8 @@ Each runner sets exactly one kind:
 
 `podman` is the `docker` block with `binary: podman`. `--runtime podman` writes it for you.
 
+A dashboard on this computer edits runners and rules under **Remote runners** in Settings. It asks the same questions as `gavel remote edit`, and can try a rule's `when` on a sample. It only registers a runner: use `gavel remote add` to install gavel on a new host.
+
 Runners are host-specific, so they usually live in `~/.gavel.yaml`, written by `gavel remote add`; docker, podman and kubernetes runners may also live in the repository's `.gavel.yaml` with `--project`. Rules live in the repository's `.gavel.yaml`:
 
 ```yaml

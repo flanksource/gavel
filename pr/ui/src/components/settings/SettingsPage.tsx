@@ -37,6 +37,7 @@ import { SettingsSectionCard } from "./SettingsSectionCard";
 import { SaveBar } from "./SaveBar";
 import { TagDefinitionsPanel } from "./tags/TagDefinitionsPanel";
 import { ConnectionsPanel } from "./ConnectionsPanel";
+import { RemoteSettings, type RemoteConfig } from "./RemoteSettings";
 import { MetaLabel } from "../../icons/issues";
 import type { GavelTrace, SettingsLayer } from "./provenance";
 import {
@@ -208,6 +209,18 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
   // inner schema as the form root (no duplicate heading — the SectionCard owns
   // it); array/scalar sections (pre/post hooks) fall back to a titleless wrapper.
   function renderSectionForm(section: string, node: JsonSchemaProperty) {
+    if (section === "remote") {
+      return (
+        <RemoteSettings
+          key={query}
+          envSchema={node.properties!.env}
+          value={(value.remote as RemoteConfig) ?? {}}
+          onChange={(next) => updateSection(section, next)}
+          sources={layer === "project" ? trace?.sources : undefined}
+          path={path}
+        />
+      );
+    }
     const common = {
       pre,
       post,
