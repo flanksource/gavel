@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	captaindb "github.com/flanksource/captain/pkg/database"
@@ -26,6 +27,8 @@ func (s *Server) newSessionCache(ctx context.Context, db *gorm.DB, store *listca
 		return nil, fmt.Errorf("session cache database: %w", err)
 	}
 	filter := dashboardSessions()
+	// The page nests subagents under their parent, so their rows are cached too.
+	filter.ExcludeSubagents = false
 	return captaincli.NewSessionCache(ctx, captain, captaincli.SessionCacheOptions{
 		Namespace: s.sessionNamespace(),
 		Scoped:    s.hosted, Store: store.ChangeStore, RowFilter: &filter,
@@ -47,7 +50,7 @@ func (s *Server) startSessionCache(ctx context.Context, db *gorm.DB, store *list
 }
 
 func (s *Server) sessionNamespace() string {
-	return "gavel:sessions:v2:" + s.orgID().String()
+	return "gavel:sessions:v3:" + s.orgID().String()
 }
 
 func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, handler http.Handler) {
@@ -86,33 +89,49 @@ func addDashboardCacheOpenAPI(document map[string]any) {
 
 func (s *Server) sessionSummaries(w http.ResponseWriter, ctx context.Context, db *captaindb.DB) ([]captaindb.SessionListSummary, error) {
 	filter := dashboardSessions()
-	var result []captaindb.SessionListSummary
 	if s.sessionCache != nil {
 		cursor, err := registry.ChangeCursor(ctx, s.sessionChanges)
 		if err != nil {
 			return nil, err
 		}
 		w.Header().Set(registry.ChangeCursorHeader, cursor)
-		before := s.sessionCache.WindowStart()
-		rows, warm, err := s.sessionCache.Rows(ctx, func(captaindb.SessionCacheRow) bool { return true })
-		if err != nil {
-			return nil, err
+	}
+	recent, before, err := s.cachedSessions(ctx, func(row captaindb.SessionCacheRow) bool {
+		return row.ParentRelation != captaindb.SessionParentRelationAgent
+	})
+	if err != nil {
+		return nil, err
+	}
+	if before != nil {
+		if len(recent) >= filter.Limit {
+			return recent[:filter.Limit], nil
 		}
-		if warm && before.Equal(s.sessionCache.WindowStart()) {
-			for _, row := range rows[:min(len(rows), filter.Limit)] {
-				row.ActivityAt = row.Activity
-				result = append(result, row.SessionListSummary)
-			}
-			if len(result) == filter.Limit {
-				return result, nil
-			}
-			filter.Limit -= len(result)
-			filter.ActivityBefore = &before
-		}
+		filter.Limit -= len(recent)
+		filter.ActivityBefore = before
 	}
 	page, err := db.ListSessionSummaries(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	return append(result, page.Rows...), nil
+	return append(recent, page.Rows...), nil
+}
+
+// cachedSessions returns the matching cached sessions, newest first, and the time
+// since which the cache holds every session. The time is nil, and nothing is
+// returned, while the cache is off, cold or moving its window.
+func (s *Server) cachedSessions(ctx context.Context, match func(captaindb.SessionCacheRow) bool) ([]captaindb.SessionListSummary, *time.Time, error) {
+	if s.sessionCache == nil {
+		return nil, nil, nil
+	}
+	since := s.sessionCache.WindowStart()
+	rows, warm, err := s.sessionCache.Rows(ctx, match)
+	if err != nil || !warm || !since.Equal(s.sessionCache.WindowStart()) {
+		return nil, nil, err
+	}
+	summaries := make([]captaindb.SessionListSummary, 0, len(rows))
+	for _, row := range rows {
+		row.ActivityAt = row.Activity
+		summaries = append(summaries, row.SessionListSummary)
+	}
+	return summaries, &since, nil
 }

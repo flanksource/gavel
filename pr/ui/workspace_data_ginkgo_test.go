@@ -145,6 +145,11 @@ var _ = Describe("workspace startup and invalidation", func() {
 		Expect(created.Code).To(Equal(http.StatusCreated), created.Body.String())
 
 		Eventually(names, 5*time.Second).Should(Equal([]string{"added", "first"}))
+
+		other := projects.NewDB(opened.Gorm(), filepath.Join(GinkgoT().TempDir(), "projects.json"))
+		_, err = other.Create(ctx, projects.Project{Name: "elsewhere", Dir: GinkgoT().TempDir()})
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(names, 5*time.Second).Should(Equal([]string{"added", "elsewhere", "first"}), "another process's write must not be hidden by this one's cached catalog")
 	})
 	It("keeps reads immutable and publishes only changed workspaces after commit", func() {
 		ctx, cancel := context.WithCancel(context.Background())
