@@ -123,15 +123,17 @@ func startPressureWatch(ctx context.Context, process *exec.Process, watch testPr
 }
 
 func (o *TestOrchestrator) stopPackage(ctx context.Context, process *exec.Process, label string, supervision *packageSupervision) {
-	if !process.IsRunning() {
+	if process.IsRunning() {
+		supervision.timedOut.Store(true)
+		logger.Warnf("test package %s exceeded deadline — capturing diagnostics before killing tree", label)
+		captureGlobalDiagnostics(PackageTimeoutReason(label))
+		if o.deadlineExceeded(ctx) {
+			supervision.dumped = quitGoTestBinaries(process.Pid(), goroutineDumpWait)
+		}
+	} else if process.Pid() == 0 || process.ExitCode() == 0 {
 		return
 	}
-	supervision.timedOut.Store(true)
-	logger.Warnf("test package %s exceeded deadline — capturing diagnostics before killing tree", label)
-	captureGlobalDiagnostics(PackageTimeoutReason(label))
-	if o.deadlineExceeded(ctx) {
-		supervision.dumped = quitGoTestBinaries(process.Pid(), goroutineDumpWait)
-	}
+	// A native test timeout can exit before our deadline, leaving helpers in the runner's group.
 	if err := process.KillTree(); err != nil {
 		logger.Warnf("kill-tree failed for %s: %v", label, err)
 	}
