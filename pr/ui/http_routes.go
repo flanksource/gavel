@@ -273,6 +273,9 @@ func (s *Server) registerStaticRoutes(mux *http.ServeMux) {
 
 func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/prs/seen", s.handleSeen)
+	if !s.hosted {
+		registerProviderSettings(mux)
+	}
 	mux.HandleFunc("/api/settings/schema", s.handleSettingsSchema)
 	mux.HandleFunc("/api/settings/prompts", s.handleSettingsPrompts)
 	mux.HandleFunc("GET /api/settings/prompts/catalog", s.handleSettingsPromptCatalog)
