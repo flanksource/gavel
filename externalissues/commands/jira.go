@@ -114,18 +114,35 @@ func Register(rootCmd *cobra.Command) {
 	provider := &cobra.Command{Use: "jira", Short: "Work with Jira through its REST API"}
 	root.AddCommand(provider)
 	rootCmd.AddCommand(root)
-	var site, profile string
-	var noCache bool
-	provider.PersistentFlags().StringVar(&site, "site", "", "Jira site URL or Atlassian site prefix")
-	provider.PersistentFlags().StringVar(&profile, "profile", "", "TWG credential profile")
-	provider.PersistentFlags().BoolVar(&noCache, "no-cache", false, "Rebuild the Jira field metadata cache")
-	client := func(ctx context.Context) (*jira.Client, error) {
-		return newJiraClient(ctx, jira.ClientOptions{Site: site, Profile: profile})
-	}
-	store := func() jira.CatalogStore { return jira.CatalogStore{Dir: os.Getenv("GAVEL_JIRA_CACHE_DIR")} }
+	flags := &jiraCommandOptions{}
+	provider.PersistentFlags().StringVar(&flags.site, "site", "", "Jira site URL or Atlassian site prefix")
+	provider.PersistentFlags().StringVar(&flags.profile, "profile", "", "TWG credential profile")
+	provider.PersistentFlags().BoolVar(&flags.noCache, "no-cache", false, "Rebuild the Jira field metadata cache")
+	flags.registerSync(provider)
+	flags.registerReads(provider)
+	flags.registerWrites(provider)
+	flags.registerComments(provider)
+	flags.registerAttachments(provider)
+}
+
+type jiraCommandOptions struct {
+	site    string
+	profile string
+	noCache bool
+}
+
+func (flags *jiraCommandOptions) client(ctx context.Context) (*jira.Client, error) {
+	return newJiraClient(ctx, jira.ClientOptions{Site: flags.site, Profile: flags.profile})
+}
+
+func jiraCatalogStore() jira.CatalogStore {
+	return jira.CatalogStore{Dir: os.Getenv("GAVEL_JIRA_CACHE_DIR")}
+}
+
+func (flags *jiraCommandOptions) registerSync(provider *cobra.Command) {
 	syncCmd := clicky.AddNamedCommandWithContext("sync", provider, externalIssueSync{}, func(ctx context.Context, opts externalIssueSync) (jira.SyncResults, error) {
-		options := jira.SyncOptions{Keys: opts.IDs, Dir: opts.SyncDir, From: opts.From, Force: opts.Force, NoCache: noCache, Store: store(), Since: opts.Since, Statuses: opts.Statuses, Filters: opts.Filters}
-		resolved, selectedSite, err := jira.ResolveSyncFile(options, site)
+		options := jira.SyncOptions{Keys: opts.IDs, Dir: opts.SyncDir, From: opts.From, Force: opts.Force, NoCache: flags.noCache, Store: jiraCatalogStore(), Since: opts.Since, Statuses: opts.Statuses, Filters: opts.Filters}
+		resolved, selectedSite, err := jira.ResolveSyncFile(options, flags.site)
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +159,7 @@ func Register(rootCmd *cobra.Command) {
 		if err := options.Validate(); err != nil {
 			return nil, err
 		}
-		c, err := newJiraClient(ctx, jira.ClientOptions{Site: selectedSite, Profile: profile, Credentials: jira.Credentials{CloudID: options.CloudID}})
+		c, err := newJiraClient(ctx, jira.ClientOptions{Site: selectedSite, Profile: flags.profile, Credentials: jira.Credentials{CloudID: options.CloudID}})
 		if err != nil {
 			return nil, err
 		}
@@ -172,6 +189,9 @@ func Register(rootCmd *cobra.Command) {
 
   # Read a CSV column instead
   gavel external-issues jira sync '@issues.csv:Issue Key'`
+}
+
+func (flags *jiraCommandOptions) registerReads(provider *cobra.Command) {
 	clicky.AddNamedCommandWithContext("get", provider, externalIssueGet{}, func(ctx context.Context, opts externalIssueGet) (jira.Issue, error) {
 		id, err := opts.one()
 		if err != nil {
@@ -181,14 +201,14 @@ func Register(rootCmd *cobra.Command) {
 		if err != nil {
 			return jira.Issue{}, fmt.Errorf("invalid --ttl %q: %w", opts.TTL, err)
 		}
-		options, err := jiraClientOptions(ctx, jira.ClientOptions{Site: site, Profile: profile})
+		options, err := jiraClientOptions(ctx, jira.ClientOptions{Site: flags.site, Profile: flags.profile})
 		if err != nil {
 			return jira.Issue{}, err
 		}
-		return jira.Read(ctx, jira.ReadOptions{Key: id, Full: opts.Full, TTL: ttl, Dir: opts.SyncDir, NoCache: noCache, Store: store(), Client: options})
+		return jira.Read(ctx, jira.ReadOptions{Key: id, Full: opts.Full, TTL: ttl, Dir: opts.SyncDir, NoCache: flags.noCache, Store: jiraCatalogStore(), Client: options})
 	})
 	clicky.AddNamedCommandWithContext("list", provider, externalIssueList{}, func(ctx context.Context, opts externalIssueList) ([]jira.Issue, error) {
-		c, err := client(ctx)
+		c, err := flags.client(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -196,19 +216,22 @@ func Register(rootCmd *cobra.Command) {
 		if opts.Fields != "" {
 			fields = strings.Split(opts.Fields, ",")
 		}
-		return c.List(ctx, jira.SearchOptions{JQL: opts.JQL, Limit: opts.Limit, After: opts.After, Fields: fields, NoCache: noCache, Store: store()})
+		return c.List(ctx, jira.SearchOptions{JQL: opts.JQL, Limit: opts.Limit, After: opts.After, Fields: fields, NoCache: flags.noCache, Store: jiraCatalogStore()})
 	})
+}
+
+func (flags *jiraCommandOptions) registerWrites(provider *cobra.Command) {
 	// withCatalog checks fields before any request, then gives them the field
 	// catalog when --field needs it to recognise rich-text fields.
 	withCatalog := func(ctx context.Context, fields jira.IssueFields, check func(jira.IssueFields) (map[string]any, error)) (*jira.Client, jira.IssueFields, error) {
 		if _, err := check(fields); err != nil {
 			return nil, fields, err
 		}
-		c, err := client(ctx)
+		c, err := flags.client(ctx)
 		if err != nil || len(fields.Fields) == 0 {
 			return c, fields, err
 		}
-		fields.Catalog, err = c.Catalog(ctx, jira.CatalogOptions{NoCache: noCache, Store: store()})
+		fields.Catalog, err = c.Catalog(ctx, jira.CatalogOptions{NoCache: flags.noCache, Store: jiraCatalogStore()})
 		return c, fields, err
 	}
 	createCmd := clicky.AddNamedCommandWithContext("create", provider, externalIssueCreate{}, func(ctx context.Context, opts externalIssueCreate) (jira.CreatedIssue, error) {
@@ -239,6 +262,9 @@ func Register(rootCmd *cobra.Command) {
 
   # Set a select custom field by ID
   gavel external-issues jira create --project EXAMPLE --type Task --summary "Follow up" --field 'customfield_10010={"value":"Yes"}'`
+}
+
+func (flags *jiraCommandOptions) registerComments(provider *cobra.Command) {
 	comments := &cobra.Command{Use: "comment", Short: "Read or create issue comments"}
 	provider.AddCommand(comments)
 	clicky.AddNamedCommandWithContext("list", comments, externalIssueRef{}, func(ctx context.Context, opts externalIssueRef) (jira.Comments, error) {
@@ -246,7 +272,7 @@ func Register(rootCmd *cobra.Command) {
 		if err != nil {
 			return nil, err
 		}
-		c, err := client(ctx)
+		c, err := flags.client(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -257,12 +283,15 @@ func Register(rootCmd *cobra.Command) {
 		if err != nil {
 			return nil, err
 		}
-		c, err := client(ctx)
+		c, err := flags.client(ctx)
 		if err != nil {
 			return nil, err
 		}
 		return c.CreateComment(ctx, jira.CommentOptions{Key: id, Body: opts.Body})
 	})
+}
+
+func (flags *jiraCommandOptions) registerAttachments(provider *cobra.Command) {
 	attachments := &cobra.Command{Use: "attachment", Short: "Manage issue attachments"}
 	provider.AddCommand(attachments)
 	clicky.AddNamedCommandWithContext("list", attachments, externalIssueRef{}, func(ctx context.Context, opts externalIssueRef) ([]jira.Attachment, error) {
@@ -270,7 +299,7 @@ func Register(rootCmd *cobra.Command) {
 		if err != nil {
 			return nil, err
 		}
-		c, err := client(ctx)
+		c, err := flags.client(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +310,7 @@ func Register(rootCmd *cobra.Command) {
 		if err != nil {
 			return nil, err
 		}
-		c, err := client(ctx)
+		c, err := flags.client(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -295,7 +324,7 @@ func Register(rootCmd *cobra.Command) {
 		if !opts.Yes {
 			return nil, fmt.Errorf("attachment deletion is permanent; pass --yes to confirm")
 		}
-		c, err := client(ctx)
+		c, err := flags.client(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -306,7 +335,7 @@ func Register(rootCmd *cobra.Command) {
 		if err != nil {
 			return nil, err
 		}
-		c, err := client(ctx)
+		c, err := flags.client(ctx)
 		if err != nil {
 			return nil, err
 		}

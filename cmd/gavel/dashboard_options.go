@@ -231,6 +231,11 @@ func (o DashboardOptions) Validate() error {
 		add("--github-auth must be %q or %q, got %q", githubAuthApp, githubAuthGH, o.GitHubAuth)
 	}
 	o.validateBilling(add)
+	o.validateAuth(githubApp, add)
+	return errors.Join(problems...)
+}
+
+func (o DashboardOptions) validateAuth(githubApp bool, add func(string, ...any)) {
 	switch o.Auth {
 	case authNone:
 		if o.Sandbox != "" {
@@ -252,108 +257,9 @@ func (o DashboardOptions) Validate() error {
 			add("--mission-control-* flags serve the platform dashboard and need --auth clerk")
 		}
 	case authClerk:
-		if o.PublicURL == "" {
-			add("--auth clerk requires --public-url")
-		} else if u, err := url.Parse(o.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
-			strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-			add("--public-url must be an origin like https://gavel.example.com, got %q", o.PublicURL)
-		}
-		if o.ChromeExtensionID != "" && o.TrustAnyChromeExtension {
-			add("--chrome-extension-id trusts one extension and --trust-any-chrome-extension trusts every one; set only one")
-		}
-		if o.ChromeExtensionID != "" && !chromeExtensionID.MatchString(o.ChromeExtensionID) {
-			add("--chrome-extension-id must be a Chrome extension ID, 32 letters a to p, got %q", o.ChromeExtensionID)
-		}
-		if o.ClerkIssuer == "" {
-			add("--auth clerk requires --clerk-issuer or GAVEL_CLERK_ISSUER")
-		} else if u, err := url.Parse(o.ClerkIssuer); err != nil || u.Scheme != "https" || u.Host == "" {
-			add("--clerk-issuer must be an https URL, got %q", o.ClerkIssuer)
-		}
-		if o.ClerkPublishableKey == "" {
-			add("--auth clerk requires --clerk-publishable-key or GAVEL_CLERK_PUBLISHABLE_KEY")
-		} else if !strings.HasPrefix(o.ClerkPublishableKey, "pk_") {
-			add("--clerk-publishable-key must start with pk_")
-		}
-		if githubApp {
-			var missing []string
-			if o.GitHubAppID == "" {
-				missing = append(missing, "--github-app-id")
-			} else if _, err := o.gitHubAppID(); err != nil {
-				add("--github-app-id must be the App's numeric ID (from its settings page), got %q", o.GitHubAppID)
-			}
-			if o.GitHubAppSlug == "" {
-				missing = append(missing, "--github-app-slug")
-			}
-			if o.GitHubAppPrivateKey == "" {
-				missing = append(missing, "--github-app-private-key")
-			}
-			if len(missing) > 0 {
-				add("--github-app-id, --github-app-slug and --github-app-private-key (or GAVEL_GITHUB_APP_PRIVATE_KEY_FILE) go together; missing %s", strings.Join(missing, ", "))
-			}
-		}
-		if o.ClerkClientID == "" {
-			add("--auth clerk requires --clerk-client-id or GAVEL_CLERK_CLIENT_ID")
-		}
+		o.validateClerkIdentity(githubApp, add)
 		o.validateMissionControl(add)
-		switch o.Sandbox {
-		case "":
-		case "substrate":
-			if o.SubstrateTemplate == "" {
-				add("--sandbox substrate requires --substrate-template, the image template its environments are created from (ate-env manifest template --rootfs-image)")
-			}
-		case "docker", "podman", "kubernetes":
-			if o.SandboxImage == "" {
-				add("--sandbox requires --sandbox-image")
-			}
-			if (o.Sandbox == "docker" || o.Sandbox == "podman") && o.SandboxServeAddr == "" {
-				add("--sandbox %s requires --sandbox-serve-addr, the IP:port sandbox containers reach gavel serve at", o.Sandbox)
-			}
-		default:
-			add("--sandbox must be docker, podman, kubernetes or substrate, got %q", o.Sandbox)
-		}
-		if _, _, err := substrateSizes(o); err != nil {
-			add("%v", err)
-		}
-		if o.Sandbox == "substrate" {
-			switch {
-			case o.SubstrateGavelName == "":
-				add("--sandbox substrate requires --substrate-gavel-name, the name substrate's credential provider knows this gavel by")
-			case !dnsLabel.MatchString(o.SubstrateGavelName):
-				add("--substrate-gavel-name must be a DNS label like beta, got %q", o.SubstrateGavelName)
-			case len(o.SubstrateGavelName) > sandbox.MaxGavelNameLength:
-				add("--substrate-gavel-name must be at most %d characters, since it names each organization's substrate template, got %q (%d)",
-					sandbox.MaxGavelNameLength, o.SubstrateGavelName, len(o.SubstrateGavelName))
-			}
-			if o.credentialProviderToken == "" {
-				add("--sandbox substrate requires the GAVEL_CREDENTIAL_PROVIDER_TOKEN environment variable, the token substrate's credential provider fetches model keys with")
-			}
-		}
-		switch {
-		case o.TelltaleProxy == "":
-			if o.TelltaleCAFile != "" || o.TelltaleSigningKey != "" || len(o.TelltaleEnv) > 0 {
-				add("--telltale-ca-file, --telltale-signing-key and --telltale-env need --telltale-proxy")
-			}
-		case o.Sandbox != "substrate":
-			add("--telltale-proxy is reached from substrate's environments and needs --sandbox substrate")
-		default:
-			if _, err := sandbox.ParseTelltaleProxy(o.TelltaleProxy); err != nil {
-				add("--telltale-proxy: %v", err)
-			}
-			if o.TelltaleCAFile == "" || o.TelltaleSigningKey == "" || len(o.TelltaleEnv) == 0 {
-				add("--telltale-proxy requires --telltale-ca-file, --telltale-signing-key and --telltale-env")
-			}
-		}
-		if len(o.SandboxSecretEnv) > 0 && o.Sandbox == "" {
-			add("--sandbox-secret-env copies secrets into sandbox jobs and needs --sandbox")
-		}
-		for _, name := range o.SandboxSecretEnv {
-			switch {
-			case !envName.MatchString(name):
-				add("--sandbox-secret-env %q is not an environment variable name", name)
-			case strings.HasPrefix(name, "GAVEL_"):
-				add("--sandbox-secret-env %s: a job's GAVEL_ variables are its own", name)
-			}
-		}
+		o.validateHostedSandbox(add)
 		for _, local := range []struct {
 			flag string
 			set  bool
@@ -377,7 +283,113 @@ func (o DashboardOptions) Validate() error {
 	default:
 		add("--auth must be %q or %q, got %q", authNone, authClerk, o.Auth)
 	}
-	return errors.Join(problems...)
+}
+
+func (o DashboardOptions) validateClerkIdentity(githubApp bool, add func(string, ...any)) {
+	if o.PublicURL == "" {
+		add("--auth clerk requires --public-url")
+	} else if u, err := url.Parse(o.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+		strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		add("--public-url must be an origin like https://gavel.example.com, got %q", o.PublicURL)
+	}
+	if o.ChromeExtensionID != "" && o.TrustAnyChromeExtension {
+		add("--chrome-extension-id trusts one extension and --trust-any-chrome-extension trusts every one; set only one")
+	}
+	if o.ChromeExtensionID != "" && !chromeExtensionID.MatchString(o.ChromeExtensionID) {
+		add("--chrome-extension-id must be a Chrome extension ID, 32 letters a to p, got %q", o.ChromeExtensionID)
+	}
+	if o.ClerkIssuer == "" {
+		add("--auth clerk requires --clerk-issuer or GAVEL_CLERK_ISSUER")
+	} else if u, err := url.Parse(o.ClerkIssuer); err != nil || u.Scheme != "https" || u.Host == "" {
+		add("--clerk-issuer must be an https URL, got %q", o.ClerkIssuer)
+	}
+	if o.ClerkPublishableKey == "" {
+		add("--auth clerk requires --clerk-publishable-key or GAVEL_CLERK_PUBLISHABLE_KEY")
+	} else if !strings.HasPrefix(o.ClerkPublishableKey, "pk_") {
+		add("--clerk-publishable-key must start with pk_")
+	}
+	if githubApp {
+		var missing []string
+		if o.GitHubAppID == "" {
+			missing = append(missing, "--github-app-id")
+		} else if _, err := o.gitHubAppID(); err != nil {
+			add("--github-app-id must be the App's numeric ID (from its settings page), got %q", o.GitHubAppID)
+		}
+		if o.GitHubAppSlug == "" {
+			missing = append(missing, "--github-app-slug")
+		}
+		if o.GitHubAppPrivateKey == "" {
+			missing = append(missing, "--github-app-private-key")
+		}
+		if len(missing) > 0 {
+			add("--github-app-id, --github-app-slug and --github-app-private-key (or GAVEL_GITHUB_APP_PRIVATE_KEY_FILE) go together; missing %s", strings.Join(missing, ", "))
+		}
+	}
+	if o.ClerkClientID == "" {
+		add("--auth clerk requires --clerk-client-id or GAVEL_CLERK_CLIENT_ID")
+	}
+}
+
+func (o DashboardOptions) validateHostedSandbox(add func(string, ...any)) {
+	switch o.Sandbox {
+	case "":
+	case "substrate":
+		if o.SubstrateTemplate == "" {
+			add("--sandbox substrate requires --substrate-template, the image template its environments are created from (ate-env manifest template --rootfs-image)")
+		}
+	case "docker", "podman", "kubernetes":
+		if o.SandboxImage == "" {
+			add("--sandbox requires --sandbox-image")
+		}
+		if (o.Sandbox == "docker" || o.Sandbox == "podman") && o.SandboxServeAddr == "" {
+			add("--sandbox %s requires --sandbox-serve-addr, the IP:port sandbox containers reach gavel serve at", o.Sandbox)
+		}
+	default:
+		add("--sandbox must be docker, podman, kubernetes or substrate, got %q", o.Sandbox)
+	}
+	if _, _, err := substrateSizes(o); err != nil {
+		add("%v", err)
+	}
+	if o.Sandbox == "substrate" {
+		switch {
+		case o.SubstrateGavelName == "":
+			add("--sandbox substrate requires --substrate-gavel-name, the name substrate's credential provider knows this gavel by")
+		case !dnsLabel.MatchString(o.SubstrateGavelName):
+			add("--substrate-gavel-name must be a DNS label like beta, got %q", o.SubstrateGavelName)
+		case len(o.SubstrateGavelName) > sandbox.MaxGavelNameLength:
+			add("--substrate-gavel-name must be at most %d characters, since it names each organization's substrate template, got %q (%d)",
+				sandbox.MaxGavelNameLength, o.SubstrateGavelName, len(o.SubstrateGavelName))
+		}
+		if o.credentialProviderToken == "" {
+			add("--sandbox substrate requires the GAVEL_CREDENTIAL_PROVIDER_TOKEN environment variable, the token substrate's credential provider fetches model keys with")
+		}
+	}
+	switch {
+	case o.TelltaleProxy == "":
+		if o.TelltaleCAFile != "" || o.TelltaleSigningKey != "" || len(o.TelltaleEnv) > 0 {
+			add("--telltale-ca-file, --telltale-signing-key and --telltale-env need --telltale-proxy")
+		}
+	case o.Sandbox != "substrate":
+		add("--telltale-proxy is reached from substrate's environments and needs --sandbox substrate")
+	default:
+		if _, err := sandbox.ParseTelltaleProxy(o.TelltaleProxy); err != nil {
+			add("--telltale-proxy: %v", err)
+		}
+		if o.TelltaleCAFile == "" || o.TelltaleSigningKey == "" || len(o.TelltaleEnv) == 0 {
+			add("--telltale-proxy requires --telltale-ca-file, --telltale-signing-key and --telltale-env")
+		}
+	}
+	if len(o.SandboxSecretEnv) > 0 && o.Sandbox == "" {
+		add("--sandbox-secret-env copies secrets into sandbox jobs and needs --sandbox")
+	}
+	for _, name := range o.SandboxSecretEnv {
+		switch {
+		case !envName.MatchString(name):
+			add("--sandbox-secret-env %q is not an environment variable name", name)
+		case strings.HasPrefix(name, "GAVEL_"):
+			add("--sandbox-secret-env %s: a job's GAVEL_ variables are its own", name)
+		}
+	}
 }
 
 // chromeExtensionID is a Chrome extension ID: 32 letters a to p.

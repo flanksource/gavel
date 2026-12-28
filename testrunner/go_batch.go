@@ -28,6 +28,7 @@ import (
 	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/testrunner/runners"
+	"github.com/flanksource/gavel/traces"
 	"github.com/flanksource/gavel/utils"
 )
 
@@ -245,6 +246,25 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	t.SetName(formatRunningCommand(process.Cmd, process.Args))
 	process.WithEnv(lease.Env()).WithEnv(testProcessEnv)
 	o.goCache.instrument(process)
+	suites, err := o.executeGoBatch(ctx, process, lease, plan)
+	if err != nil {
+		return packageResult{}, err
+	}
+	var firstFail *parsers.Test
+	if suites.All().Sum().Failed > 0 {
+		firstFail = firstFailingLeaf(suites)
+	}
+	t.SetName(formatPackageLabel(parsers.GoTest, fmt.Sprintf("%d packages", len(plan.packages)), suites.All().Sum(), firstFail))
+	t.SetDescription("")
+	if firstFail != nil {
+		t.Failed()
+	} else {
+		t.Success()
+	}
+	return packageResult{framework: parsers.GoTest, testResults: suites}, nil
+}
+
+func (o *TestOrchestrator) executeGoBatch(ctx commonsCtx.Context, process *exec.Process, lease *slots.Lease, plan goBatchPlan) (parsers.TestSuiteResults, error) {
 	started := time.Now()
 	// --test-timeout bounds each package, not the batch: the process itself
 	// is held only to the run's --timeout.
@@ -272,12 +292,12 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	}
 	span, err := o.beginProcessSpan()
 	if err != nil {
-		return packageResult{}, err
+		return nil, err
 	}
 	result := process.WithContext(runContext).Run().Result()
 	cancel()
 	if err := lease.Close(); err != nil {
-		return packageResult{}, err
+		return nil, err
 	}
 	var dumped []goTestBinary
 	if deadlines != nil {
@@ -288,99 +308,78 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 		dumped = append(dumped, supervision.Dumped()...)
 	}
 	if result == nil {
-		return packageResult{}, fmt.Errorf("go test produced no process result")
+		return nil, fmt.Errorf("go test produced no process result")
 	}
 	usage, err := span.usage(process.Pid())
 	if err != nil {
-		return packageResult{}, err
+		return nil, err
 	}
-	output := result.Stdout
-	if supervision.interrupted != nil {
+	return o.collectGoBatch(goBatchExecution{
+		plan: plan, result: result, interrupted: supervision.interrupted,
+		command: process.Cmd + " " + strings.Join(process.Args, " "), pid: process.Pid(),
+		started: started, usage: usage, budget: budget, deadlines: deadlines, dumped: dumped,
+		stop: goBatchStop{Supervised: supervision.TimedOut(), DeadlineKill: deadlineKill.Load(),
+			RunTimedOut: o.Context != nil && errors.Is(o.Context.Err(), context.DeadlineExceeded)},
+	})
+}
+
+type goBatchExecution struct {
+	plan        goBatchPlan
+	result      *exec.ExecResult
+	interrupted error
+	command     string
+	pid         int
+	started     time.Time
+	usage       traces.ProcessUsage
+	budget      time.Duration
+	deadlines   *goPackageDeadlines
+	dumped      []goTestBinary
+	stop        goBatchStop
+}
+
+func (batch goBatchExecution) packageTimedOut(importPath string) bool {
+	return batch.deadlines != nil && batch.deadlines.TimedOut(importPath)
+}
+
+func (o *TestOrchestrator) collectGoBatch(batch goBatchExecution) (parsers.TestSuiteResults, error) {
+	output := batch.result.Stdout
+	if batch.interrupted != nil {
 		// The final write can end halfway through a JSON event after a group kill.
 		output = output[:strings.LastIndexByte(output, '\n')+1]
 	}
-	if result.Stderr, err = o.goCache.collect(output, result.Stderr); err != nil {
-		return packageResult{}, err
+	stderr, err := o.goCache.collect(output, batch.result.Stderr)
+	if err != nil {
+		return nil, err
 	}
+	batch.result.Stderr = stderr
 	parsed, err := parsers.ParseGoTestBatch(strings.NewReader(output), o.WorkDir, nil)
 	if err != nil {
-		return packageResult{}, err
+		return nil, err
 	}
 	importPaths := make([]string, 0, len(parsed))
 	for importPath := range parsed {
 		importPaths = append(importPaths, importPath)
 	}
-	paths, err := resolveGoBatchPaths(o.WorkDir, plan.packages, importPaths)
+	paths, err := resolveGoBatchPaths(o.WorkDir, batch.plan.packages, importPaths)
 	if err != nil {
-		return packageResult{}, err
+		return nil, err
 	}
+
 	var suites parsers.TestSuiteResults
 	interruptionReported := false
 	var undumped []string
-	stop := goBatchStop{Supervised: supervision.TimedOut(), DeadlineKill: deadlineKill.Load(),
-		RunTimedOut: o.Context != nil && errors.Is(o.Context.Err(), context.DeadlineExceeded)}
-	marker := fmt.Sprintf("killed by gavel test-timeout supervisor after %s", time.Since(started).Round(time.Millisecond))
+	marker := fmt.Sprintf("killed by gavel test-timeout supervisor after %s", time.Since(batch.started).Round(time.Millisecond))
+	plan := batch.plan
 	for importPath, pkgPath := range paths {
-		packageSuites, exists := parsed[importPath]
-		packageInterrupted := supervision.interrupted != nil &&
-			(!exists || slices.ContainsFunc(packageSuites, func(suite parsers.TestResults) bool { return suite.Incomplete })) &&
-			(deadlines == nil || !deadlines.TimedOut(importPath))
-		notRun := !packageInterrupted && !exists && stop.notRunReason() != ""
-		switch {
-		case packageInterrupted:
-			packageSuites = interruptedGoPackage(plan, pkgPath, importPath, result, supervision.interrupted, interruptionReported).apply(packageSuites)
-			interruptionReported = true
-		case notRun:
-			packageSuites = notRunSuites(importPath, stop.notRunReason())
-		case !exists:
-			packageSuites = parsers.TestSuiteResults{{Framework: parsers.GoTest, ExitCode: result.ExitCode, Stderr: result.Stderr, Tests: parsers.Tests{{
-				Name: "Go test execution", Package: importPath, Failed: true, Message: "go test emitted no results for this package",
-				Stdout: parsers.GoTestOutputText(result.Stdout)}}}}
-		}
-		if slices.Contains(plan.ginkgo, pkgPath) && !notRun && !packageInterrupted {
-			hasReport := false
-			for _, suite := range packageSuites {
-				hasReport = hasReport || suite.Framework == parsers.Ginkgo
-			}
-			if !hasReport && packageSuites.All().Sum().Failed == 0 {
-				packageSuites = append(packageSuites, parsers.TestResults{
-					Framework: parsers.Ginkgo, ExitCode: 1,
-					Tests: parsers.Tests{{Name: "Ginkgo metadata", Package: importPath, Framework: parsers.Ginkgo, Failed: true,
-						Message: fmt.Sprintf("package %s passed without Ginkgo metadata", pkgPath)}},
-				})
-			}
-		}
+		packageSuites, interrupted, notRun := batch.packageSuites(parsed, importPath, pkgPath, interruptionReported)
+		interruptionReported = interruptionReported || interrupted
 		if (len(plan.targets) == 1 && plan.targets[0] == "./..." && !slices.Contains(plan.packages, pkgPath) || slices.Contains(plan.skipEmpty, pkgPath)) && emptyGoPackage(packageSuites) {
 			continue
 		}
-		for i := range packageSuites {
-			packageSuites[i].Command = process.Cmd + " " + strings.Join(process.Args, " ")
-			for j := range packageSuites[i].Tests {
-				packageSuites[i].Tests[j].PackagePath = pkgPath
-				packageSuites[i].Tests[j].Command = packageSuites[i].Command
-			}
-		}
-		// Only a package go test was in when the kill came is timed out; one
-		// that finished keeps its results, one never started is not run.
-		inFlight := false
-		switch {
-		case deadlines != nil && deadlines.TimedOut(importPath):
-			inFlight = true
-			if message := fmt.Sprintf("exceeded its --test-timeout %s", budget); !markGoPackageTimedOut(packageSuites, message) {
-				addPackageTimeout(packageSuites, importPath, message)
-			}
-		case stop.Supervised && !notRun:
-			_, ran := binaryOf(o.WorkDir, pkgPath, dumped)
-			inFlight = cutShort(packageSuites, importPath, marker, ran)
-		}
-		dedupeGinkgoBootstraps(packageSuites)
-		for i := range packageSuites {
-			stampAttempts(parsers.TestSuiteResults{packageSuites[i]}, attemptStamp{
-				RunKind: o.RunKind, Started: started, Ended: time.Now(), PID: process.Pid(),
-				ExitCode: packageSuites[i].ExitCode, Usage: usage, SharedProcess: len(paths) > 1,
-			})
-		}
-		if inFlight && !o.checkpointTimeoutDump(pkgPath, packageSuites, dumped) {
+		inFlight := o.finalizeGoBatchPackage(batch, goBatchPackage{
+			importPath: importPath, path: pkgPath, notRun: notRun, sharedProcess: len(paths) > 1, marker: marker, suites: packageSuites,
+		})
+		if inFlight && !o.checkpointTimeoutDump(pkgPath, packageSuites, batch.dumped) {
 			undumped = append(undumped, pkgPath)
 		}
 		suites = append(suites, packageSuites...)
@@ -390,13 +389,13 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 			}
 		}
 	}
-	if supervision.interrupted != nil && !interruptionReported {
+	if batch.interrupted != nil && !interruptionReported {
 		pkgPath := "."
 		if len(plan.packages) > 0 {
 			pkgPath = plan.packages[0]
 		}
-		interrupted := interruptedGoPackage(plan, pkgPath, "", result, supervision.interrupted, false).apply(nil)
-		stampAttempts(interrupted, attemptStamp{RunKind: o.RunKind, Started: started, Ended: time.Now(), PID: process.Pid(), ExitCode: result.ExitCode, Usage: usage})
+		interrupted := interruptedGoPackage(plan, pkgPath, "", batch.result, batch.interrupted, false).apply(nil)
+		stampAttempts(interrupted, attemptStamp{RunKind: o.RunKind, Started: batch.started, Ended: time.Now(), PID: batch.pid, ExitCode: batch.result.ExitCode, Usage: batch.usage})
 		suites = append(suites, interrupted...)
 		if o.streamer != nil {
 			o.streamer.CompletePackage(pkgPath, interrupted[0].Framework, interrupted)
@@ -406,21 +405,83 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 		slices.Sort(undumped)
 		logger.Warnf("%s", undumpedPackagesWarning(undumped))
 	}
-	if result.ExitCode != 0 && suites.All().Sum().Failed == 0 {
-		suites = append(suites, stop.batchFailure(result))
+	if batch.result.ExitCode != 0 && suites.All().Sum().Failed == 0 {
+		suites = append(suites, batch.stop.batchFailure(batch.result))
 	}
-	var firstFail *parsers.Test
-	if suites.All().Sum().Failed > 0 {
-		firstFail = firstFailingLeaf(suites)
+	return suites, nil
+}
+
+func (batch goBatchExecution) packageSuites(parsed map[string]parsers.TestSuiteResults, importPath, pkgPath string, reported bool) (parsers.TestSuiteResults, bool, bool) {
+	notRunReason := batch.stop.notRunReason()
+	packageSuites, exists := parsed[importPath]
+	packageInterrupted := batch.interrupted != nil &&
+		(!exists || slices.ContainsFunc(packageSuites, func(suite parsers.TestResults) bool { return suite.Incomplete })) &&
+		!batch.packageTimedOut(importPath)
+	notRun := !packageInterrupted && !exists && notRunReason != ""
+	switch {
+	case packageInterrupted:
+		packageSuites = interruptedGoPackage(batch.plan, pkgPath, importPath, batch.result, batch.interrupted, reported).apply(packageSuites)
+	case notRun:
+		packageSuites = notRunSuites(importPath, notRunReason)
+	case !exists:
+		packageSuites = parsers.TestSuiteResults{{Framework: parsers.GoTest, ExitCode: batch.result.ExitCode, Stderr: batch.result.Stderr, Tests: parsers.Tests{{
+			Name: "Go test execution", Package: importPath, Failed: true, Message: "go test emitted no results for this package",
+			Stdout: parsers.GoTestOutputText(batch.result.Stdout)}}}}
 	}
-	t.SetName(formatPackageLabel(parsers.GoTest, fmt.Sprintf("%d packages", len(plan.packages)), suites.All().Sum(), firstFail))
-	t.SetDescription("")
-	if firstFail != nil {
-		t.Failed()
-	} else {
-		t.Success()
+	if slices.Contains(batch.plan.ginkgo, pkgPath) && !notRun && !packageInterrupted {
+		hasReport := false
+		for _, suite := range packageSuites {
+			hasReport = hasReport || suite.Framework == parsers.Ginkgo
+		}
+		if !hasReport && packageSuites.All().Sum().Failed == 0 {
+			packageSuites = append(packageSuites, parsers.TestResults{
+				Framework: parsers.Ginkgo, ExitCode: 1,
+				Tests: parsers.Tests{{Name: "Ginkgo metadata", Package: importPath, Framework: parsers.Ginkgo, Failed: true,
+					Message: fmt.Sprintf("package %s passed without Ginkgo metadata", pkgPath)}},
+			})
+		}
 	}
-	return packageResult{framework: parsers.GoTest, testResults: suites}, nil
+	return packageSuites, packageInterrupted, notRun
+}
+
+type goBatchPackage struct {
+	importPath    string
+	path          string
+	notRun        bool
+	sharedProcess bool
+	marker        string
+	suites        parsers.TestSuiteResults
+}
+
+func (o *TestOrchestrator) finalizeGoBatchPackage(batch goBatchExecution, pkg goBatchPackage) bool {
+	for i := range pkg.suites {
+		pkg.suites[i].Command = batch.command
+		for j := range pkg.suites[i].Tests {
+			pkg.suites[i].Tests[j].PackagePath = pkg.path
+			pkg.suites[i].Tests[j].Command = pkg.suites[i].Command
+		}
+	}
+	// Only a package go test was in when the kill came is timed out; one
+	// that finished keeps its results, one never started is not run.
+	inFlight := false
+	switch {
+	case batch.packageTimedOut(pkg.importPath):
+		inFlight = true
+		if message := fmt.Sprintf("exceeded its --test-timeout %s", batch.budget); !markGoPackageTimedOut(pkg.suites, message) {
+			addPackageTimeout(pkg.suites, pkg.importPath, message)
+		}
+	case batch.stop.Supervised && !pkg.notRun:
+		_, ran := binaryOf(o.WorkDir, pkg.path, batch.dumped)
+		inFlight = cutShort(pkg.suites, pkg.importPath, pkg.marker, ran)
+	}
+	dedupeGinkgoBootstraps(pkg.suites)
+	for i := range pkg.suites {
+		stampAttempts(parsers.TestSuiteResults{pkg.suites[i]}, attemptStamp{
+			RunKind: o.RunKind, Started: batch.started, Ended: time.Now(), PID: batch.pid,
+			ExitCode: pkg.suites[i].ExitCode, Usage: batch.usage, SharedProcess: pkg.sharedProcess,
+		})
+	}
+	return inFlight
 }
 
 func interruptedGoPackage(plan goBatchPlan, pkgPath, importPath string, result *exec.ExecResult, cause error, reported bool) interruptedPackage {
