@@ -73,6 +73,21 @@ var _ = Describe("Rebase and keep", func() {
 		Expect(git(worktree, "branch", "--show-current")).To(Equal("topic"))
 	})
 
+	It("finishes a branch whose commits have whitespace problems, and refuses one with committed conflict markers", func() {
+		opts.ExpectedHead = commit(worktree, "blank.txt", "trailing \n\n\n")
+		write(worktree, "saved.txt", "saved\n")
+		result, err := branchrebase.Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Phase).To(Equal("done"))
+		Expect(filepath.Join(worktree, "saved.txt")).To(HaveContents("saved\n"))
+
+		commit(repo, "main.txt", "main again\n")
+		opts.ExpectedHead = commit(worktree, "marked.txt", "<<<<<<< ours\na \n=======\nb\n>>>>>>> theirs\n")
+		_, err = branchrebase.Run(context.Background(), opts)
+		Expect(err).To(MatchError(ContainSubstring("marked.txt:1: leftover conflict marker")))
+		Expect(err).NotTo(MatchError(ContainSubstring("trailing whitespace")))
+	})
+
 	It("lists the primary checkout's branch first, then origin/main, then the other local branches", func() {
 		git(repo, "branch", "extra")
 		state, err := branchrebase.Inspect(context.Background(), worktree)

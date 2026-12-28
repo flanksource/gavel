@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { compactAISpecRuntime, SessionTail, SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
+import { compactAISpecRuntime, SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
 import { Button, Combobox, Modal, SplitButton, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
 import { ActionError, AnsiHtml } from '@flanksource/clicky-ui/data';
 import { UiCog, UiGitMerge, UiSparkles, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
@@ -10,6 +10,7 @@ import { chatModelsQuery, chatRuntimesQuery } from './oneShotQueries';
 import type { RebaseOperation, RebaseStart, RebaseStrategy } from '../types/branchRebase';
 import { projectDiffQueryKey } from './projectMutations';
 import { usePromptRun } from './promptRun';
+import { SessionDialogButton, SessionTailDialog } from './sessions/SessionTailDialog';
 
 // Monaco loads only once someone opens the conflict editor.
 const RebaseConflictResolver = lazy(() => import('./RebaseConflictResolver').then(m => ({ default: m.RebaseConflictResolver })));
@@ -102,10 +103,10 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
         <Button variant="outline" size="sm" disabled={busy || operation.phase.startsWith('restore')} onClick={() => mutation.mutate({ action: 'abort', operation })}>Abort and restore edits</Button>
       </div>}
       {ai.active && <span className="flex min-w-0 flex-1 items-center gap-2">
-        {ai.state.status === 'running' && ai.state.sessionId ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" /> : 'Starting the rebase prompt…'}
+        {ai.state.status === 'running' && ai.state.sessionId ? <SessionTailDialog sessionId={ai.state.sessionId} /> : 'Starting the rebase prompt…'}
         {ai.state.status === 'running' && <Button variant="ghost" size="sm" onClick={() => { void ai.stop(); }}>Stop</Button>}
       </span>}
-      {ai.state.status === 'failed' && <span role="alert" className="text-destructive">{ai.state.error}</span>}
+      {ai.state.status === 'failed' && <ActionError error={ai.state.error} title="Rebase prompt failed" actions={ai.state.sessionId ? <SessionDialogButton sessionId={ai.state.sessionId} /> : undefined} />}
     </section>}
     <Modal open={open} onClose={() => { if (!mutation.isPending) setOpen(false); }} title="Rebase branch" size="md" footer={<>
       <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>

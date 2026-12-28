@@ -55,7 +55,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	defer root.Close()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = root.Name()
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s in %s: %w\n%s", strings.Join(args, " "), dir, err, out)
