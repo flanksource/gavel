@@ -1,8 +1,8 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
-import { SessionTail } from '@flanksource/clicky-ui/ai';
 import { Button, Modal, SegmentedControl, Switch, useToast, zIndex, type HostedModalProps, type ModalFormDefinition, type SegmentedOption } from '@flanksource/clicky-ui/components';
+import { SessionTailDialog } from './sessions/SessionTailDialog';
 import { UiGitGraph, UiGitMerge, UiGitPr, UiRocket, UiSparkles } from '@flanksource/clicky-ui/icons';
 import { MergeChecklist } from './MergeChecklist';
 import { HttpError, mutationJSON, queryKeys } from '../query';
@@ -178,7 +178,7 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
           {rebase.active && (
             <div className="flex items-center gap-2 text-xs">
               {rebase.state.status === 'running' && rebase.state.sessionId
-                ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(rebase.state.sessionId)}`} className="min-w-0 flex-1" />
+                ? <SessionTailDialog sessionId={rebase.state.sessionId} />
                 : <span className="min-w-0 flex-1 text-muted-foreground">Starting the AI rebase…</span>}
               {rebase.state.status === 'running' && (
                 <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { void rebase.stop(); }}>Stop</Button>

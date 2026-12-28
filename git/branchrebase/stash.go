@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	gavelgit "github.com/flanksource/gavel/git"
@@ -82,9 +83,28 @@ func check(ctx context.Context, op *Operation) error {
 		if _, err := git(ctx, op.Worktree, "merge-base", "--is-ancestor", "--", op.TargetSHA, "HEAD"); err != nil {
 			return err
 		}
-		if _, err := git(ctx, op.Worktree, "diff", "--check", op.TargetSHA+"...HEAD", "--"); err != nil {
-			return err
+		return checkConflictMarkers(ctx, op)
+	}
+	return nil
+}
+
+// checkConflictMarkers refuses commits that still hold conflict markers. `git
+// diff --check` also reports whitespace, which is the branch's own style and no
+// sign of an unfinished rebase, so only its marker lines count.
+func checkConflictMarkers(ctx context.Context, op *Operation) error {
+	_, err := git(ctx, op.Worktree, "diff", "--check", op.TargetSHA+"...HEAD", "--")
+	var exit *exec.ExitError
+	if err == nil || !errors.As(err, &exit) || exit.ExitCode() != 2 {
+		return err
+	}
+	var markers []string
+	for line := range strings.Lines(err.Error()) {
+		if line = strings.TrimSpace(line); strings.HasSuffix(line, ": leftover conflict marker") {
+			markers = append(markers, line)
 		}
+	}
+	if len(markers) > 0 {
+		return fmt.Errorf("conflict markers were committed:\n%s", strings.Join(markers, "\n"))
 	}
 	return nil
 }
