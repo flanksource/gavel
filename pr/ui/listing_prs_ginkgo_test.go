@@ -2,8 +2,7 @@ package ui
 
 import (
 	"context"
-	"slices"
-	"sync"
+	"net/url"
 	"time"
 
 	"github.com/flanksource/clicky/cache"
@@ -22,8 +21,7 @@ var _ = Describe("PR listing", func() {
 		orgA, orgB = uuid.New(), uuid.New()
 		listings   *Listings
 		srvA, srvB *Server
-		changes    []collection.Change[PRRow]
-		changesMu  sync.Mutex
+		changed    func() []string
 	)
 	updated := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	fix := github.PRListItem{Repo: "acme/app", Number: 1, Title: "Fix", Author: "alice", State: "OPEN", URL: "https://github.com/acme/app/pull/1", UpdatedAt: updated}
@@ -49,17 +47,6 @@ var _ = Describe("PR listing", func() {
 		}
 		return out
 	}
-	changed := func() []string {
-		changesMu.Lock()
-		defer changesMu.Unlock()
-		out := []string{}
-		for _, c := range changes {
-			out = append(out, string(c.Kind)+" "+c.Key.ID)
-		}
-		slices.Sort(out)
-		changes = nil
-		return out
-	}
 
 	BeforeEach(func(ctx SpecContext) {
 		store, err := listcache.OpenStore(ctx, "")
@@ -69,19 +56,14 @@ var _ = Describe("PR listing", func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func(ctx SpecContext) { Expect(listings.PRs.Close(ctx)).To(Succeed()) })
 		srvA, srvB = newServer(orgA), newServer(orgB)
-		cancel := listings.PRs.Listen(func(c collection.Change[PRRow]) {
-			changesMu.Lock()
-			defer changesMu.Unlock()
-			changes = append(changes, c)
-		})
-		DeferCleanup(cancel)
+		changed = recordChanges(listings.PRs)
 		Expect(srvA.SetResults(github.PRSearchResults{fix, feat}, false)).To(Succeed())
 	})
 
 	It("lists the server's PRs under its organization only", func(ctx SpecContext) {
 		Expect(rows(ctx, orgA)).To(Equal(map[string]github.PRListItem{"acme/app#1": fix, "acme/api#7": feat}))
 		Expect(rows(ctx, orgB)).To(BeEmpty())
-		Expect(changed()).To(Equal([]string{string(cache.Added) + " acme/api#7", string(cache.Added) + " acme/app#1"}))
+		Expect(changed()).To(ConsistOf(string(cache.Added)+" "+url.QueryEscape("acme/api#7"), string(cache.Added)+" "+url.QueryEscape("acme/app#1")))
 	})
 
 	It("writes only the PRs that changed", func(ctx SpecContext) {
@@ -89,14 +71,14 @@ var _ = Describe("PR listing", func() {
 		retitled := fix
 		retitled.Title, retitled.UpdatedAt = "Fix the parser", updated.Add(2*time.Hour)
 		Expect(srvA.SetResults(github.PRSearchResults{retitled, feat}, true)).To(Succeed())
-		Expect(changed()).To(Equal([]string{string(cache.Updated) + " acme/app#1"}))
+		Expect(changed()).To(Equal([]string{string(cache.Updated) + " " + url.QueryEscape("acme/app#1")}))
 		Expect(rows(ctx, orgA)["acme/app#1"]).To(Equal(retitled))
 	})
 
 	It("deletes a PR that a full fetch no longer returns", func(ctx SpecContext) {
 		changed()
 		Expect(srvA.SetResults(github.PRSearchResults{feat}, false)).To(Succeed())
-		Expect(changed()).To(Equal([]string{string(cache.Removed) + " acme/app#1"}))
+		Expect(changed()).To(Equal([]string{string(cache.Removed) + " " + url.QueryEscape("acme/app#1")}))
 		Expect(rows(ctx, orgA)).To(Equal(map[string]github.PRListItem{"acme/api#7": feat}))
 	})
 
