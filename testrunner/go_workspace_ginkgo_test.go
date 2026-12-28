@@ -63,6 +63,25 @@ var _ = Describe("Modules and the active Go workspace", func() {
 		Entry("while it selects packages by the run cache", "go.work", false, RunOptions{Cache: true}),
 	)
 
+	It("treats GOWORK=auto as unset", func() {
+		write("go.work", "go 1.22\n\nuse (\n\t.\n\t./listed\n)\n")
+		GinkgoT().Setenv("GOWORK", "auto")
+		counts, detail := run(RunOptions{})
+		Expect(counts).To(Equal([]int{4, 0}), detail)
+	})
+
+	It("selects packages with the GOWORK that the runtime sets for the tests", func() {
+		// Only the chosen workspace has the dependency of the module.
+		write("go.work", "go 1.22\n\nuse .\n")
+		write("chosen/go.work", "go 1.22\n\nuse (\n\t../outside\n\t../listed\n)\n")
+		write("outside/go.mod", "module example.com/outside\n\ngo 1.22\n\nrequire example.com/listed v0.0.0\n")
+		write("outside/sample.go", "package sample\n\nimport _ \"example.com/listed\"\n")
+		write("outside/sample_test.go", "package sample\nimport \"testing\"\nfunc TestChosen(*testing.T) {}\n")
+		GinkgoT().Setenv("GOWORK", "")
+		counts, detail := run(RunOptions{StartingPaths: []string{"./outside"}, Cache: true, Runtime: processruntime.Options{Env: map[string]string{"GOWORK": filepath.Join(root, "chosen", "go.work")}}})
+		Expect(counts).To(Equal([]int{1, 0}), detail)
+	})
+
 	It("keeps a GOWORK that the runtime sets", func() {
 		o := &TestOrchestrator{RunOptions: RunOptions{WorkDir: root, Runtime: processruntime.Options{Env: map[string]string{"GOWORK": "/chosen/go.work"}}}, outsideWorkspace: true}
 		runtime, _, err := o.runtimeFor(parsers.GoTest, "outside")
