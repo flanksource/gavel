@@ -84,7 +84,7 @@ func (s *Server) gitGenerations(ctx context.Context) (map[string]int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	generations, err := tracker.Store().Generations(ctx)
+	generations, err := tracker.Generations(ctx)
 	if err != nil {
 		return nil, err
 	}
