@@ -41,6 +41,8 @@ var _ = Describe("git change push", func() {
 			Eventually(listener.Ready()).WithTimeout(10 * time.Second).Should(BeClosed())
 			_, err = tracked.tracker.Track(tracked.ctx, f.repo)
 			Expect(err).NotTo(HaveOccurred())
+			_, errs := tracked.tracker.States(tracked.ctx, []string{f.repo})
+			Expect(errs).To(BeEmpty())
 
 			httpServer := httptest.NewServer(tracked.server.Handler())
 			DeferCleanup(httpServer.Close)
@@ -60,6 +62,9 @@ var _ = Describe("git change push", func() {
 
 			Eventually(frames).WithTimeout(10 * time.Second).Should(Receive(&frame))
 			Expect(decodeGenerations(frame)["acme"]).To(BeNumerically(">", first["acme"]))
+			states, errs := tracked.tracker.States(tracked.ctx, []string{f.repo})
+			Expect(errs).To(BeEmpty())
+			Expect(states[f.repo].Generation).To(Equal(decodeGenerations(frame)["acme"]), "a batch read after the push sees the change")
 		})
 
 		It("answers 503 without a git state tracker", func() {

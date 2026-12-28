@@ -222,6 +222,11 @@ var _ = Describe("todo listing", func() {
 			slices.Sort(ids)
 			return ids
 		}
+		held := func() map[string]string { return todoTitles(ctx, w.listings.Todos, tenant.LocalOrgID) }
+		renamed := "Fresh again"
+		_, err := w.repository.UpdateIssue(ctx, fresh.ID, fresh.Version, native.IssuePatch{Title: &renamed, Actor: "test"})
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(held, 5*time.Second).Should(Equal(map[string]string{fresh.ID.String(): renamed}), "a workspace change re-reads only the todos in the window")
 		inWindow := time.Now().Add(-todoWindow + time.Hour)
 		Eventually(func() []string { return list(inWindow) }).WithTimeout(10 * time.Second).Should(Equal([]string{fresh.ID.String()}))
 		Consistently(func() []string { return list(inWindow) }).WithTimeout(time.Second).Should(Equal([]string{fresh.ID.String()}))

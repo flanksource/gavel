@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/git/gitstate"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -62,9 +63,12 @@ func (s *Server) touchGit(paths ...string) {
 	}
 }
 
-// NotifyGitChange wakes every /api/git/stream subscriber to re-read the
-// generations.
-func (s *Server) NotifyGitChange() {
+// NotifyGitChange drops the snapshot of the changed repository and wakes every
+// /api/git/stream subscriber to re-read the generations.
+func (s *Server) NotifyGitChange(repo uuid.UUID) {
+	if tracker, err := s.context().GitTracker(); err == nil {
+		tracker.InvalidateSnapshot(repo)
+	}
 	s.gitChanges.Notify()
 }
 
@@ -178,7 +182,7 @@ func (s *Server) handleGitFocus(w http.ResponseWriter, r *http.Request) {
 // rows, and wakes the server's /api/git/stream subscribers.
 type GitChangeListener struct {
 	pool      *sql.DB
-	notify    func()
+	server    *Server
 	ready     chan struct{}
 	readyOnce sync.Once
 }
@@ -186,24 +190,37 @@ type GitChangeListener struct {
 // GitChangeListener builds the listener over pool, which must use the pgx
 // stdlib driver.
 func (s *Server) GitChangeListener(pool *sql.DB) *GitChangeListener {
-	return &GitChangeListener{pool: pool, notify: s.NotifyGitChange, ready: make(chan struct{})}
+	return &GitChangeListener{pool: pool, server: s, ready: make(chan struct{})}
 }
 
 // Run blocks until ctx ends (returning ctx.Err()) or the LISTEN fails beyond
-// captain's reconnect backoff. Every (re)established LISTEN wakes the
-// subscribers, since nothing is delivered while nobody listens.
+// captain's reconnect backoff. Every (re)established LISTEN drops the tracker's
+// snapshots and wakes the subscribers, since nothing is delivered while nobody
+// listens; none are kept once Run returns.
 func (l *GitChangeListener) Run(ctx context.Context) error {
+	tracker, err := l.server.context().GitTracker()
+	if err != nil {
+		return err
+	}
 	listener, err := captaindb.Listen(ctx, l.pool, gitstate.ChangeChannel)
 	if err != nil {
 		return err
 	}
-	l.notify()
-	l.readyOnce.Do(func() { close(l.ready) })
-	wake := func() error {
-		l.notify()
-		return nil
+	established := func() {
+		tracker.StartSnapshots()
+		l.server.gitChanges.Notify()
 	}
-	return listener.Run(ctx, func(string) error { return wake() }, wake)
+	defer tracker.StopSnapshots()
+	established()
+	l.readyOnce.Do(func() { close(l.ready) })
+	return listener.Run(ctx, func(payload string) error {
+		repo, err := uuid.Parse(payload)
+		if err != nil {
+			return fmt.Errorf("git change notification %q: expected a repository id: %w", payload, err)
+		}
+		l.server.NotifyGitChange(repo)
+		return nil
+	}, func() error { established(); return nil })
 }
 
 // Ready is closed once the first LISTEN is established.
