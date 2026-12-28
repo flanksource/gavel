@@ -87,6 +87,18 @@ var _ = Describe("Tracker snapshots", func() {
 		Expect(batch(ctx).Error).To(Equal("changed mid-load"))
 	})
 
+	It("does not reuse a snapshot older than a generation it reported", func(ctx SpecContext) {
+		r.tracker.StartSnapshots()
+		Expect(batch(ctx).Error).To(BeEmpty())
+		fail(ctx, "not announced yet")
+
+		generations, err := r.tracker.Generations(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		state := batch(ctx)
+		Expect(state.Error).To(Equal("not announced yet"))
+		Expect(state.Generation).To(Equal(generations[id]))
+	})
+
 	It("hands every reader its own copy", func(ctx SpecContext) {
 		write(r.feature, "a.txt", "a1\na2\na3\n")
 		r.tracker.Touch(r.feature)

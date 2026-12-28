@@ -23,6 +23,9 @@ type snapshots struct {
 	epoch    uint64
 	versions map[uuid.UUID]uint64
 	values   map[uuid.UUID]snapshot
+	// reported is the newest generation Generations returned for each
+	// repository: an older snapshot missed a change not yet announced.
+	reported map[uuid.UUID]int64
 }
 
 type snapshot struct {
@@ -50,12 +53,34 @@ func (t *Tracker) InvalidateSnapshot(id uuid.UUID) {
 	}
 }
 
+// Generations returns every repository's generation. States then never returns an
+// older one, even before the change feed has announced the change.
+func (t *Tracker) Generations(ctx context.Context) (map[uuid.UUID]int64, error) {
+	generations, err := t.store.Generations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t.snapshots.report(generations)
+	return generations, nil
+}
+
+func (s *snapshots) report(generations map[uuid.UUID]int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.live {
+		return
+	}
+	for id, generation := range generations {
+		s.reported[id] = max(s.reported[id], generation)
+	}
+}
+
 func (s *snapshots) reset(live bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live = live
 	s.epoch++
-	s.versions, s.values = map[uuid.UUID]uint64{}, map[uuid.UUID]snapshot{}
+	s.versions, s.values, s.reported = map[uuid.UUID]uint64{}, map[uuid.UUID]snapshot{}, map[uuid.UUID]int64{}
 }
 
 // snapshotFence is what the snapshots were when a load of versions began.
@@ -71,7 +96,7 @@ func (s *snapshots) lookup(ids []uuid.UUID) (map[uuid.UUID]State, []uuid.UUID, s
 	fence := snapshotFence{epoch: s.epoch, versions: map[uuid.UUID]uint64{}}
 	var misses []uuid.UUID
 	for _, id := range ids {
-		if held, ok := s.values[id]; ok && time.Now().Before(held.expires) {
+		if held, ok := s.values[id]; ok && held.state.Generation >= s.reported[id] && time.Now().Before(held.expires) {
 			hits[id] = held.state.clone()
 			continue
 		}
