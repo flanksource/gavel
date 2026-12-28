@@ -305,11 +305,14 @@ describe('CheckoutSwitch promote conflicts', () => {
       switchResponses: [json(409, conflictBody({ step: 'onto-branch', files: ['a.go'], fallback: '' }))],
       resolveResponse: json(409, { error: 'main moved since the plan' }),
     });
-    renderSwitch();
+    const { invalidate } = renderSwitch();
     await openAndPromote();
-    fireEvent.click(await screen.findByRole('button', { name: 'Resolve with agent' }));
+    const resolve = await screen.findByRole('button', { name: 'Resolve with agent' });
+    invalidate.mockClear();
+    fireEvent.click(resolve);
     expect(await screen.findByText(/Resolve the conflict switching to main: main moved since the plan/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Resolve with agent' })).toBeTruthy();
+    expect(invalidate).toHaveBeenCalled();
   });
 
   it('shows a 409 without a conflict body as a plain error', async () => {

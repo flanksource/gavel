@@ -44,6 +44,7 @@ export function ListingCard({ icon, status, title, titleHint, titleBadges, meta,
     // click only widens its pointer target.
     <div
       ref={setCard}
+      role="presentation"
       data-testid="listing-card"
       onClick={onSelect}
       className={cn(

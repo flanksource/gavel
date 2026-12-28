@@ -167,7 +167,8 @@ type IssueSelection struct {
 	// IssueID, when set, keeps only that issue.
 	IssueID      *uuid.UUID
 	WorkspaceIDs []uuid.UUID
-	// UpdatedSince, when set, keeps only issues updated at or after it.
+	// UpdatedSince, when set, keeps only issues updated, or whose active run
+	// last moved (todo_issue_overview.run_at), at or after it.
 	UpdatedSince time.Time
 	Visibility   Visibility
 	CreatedBy    string
@@ -191,8 +192,11 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSel
 		args = append(args, selection.CreatedBy)
 	}
 	if !selection.UpdatedSince.IsZero() {
-		query += ` AND issue.updated_at >= ?`
-		args = append(args, selection.UpdatedSince)
+		query += ` AND (issue.updated_at >= ? OR EXISTS (
+			SELECT 1 FROM captain_prompt_runs AS run
+			WHERE run.id = issue.active_prompt_run_id
+			  AND COALESCE(run.finished_at, run.started_at, run.queued_at) >= ?))`
+		args = append(args, selection.UpdatedSince, selection.UpdatedSince)
 	}
 	result := r.db.WithContext(ctx).Raw(query+` ORDER BY issue.updated_at DESC, issue.id`, args...).Scan(&records)
 	if result.Error != nil {
