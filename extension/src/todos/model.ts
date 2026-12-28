@@ -1,7 +1,7 @@
 export type Project = { name: string; dir: string; repos?: string[] };
 export type Labels = { definitions: { name: string; description?: string }[]; counts?: Record<string, number> };
 export type Todo = { ref: string; title: string; status: string; shortId?: string };
-export type Attachment = { name: string; dataUrl: string };
+export type Attachment = { id: string; name: string; dataUrl: string };
 export const priorities = ["high", "medium", "low"] as const;
 export const statuses = ["draft", "pending", "verified", "completed", "skipped"] as const;
 export type Capture = {

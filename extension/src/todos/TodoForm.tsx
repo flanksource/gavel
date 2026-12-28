@@ -64,7 +64,8 @@ export function TodoForm({ server, project, params, onDone, attachmentSource }: 
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(blob);
       });
-      setDraft(previous => ({ ...previous, attachments: [...previous.attachments, { name, dataUrl }] }));
+      const attachment = { id: crypto.randomUUID(), name, dataUrl };
+      setDraft(previous => ({ ...previous, attachments: [...previous.attachments, attachment] }));
     } catch (cause) { setError(String(cause)); }
     finally { setConverting(count => count - 1); }
   }
@@ -145,7 +146,7 @@ export function TodoForm({ server, project, params, onDone, attachmentSource }: 
           <Field label={existing ? "Comment" : "Description"} htmlFor="todo-body" helper="Markdown supported."><InputField as="textarea" id="todo-body" rows={10} value={draft.body} onChange={body => update({ body })} inputClassName="font-mono" /></Field>
           <Field label="Screenshots" htmlFor="todo-images" helper="Choose images or paste a screenshot into the form.">
             <InputField id="todo-images" type="file" accept="image/*" multiple onChange={(_value, event) => { Array.from(event.target.files ?? []).forEach(file => void addAttachment(file, file.name)); event.target.value = ""; }} />
-            <Attachments attachments={draft.attachments} onRemove={index => update({ attachments: draft.attachments.filter((_, i) => i !== index) })} />
+            <Attachments attachments={draft.attachments} onRemove={id => setDraft(previous => ({ ...previous, attachments: previous.attachments.filter(item => item.id !== id) }))} />
           </Field>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => onDone("cancel")} disabled={saving}>Cancel</Button>
@@ -159,6 +160,6 @@ export function TodoForm({ server, project, params, onDone, attachmentSource }: 
   );
 }
 
-function Attachments({ attachments, onRemove }: { attachments: Attachment[]; onRemove: (index: number) => void }) {
-  return <div className="flex flex-wrap gap-3">{attachments.map((attachment, index) => <div key={index} className="space-y-1"><img src={attachment.dataUrl} alt={attachment.name} className="max-h-32 max-w-full rounded border border-border" /><Button type="button" size="sm" variant="ghost" onClick={() => onRemove(index)}>Remove {attachment.name}</Button></div>)}</div>;
+function Attachments({ attachments, onRemove }: { attachments: Attachment[]; onRemove: (id: string) => void }) {
+  return <div className="flex flex-wrap gap-3">{attachments.map(attachment => <div key={attachment.id} className="space-y-1"><img src={attachment.dataUrl} alt={attachment.name} className="max-h-32 max-w-full rounded border border-border" /><Button type="button" size="sm" variant="ghost" onClick={() => onRemove(attachment.id)}>Remove {attachment.name}</Button></div>)}</div>;
 }

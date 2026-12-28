@@ -513,7 +513,7 @@ function RailContents({ state, comments, config, draftConfig, clearDraftTarget, 
     if (snapshot.claim(state.selection)) return;
     ctx.focusAnchor(state.selection.anchor);
     host.send({ type: "draft", active: true, anchor: state.selection.anchor });
-  }, [state.selection, ctx.focusAnchor, host]);
+  }, [state.selection, ctx.focusAnchor, host, snapshot]);
   useEffect(() => {
     if (focus) { ctx.focusAnchor(focus); chooseTab("comments"); }
   }, [focus, ctx.focusAnchor]);

@@ -72,14 +72,14 @@ function useReading() {
   useEffect(() => {
     let cancelled = false;
     setLoad({ kind: "loading" });
-    readPopup().then(
-      reading => {
-        if (cancelled) return;
-        current.current = reading.kind === "ready" ? reading : undefined;
-        setLoad(reading);
-      },
-      (cause: unknown) => { if (!cancelled) setLoad({ kind: "failed", message: describe(cause) }); },
-    );
+    current.current = undefined;
+    void readPopup().then(reading => {
+      if (cancelled) return;
+      current.current = reading.kind === "ready" ? reading : undefined;
+      setLoad(reading);
+    }).catch((cause: unknown) => {
+      if (!cancelled) setLoad({ kind: "failed", message: describe(cause) });
+    });
     return () => { cancelled = true; };
   }, [attempt]);
   const ready = (): Ready => {
