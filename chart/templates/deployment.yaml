@@ -73,6 +73,22 @@ spec:
             - --workspace-proxy-url
             - {{ required "workspace.substrate.proxyURL is required" .Values.workspace.substrate.proxyURL | quote }}
             {{- end }}
+            {{- with .Values.workspace.webhook }}
+            {{- if .enabled }}
+            - --workspace-webhook-addr
+            - {{ printf ":%v" .port | quote }}
+            - --workspace-webhook-namespace
+            - {{ $.Release.Namespace | quote }}
+            - --workspace-webhook-service
+            - {{ include "gavel.workspaceWebhookName" $ | quote }}
+            - --workspace-webhook-config
+            - {{ include "gavel.workspaceWebhookName" $ | quote }}
+            - --workspace-webhook-secret
+            - {{ include "gavel.workspaceWebhookTLSName" $ | quote }}
+            - --workspace-prepare-image
+            - {{ .prepareImage | quote }}
+            {{- end }}
+            {{- end }}
             {{- if $proxy }}
             - --proxy-grant-private-key
             - /etc/gavel/workspace/signing.pem
@@ -193,7 +209,7 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           env:
-            {{- if $proxy }}
+            {{- if or .Values.workspace.substrate.enabled .Values.sandbox.substrate.cache.enabled }}
             - name: GAVEL_PROXY_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -273,6 +289,10 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
+            {{- if .Values.workspace.webhook.enabled }}
+            - name: workspace-hook
+              containerPort: {{ .Values.workspace.webhook.port }}
+            {{- end }}
             {{- if .Values.ssh.enabled }}
             - name: ssh
               containerPort: {{ .Values.ssh.port }}

@@ -1,0 +1,75 @@
+[
+  {
+    "op": "replace",
+    "path": "/spec/volumes/0",
+    "value": {"name": "workspace", "csi": {"driver": "workspace.gavel.dev", "volumeAttributes": {"grant": "WORKSPACE-GRANT"}}}
+  },
+  {
+    "op": "add",
+    "path": "/spec/volumes/-",
+    "value": {"name": "gavel-cache", "csi": {"driver": "workspace.gavel.dev", "volumeAttributes": {"grant": "CACHE-GRANT"}}}
+  },
+  {"op": "add", "path": "/spec/containers/0/volumeMounts/-", "value": {"name": "gavel-cache", "mountPath": "/cache"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "GOCACHE", "value": "/cache/go-build"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "GOLANGCI_LINT_CACHE", "value": "/cache/golangci-lint"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "GOMODCACHE", "value": "/cache/go-mod"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "npm_config_enable_global_virtual_store", "value": "false"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "npm_config_package_import_method", "value": "copy"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "npm_config_store_dir", "value": "/cache/pnpm"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "pnpm_config_enable_global_virtual_store", "value": "false"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "pnpm_config_package_import_method", "value": "copy"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "pnpm_config_store_dir", "value": "/cache/pnpm"}},
+  {"op": "add", "path": "/spec/containers/0/env/-", "value": {"name": "GAVEL_WORKSPACE_PREPARED", "value": "1"}},
+  {
+    "op": "add",
+    "path": "/spec/initContainers",
+    "value": [
+      {
+        "name": "gavel-prepare",
+        "image": "ghcr.io/flanksource/gavel-runner:v1",
+        "imagePullPolicy": "IfNotPresent",
+        "command": ["gavel", "runner", "prepare", "--dir", "/workspace/src"],
+        "env": [
+          {"name": "GOCACHE", "value": "/cache/go-build"},
+          {"name": "GOLANGCI_LINT_CACHE", "value": "/cache/golangci-lint"},
+          {"name": "GOMODCACHE", "value": "/cache/go-mod"},
+          {"name": "npm_config_enable_global_virtual_store", "value": "false"},
+          {"name": "npm_config_package_import_method", "value": "copy"},
+          {"name": "npm_config_store_dir", "value": "/cache/pnpm"},
+          {"name": "pnpm_config_enable_global_virtual_store", "value": "false"},
+          {"name": "pnpm_config_package_import_method", "value": "copy"},
+          {"name": "pnpm_config_store_dir", "value": "/cache/pnpm"},
+          {"name": "GAVEL_DB", "value": "off"}
+        ],
+        "resources": {
+          "limits": {"cpu": "2", "memory": "4Gi"},
+          "requests": {"cpu": "2", "memory": "4Gi"}
+        },
+        "volumeMounts": [
+          {"name": "workspace", "mountPath": "/workspace"},
+          {"name": "tmp", "mountPath": "/tmp"},
+          {"name": "home", "mountPath": "/home/gavel"},
+          {"name": "gavel-cache", "mountPath": "/cache"}
+        ],
+        "securityContext": {
+          "capabilities": {"drop": ["ALL"]},
+          "readOnlyRootFilesystem": true,
+          "allowPrivilegeEscalation": false
+        }
+      }
+    ]
+  },
+  {
+    "op": "add",
+    "path": "/spec/affinity",
+    "value": {
+      "nodeAffinity": {
+        "requiredDuringSchedulingIgnoredDuringExecution": {
+          "nodeSelectorTerms": [
+            {"matchExpressions": [{"key": "gavel.dev/workspace-node", "operator": "In", "values": ["true"]}]}
+          ]
+        }
+      }
+    }
+  }
+]

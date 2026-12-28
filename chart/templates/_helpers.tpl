@@ -45,14 +45,16 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
-How gavel reaches gavel-proxy, as JSON: the settings of SSH workspaces, or of runs' caches when only
-those are on, and an empty object without either.
+How gavel reaches gavel-proxy, as JSON: the settings of SSH workspaces, or else of runs' caches, or
+else of the workspace webhook, whichever is on first, and an empty object without any.
 */}}
 {{- define "gavel.proxy" -}}
 {{- if .Values.workspace.substrate.enabled }}
 {{- toJson .Values.workspace.substrate }}
 {{- else if .Values.sandbox.substrate.cache.enabled }}
 {{- toJson .Values.sandbox.substrate.cache }}
+{{- else if .Values.workspace.webhook.enabled }}
+{{- toJson .Values.workspace.webhook }}
 {{- else }}
 {{- toJson dict }}
 {{- end }}
@@ -87,9 +89,14 @@ those are on, and an empty object without either.
 {{- else if .Values.sandbox.substrate.cache.enabled }}
 {{- $_ := required "sandbox.substrate.cache.proxyURL is required with sandbox.substrate.cache.enabled: gavel-proxy's control service, https://host" .Values.sandbox.substrate.cache.proxyURL }}
 {{- $_ := required "sandbox.substrate.cache.secretName is required with sandbox.substrate.cache.enabled: the Secret holding signing.pem and service-token" .Values.sandbox.substrate.cache.secretName }}
+{{- else if .Values.workspace.webhook.enabled }}
+{{- $_ := required "workspace.webhook.secretName is required with workspace.webhook.enabled: the Secret holding signing.pem" .Values.workspace.webhook.secretName }}
 {{- end }}
 {{- if and .Values.sandbox.substrate.cache.enabled (not .Values.sandbox.enabled) }}
 {{- fail "sandbox.substrate.cache.enabled needs sandbox.enabled: the caches are mounted in runs' substrate environments" }}
+{{- end }}
+{{- if .Values.workspace.webhook.enabled }}
+{{- $_ := required "workspace.webhook.prepareImage is required with workspace.webhook.enabled: the runner image opt-in pods' gavel-prepare runs" .Values.workspace.webhook.prepareImage }}
 {{- end }}
 {{- if .Values.sandbox.telltale.enabled }}
 {{- if not .Values.sandbox.enabled }}
@@ -116,4 +123,14 @@ those are on, and an empty object without either.
 {{/* The Secret holding CLERK_SECRET_KEY, GAVEL_SECRET_KEY and, with billing, CLERK_WEBHOOK_SIGNING_SECRET. */}}
 {{- define "gavel.secretName" -}}
 {{- default (include "gavel.fullname" .) .Values.secret.name }}
+{{- end }}
+
+{{/* The workspace webhook's Service, MutatingWebhookConfiguration and RBAC. */}}
+{{- define "gavel.workspaceWebhookName" -}}
+{{- printf "%s-workspace-webhook" (include "gavel.fullname" . | trunc 45 | trimSuffix "-") }}
+{{- end }}
+
+{{/* The Secret gavel serve keeps the workspace webhook's CA and certificate in. */}}
+{{- define "gavel.workspaceWebhookTLSName" -}}
+{{- printf "%s-tls" (include "gavel.workspaceWebhookName" .) }}
 {{- end }}

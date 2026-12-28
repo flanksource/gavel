@@ -94,6 +94,12 @@ type DashboardOptions struct {
 	MissionControlOrgView       string   `flag:"mission-control-org-view" help:"Mission Control View, as namespace/name, whose panels measure one organization's CPU and memory from its variable org, the organization's ID, for platform admins and the organization's admins"`
 	Billing                     string   `flag:"billing" help:"Bill hosted organizations: clerk (they subscribe to plans in Clerk Billing, whose compute minutes, storage and sticky sandboxes gavel holds them to; --sandbox substrate) or empty for none"`
 	BillingPlans                string   `flag:"billing-plans" help:"Plan catalog file: each Clerk Billing plan's compute minutes, storage and sticky sandboxes (--billing clerk)"`
+	WorkspaceWebhookAddr        string   `flag:"workspace-webhook-addr" help:"Address the workspace admission webhook serves TLS on, e.g. :9443, which gives Kubernetes pods labelled gavel.dev/workspace a prepared checkout and warm caches; empty runs none (--auth clerk; needs --proxy-grant-private-key and --proxy-grant-audience)"`
+	WorkspaceWebhookNamespace   string   `flag:"workspace-webhook-namespace" help:"Namespace of gavel serve, its webhook Service and TLS Secret (--workspace-webhook-addr)"`
+	WorkspaceWebhookService     string   `flag:"workspace-webhook-service" help:"Service the API server reaches the workspace webhook through, which its certificate names (--workspace-webhook-addr)" default:"gavel-workspace-webhook"`
+	WorkspaceWebhookSecret      string   `flag:"workspace-webhook-secret" help:"Secret holding the workspace webhook's CA and certificate, which serve creates and renews (--workspace-webhook-addr)" default:"gavel-workspace-webhook-tls"`
+	WorkspaceWebhookConfig      string   `flag:"workspace-webhook-config" help:"MutatingWebhookConfiguration whose caBundle serve keeps trusting that CA (--workspace-webhook-addr)" default:"gavel-workspace-webhook"`
+	WorkspacePrepareImage       string   `flag:"workspace-prepare-image" help:"Runner image the gavel-prepare init container of opt-in workspace pods runs; sandbox jobs use their runner's (--workspace-webhook-addr)"`
 	PropertiesFile              string   `flag:"properties-file" help:"Properties file with retention.* windows such as retention.job_logs=60d (default /etc/gavel/gavel.properties when it exists)"`
 
 	clerkSecretKey string
@@ -231,6 +237,7 @@ func (o DashboardOptions) Validate() error {
 		add("--github-auth must be %q or %q, got %q", githubAuthApp, githubAuthGH, o.GitHubAuth)
 	}
 	o.validateBilling(add)
+	o.validateWorkspaceWebhook(add)
 	o.validateAuth(githubApp, add)
 	return errors.Join(problems...)
 }

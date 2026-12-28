@@ -26,9 +26,9 @@ type CacheProxy interface {
 	RegisterActor(ctx context.Context, grant proxygrant.WorkspaceGrant) error
 }
 
-// cacheEnv points a run's tools at their stores of the cache volume. pnpm 11 reads pnpm_config_*,
+// CacheEnv points a run's tools at their stores of the cache volume. pnpm 11 reads pnpm_config_*,
 // older releases npm_config_*.
-var cacheEnv = map[string]string{
+var CacheEnv = map[string]string{
 	"GOMODCACHE":                              CacheMount + "/go-mod",
 	"GOCACHE":                                 CacheMount + "/go-build",
 	"GOLANGCI_LINT_CACHE":                     CacheMount + "/golangci-lint",
@@ -81,7 +81,7 @@ func (d *Dispatcher) mountCache(ctx context.Context, id, org uuid.UUID, spec Run
 	if recorded.env == nil {
 		recorded.env = make(map[string]string)
 	}
-	maps.Copy(recorded.env, cacheEnv)
+	maps.Copy(recorded.env, CacheEnv)
 	recorded.beforeEnvironment = func(ctx context.Context, actorUID string) error {
 		grant.Actor = &proxygrant.WorkspaceActor{UID: actorUID}
 		err := d.Cache.RegisterActor(ctx, grant)
@@ -167,7 +167,7 @@ func (s *cacheSandbox) RunRemote(ctx context.Context, in promptrun.Input, starte
 	config.Options["template"] = refused.template
 	if env, ok := config.Options["env"].(map[string]string); ok {
 		env = maps.Clone(env)
-		maps.DeleteFunc(env, func(name, _ string) bool { return cacheEnv[name] != "" })
+		maps.DeleteFunc(env, func(name, _ string) bool { return CacheEnv[name] != "" })
 		config.Options["env"] = env
 	}
 	sandbox, err := substraterun.Substrate(config)

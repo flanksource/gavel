@@ -1,0 +1,115 @@
+{
+  "issuer": "https://gavel.example.com",
+  "audience": "gavel-proxy",
+  "now": "2026-03-01T12:30:00Z",
+  "header": {
+    "alg": "EdDSA",
+    "typ": "gavel-workspace-grant+jwt"
+  },
+  "grants": [
+    {
+      "name": "pod-ref-workspace-links",
+      "claims": {
+        "iss": "https://gavel.example.com",
+        "aud": [
+          "gavel-proxy"
+        ],
+        "exp": 1772370000,
+        "iat": 1772366400,
+        "jti": "golden-grant-pod-ref-workspace-links",
+        "version": 1,
+        "org": "0b6c2f1e-3d4a-4b5c-8d6e-7f8091a2b3c4",
+        "repo": "acme/app",
+        "ref": "refs/heads/main",
+        "profile": "workspace",
+        "links": [
+          {
+            "path": "../shared",
+            "repo": "acme/shared",
+            "sha": "0123456789abcdef0123456789abcdef01234567"
+          }
+        ],
+        "pod": {
+          "namespace": "ci",
+          "serviceAccount": "runner"
+        }
+      }
+    },
+    {
+      "name": "actor-run-workspace-links",
+      "claims": {
+        "iss": "https://gavel.example.com",
+        "aud": [
+          "gavel-proxy"
+        ],
+        "exp": 1772370000,
+        "iat": 1772366400,
+        "jti": "golden-grant-actor-run-workspace-links",
+        "version": 1,
+        "org": "0b6c2f1e-3d4a-4b5c-8d6e-7f8091a2b3c4",
+        "repo": "acme/app",
+        "run": "1c7d3a2f-4e5b-4c6d-9e7f-8091a2b3c4d5",
+        "runToken": "golden-run-token",
+        "profile": "workspace",
+        "links": [
+          {
+            "path": "../shared",
+            "repo": "acme/shared",
+            "sha": "0123456789abcdef0123456789abcdef01234567"
+          }
+        ],
+        "actor": {
+          "uid": "2d8e4b3a-5f6c-4d7e-8f90-91a2b3c4d5e6"
+        }
+      }
+    },
+    {
+      "name": "pod-ref-cache-publish",
+      "claims": {
+        "iss": "https://gavel.example.com",
+        "aud": [
+          "gavel-proxy"
+        ],
+        "exp": 1772370000,
+        "iat": 1772366400,
+        "jti": "golden-grant-pod-ref-cache-publish",
+        "version": 1,
+        "org": "0b6c2f1e-3d4a-4b5c-8d6e-7f8091a2b3c4",
+        "repo": "acme/app",
+        "ref": "main",
+        "profile": "cache",
+        "publish": [
+          "go-mod",
+          "go-build",
+          "pnpm",
+          "golangci-lint"
+        ],
+        "pod": {
+          "namespace": "ci",
+          "serviceAccount": "runner"
+        }
+      }
+    },
+    {
+      "name": "actor-run-cache",
+      "claims": {
+        "iss": "https://gavel.example.com",
+        "aud": [
+          "gavel-proxy"
+        ],
+        "exp": 1772370000,
+        "iat": 1772366400,
+        "jti": "golden-grant-actor-run-cache",
+        "version": 1,
+        "org": "0b6c2f1e-3d4a-4b5c-8d6e-7f8091a2b3c4",
+        "repo": "acme/app",
+        "run": "1c7d3a2f-4e5b-4c6d-9e7f-8091a2b3c4d5",
+        "runToken": "golden-run-token",
+        "profile": "cache",
+        "actor": {
+          "uid": "2d8e4b3a-5f6c-4d7e-8f90-91a2b3c4d5e6"
+        }
+      }
+    }
+  ]
+}

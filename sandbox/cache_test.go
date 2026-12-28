@@ -231,7 +231,7 @@ func TestSubstrateRunsAJobWithoutTheCachesWhenItsActorIsRefused(t *testing.T) {
 	job := testJob(t, run)
 	job.Template = "gavel-org-acme-cache"
 	job.Command = []string{"sh", "-c", `echo "store=[$pnpm_config_store_dir] db=[$GAVEL_DB]"`}
-	maps.Copy(job.Env, cacheEnv)
+	maps.Copy(job.Env, CacheEnv)
 	var templates []string
 	job.BeforeEnvironment = func(context.Context, string) error {
 		env, _ := server.Environment("ate-env", JobName(run))

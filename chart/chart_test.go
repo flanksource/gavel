@@ -16,8 +16,11 @@ import (
 	"github.com/flanksource/gavel/billing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/yaml"
@@ -627,4 +630,81 @@ func TestChartWritesTheServerProperties(t *testing.T) {
 	assert.Equal(t, "retention.job_logs=30d\n", m["ConfigMap"]["gavel"].(*corev1.ConfigMap).Data["gavel.properties"])
 	_, ok := mountAt(serveContainer(t, m), "/etc/gavel/gavel.properties")
 	assert.True(t, ok)
+}
+
+// workspaceWebhook are the values the workspace webhook needs.
+func workspaceWebhook() []string {
+	return []string{
+		"workspace.webhook.enabled=true",
+		"workspace.webhook.prepareImage=ghcr.io/flanksource/gavel-runner:v1",
+		"workspace.webhook.secretName=grant-key",
+	}
+}
+
+func TestChartRunsTheWorkspaceWebhook(t *testing.T) {
+	requireHelm(t)
+	assert.NotContains(t, render(t), "MutatingWebhookConfiguration", "the webhook is off unless enabled")
+
+	m := render(t, append(workspaceWebhook(), `--set-json=workspace.webhook.namespaceSelector={"matchLabels":{"gavel.dev/workspaces":"enabled"}}`)...)
+	require.Contains(t, m["MutatingWebhookConfiguration"], "gavel-workspace-webhook")
+	hooks := m["MutatingWebhookConfiguration"]["gavel-workspace-webhook"].(*admissionregistrationv1.MutatingWebhookConfiguration).Webhooks
+	require.Len(t, hooks, 1)
+	hook := hooks[0]
+	assert.Equal(t, admissionregistrationv1.Fail, *hook.FailurePolicy)
+	assert.Equal(t, admissionregistrationv1.SideEffectClassNone, *hook.SideEffects)
+	assert.EqualValues(t, 10, *hook.TimeoutSeconds)
+	assert.Equal(t, []metav1.LabelSelectorRequirement{{Key: "gavel.dev/workspace", Operator: metav1.LabelSelectorOpIn, Values: []string{"job", "workspace"}}},
+		hook.ObjectSelector.MatchExpressions)
+	assert.Equal(t, map[string]string{"gavel.dev/workspaces": "enabled"}, hook.NamespaceSelector.MatchLabels)
+	path, port := "/admission/v1/pods", int32(443)
+	assert.Equal(t, &admissionregistrationv1.ServiceReference{Namespace: "gavel", Name: "gavel-workspace-webhook", Path: &path, Port: &port}, hook.ClientConfig.Service)
+	assert.Equal(t, []admissionregistrationv1.OperationType{admissionregistrationv1.Create}, hook.Rules[0].Operations)
+	assert.Equal(t, []string{"pods"}, hook.Rules[0].Resources)
+	assert.Equal(t, "workspace-hook", m["Service"]["gavel-workspace-webhook"].(*corev1.Service).Spec.Ports[0].TargetPort.String())
+
+	container := serveContainer(t, m)
+	args := strings.Join(container.Args, " ")
+	assert.Contains(t, args, " --workspace-webhook-addr :9443 --workspace-webhook-namespace gavel --workspace-webhook-service gavel-workspace-webhook"+
+		" --workspace-webhook-config gavel-workspace-webhook --workspace-webhook-secret gavel-workspace-webhook-tls"+
+		" --workspace-prepare-image ghcr.io/flanksource/gavel-runner:v1"+
+		" --proxy-grant-private-key /etc/gavel/workspace/signing.pem --proxy-grant-audience gavel-proxy")
+	assert.Equal(t, "grant-key", volume(t, m, "workspace-signing").Secret.SecretName)
+	assert.NotContains(t, env(container), "GAVEL_PROXY_SERVICE_TOKEN", "the webhook never calls gavel-proxy")
+}
+
+func TestChartGivesTheWorkspaceWebhookOnlyItsOwnConfigurationAndSecret(t *testing.T) {
+	requireHelm(t)
+	m := render(t, workspaceWebhook()...)
+	assert.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{"admissionregistration.k8s.io"}, Resources: []string{"mutatingwebhookconfigurations"}, ResourceNames: []string{"gavel-workspace-webhook"}, Verbs: []string{"get", "update"}},
+		{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: []string{"get"}},
+	}, m["ClusterRole"]["gavel-workspace-webhook"].(*rbacv1.ClusterRole).Rules)
+	assert.Equal(t, []rbacv1.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"secrets"}, ResourceNames: []string{"gavel-workspace-webhook-tls"}, Verbs: []string{"get", "update"}},
+		{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"create"}},
+	}, m["Role"]["gavel-workspace-webhook"].(*rbacv1.Role).Rules)
+	subject := []rbacv1.Subject{{Kind: "ServiceAccount", Name: "gavel", Namespace: "gavel"}}
+	assert.Equal(t, subject, m["ClusterRoleBinding"]["gavel-workspace-webhook"].(*rbacv1.ClusterRoleBinding).Subjects)
+	assert.Equal(t, subject, m["RoleBinding"]["gavel-workspace-webhook"].(*rbacv1.RoleBinding).Subjects)
+}
+
+func TestChartSharesTheProxySettingsOfTheCacheWithTheWorkspaceWebhook(t *testing.T) {
+	requireHelm(t)
+	m := render(t, append(append(substrateSandbox(), workspaceWebhook()...), "sandbox.substrate.cache.enabled=true",
+		"sandbox.substrate.cache.proxyURL=https://gavel-proxy.gavel.svc", "sandbox.substrate.cache.secretName=proxy-credentials", "workspace.webhook.secretName=")...)
+	container := serveContainer(t, m)
+	assert.Equal(t, 1, strings.Count(strings.Join(container.Args, " "), "--proxy-grant-private-key"))
+	assert.Equal(t, "secret:proxy-credentials/service-token", env(container)["GAVEL_PROXY_SERVICE_TOKEN"])
+	assert.Equal(t, "proxy-credentials", volume(t, m, "workspace-signing").Secret.SecretName)
+}
+
+func TestChartRefusesTheWorkspaceWebhookWithoutItsSettings(t *testing.T) {
+	requireHelm(t)
+	for value, want := range map[string]string{
+		"workspace.webhook.prepareImage=": "workspace.webhook.prepareImage is required with workspace.webhook.enabled",
+		"workspace.webhook.secretName=":   "workspace.webhook.secretName is required with workspace.webhook.enabled",
+	} {
+		_, err := helmTemplate(t, append(append(slices.Clone(clerkValues), workspaceWebhook()...), value)...)
+		require.ErrorContains(t, err, want, value)
+	}
 }

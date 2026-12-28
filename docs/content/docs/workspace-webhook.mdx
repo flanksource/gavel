@@ -1,0 +1,172 @@
+---
+title: Prepared Kubernetes workspaces
+description: Start Kubernetes pods with a checked-out, prepared workspace and warm caches through Gavel's admission webhook.
+parent: infrastructure
+---
+
+A hosted Gavel server can run a mutating admission webhook. A pod that asks for a workspace starts with its repository checked out at `/workspace/src`, its toolchains, installs and generated code prepared, and the organization's Go, pnpm and golangci-lint caches mounted. Any pod can opt in, and the [sandbox jobs](https://github.com/flanksource/gavel/blob/main/docs/sandbox.md#kubernetes) of `--sandbox kubernetes` use it on their own.
+
+The webhook only patches the pod. The checkout and caches come from the `workspace.gavel.dev` CSI driver, which gavel-proxy's node service (`gavel-proxy serve --csi`) runs on every workspace node. The webhook signs a grant for each volume, which the node service verifies before it mounts anything.
+
+Runs on agent-substrate don't use the webhook. They get their caches through `sandbox.substrate.cache`.
+
+## How a pod is admitted
+
+The webhook only sees pods labelled `gavel.dev/workspace` in the namespaces its `namespaceSelector` selects. It then:
+
+1. signs a workspace grant and a cache grant for the pod's namespace and service account (`default` when none is set), each valid for one hour;
+2. adds a CSI ephemeral volume for the workspace and one for the cache, each with its grant in `volumeAttributes.grant`;
+3. mounts the cache at `/cache` in every container and sets the cache variables below;
+4. adds a `gavel-prepare` init container, first, which runs `gavel runner prepare --dir <mount path>/src`;
+5. sets `GAVEL_WORKSPACE_PREPARED=1` in every container;
+6. requires a node labelled `gavel.dev/workspace-node=true`, adding the requirement to each term of an existing node affinity.
+
+The pod's own init containers get neither the volumes nor the variables.
+
+The webhook's failure policy is `Fail`, so labelled pods aren't created while Gavel is down. A pod that waits more than an hour for a node can't mount its volumes, because its grants have expired. Create it again.
+
+## Profiles
+
+The `gavel.dev/workspace` label picks the profile.
+
+### `workspace`: opt-in pods
+
+Label a pod `gavel.dev/workspace=workspace` and describe its workspace with annotations:
+
+| Annotation | Required | Meaning |
+|---|---|---|
+| `gavel.dev/repo` | yes | The repository, as a lowercase `<owner>/<repo>`. Use `<org slug>/<name>` for a repository pushed to Gavel, or the provider's `owner/name` for one from GitHub or a git connection. |
+| `gavel.dev/ref` | one of ref or run | A branch, tag or ref to check out, such as `refs/heads/main`. |
+| `gavel.dev/run` | one of ref or run | A Gavel run ID, whose commit is checked out. The run must be of `gavel.dev/repo`. |
+| `gavel.dev/mount-path` | no | Where the workspace is mounted, `/workspace` by default. The checkout is `<mount path>/src`. |
+| `gavel.dev/prepare` | no | Comma-separated frameworks and linters to prepare, such as `go,golangci-lint`. Every detected one by default. |
+
+The organization comes only from the namespace. An administrator labels each namespace with `gavel.dev/org=<organization ID>`. A pod that sets `gavel.dev/org` itself, as a label or an annotation, is denied. Anyone who can create pods in such a namespace can read every repository of that organization, so only label namespaces whose users may.
+
+The volumes belong to the user the node service's `csi.owner` names. It must be uid 1000, which `gavel-prepare` runs as. Run the pod's containers as that user, or git refuses the checkout as another user's.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: widget-tests
+  namespace: ci                      # labelled gavel.dev/org=<organization ID>
+  labels:
+    gavel.dev/workspace: workspace
+  annotations:
+    gavel.dev/repo: acme/widget
+    gavel.dev/ref: refs/heads/main
+    gavel.dev/prepare: go
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+  containers:
+    - name: test
+      image: golang:1.26
+      workingDir: /workspace/src
+      command: ["go", "test", "./..."]
+```
+
+### `job`: Gavel sandbox jobs
+
+The Kubernetes sandbox executor labels every job pod `gavel.dev/workspace=job`, along with `gavel.dev/run` and `gavel.dev/org`. The webhook admits a job pod only in the sandbox namespace (`--sandbox-namespace`) and only for a run of that organization.
+
+- The run's workspace replaces the pod's `workspace` emptyDir, so the runner still mounts it at `/workspace`.
+- `gavel-prepare` uses the runner's image, security context, resources and mounts, but not its secrets.
+- With `GAVEL_WORKSPACE_PREPARED=1`, `gavel runner exec` runs in the mounted `/workspace/src` instead of downloading the run's source. It checks that the checkout is at the run's commit, and fails the run if it isn't.
+- If `gavel-prepare` fails, the run fails, and its log is `gavel-prepare`'s output.
+
+A run gavel-proxy can't serve is admitted unchanged, with a warning in the API server's response and Gavel's log, and downloads its source as before. That is a run of a repository not named `<owner>/<repo>`, such as one in a nested GitLab group, or of no recorded commit. Without the webhook the label does nothing.
+
+## Cache volume
+
+Each pod gets one cache volume, mounted at `/cache`, with every tool pointed at its store:
+
+| Variable | Value |
+|---|---|
+| `GOMODCACHE` | `/cache/go-mod` |
+| `GOCACHE` | `/cache/go-build` |
+| `GOLANGCI_LINT_CACHE` | `/cache/golangci-lint` |
+| `pnpm_config_store_dir`, `npm_config_store_dir` | `/cache/pnpm` |
+| `pnpm_config_package_import_method`, `npm_config_package_import_method` | `copy` |
+| `pnpm_config_enable_global_virtual_store`, `npm_config_enable_global_virtual_store` | `false` |
+
+### Publish policy
+
+A cache volume always starts from the organization's shared caches. It merges what the pod wrote back into them only when its grant names the stores to publish. The webhook names them only for a sandbox job whose run is a test, lint or push check of the repository's default branch. These are the same rules as for runs on agent-substrate.
+
+An opt-in pod never publishes, whatever its ref, because it runs commands of its own. A build cache entry can hold any binary, which other runs of the organization would execute.
+
+## Errors
+
+A denied pod's creation fails with a message that names the field at fault:
+
+| Message | Cause |
+|---|---|
+| `metadata.labels[gavel.dev/workspace]: must be job or workspace` | The label has another value. |
+| `metadata.namespace: a job pod must run in the sandbox namespace …` | A `job` pod outside `--sandbox-namespace`. |
+| `metadata.labels[gavel.dev/run]: not one of organization …'s runs` | The run isn't the labelled organization's. |
+| `metadata.annotations[gavel.dev/repo]: must be a lowercase <owner>/<repo>` | The repository annotation is missing or not canonical. |
+| `metadata.annotations[gavel.dev/repo]: organization … has no repository …` | The namespace's organization has no such repository, its git connection was deleted, or its GitHub installation is suspended. |
+| `metadata.annotations[gavel.dev/ref]: set exactly one of gavel.dev/ref and gavel.dev/run` | Neither or both source annotations are set. |
+| `metadata.labels[gavel.dev/org]: a workspace pod can't name its organization …` | An opt-in pod set its own organization. |
+| `namespace …: has no gavel.dev/org label …` | The namespace isn't assigned to an organization. |
+| `namespace …: label gavel.dev/org names an unknown organization` | The namespace label doesn't match an organization. |
+| `spec.volumes[gavel-cache]: the pod already has a volume the webhook adds` | A volume or init container name the webhook needs is taken. |
+
+If the webhook itself fails, for example when the database is unreachable, pods are refused with `the workspace webhook failed: …`.
+
+## Install
+
+The webhook runs inside `gavel serve --auth clerk`. It signs grants with the Ed25519 key, issuer (the public URL) and audience gavel-proxy already verifies the grants of [SSH workspaces](https://github.com/flanksource/gavel/blob/main/docs/workspace-ssh.md) and runs' caches with.
+
+With the Helm chart:
+
+```yaml
+workspace:
+  webhook:
+    enabled: true
+    prepareImage: ghcr.io/flanksource/gavel-runner:<version>
+    secretName: gavel-proxy-grant    # holds signing.pem
+    audience: gavel-proxy
+    namespaceSelector:
+      matchLabels:
+        gavel.dev/workspaces: enabled
+```
+
+When `workspace.substrate` or `sandbox.substrate.cache` is enabled too, its `secretName` and `audience` are used instead, since a cluster has one gavel-proxy.
+
+The chart adds the webhook's Service, its `MutatingWebhookConfiguration`, and RBAC so Gavel can read namespaces, update that one configuration, and manage its TLS Secret. Gavel keeps a CA and a serving certificate in the Secret, renews them before they expire, and sets the configuration's `caBundle` at startup. No cert-manager is needed. `gavel serve` doesn't start when it can't do this.
+
+Without the chart, pass these flags to `gavel serve`:
+
+| Flag | Meaning |
+|---|---|
+| `--workspace-webhook-addr` | Address the webhook serves TLS on, such as `:9443`. |
+| `--workspace-webhook-namespace` | Namespace of Gavel, its webhook Service and TLS Secret. |
+| `--workspace-webhook-service` | The webhook's Service, which its certificate names. |
+| `--workspace-webhook-secret` | The Secret holding the CA and certificate. |
+| `--workspace-webhook-config` | The `MutatingWebhookConfiguration` whose `caBundle` Gavel sets. |
+| `--workspace-prepare-image` | The image opt-in pods' `gavel-prepare` runs. |
+| `--proxy-grant-private-key` | The Ed25519 PKCS#8 PEM grants are signed with. |
+| `--proxy-grant-audience` | The audience gavel-proxy accepts. |
+
+## Restrict who reaches the webhook
+
+Kubernetes doesn't authenticate its API server to webhooks, so the webhook can't tell a real pod creation from a forged one. Anything that can open a connection to the webhook's port can ask it for a grant, and a grant downloads the source of a repository of an organization that has a labelled namespace, or of a run whose ID the caller knows. Add a NetworkPolicy that lets only the API server reach port 9443 of Gavel's pod, as the API server's addresses depend on the cluster.
+
+A pod's grants, which hold a token that downloads its run's source, are in its spec for an hour. Anyone who can read the pod can use them.
+
+## Node prerequisites
+
+Workspace nodes need:
+
+- the label `gavel.dev/workspace-node=true`;
+- gavel-proxy's node service, `gavel-proxy serve --csi`, running as a DaemonSet with the CSI node-driver-registrar, and a `CSIDriver` named `workspace.gavel.dev` with `podInfoOnMount: true` and the `Ephemeral` lifecycle mode, both of which gavel-proxy's Helm chart installs with `csiNode.enabled`;
+- the storage root, such as `/var/lib/gavel-proxy`, on Btrfs;
+- the public half of the grant key, so the service can verify grants.
+
+See [CSI nodes for Kubernetes and Substrate](https://flanksource.github.io/gavel-proxy/guides/csi/) for the node setup.

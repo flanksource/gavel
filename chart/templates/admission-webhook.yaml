@@ -1,0 +1,118 @@
+{{- /*
+The workspace admission webhook gavel serve runs: its Service, the MutatingWebhookConfiguration
+selecting only pods labelled gavel.dev/workspace, and the RBAC serve needs to keep the webhook's
+TLS Secret and the configuration's caBundle current.
+*/ -}}
+{{- if .Values.workspace.webhook.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gavel.workspaceWebhookName" . }}
+  labels:
+    {{- include "gavel.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "gavel.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: workspace-hook
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: {{ include "gavel.workspaceWebhookName" . }}
+  labels:
+    {{- include "gavel.labels" . | nindent 4 }}
+webhooks:
+  # gavel serve sets clientConfig.caBundle at startup and when it renews its CA.
+  - name: pods.workspace.gavel.dev
+    admissionReviewVersions: ["v1"]
+    clientConfig:
+      service:
+        name: {{ include "gavel.workspaceWebhookName" . }}
+        namespace: {{ .Release.Namespace }}
+        path: /admission/v1/pods
+        port: 443
+    rules:
+      - operations: ["CREATE"]
+        apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods"]
+        scope: Namespaced
+    objectSelector:
+      matchExpressions:
+        - key: gavel.dev/workspace
+          operator: In
+          values: ["job", "workspace"]
+    namespaceSelector:
+      {{- toYaml .Values.workspace.webhook.namespaceSelector | nindent 6 }}
+    # A pod that asked for a workspace never starts without one.
+    failurePolicy: Fail
+    sideEffects: None
+    reinvocationPolicy: Never
+    timeoutSeconds: 10
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "gavel.workspaceWebhookName" . }}
+  labels:
+    {{- include "gavel.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["mutatingwebhookconfigurations"]
+    resourceNames: [{{ include "gavel.workspaceWebhookName" . | quote }}]
+    verbs: ["get", "update"]
+  # Opt-in pods' organization is their namespace's gavel.dev/org label.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "gavel.workspaceWebhookName" . }}
+  labels:
+    {{- include "gavel.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "gavel.workspaceWebhookName" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "gavel.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "gavel.workspaceWebhookName" . }}
+  labels:
+    {{- include "gavel.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{{ include "gavel.workspaceWebhookTLSName" . | quote }}]
+    verbs: ["get", "update"]
+  # create can't be limited by name; serve creates only the TLS Secret.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "gavel.workspaceWebhookName" . }}
+  labels:
+    {{- include "gavel.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "gavel.workspaceWebhookName" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "gavel.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -267,6 +267,12 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		stop()
 		return hostedStack{}, err
 	}
+	if opts.WorkspaceWebhookAddr != "" {
+		if err := startWorkspaceWebhook(ctx, opts, db, runTokenKey(secret)); err != nil {
+			stop()
+			return hostedStack{}, err
+		}
+	}
 	if dispatcher != nil && dispatcher.Sticky != nil {
 		go dispatcher.Sticky.Watch(ctx, stickyInterval)
 	}
@@ -498,7 +504,7 @@ func (h *hostedDashboards) handler(ctx context.Context, auth *ui.Authenticator, 
 		Cache:         h.cache,
 	}
 	root := http.NewServeMux()
-	if opts.WorkspaceSSH || opts.SubstrateCacheProxyURL != "" {
+	if opts.WorkspaceSSH || opts.SubstrateCacheProxyURL != "" || opts.WorkspaceWebhookAddr != "" {
 		access := &workspaceauth.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: h.authConfig.Issuer, Sources: h.sources, CachesOnly: !opts.WorkspaceSSH}
 		if dispatcher != nil && dispatcher.Admission != nil {
 			access.Plans = dispatcher.Admission.Budgets.Plans

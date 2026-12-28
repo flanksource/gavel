@@ -37,6 +37,12 @@ func clerkDashboardOptions() DashboardOptions {
 	}
 }
 
+func workspaceWebhookOptions(o *DashboardOptions) {
+	o.WorkspaceWebhookAddr, o.WorkspaceWebhookNamespace, o.WorkspacePrepareImage = ":9443", "gavel", "runner:1"
+	o.WorkspaceWebhookService, o.WorkspaceWebhookSecret, o.WorkspaceWebhookConfig = "webhook", "webhook-tls", "webhook"
+	o.SandboxNamespace = "gavel-sandbox"
+}
+
 type dashboardValidationCase struct {
 	name   string
 	modify func(*DashboardOptions)
@@ -87,6 +93,26 @@ func dashboardAuthCases() []dashboardValidationCase {
 			*o = DashboardOptions{Auth: "none", GitHubAuth: githubAuthGH, GitHubRepos: []string{"acme/api"}}
 		}, []string{"--github-auth gh serves hosted orgs and needs --auth clerk"}},
 		{"push server with clerk", func(o *DashboardOptions) { o.SSHAddr = ":2222" }, nil},
+		{"workspace webhook", func(o *DashboardOptions) {
+			workspaceWebhookOptions(o)
+			o.ProxyGrantPrivateKey, o.ProxyGrantAudience = "/keys/signing.pem", "gavel-proxy"
+		}, nil},
+		{"workspace webhook without its grant settings, namespace or a port", func(o *DashboardOptions) {
+			workspaceWebhookOptions(o)
+			o.WorkspaceWebhookAddr, o.WorkspaceWebhookNamespace = "9443", ""
+		}, []string{
+			`--workspace-webhook-addr must be host:port like :9443, got "9443"`,
+			"--workspace-webhook-addr requires --proxy-grant-private-key",
+			"--workspace-webhook-addr requires --proxy-grant-audience",
+			"--workspace-webhook-addr requires --workspace-webhook-namespace",
+		}},
+		{"workspace webhook settings without its address", func(o *DashboardOptions) { o.WorkspacePrepareImage = "runner:1" }, []string{
+			"--workspace-webhook-namespace and --workspace-prepare-image need --workspace-webhook-addr",
+		}},
+		{"workspace webhook without clerk", func(o *DashboardOptions) {
+			*o = DashboardOptions{Auth: "none", ProxyGrantPrivateKey: "/keys/signing.pem", ProxyGrantAudience: "gavel-proxy"}
+			workspaceWebhookOptions(o)
+		}, []string{"--workspace-webhook-addr serves hosted organizations' pods and needs --auth clerk"}},
 		{"push server without clerk", func(o *DashboardOptions) { *o = DashboardOptions{Auth: "none", SSHAddr: ":2222"} }, []string{
 			"--ssh-addr serves hosted pushes and needs --auth clerk; use gavel ssh serve locally",
 		}},

@@ -120,6 +120,13 @@ func (g WorkspaceGrant) validate() error {
 	return nil
 }
 
+// ValidRef reports whether ref is a git ref gavel-proxy accepts as a workspace grant's source, and
+// git doesn't read as an option.
+func ValidRef(ref string) bool {
+	return ref != "" && len(ref) <= 256 && !strings.HasPrefix(ref, "-") &&
+		!strings.ContainsAny(ref, "\x00\r\n\t ~^:?*[\\") && !strings.Contains(ref, "..")
+}
+
 // IsRepositoryName reports whether name is a lowercase <owner>/<repo>.
 func IsRepositoryName(name string) bool {
 	owner, repo, ok := strings.Cut(name, "/")

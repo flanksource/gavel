@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 const testNamespace = "gavel-sandbox"
@@ -53,7 +54,8 @@ func TestKubernetesSubmitCreatesAHardenedJobAndItsSecret(t *testing.T) {
 		"app.kubernetes.io/name": "gavel-runner",
 		"gavel.dev/org":          job.Scope.OrgID.String(),
 		"gavel.dev/run":          job.RunID.String(),
-	}, created.Labels)
+		"gavel.dev/workspace":    "job",
+	}, created.Labels, "gavel.dev/workspace=job asks the workspace webhook for a prepared workspace")
 	spec := created.Spec
 	assert.Equal(t, int32(0), *spec.BackoffLimit)
 	assert.Equal(t, int32(3600), *spec.TTLSecondsAfterFinished)
@@ -158,6 +160,41 @@ func TestKubernetesLogsFollowTheRunnerContainer(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, logs.Close())
 	assert.Contains(t, string(data), "fake logs", "the fake clientset's log stream")
+}
+
+func TestKubernetesReportsTheInitContainerThatKeptTheRunnerFromStarting(t *testing.T) {
+	client := fake.NewClientset()
+	executor := newKubernetes(client, KubernetesOptions{Namespace: testNamespace})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	job := kubernetesJob()
+	handle, err := executor.Submit(ctx, job)
+	require.NoError(t, err)
+	_, err = client.CoreV1().Pods(testNamespace).Create(ctx, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: handle.Ref() + "-abcde", Namespace: testNamespace, Labels: map[string]string{"gavel.dev/run": job.RunID.String()}},
+		Status: corev1.PodStatus{Phase: corev1.PodFailed, InitContainerStatuses: []corev1.ContainerStatus{{
+			Name: "gavel-prepare", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}},
+		}}},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	created, err := client.BatchV1().Jobs(testNamespace).Get(ctx, handle.Ref(), metav1.GetOptions{})
+	require.NoError(t, err)
+	created.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
+	_, err = client.BatchV1().Jobs(testNamespace).UpdateStatus(ctx, created, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	logs, err := handle.Logs(ctx)
+	require.NoError(t, err)
+	require.NoError(t, logs.Close())
+	var logged string
+	for _, action := range client.Actions() {
+		if get, ok := action.(k8stesting.GenericAction); ok && action.GetSubresource() == "log" {
+			logged = get.GetValue().(*corev1.PodLogOptions).Container
+		}
+	}
+	assert.Equal(t, "gavel-prepare", logged, "the run's log is why it never started")
+	_, err = handle.Wait(ctx)
+	require.ErrorContains(t, err, "never ran: its init container gavel-prepare exited 1")
 }
 
 func TestKubernetesCancelDeletesTheJob(t *testing.T) {

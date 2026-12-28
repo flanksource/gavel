@@ -118,10 +118,13 @@ func (e *kubernetesExecutor) jobSpec(job Job) (*batchv1.Job, error) {
 	for _, key := range sortedKeys(job.Env) {
 		env = append(env, corev1.EnvVar{Name: key, Value: job.Env[key]})
 	}
+	// gavel.dev/workspace=job selects the pod for the workspace webhook, where one is installed: it
+	// mounts the run's checked-out, prepared workspace and sets GAVEL_WORKSPACE_PREPARED=1.
 	labels := map[string]string{
 		"app.kubernetes.io/name": runnerLabels["app.kubernetes.io/name"],
 		"gavel.dev/org":          job.Scope.OrgID.String(),
 		"gavel.dev/run":          job.RunID.String(),
+		"gavel.dev/workspace":    "job",
 	}
 	name := JobName(job.RunID)
 	resources := corev1.ResourceList{corev1.ResourceCPU: cpu, corev1.ResourceMemory: memory}
@@ -248,14 +251,30 @@ func (h *kubernetesHandle) pod(ctx context.Context) (*corev1.Pod, error) {
 	}
 }
 
-// Logs streams the runner container's raw output, following it until the container exits.
+// failedInit is the init container of pod that failed, such as the workspace webhook's
+// gavel-prepare, which keeps the runner from starting; nil when none did.
+func failedInit(pod *corev1.Pod) *corev1.ContainerStatus {
+	for i, status := range pod.Status.InitContainerStatuses {
+		if status.State.Terminated != nil && status.State.Terminated.ExitCode != 0 {
+			return &pod.Status.InitContainerStatuses[i]
+		}
+	}
+	return nil
+}
+
+// Logs streams the runner container's raw output, following it until the container exits, or that
+// of the init container whose failure kept the runner from starting.
 func (h *kubernetesHandle) Logs(ctx context.Context) (io.ReadCloser, error) {
 	pod, err := h.pod(ctx)
 	if err != nil {
 		return nil, err
 	}
+	container := runnerContainer
+	if init := failedInit(pod); init != nil {
+		container = init.Name
+	}
 	stream, err := h.executor.client.CoreV1().Pods(pod.Namespace).
-		GetLogs(pod.Name, &corev1.PodLogOptions{Container: runnerContainer, Follow: true}).Stream(ctx)
+		GetLogs(pod.Name, &corev1.PodLogOptions{Container: container, Follow: true}).Stream(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("follow the logs of sandbox job %s: %w", h.name, err)
 	}
@@ -286,6 +305,9 @@ func (h *kubernetesHandle) Wait(ctx context.Context) (Result, error) {
 	pod, err := h.pod(ctx)
 	if err != nil {
 		return Result{}, err
+	}
+	if init := failedInit(pod); init != nil {
+		return Result{}, fmt.Errorf("sandbox job %s never ran: its init container %s exited %d", h.name, init.Name, init.State.Terminated.ExitCode)
 	}
 	for _, status := range pod.Status.ContainerStatuses {
 		if status.Name == runnerContainer && status.State.Terminated != nil {

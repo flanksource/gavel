@@ -63,6 +63,26 @@ workspace:
     audience: gavel-proxy
     # Existing Secret containing signing.pem, service-token and redis-url.
     secretName: ""
+  # Run the workspace admission webhook in gavel serve: pods labelled gavel.dev/workspace=workspace
+  # (opt-in) or gavel.dev/workspace=job (sandbox jobs of --sandbox kubernetes) start with a
+  # checked-out, prepared workspace and warm caches from gavel-proxy's CSI node plugin, which must run
+  # on the nodes labelled gavel.dev/workspace-node=true (docs: workspace-webhook).
+  webhook:
+    enabled: false
+    # Port gavel serve serves the webhook's TLS on; its Service exposes it on 443. Let only the API
+    # server reach it, with a NetworkPolicy: anything that can gets grants that download source.
+    port: 9443
+    # Namespaces whose pods the webhook sees, as a label selector; empty is every one. Only pods
+    # with the gavel.dev/workspace label reach it, and they aren't created while it is down.
+    namespaceSelector: {}
+    # Runner image opt-in pods' gavel-prepare init container runs, e.g.
+    # ghcr.io/flanksource/gavel-runner:<version>. Job pods use their runner's image.
+    prepareImage: ""
+    # Audience and signing key of the grants gavel-proxy verifies. They are taken from
+    # workspace.substrate, or else sandbox.substrate.cache, instead when that is enabled.
+    audience: gavel-proxy
+    # Existing Secret containing signing.pem.
+    secretName: ""
 
 ssh:
   # Serve git pushes to hosted repositories (git-receive-pack only), authenticated by the

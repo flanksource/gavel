@@ -91,6 +91,11 @@ host's iptables rules, so `gavel serve` refuses it.
 In a cluster, the Kubernetes executor runs each job as a Kubernetes Job and applies a
 NetworkPolicy with the same egress rules.
 
+Job pods are labelled `gavel.dev/workspace=job`. With the workspace webhook installed, each job
+starts with its run's checkout already prepared at `/workspace/src` and the organization's caches
+mounted, and `gavel runner exec` skips downloading the source. See
+[Prepared Kubernetes workspaces](content/docs/workspace-webhook.mdx).
+
 ## agent-substrate
 
 `--sandbox substrate` runs each job as an environment of
