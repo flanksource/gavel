@@ -9,12 +9,12 @@ afterEach(() => vi.unstubAllGlobals());
 const catalog = {
   schema: {
     type: 'object',
-    properties: { runtime: { type: 'string', title: 'Runtime', enum: ['ssh', 'docker'] } },
+    properties: {
+      runtime: { type: 'string', title: 'Runtime', enum: ['ssh', 'docker'] },
+      url: { type: 'string', title: 'URL' },
+      image: { type: 'string', title: 'Image' },
+    },
     required: ['runtime'],
-    allOf: [
-      { if: { properties: { runtime: { const: 'ssh' } } }, then: { properties: { url: { type: 'string', title: 'URL' } }, required: ['url'] } },
-      { if: { properties: { runtime: { const: 'docker' } } }, then: { properties: { image: { type: 'string', title: 'Image' } }, required: ['image'] } },
-    ],
   },
   defaults: { runtime: 'ssh', image: 'runner:latest' },
   frameworks: ['go test', 'vitest'], aliases: { go: 'go test', vitest: 'vitest' }, linters: ['eslint'], os: 'linux',
