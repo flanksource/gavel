@@ -240,6 +240,8 @@ func gavelMCPExcludedCommands() []string {
 		// branches are not.
 		"^todo plan ", "^todo land$", "^pr ai-fix$",
 		"^bench$", "^bench ",
+		// raw content on stdout, and a deletion across every organization
+		"^artifacts get$", "^artifacts prune$",
 		"^git amend-commits$",
 		"^git analyze$",
 		"^git history$",

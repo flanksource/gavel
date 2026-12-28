@@ -52,6 +52,9 @@ var _ = Describe("todo parent API", func() {
 		if contentType != "" {
 			request.Header.Set("Content-Type", contentType)
 		}
+		if strings.HasPrefix(contentType, "multipart/") {
+			request = withAttachmentStore(GinkgoTB(), request)
+		}
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, request)
 		return recorder
@@ -153,12 +156,6 @@ var _ = Describe("todo parent API", func() {
 			}
 			return object
 		}
-
-		BeforeEach(func() {
-			previous := attachmentsDir
-			attachmentsDir = GinkgoT().TempDir()
-			DeferCleanup(func() { attachmentsDir = previous })
-		})
 
 		DescribeTable("makes the new todo a child of the named parent",
 			func(path string, encode func(map[string]string) (io.Reader, string)) {

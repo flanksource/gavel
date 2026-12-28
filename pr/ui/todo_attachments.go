@@ -9,67 +9,61 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
-	"github.com/flanksource/commons-db/blob"
+	"github.com/flanksource/commons-db/artifact"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/internal/artifacts"
 	"github.com/flanksource/gavel/todos"
 	"github.com/google/uuid"
 )
 
-// attachmentsDir is where uploaded todo attachments (e.g. React Grab screenshots)
-// are persisted. It's centralized under the gavel config dir rather than a
-// workspace so native issues can keep stable attachment URLs when a checkout
-// moves. A package var lets tests point it at a temp dir.
-var attachmentsDir = filepath.Join(os.Getenv("HOME"), ".config", "gavel", "attachments")
-
 // attachmentURLPrefix is the path the dashboard loads stored attachments from; the
-// markdown body embeds <prefix>/<id> and handler.go serves it from attachmentStore.
+// markdown body embeds <prefix>/<id> and handleTodoAttachment serves it.
 // The rewriting helpers live in package todos so the CLI shares them.
 const attachmentURLPrefix = todos.AttachmentURLPrefix
+
+const (
+	// maxAttachmentBytes bounds an uploaded form and each attachment in it.
+	maxAttachmentBytes = 32 << 20
+	// attachmentOrphanTTL is how long a todo form's upload survives when its todo or comment
+	// is never saved: saving the body that links it claims it for good.
+	attachmentOrphanTTL = 24 * time.Hour
+)
+
+// attachmentUpload says how long uploads are kept until a todo links them.
+type attachmentUpload struct {
+	// Standalone uploads (React Grab's copy-screenshot) hand their URL to the clipboard, to be
+	// pasted where nothing claims it, so they never expire.
+	Standalone bool
+}
 
 type todoAttachmentUploadResponse struct {
 	Attachments []todoAttachmentSummary `json:"attachments"`
 }
 
-// attachmentStore holds the Server's attachments: attachmentsDir, or attachments/ in the
-// configured store. A Server scoped to an organization keeps them under orgs/<org>/, so
-// another organization's attachment id is not found.
-func (s *Server) attachmentStore() blob.Store {
-	if s.blobs == nil {
-		store := blob.Local(attachmentsDir)
-		if s.org != uuid.Nil {
-			store = blob.WithPrefix(store, "orgs/"+s.org.String()+"/")
-		}
-		return store
-	}
-	store := s.blobs
-	if s.org != uuid.Nil {
-		store = blob.WithPrefix(store, "orgs/"+s.org.String()+"/")
-	}
-	return blob.WithPrefix(store, "attachments/")
-}
-
-// persistMultipartAttachments writes every uploaded file in the form to the
-// attachment store under a random id (keeping the original extension) and returns
-// a summary per file carrying the served URL. Unlike a metadata-only summary this
-// actually stores the bytes so the todo can reference and render them.
-func (s *Server) persistMultipartAttachments(ctx context.Context, form *multipart.Form) ([]todoAttachmentSummary, error) {
+// persistMultipartAttachments saves every uploaded file in the form as a todo-attachment
+// artifact of the request's organization, under a random id keeping the original extension,
+// and returns a summary per file carrying the served URL.
+func (s *Server) persistMultipartAttachments(ctx context.Context, form *multipart.Form, upload attachmentUpload) ([]todoAttachmentSummary, error) {
 	if form == nil || len(form.File) == 0 {
 		return nil, nil
 	}
-	store := s.attachmentStore()
+	store, err := artifact.Blobs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store todo attachments: %w", err)
+	}
 	var attachments []todoAttachmentSummary
 	for field, headers := range form.File {
 		for _, header := range headers {
 			if header == nil || strings.TrimSpace(header.Filename) == "" {
 				continue
 			}
-			summary, err := storeAttachment(ctx, store, field, header)
+			summary, err := storeAttachment(ctx, store, field, header, upload)
 			if err != nil {
 				return nil, err
 			}
@@ -85,7 +79,7 @@ func (s *Server) persistMultipartAttachments(ctx context.Context, form *multipar
 	return attachments, nil
 }
 
-func storeAttachment(ctx context.Context, store blob.Store, field string, header *multipart.FileHeader) (todoAttachmentSummary, error) {
+func storeAttachment(ctx context.Context, store *artifact.Store, field string, header *multipart.FileHeader, upload attachmentUpload) (todoAttachmentSummary, error) {
 	src, err := header.Open()
 	if err != nil {
 		return todoAttachmentSummary{}, fmt.Errorf("open attachment %q: %w", header.Filename, err)
@@ -93,17 +87,27 @@ func storeAttachment(ctx context.Context, store blob.Store, field string, header
 	defer src.Close() //nolint:errcheck
 
 	contentType := header.Header.Get("Content-Type")
-	id := uuid.NewString() + attachmentExt(header.Filename, contentType)
-	counted := &countingReader{r: src}
-	if err := store.Write(ctx, id, counted); err != nil {
-		return todoAttachmentSummary{}, fmt.Errorf("write attachment %q: %w", header.Filename, err)
+	if contentType == "" {
+		contentType = mime.TypeByExtension(filepath.Ext(header.Filename))
 	}
-	written := counted.n
+	id := uuid.NewString() + attachmentExt(header.Filename, contentType)
+	var expires *time.Time
+	if !upload.Standalone {
+		orphanUntil := time.Now().Add(attachmentOrphanTTL)
+		expires = &orphanUntil
+	}
+	saved, err := store.Save(ctx, artifact.SaveRequest{
+		Kind: artifacts.KindTodoAttachment, Ref: id, Filename: header.Filename, ContentType: contentType,
+		MaxSize: maxAttachmentBytes, ExpiresAt: expires, Body: src,
+	})
+	if err != nil {
+		return todoAttachmentSummary{}, fmt.Errorf("save attachment %q: %w", header.Filename, err)
+	}
 	return todoAttachmentSummary{
 		Field:       field,
 		Filename:    header.Filename,
 		ContentType: contentType,
-		Size:        written,
+		Size:        saved.Size,
 		ID:          id,
 		URL:         attachmentURLPrefix + id,
 		IsImage:     strings.HasPrefix(strings.ToLower(contentType), "image/"),
@@ -122,39 +126,48 @@ func attachmentExt(filename, contentType string) string {
 	return ""
 }
 
-// handleTodoAttachment serves a previously stored attachment by id. The id must be
-// a bare filename — any path separator or traversal segment is rejected so a
-// request can't escape the attachment store.
+// handleTodoAttachment serves the request organization's attachment by id. The id must be a
+// bare filename: any path separator or traversal segment is rejected.
 func (s *Server) handleTodoAttachment(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" || id != path.Base(id) || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
 		http.Error(w, "invalid attachment id", http.StatusBadRequest)
 		return
 	}
-	reader, err := s.attachmentStore().Read(r.Context(), id)
-	if errors.Is(err, blob.ErrNotFound) {
-		http.Error(w, "attachment not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
+	a, body, err := openTodoAttachment(r.Context(), id)
+	switch status := artifactErrorStatus(err); {
+	case err == nil:
+	case status == http.StatusInternalServerError:
 		logger.Warnf("read attachment %s: %v", id, err)
-		http.Error(w, "attachment could not be read", http.StatusInternalServerError)
+		http.Error(w, "attachment could not be read", status)
+		return
+	default:
+		http.Error(w, "attachment not found", status)
 		return
 	}
-	defer reader.Close() //nolint:errcheck
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		logger.Warnf("read attachment %s: %v", id, err)
-		http.Error(w, "attachment could not be read", http.StatusInternalServerError)
-		return
-	}
-	if ct := mime.TypeByExtension(filepath.Ext(id)); ct != "" {
-		w.Header().Set("Content-Type", ct)
-	}
+	defer body.Close() //nolint:errcheck
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	if _, err := w.Write(data); err != nil {
-		logger.Debugf("write attachment %s: %v", id, err)
+	writeArtifact(w, r, a, body)
+}
+
+func openTodoAttachment(ctx context.Context, id string) (*artifact.Artifact, io.ReadCloser, error) {
+	store, err := artifact.Blobs(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
+	return store.OpenRef(ctx, artifacts.KindTodoAttachment, id)
+}
+
+// attachmentUploadStatus is the status of a failed upload: the client's fault unless the
+// server has no store, or the file is over the limit.
+func attachmentUploadStatus(err error) int {
+	switch {
+	case errors.Is(err, artifact.ErrTooLarge):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, artifact.ErrNoStore):
+		return http.StatusInternalServerError
+	}
+	return http.StatusBadRequest
 }
 
 // handleTodoAttachmentUpload stores attachment bytes without creating or
@@ -179,13 +192,13 @@ func (s *Server) handleTodoAttachmentUpload(w http.ResponseWriter, r *http.Reque
 		writeTodoError(w, http.StatusBadRequest, fmt.Errorf("unsupported content type %q", r.Header.Get("Content-Type")))
 		return
 	}
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
 		writeTodoError(w, http.StatusBadRequest, fmt.Errorf("invalid multipart form: %w", err))
 		return
 	}
-	attachments, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm)
+	attachments, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm, attachmentUpload{Standalone: true})
 	if err != nil {
-		writeTodoError(w, http.StatusBadRequest, err)
+		writeTodoError(w, attachmentUploadStatus(err), err)
 		return
 	}
 	if len(attachments) == 0 {
@@ -218,16 +231,4 @@ func todoBodyWithAttachments(body string, attachments []todoAttachmentSummary) s
 		}
 	}
 	return strings.TrimSpace(sb.String())
-}
-
-// countingReader counts the bytes read through it.
-type countingReader struct {
-	r io.Reader
-	n int64
-}
-
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	return n, err
 }

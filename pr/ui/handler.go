@@ -193,8 +193,8 @@ type Server struct {
 	// gitCache, when set, reads the commits and patches of pull requests from git connections.
 	gitCache *git.Cache
 
-	// blobs is the storage: store from ~/.gavel.yaml; nil keeps attachments in
-	// attachmentsDir.
+	// blobs is the storage: store from ~/.gavel.yaml, which holds comment attachments; nil
+	// keeps them in the comments database.
 	blobs blob.Store
 
 	// authConfig is what /api/auth/config reports (see me.go).
@@ -238,7 +238,7 @@ func (s *Server) SetHostedWorkspaces(workspaces HostedWorkspaces) {
 	s.workspaces = &workspaces
 }
 
-// SetBlobStore makes store, the configured storage: store, hold the Server's attachments. Call it
+// SetBlobStore makes store, the configured storage: store, hold comment attachments. Call it
 // before serving.
 func (s *Server) SetBlobStore(store blob.Store) {
 	s.blobs = store

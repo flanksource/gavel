@@ -98,6 +98,9 @@ func runHostedDashboard(opts DashboardOptions) error {
 	}
 	logger.Infof("%s", serveDatabaseStartupMessage(opened, 0))
 	opts.prepareHostedAssets = (*ui.Server).PrepareAssets
+	if ctx, err = attachArtifactStore(ctx, db); err != nil {
+		return err
+	}
 	stack, err := hostedDashboard(ctx, opts, db, ghcache.Shared())
 	if err != nil {
 		return err
@@ -119,7 +122,7 @@ func runHostedDashboard(opts DashboardOptions) error {
 	if err != nil {
 		return err
 	}
-	go http.Serve(listener, telemetry.HTTPHandler(stack.handler)) //nolint:errcheck
+	go serveHTTP(ctx, listener, telemetry.HTTPHandler(stack.handler))
 	logger.Infof("Hosted dashboard at %s (listening on %s)", opts.PublicURL, listener.Addr())
 
 	if opts.SSHAddr != "" {

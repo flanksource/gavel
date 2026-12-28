@@ -4,7 +4,7 @@ import { Button } from '@flanksource/clicky-ui/components';
 import { CacheView } from '@flanksource/clicky-ui/devtools';
 import { openEventStream } from '../eventHub';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
-import type { ActivitySnapshot, ActivityEntry, ActivityKindStats, CacheStatus, GitMetrics } from '../types';
+import type { ActivitySnapshot, ActivityEntry, ActivityKindStats, ArtifactKindStats, CacheStatus, GitMetrics } from '../types';
 import { useDocumentVisible } from '../useDocumentVisible';
 import { UiActivity, UiCheck, UiCloudDownload, UiDatabase, UiGlobe, UiTrash, UiWarningTriangle, UiWatch } from '@flanksource/clicky-ui/icons';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
@@ -50,6 +50,16 @@ export function ActivityView() {
     enabled: visible,
     staleTime: 10_000,
     refetchInterval: visible ? 10_000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const artifactStatsQuery = useQuery({
+    queryKey: queryKeys.artifactStats(),
+    queryFn: async ({ signal }) => parseArtifactStats(
+      await fetchJSON<unknown>({ url: '/api/artifacts/stats', signal, context: 'Load artifact storage' }),
+    ),
+    enabled: visible,
+    staleTime: 30_000,
+    refetchInterval: visible ? 30_000 : false,
     refetchIntervalInBackground: false,
   });
   const gitMetricsQuery = useQuery({
@@ -186,6 +196,13 @@ export function ActivityView() {
         </section>
 
         {cache && <CachePanel cache={cache} />}
+
+        {(artifactStatsQuery.data || artifactStatsQuery.error) && (
+          <ArtifactsPanel
+            stats={artifactStatsQuery.data ?? []}
+            error={artifactStatsQuery.error instanceof Error ? artifactStatsQuery.error.message : undefined}
+          />
+        )}
 
         {(gitMetricsQuery.data || gitMetricsQuery.error) && (
           <GitTrackingPanel
@@ -380,6 +397,56 @@ function CachePanel({ cache }: { cache: CacheStatus }) {
   );
 }
 
+// ArtifactsPanel shows the organization's stored files per kind. Expiring ones are GitHub content
+// kept for a limited time and uploads no todo links yet.
+function ArtifactsPanel({ stats, error }: { stats: ArtifactKindStats[]; error?: string }) {
+  const columns: { field: keyof ArtifactKindStats; label: string; format: (n: number) => string }[] = [
+    { field: 'count', label: 'Artifacts', format: n => n.toLocaleString() },
+    { field: 'bytes', label: 'Stored', format: formatBytes },
+    { field: 'expiring', label: 'Expiring', format: n => n.toLocaleString() },
+  ];
+  return (
+    <section aria-label="Artifacts" className="bg-card border border-border rounded-md mb-4 p-3">
+      <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center gap-2">
+          <UiDatabase className="text-blue-600" />
+          <span className="text-xs font-semibold text-muted-foreground uppercase">Artifacts</span>
+        </div>
+        {error && (
+          <span className="text-xs text-amber-700" title={error}>
+            <UiWarningTriangle className="mr-1" />
+            {error}
+          </span>
+        )}
+      </div>
+      {stats.length === 0 && !error ? (
+        <div className="text-xs text-muted-foreground">No stored artifacts.</div>
+      ) : (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-muted-foreground text-left">
+              <th className="font-normal py-1">Kind</th>
+              {columns.map(c => <th key={c.field} className="font-normal py-1 text-right">{c.label}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {stats.map(s => (
+              <tr key={s.kind} data-kind={s.kind} className="border-t border-border">
+                <td className="py-1 font-mono text-foreground">{s.kind}</td>
+                {columns.map(c => (
+                  <td key={c.field} data-field={c.field} className="py-1 text-right tabular-nums text-foreground">
+                    {c.format(s[c.field] as number)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 function formatDuration(seconds: number): string {
   if (!seconds || seconds <= 0) return '—';
   const days = Math.floor(seconds / 86400);
@@ -411,6 +478,13 @@ function parseGitMetrics(payload: unknown): GitMetrics {
     throw new Error('Load git tracking metrics: invalid response');
   }
   return payload as GitMetrics;
+}
+
+function parseArtifactStats(payload: unknown): ArtifactKindStats[] {
+  if (!Array.isArray(payload) || payload.some(s => !s || typeof s !== 'object' || typeof s.kind !== 'string' || typeof s.count !== 'number')) {
+    throw new Error('Load artifact storage: invalid response');
+  }
+  return payload as ArtifactKindStats[];
 }
 
 function parseCacheStatus(payload: unknown): CacheStatus {

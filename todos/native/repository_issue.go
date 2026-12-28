@@ -150,6 +150,9 @@ func (r *Repository) CreateIssue(ctx context.Context, input CreateIssueInput) (*
 		if err := insertAliases(tx, input.WorkspaceID, id, aliases); err != nil {
 			return err
 		}
+		if err := claimAttachments(tx, r.org, id, input.Body); err != nil {
+			return err
+		}
 		if err := syncPrimaryPRLink(tx, input.WorkspaceID, id, nil, input.PR); err != nil {
 			return err
 		}
@@ -386,6 +389,11 @@ func (r *Repository) UpdateIssue(ctx context.Context, id uuid.UUID, expectedVers
 		}
 		if err := tx.Table("todo_issues").Where("id = ?", id).Updates(updates).Error; err != nil {
 			return err
+		}
+		if body, ok := updates["body"].(string); ok {
+			if err := claimAttachments(tx, r.org, id, body); err != nil {
+				return err
+			}
 		}
 		if next, ok := updates["pr"].(*types.PR); ok {
 			if err := syncPrimaryPRLink(tx, current.WorkspaceID, id, current.PR, next); err != nil {

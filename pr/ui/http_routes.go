@@ -167,6 +167,7 @@ func (s *Server) registerTodoRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/todos/new/steps", s.handleTodoNewSteps)
 	mux.HandleFunc("/api/todos/attachments", s.handleTodoAttachmentUpload)
 	mux.HandleFunc("GET /api/todos/attachments/{id}", s.handleTodoAttachment)
+	mux.HandleFunc("GET /api/artifacts/stats", s.handleArtifactStats)
 	mux.HandleFunc("/api/todos/item", s.handleTodoItem)
 	mux.HandleFunc("/api/todos/links", s.handleTodoLinks)
 	mux.HandleFunc("/api/todos/pr-links", s.handleTodoPRLinks)

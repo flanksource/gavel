@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../query';
-import type { ActivitySnapshot, CacheStatus, GitMetrics, LatencyStat } from '../types';
+import type { ActivitySnapshot, ArtifactKindStats, CacheStatus, GitMetrics, LatencyStat } from '../types';
 import { ActivityView } from './ActivityView';
 
 // ActivityView's own stream-handling logic is exercised against a stubbed
@@ -26,6 +26,19 @@ const cacheStatus: CacheStatus = {
   retentionSec: 3600,
   counts: { pull_requests: 5 },
 };
+
+const artifactStats: ArtifactKindStats[] = [
+  { kind: 'github-actions-zip', count: 1183, bytes: 52_428_800, tombstoned: 0, expiring: 1183 },
+  { kind: 'todo-attachment', count: 3, bytes: 2048, tombstoned: 0, expiring: 1 },
+];
+
+function jsonFor(url: string): unknown {
+  if (url === '/api/activity') return firstSnapshot;
+  if (url === '/api/git/metrics') return gitMetrics;
+  if (url === '/api/artifacts/stats') return artifactStats;
+  if (url === '/api/v1/devtools/cache') return [];
+  return cacheStatus;
+}
 
 const statusScan: LatencyStat = {
   labels: { result: 'unchanged', fsmonitor: 'false', untracked_cache: 'true' },
@@ -107,7 +120,7 @@ describe('ActivityView queries', () => {
       if (url === '/api/v1/devtools/cache') return Response.json([{ resource: 'todos', scopes: [] }]);
       return {
         ok: true,
-        json: async () => url === '/api/activity' ? firstSnapshot : url === '/api/git/metrics' ? gitMetrics : cacheStatus,
+        json: async () => jsonFor(url),
       } as Response;
     }));
     vi.stubGlobal('EventSource', FakeEventSource);
@@ -143,6 +156,22 @@ describe('ActivityView queries', () => {
     expect(calls.filter(url => url === '/api/activity/cache')).toHaveLength(1);
   });
 
+  it('summarises stored artifacts per kind: count, stored size and how many expire', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => ({ ok: true, json: async () => jsonFor(String(input)) }) as Response));
+    vi.stubGlobal('EventSource', FakeEventSource);
+    renderActivity(createClient());
+
+    const panel = await screen.findByRole('region', { name: 'Artifacts' });
+    const rows = Array.from(panel.querySelectorAll('[data-kind]')).map(row => [
+      row.getAttribute('data-kind'),
+      Array.from(row.querySelectorAll('[data-field]')).map(cell => `${cell.getAttribute('data-field')}=${cell.textContent}`),
+    ]);
+    expect(rows).toEqual([
+      ['github-actions-zip', ['count=1,183', 'bytes=50.0 MB', 'expiring=1,183']],
+      ['todo-attachment', ['count=3', 'bytes=2.0 KB', 'expiring=1']],
+    ]);
+  });
+
   it('does not read or stream activity while the document is hidden', async () => {
     setVisibility('hidden');
     vi.stubGlobal('fetch', vi.fn());
@@ -171,6 +200,7 @@ describe('ActivityView queries', () => {
       if (url === '/api/git/metrics') {
         return new Response(JSON.stringify(resetFails ? gitMetrics : resetGitMetrics), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
+      if (url === '/api/artifacts/stats') return Response.json(artifactStats);
       if (resetFails) {
         return new Response(JSON.stringify({ error: 'recorder unavailable' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
       }

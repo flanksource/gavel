@@ -130,10 +130,6 @@ func TestTodoAPIPatchEditsTitleBodyAndComments(t *testing.T) {
 }
 
 func TestTodoAPIPatchMultipartCommentWithAttachment(t *testing.T) {
-	origAttachmentsDir := attachmentsDir
-	attachmentsDir = t.TempDir()
-	t.Cleanup(func() { attachmentsDir = origAttachmentsDir })
-
 	workDir := t.TempDir()
 	s := &Server{ghOpts: github.Options{WorkDir: workDir}}
 
@@ -171,7 +167,7 @@ func TestTodoAPIPatchMultipartCommentWithAttachment(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPatch, "/api/todos/item?dir="+url.QueryEscape(workDir), &body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	s.handleTodoItem(rec, req)
+	s.handleTodoItem(rec, withAttachmentStore(t, req))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("multipart patch status = %d, want 200; body = %q", rec.Code, rec.Body.String())
 	}

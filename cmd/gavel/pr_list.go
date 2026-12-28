@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -384,6 +383,12 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	if err != nil {
 		return err
 	}
+	// Without a database there is no store, and artifact.Blobs reports ErrNoStore where it is used.
+	if runtime.DB != nil {
+		if ctx, err = attachArtifactStore(ctx, runtime.DB); err != nil {
+			return err
+		}
+	}
 	tracker, err := startGitTracker(ctx, runtime.DB)
 	if err != nil {
 		return err
@@ -583,7 +588,7 @@ func serveLocalDashboard(ctx context.Context, srv *ui.Server, opts PRListOptions
 			}
 		}
 
-		go http.Serve(listener, telemetry.HTTPHandler(srv.Handler())) //nolint:errcheck
+		go serveHTTP(ctx, listener, telemetry.HTTPHandler(srv.Handler()))
 
 		logger.Infof("%s", testui.Banner("PR Dashboard", dashboardURL, networkURL))
 	}
