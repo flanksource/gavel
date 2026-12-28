@@ -91,7 +91,7 @@ func (r workflowReader) readRun(ctx context.Context, runID int64, opts RunLogOpt
 	load := func(ctx context.Context) (model.WorkflowRun, error) {
 		loaded = true
 		observedAt := time.Now().UTC()
-		result, err := r.loadRun(ctx, runID, opts, req.Force, observedAt)
+		result, err := r.loadRun(ctx, runID, opts, &cached, observedAt)
 		if opts.JobID == 0 && workflowAccessDenied(err) && ctx.Err() == nil {
 			err = errors.Join(err, r.opts.cacheStore().SaveWorkflowRun(ctx, cache.WorkflowRunCache{
 				ReadScope: r.scope, Repo: r.repo, RunID: runID, FetchedAt: observedAt,
@@ -139,14 +139,17 @@ func (r workflowReader) lastRun(ctx context.Context, req resource.Request, runID
 	return r.loadCompletedRun(ctx, runID)
 }
 
-func (r workflowReader) loadRun(ctx context.Context, runID int64, opts RunLogOptions, force bool, observedAt time.Time) (model.WorkflowRun, error) {
-	if opts.JobID == 0 && !force {
+func (r workflowReader) loadRun(ctx context.Context, runID int64, opts RunLogOptions, previous *model.WorkflowRun, observedAt time.Time) (model.WorkflowRun, error) {
+	if opts.JobID == 0 && previous.DatabaseID == 0 {
 		cached, err := r.loadCompletedRun(ctx, runID)
 		if err != nil {
 			return model.WorkflowRun{}, err
 		}
-		if cached != nil && !contradictedByChecks(cached, opts.Checks) {
-			return *cached, r.seedJobs(ctx, runID, cached.Jobs)
+		if cached != nil {
+			if !opts.Revalidate && !contradictedByChecks(cached, opts.Checks) {
+				return *cached, r.seedJobs(ctx, runID, cached.Jobs)
+			}
+			previous = cached
 		}
 	}
 	run, err := r.fetchRun(ctx, runID)
@@ -161,9 +164,14 @@ func (r workflowReader) loadRun(ctx context.Context, runID int64, opts RunLogOpt
 		run.Jobs = []model.Job{job}
 		return run, nil
 	}
-	run.Jobs, err = r.fetchRunAttemptJobs(ctx, runID, run.Attempt)
-	if err != nil {
-		return model.WorkflowRun{}, err
+	if run.Status == "completed" && run.Attempt > 0 && run.Attempt == previous.Attempt &&
+		run.DatabaseID == previous.DatabaseID && runSettled(previous) && !contradictedByChecks(previous, opts.Checks) {
+		run.Jobs = previous.Jobs
+	} else {
+		run.Jobs, err = r.fetchRunAttemptJobs(ctx, runID, run.Attempt)
+		if err != nil {
+			return model.WorkflowRun{}, err
+		}
 	}
 	if err := r.persistRun(ctx, &run, observedAt); err != nil {
 		return model.WorkflowRun{}, err

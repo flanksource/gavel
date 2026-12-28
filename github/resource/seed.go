@@ -26,7 +26,7 @@ func Seed[T any](ctx context.Context, req Request, value T, replace func(T) bool
 	if err != nil {
 		return err
 	}
-	candidate := newSnapshot(key, body)
+	candidate := req.newSnapshot(key, body)
 	for {
 		if created, err := c.Create(ctx, candidate); created || err != nil {
 			return err
