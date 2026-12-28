@@ -83,12 +83,17 @@ var _ = Describe("Provider setup", func() {
 		Expect(res.Body.String()).To(ContainSubstring("does not use an API key"))
 	})
 
-	It("blocks cross-origin changes before reading the body", func() {
-		req := httptest.NewRequest("PUT", "http://localhost:9092/api/captain/ai/providers/openai/token", nil)
+	DescribeTable("blocks cross-origin changes before reading the body", func(scheme, origin string) {
+		req := httptest.NewRequest("PUT", scheme+"://localhost:9092/api/captain/ai/providers/openai/token", nil)
 		req.RemoteAddr = "127.0.0.1:1234"
-		req.Header.Set("Origin", "http://localhost:9900")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
 		res := httptest.NewRecorder()
 		mux.ServeHTTP(res, req)
 		Expect(res.Code).To(Equal(403))
-	})
+	},
+		Entry("different port", "http", "http://localhost:9900"),
+		Entry("secure origin over HTTP", "http", "https://localhost:9092"),
+		Entry("insecure origin over HTTPS", "https", "http://localhost:9092"),
+	)
 })

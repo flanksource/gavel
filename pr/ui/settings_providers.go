@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
 	captaincli "github.com/flanksource/captain/pkg/cli"
@@ -33,7 +34,20 @@ type providerModel struct {
 }
 
 func registerProviderSettings(mux *http.ServeMux) {
-	captaincli.RegisterProviderConfiguration(mux)
+	providers := http.NewServeMux()
+	captaincli.RegisterProviderConfiguration(providers)
+	mux.HandleFunc("/api/captain/ai/", func(w http.ResponseWriter, r *http.Request) {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		origins := r.Header.Values("Origin")
+		if len(origins) > 1 || len(origins) == 1 && !strings.EqualFold(origins[0], scheme+"://"+r.Host) {
+			http.Error(w, "provider configuration requires a same-origin request", http.StatusForbidden)
+			return
+		}
+		providers.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /api/settings/providers", handleProviderSettings)
 }
 

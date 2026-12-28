@@ -64,7 +64,7 @@ export function MergeSummary({ block }: { block: MergeBlock }) {
 }
 
 export function MergeChecklist({ block }: { block: MergeBlock }) {
-  const rows: { name: string; status: string; group?: boolean }[] = [{ name: 'Git conflicts', status: block.conflicts }];
+  const rows: { key?: string; name: string; status: string; group?: boolean }[] = [{ name: 'Git conflicts', status: block.conflicts }];
   const passed = block.required.filter(c => c.status === 'Passed').length;
   if (block.rulesError) rows.push({ name: 'Branch rules unavailable', status: 'Unknown' });
   if (block.conflicts !== 'Present' && !block.reasons.length && !block.requirements.length && !block.rulesError && passed === block.required.length) {
@@ -75,16 +75,16 @@ export function MergeChecklist({ block }: { block: MergeBlock }) {
     rows.push(...block.required);
   }
   rows.push(...block.requirements);
-  rows.push(...block.reasons.map(name => ({ name, status: 'Blocked' })));
+  rows.push(...block.reasons.map(name => ({ key: `reason:${name}`, name, status: 'Blocked' })));
   if (block.failures.length && block.required.length && !block.rulesError) {
     rows.push({ name: 'Other failing checks', status: String(block.failures.length), group: true });
   }
-  rows.push(...block.failures.map(name => ({ name, status: 'Failed' })));
+  rows.push(...block.failures.map(check => ({ ...check, status: 'Failed' })));
   return (
     <ul aria-label="Merge checklist" className="divide-y divide-border rounded-md border border-border px-3 text-xs">
-      {rows.map(({ name, status, group }, index) => {
+      {rows.map(({ key, name, status, group }) => {
         if (group) return (
-          <li key={index} className="flex justify-between gap-2 py-1.5 font-semibold">
+          <li key={name} className="flex justify-between gap-2 py-1.5 font-semibold">
             <span>{name}</span><span>{status}</span>
           </li>
         );
@@ -93,7 +93,7 @@ export function MergeChecklist({ block }: { block: MergeBlock }) {
         const Icon = failed ? UiError : ok ? UiPass : UiWarningTriangle;
         const color = failed ? 'text-red-600' : ok ? 'text-green-600' : 'text-yellow-600';
         return (
-          <li key={index} className="flex items-center gap-2 py-1.5">
+          <li key={key ?? name} className="flex items-center gap-2 py-1.5">
             <Icon aria-hidden className={color + ' shrink-0'} />
             <span className="min-w-0 flex-1 break-words">{name}</span>
             <span className={color}>{status}</span>

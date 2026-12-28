@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { ContextMenu, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
 import { cn } from '@flanksource/clicky-ui/utils';
 
@@ -33,26 +33,23 @@ export interface ListingCardProps {
 /**
  * One row of a sidebar listing, laid out like a session row: an icon with a
  * status corner, a title line and a meta line ending in the item's age.
- * The whole card selects the item; its title is the keyboard-focusable
- * button. Interactive slot content (links, buttons) stops propagation so it
- * never doubles as a selection.
+ * The label extends the title button's target to the row content.
+ * Leading controls and actions sit outside the label.
  */
 export function ListingCard({ icon, status, title, titleHint, titleBadges, meta, badges, age, leading, actions, menuItems, selected, label, onSelect }: ListingCardProps) {
   const [card, setCard] = useState<HTMLDivElement | null>(null);
+  const buttonId = useId();
   return (
-    // The title button is the keyboard and screen-reader target; the card's
-    // click only widens its pointer target.
     <div
       ref={setCard}
       data-testid="listing-card"
-      onClick={onSelect}
       className={cn(
-        'group flex min-w-0 cursor-pointer items-center gap-1 border-b border-border/50 py-2 pl-3 pr-2 hover:bg-muted/50',
+        'group flex min-w-0 items-center border-b border-border/50 hover:bg-muted/50',
         selected && 'bg-accent hover:bg-accent',
       )}
     >
-      {leading ? <span className="-ml-2 inline-flex shrink-0" onClick={event => event.stopPropagation()}>{leading}</span> : null}
-      <span className="flex min-w-0 flex-1 items-center gap-2">
+      {leading ? <span className="ml-1 inline-flex shrink-0">{leading}</span> : null}
+      <label htmlFor={buttonId} className={cn('flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2', leading ? 'pl-1' : 'pl-3', actions ? 'pr-1' : 'pr-2')}>
         <span data-testid="listing-card-icon" className="relative inline-flex size-8 shrink-0 items-center justify-center">
           {icon}
           {status ? (
@@ -62,7 +59,9 @@ export function ListingCard({ icon, status, title, titleHint, titleBadges, meta,
         <span className="min-w-0 flex-1 space-y-1">
           <span data-testid="listing-card-title" className="flex min-w-0 items-center gap-2">
             <button
+              id={buttonId}
               type="button"
+              onClick={onSelect}
               aria-label={label}
               aria-current={selected ? 'true' : undefined}
               title={titleHint}
@@ -80,10 +79,9 @@ export function ListingCard({ icon, status, title, titleHint, titleBadges, meta,
             </span>
           ) : null}
         </span>
-      </span>
-      {actions ? <span className="flex shrink-0 items-center" onClick={event => event.stopPropagation()}>{actions}</span> : null}
-      {/* React bubbles portal events through the tree, so menu picks must not reach the card's select. */}
-      {menuItems?.length ? <span className="contents" onClick={event => event.stopPropagation()}><ContextMenu contextTarget={card} menuLabel={`${label} actions`} menuItems={menuItems} /></span> : null}
+      </label>
+      {actions ? <span className="flex shrink-0 items-center pr-2">{actions}</span> : null}
+      {menuItems?.length ? <ContextMenu contextTarget={card} menuLabel={`${label} actions`} menuItems={menuItems} /> : null}
     </div>
   );
 }
