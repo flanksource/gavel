@@ -32,12 +32,17 @@ var attachmentLink = regexp.MustCompile(`(?:^|[\s(<\["'])(?:https?://[^/\s()<>"'
 // once and in the order they first appear.
 func AttachmentIDs(body string) []string {
 	var ids []string
-	for _, match := range attachmentLink.FindAllStringSubmatch(body, -1) {
-		if !slices.Contains(ids, match[1]) {
-			ids = append(ids, match[1])
+	for {
+		match := attachmentLink.FindStringSubmatchIndex(body)
+		if match == nil {
+			return ids
 		}
+		if id := body[match[2]:match[3]]; !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+		// Resume at the separator after the id, which may also start the next link.
+		body = body[match[3]:]
 	}
-	return ids
 }
 
 // AbsolutizeAttachmentURLs rewrites the relative attachment links stored in a

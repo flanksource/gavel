@@ -146,7 +146,7 @@ func (s *Server) handleTodoAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer body.Close() //nolint:errcheck
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
 	writeArtifact(w, r, a, body)
 }
 

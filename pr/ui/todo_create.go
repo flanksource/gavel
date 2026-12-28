@@ -177,7 +177,7 @@ func (s *Server) handleTodoNew(w http.ResponseWriter, r *http.Request) {
 	}
 	payload, attachments, err := s.parseTodoNewPayload(r)
 	if err != nil {
-		writeTodoError(w, http.StatusBadRequest, err)
+		writeTodoError(w, attachmentUploadStatus(err), err)
 		return
 	}
 	autoSave := false

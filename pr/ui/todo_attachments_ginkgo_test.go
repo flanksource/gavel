@@ -49,6 +49,11 @@ func readAttachmentRow(db *gorm.DB, ref string) attachmentRow {
 // multipartTodoForm is a form carrying fields and one PNG named screen.png.
 func multipartTodoForm(fields map[string]string) (*bytes.Buffer, string) {
 	GinkgoHelper()
+	return multipartTodoFormWith(fields, pngBytes)
+}
+
+func multipartTodoFormWith(fields map[string]string, content []byte) (*bytes.Buffer, string) {
+	GinkgoHelper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	for key, value := range fields {
@@ -59,7 +64,7 @@ func multipartTodoForm(fields map[string]string) (*bytes.Buffer, string) {
 		"Content-Type":        {"image/png"},
 	})
 	Expect(err).NotTo(HaveOccurred())
-	_, err = part.Write(pngBytes)
+	_, err = part.Write(content)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(writer.Close()).To(Succeed())
 	return &body, writer.FormDataContentType()
@@ -148,7 +153,7 @@ var _ = Describe("todo attachments", Ordered, func() {
 		Expect(served).To(Equal(pngBytes))
 		Expect(map[string]string{"type": resp.Header.Get("Content-Type"), "etag": resp.Header.Get("ETag"),
 			"cache": resp.Header.Get("Cache-Control"), "length": resp.Header.Get("Content-Length")}).To(Equal(map[string]string{
-			"type": "image/png", "etag": etag, "cache": "public, max-age=86400", "length": "33"}))
+			"type": "image/png", "etag": etag, "cache": "private, max-age=86400", "length": "33"}))
 
 		resp, served = get(other, uploaded.ID, etag)
 		Expect(resp.StatusCode).To(Equal(http.StatusNotModified))
@@ -199,6 +204,20 @@ var _ = Describe("todo attachments", Ordered, func() {
 			Expect(row).To(Equal(owned(row.Ref)))
 		}
 	})
+
+	DescribeTable("refuses a file over the limit with 413",
+		func(method, path string) {
+			form, contentType := multipartTodoFormWith(map[string]string{"title": "Too large"}, make([]byte, maxAttachmentBytes+1))
+			req, err := http.NewRequest(method, server.URL+path+"?dir="+url.QueryEscape(workDir), form)
+			Expect(err).NotTo(HaveOccurred())
+			req.Header.Set("Content-Type", contentType)
+			resp, raw := sendAs(server, uuid.Nil, req)
+			Expect(resp.StatusCode).To(Equal(http.StatusRequestEntityTooLarge), string(raw))
+		},
+		Entry("a standalone upload", http.MethodPost, "/api/todos/attachments"),
+		Entry("a new todo", http.MethodPost, "/api/todos/new"),
+		Entry("an edited todo", http.MethodPatch, "/api/todos/item"),
+	)
 
 	It("expires a todo form's upload whose todo was never saved within a day, and keeps claimed and standalone ones", func() {
 		standalone := upload(uuid.Nil)
