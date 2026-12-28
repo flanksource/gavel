@@ -98,18 +98,27 @@ function open(url = `/edit/${A}?dir=%2Fw`) {
 describe('fixture editor', () => {
   const confirm = vi.fn(() => false);
 
-  // App loads the editor on first use, which on a busy machine outlasts the first test's wait for it.
-  beforeAll(async () => { await import('./EditTab'); }, 60_000);
-
-  beforeEach(() => {
+  const start = () => {
     vi.stubGlobal('EventSource', FakeEventSource);
     confirm.mockReset().mockReturnValue(false);
     window.confirm = confirm;
-  });
-  afterEach(() => {
+  };
+  const stop = () => {
     cleanup();
     vi.unstubAllGlobals();
-  });
+  };
+
+  // App loads and first draws the editor on first use, which on a busy machine outlasts a test's wait for it.
+  beforeAll(async () => {
+    start();
+    serve();
+    open();
+    await screen.findByRole('tab', { name: /^Source/ }, { timeout: 50_000 });
+    stop();
+  }, 60_000);
+
+  beforeEach(start);
+  afterEach(stop);
 
   it('asks before every way out drops unsaved edits, and keeps them when refused', async () => {
     serve();
@@ -187,7 +196,9 @@ describe('fixture editor', () => {
     open(`/edit/${A}?dir=%2Fw&step=two`);
     await screen.findByText('Step 2 of 2');
     press('Run');
-    await waitFor(() => expect(window.location.pathname).toBe('/tests'));
+    // The address changes before the page does, and until then Edit is still the open tab.
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Tests/ }).getAttribute('aria-selected')).toBe('true'));
+    expect(window.location.pathname).toBe('/tests');
     expect(calls.find(c => c.key === 'POST /api/rerun')?.body).toEqual({ fixture: `/w/${A}` });
     tab(/Edit/);
     await screen.findByText('Step 2 of 2');
