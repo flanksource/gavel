@@ -124,6 +124,7 @@ type TestOrchestrator struct {
 	remoteFrameworks    []Framework // RemoteFrameworks, parsed by Run
 	prepared            map[preparedPackage]prepare.Environment
 	goCache             *goCacheReport // nil outside a gavel-proxy job
+	outsideWorkspace    bool           // the active go.work does not use the module of WorkDir
 }
 
 // RunOptions configures test execution behavior.
@@ -929,6 +930,9 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 		ctx = context.Background()
 	}
 	o.goCache = newGoCacheReport()
+	if detected[parsers.GoTest] != nil || detected[parsers.Ginkgo] != nil {
+		o.checkWorkspace(cwd)
+	}
 	results, err := o.detectAndRun(detected)
 	// A cancelled run still reports the packages it finished.
 	o.goCache.send(context.WithoutCancel(ctx))

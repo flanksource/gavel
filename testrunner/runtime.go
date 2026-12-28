@@ -93,6 +93,9 @@ func (o *TestOrchestrator) runtimeFor(framework parsers.Framework, pkg string) (
 	if err != nil {
 		return runtime, runners.TestOptions{}, err
 	}
+	if o.outsideWorkspace && goFamily(framework) {
+		runtime = withoutWorkspace(runtime)
+	}
 	opts, err := o.configuredTestOptions(framework, args)
 	return runtime, opts, err
 }
