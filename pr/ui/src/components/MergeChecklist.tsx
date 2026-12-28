@@ -80,11 +80,16 @@ export function MergeChecklist({ block }: { block: MergeBlock }) {
     rows.push({ name: 'Other failing checks', status: String(block.failures.length), group: true });
   }
   rows.push(...block.failures.map(name => ({ name, status: 'Failed' })));
+  // A name can repeat: two apps can report the same check.
+  const seen = new Map<string, number>();
   return (
     <ul aria-label="Merge checklist" className="divide-y divide-border rounded-md border border-border px-3 text-xs">
-      {rows.map(({ name, status, group }, index) => {
+      {rows.map(({ name, status, group }) => {
+        const occurrence = (seen.get(name) ?? 0) + 1;
+        seen.set(name, occurrence);
+        const key = `${name}#${occurrence}`;
         if (group) return (
-          <li key={index} className="flex justify-between gap-2 py-1.5 font-semibold">
+          <li key={key}className="flex justify-between gap-2 py-1.5 font-semibold">
             <span>{name}</span><span>{status}</span>
           </li>
         );
@@ -93,7 +98,7 @@ export function MergeChecklist({ block }: { block: MergeBlock }) {
         const Icon = failed ? UiError : ok ? UiPass : UiWarningTriangle;
         const color = failed ? 'text-red-600' : ok ? 'text-green-600' : 'text-yellow-600';
         return (
-          <li key={index} className="flex items-center gap-2 py-1.5">
+          <li key={key} className="flex items-center gap-2 py-1.5">
             <Icon aria-hidden className={color + ' shrink-0'} />
             <span className="min-w-0 flex-1 break-words">{name}</span>
             <span className={color}>{status}</span>

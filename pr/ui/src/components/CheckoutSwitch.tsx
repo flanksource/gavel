@@ -138,6 +138,7 @@ export function CheckoutSwitch({ projectName, git, items = [], branch: selected 
   const resolve = useMutation({
     mutationFn: (body: CheckoutSwitchResolveRequest) => mutationJSON<CheckoutSwitchResolveRun>({ url: `${url}/resolve`, method: 'POST', body, context: `Resolve the conflict switching to ${branch}` }),
     onSuccess: ({ runId }) => run.follow(runId),
+    onError: refresh,
   });
   if (git.baseCheckedOut && git.upstreamBehind === 0) {
     return <>
