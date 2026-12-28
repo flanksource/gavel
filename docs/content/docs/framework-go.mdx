@@ -29,6 +29,12 @@ gavel test go ./pkg/parser -- -run TestParser -count=1
 
 Replace example paths and test names with your project. Arguments after `--` go to the selected framework. Use `--tags` for build tags and `--test-timeout` for the Go command deadline. Native Go flags follow `--`. Flags such as `-run` and `-count=1` disable Go's result cache.
 
+## Nested modules and workspaces
+
+A run from a folder also tests the Go modules below it, each from its own folder. `--ignore` patterns match paths inside each module.
+
+Go refuses to test a module that the active `go.work` does not list under `use`. Gavel runs the Go tests of such a module with `GOWORK=off` and says so in its log. Modules that it lists keep the workspace. To choose the workspace yourself, set `runtime.env.GOWORK` in `.gavel.yaml`.
+
 ## UIR-proved test skipping
 
 To opt in to UIR-proved ordinary Go test skipping, install the matching UIR version, index the checkout, and run:

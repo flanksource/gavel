@@ -3,6 +3,7 @@ package testrunner
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/flanksource/commons/logger"
@@ -46,6 +47,12 @@ func (o *TestOrchestrator) selectChanges(packages map[Framework][]string) error 
 		toolchain, needed, err := o.selectionToolchain(packages)
 		if err != nil || !needed {
 			return err
+		}
+		if o.outsideWorkspace {
+			if toolchain.Env == nil {
+				toolchain.Env = os.Environ()
+			}
+			toolchain.Env = append(toolchain.Env, "GOWORK=off")
 		}
 		o.selector, err = newSelectorContext(o.WorkDir, o.Tags, toolchain)
 		if err != nil {
