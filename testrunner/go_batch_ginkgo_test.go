@@ -1,9 +1,11 @@
 package testrunner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -371,6 +373,23 @@ var _ = Describe("a go test batch killed before it finished", func() {
 		suites := parsers.TestSuiteResults{{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: parsers.PackageFailedTest, Failed: true}}}}
 		Expect(cutShort(suites, "example.com/acme", marker, true)).To(BeTrue())
 		Expect(suites[0].Tests).To(HaveExactElements(SatisfyAll(HaveField("Name", "go test Timeout"), HaveField("TimedOut", true), HaveField("Message", marker))))
+	})
+
+	It("keeps the captured package dump on an incomplete package timeout and its attempt", func() {
+		const pkg = "example.com/acme"
+		const dump = "SIGQUIT: quit\n\ngoroutine 7 [running]:\nexample.com/acme.TestMain()\n\t/src/acme/main_test.go:12 +0x1d\n"
+		stream := fmt.Sprintf("{\"Action\":\"start\",\"Package\":%q}\n{\"Action\":\"output\",\"Package\":%q,\"Output\":%q}\n", pkg, pkg, dump)
+		parsed, err := parsers.ParseGoTestBatch(strings.NewReader(stream), ".", nil)
+		Expect(err).NotTo(HaveOccurred())
+		suites := parsed[pkg]
+		Expect(cutShort(suites, pkg, marker, false)).To(BeTrue())
+		stampAttempts(suites, attemptStamp{})
+		Expect(suites.All()).To(HaveExactElements(SatisfyAll(
+			HaveField("Name", parsers.PackageIncompleteTest),
+			HaveField("TimedOut", true),
+			HaveField("Stdout", dump),
+		)))
+		Expect(timedOutStack(suites)).To(ContainSubstring("example.com/acme.TestMain()"))
 	})
 
 	It("drops the package failure go test reports for a package whose running test the kill cut short", func() {

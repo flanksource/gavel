@@ -92,6 +92,7 @@ func markGoPackageTimedOut(suites parsers.TestSuiteResults, marker string) bool 
 			test := &suites[si].Tests[ti]
 			if test.Name == parsers.PackageIncompleteTest {
 				test.TimedOut, test.Message, marked = true, marker, true
+				test.Stdout = parsers.GoTestOutputText(suites[si].Stdout)
 				continue
 			}
 			marked = markSubtreeTimedOut(test, marker) || marked

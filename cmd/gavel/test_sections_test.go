@@ -132,3 +132,32 @@ func TestTrimForTerminalKeepsTheTailOfOutputAndTheHeadOfTheMessage(t *testing.T)
 		t.Fatalf("trimForTerminal = %+v, want %+v", got, want)
 	}
 }
+
+func TestTrimForTerminalLimitsStructuredFailureValuesWithoutChangingTheReport(t *testing.T) {
+	original := parsers.FailureDetail{Kind: parsers.FailureKindGomega, Actual: "actual\nvalue\nmore", Expected: "expected\nvalue\nmore"}
+	detail := original
+	test := parsers.Test{Failed: true, FailureDetail: &detail}
+
+	got := trimForTerminal(test, 2).FailureDetail
+
+	want := parsers.FailureDetail{Kind: parsers.FailureKindGomega,
+		Actual: "actual\nvalue\n… 1 more lines in the JSON report", Expected: "expected\nvalue\n… 1 more lines in the JSON report",
+	}
+	if got == nil || *got != want || *test.FailureDetail != original {
+		t.Fatalf("terminal detail = %+v, want %+v, report detail = %+v, want %+v", got, want, test.FailureDetail, original)
+	}
+}
+
+func TestTrimForTerminalSummarizesStructuredFailureStacks(t *testing.T) {
+	const dump = "goroutine 7 [running]:\nexample.com/acme/widget.TestHung()\n\t/src/acme/widget/hung_test.go:12 +0x1d\n"
+	test := parsers.Test{Package: "example.com/acme/widget", Failed: true,
+		FailureDetail: &parsers.FailureDetail{Kind: parsers.FailureKindPanic, Stack: dump},
+	}
+
+	got := trimForTerminal(test, sectionOutputLines).FailureDetail.Stack
+
+	want := "goroutines: 1 in 1 stack\n  1× running\n      example.com/acme/widget.TestHung  widget/hung_test.go:12\n"
+	if got != want || test.FailureDetail.Stack != dump {
+		t.Fatalf("terminal stack = %q, want %q, report stack = %q, want %q", got, want, test.FailureDetail.Stack, dump)
+	}
+}

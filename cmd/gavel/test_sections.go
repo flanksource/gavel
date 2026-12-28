@@ -136,6 +136,13 @@ func (g messageGroup) lines(maxNames int) []string {
 func trimForTerminal(t parsers.Test, maxLines int) parsers.Test {
 	t.Message = headForTerminal(t.Message, maxLines)
 	t.Stdout, t.Stderr = outputForTerminal(t.Stdout, t.Package, maxLines), outputForTerminal(t.Stderr, t.Package, maxLines)
+	if t.FailureDetail != nil {
+		detail := *t.FailureDetail
+		detail.Actual = headForTerminal(detail.Actual, maxLines)
+		detail.Expected = headForTerminal(detail.Expected, maxLines)
+		detail.Stack = outputForTerminal(detail.Stack, t.Package, maxLines)
+		t.FailureDetail = &detail
+	}
 	return t
 }
 
