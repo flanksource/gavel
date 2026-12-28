@@ -309,6 +309,8 @@ describe('CheckoutSwitch promote conflicts', () => {
     await openAndPromote();
     const resolve = await screen.findByRole('button', { name: 'Resolve with agent' });
     invalidate.mockClear();
+    // A stalled refetch must not hold back the error.
+    invalidate.mockReturnValue(new Promise(() => {}));
     fireEvent.click(resolve);
     expect(await screen.findByText(/Resolve the conflict switching to main: main moved since the plan/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Resolve with agent' })).toBeTruthy();
