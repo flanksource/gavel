@@ -1,5 +1,6 @@
 // `gavel runner exec`, run inside a sandbox job: fetches the run's spec and source from gavel
-// serve with the job's run token, runs it, posts the results and exits with the job's exit code.
+// serve with the job's run token (or, with GAVEL_WORKSPACE_PREPARED=1, uses the prepared checkout
+// the workspace webhook mounted), runs it, posts the results and exits with the job's exit code.
 package main
 
 import (
@@ -65,6 +66,7 @@ func init() {
 	}
 	runTaskCmd.Flags().StringVar(&taskDir, "dir", ".", "The run's directory, holding its task and workspace bundle")
 	runnerCmd.AddCommand(runTaskCmd)
+	runnerCmd.AddCommand(runnerPrepareCommand())
 	runnerCmd.AddCommand(&cobra.Command{Use: "workspace-pty <shell>", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		code, err := guest.Terminal(cmd.Context(), args[0], os.Stdin, os.Stdout)
 		if err != nil {
@@ -107,7 +109,7 @@ func runnerExec(ctx context.Context, opts runnerOptions) (int, error) {
 	if err := api.getJSON(ctx, "spec", &spec); err != nil {
 		return 0, err
 	}
-	src, err := checkout(ctx, api, spec, opts.Workspace, opts.Source)
+	src, err := runSource(ctx, api, spec, opts)
 	if err != nil {
 		return 0, err
 	}
@@ -137,6 +139,59 @@ func runnerExec(ctx context.Context, opts runnerOptions) (int, error) {
 		}
 	}
 	return code, nil
+}
+
+// runSource is the checkout the job runs in. GAVEL_WORKSPACE_PREPARED=1, which the workspace
+// webhook sets on a job pod it mounted a prepared workspace into, uses the mounted
+// <workspace>/src as it is; otherwise the run's source is checked out afresh. The flag alone
+// decides: a prepared workspace that fails verification fails the run.
+func runSource(ctx context.Context, api runAPI, spec sandbox.RunSpec, opts runnerOptions) (string, error) {
+	switch prepared := opts.Getenv("GAVEL_WORKSPACE_PREPARED"); prepared {
+	case "":
+		return checkout(ctx, api, spec, opts.Workspace, opts.Source)
+	case "1":
+		if opts.Source != "" {
+			return "", errors.New("--source and GAVEL_WORKSPACE_PREPARED=1 both name the job's source")
+		}
+		return preparedCheckout(ctx, filepath.Join(opts.Workspace, "src"), spec, opts.Run)
+	default:
+		return "", fmt.Errorf("GAVEL_WORKSPACE_PREPARED must be 1 or unset, got %q", prepared)
+	}
+}
+
+// preparedCheckout verifies src is the top of a git checkout at the run's commit.
+func preparedCheckout(ctx context.Context, src string, spec sandbox.RunSpec, run string) (string, error) {
+	if spec.SHA == "" {
+		return "", fmt.Errorf("run %s names no commit to verify the prepared workspace against", run)
+	}
+	if _, err := gitTop(ctx, src); err != nil {
+		return "", fmt.Errorf("prepared workspace: %w", err)
+	}
+	head, err := exec.CommandContext(ctx, "git", "-C", src, "rev-parse", "--verify", "HEAD^{commit}").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("read the commit of prepared workspace %s: %w: %s", src, err, strings.TrimSpace(string(head)))
+	}
+	if sha := strings.TrimSpace(string(head)); sha != spec.SHA {
+		return "", fmt.Errorf("prepared workspace %s is at %s, not run %s's commit %s", src, sha, run, spec.SHA)
+	}
+	return src, nil
+}
+
+// gitTop is dir, with symlinks resolved, when it is the top of a git work tree of its own.
+func gitTop(ctx context.Context, dir string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("%s is not the top of a git checkout: %w", dir, err)
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", resolved, "rev-parse", "--show-toplevel").CombinedOutput()
+	top := strings.TrimSpace(string(out))
+	if err != nil {
+		return "", fmt.Errorf("%s is not the top of a git checkout: %w: %s", dir, err, top)
+	}
+	if top, err = filepath.EvalSymlinks(top); err != nil || top != resolved {
+		return "", fmt.Errorf("%s is not the top of a git checkout: it is inside %s", dir, top)
+	}
+	return resolved, nil
 }
 
 // checkout checks out the run's commit in a fresh <workspace>/src: cloned from source, a checkout of it,
