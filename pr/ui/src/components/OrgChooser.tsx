@@ -61,20 +61,23 @@ export function OrgChooser({ config, projects: allProjects, onChange, onSetProje
   const hiddenProjects = allProjects.filter(project => project.hidden);
   const activeProject = config.project || '';
   const projectRepos = Array.from(new Set(projects.flatMap(project => project.repos)));
-  const allProjectsSelected = projects.length > 0
-    && !activeProject
-    && !config.all
-    && config.repos.length === projectRepos.length
-    && projectRepos.every(repo => config.repos.includes(repo));
-  const activeOrg = !activeProject && config.all ? (config.org || '') : '';
-  // Five display modes: a project, all projects, a specific org, org-wide with
-  // no explicit org, or personal scope.
+  // Like scopePRSearch, explicit repositories take precedence over the startup --all flag.
+  const repos = new Set(config.repos);
+  const repoScope = !activeProject && repos.size > 0;
+  const allProjectsSelected = repoScope && repos.size === projectRepos.length
+    && projectRepos.every(repo => repos.has(repo));
+  const githubScope = !activeProject && !repoScope;
+  const personal = githubScope && !config.all;
+  const activeOrg = githubScope && config.all ? config.org : undefined;
+  const allOrgs = githubScope && !personal && !activeOrg;
   let label: string;
   if (activeProject) {
     label = activeProject;
   } else if (allProjectsSelected) {
     label = 'All projects';
-  } else if (!config.all) {
+  } else if (repoScope) {
+    label = repos.size === 1 ? config.repos[0] : `${repos.size} repositories`;
+  } else if (personal) {
     label = '@me';
   } else if (activeOrg) {
     label = activeOrg;
@@ -117,7 +120,7 @@ export function OrgChooser({ config, projects: allProjects, onChange, onSetProje
     onSetOrgHidden(login, true);
     // If the user just hid the currently-selected org, drop back to @me so the
     // next poll doesn't keep fetching PRs from a hidden org.
-    if (config.org === login) onChange({ org: '', all: false, repos: [] });
+    if (activeOrg === login) onChange({ org: '', all: false, repos: [] });
   }
 
   function unhideOrg(login: string, e: ReactMouseEvent) {
@@ -141,7 +144,7 @@ export function OrgChooser({ config, projects: allProjects, onChange, onSetProje
         onClick={() => setOpen(!open)}
         title="Switch project / GitHub scope"
       >
-        {activeProject || allProjectsSelected ? (
+        {activeProject || repoScope ? (
           <UiFolder className="shrink-0 text-sm" />
         ) : activeOrgMeta?.avatarUrl ? (
           <img src={activeOrgMeta.avatarUrl} alt={activeOrg} className="w-4 h-4 rounded-sm" />
@@ -154,6 +157,14 @@ export function OrgChooser({ config, projects: allProjects, onChange, onSetProje
 
       {open && (
         <div className="absolute top-full right-0 mt-1 max-h-[min(32rem,calc(100vh-4rem))] w-72 overflow-y-auto bg-popover rounded-lg shadow-lg border border-border z-50 py-1 text-sm">
+          {repoScope && !allProjectsSelected && (
+            <details className="border-b border-border px-3 py-2 text-xs">
+              <summary className="cursor-pointer text-primary">Searching {repos.size} {repos.size === 1 ? 'repository' : 'repositories'}</summary>
+              <ul className="mt-1 break-all text-muted-foreground">
+                {Array.from(repos, repo => <li key={repo}>{repo}</li>)}
+              </ul>
+            </details>
+          )}
           {allProjects.length > 0 && (
             <>
               <div className="px-3 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -166,6 +177,7 @@ export function OrgChooser({ config, projects: allProjects, onChange, onSetProje
                     allProjectsSelected ? 'bg-primary/10 text-primary' : 'hover:bg-muted text-foreground'
                   }`}
                   aria-label="Filter by all projects"
+                  aria-pressed={allProjectsSelected}
                   onClick={chooseAllProjects}
                 >
                   <UiFolder className="shrink-0 text-base" />
@@ -244,27 +256,29 @@ export function OrgChooser({ config, projects: allProjects, onChange, onSetProje
           <Button
             variant="ghost"
             className={`w-full flex items-center justify-start gap-2 h-auto px-3 py-1.5 text-left transition-colors ${
-              !activeProject && !allProjectsSelected && !config.all
+              personal
                 ? 'bg-primary/10 text-primary'
                 : 'hover:bg-muted text-foreground'
             }`}
+            aria-pressed={personal}
             onClick={chooseMe}
           >
             <UiUser className="text-base" />
             <span className="flex-1">@me (my PRs)</span>
-            {!activeProject && !allProjectsSelected && !config.all && <UiCheck className="text-xs" />}
+            {personal && <UiCheck className="text-xs" />}
           </Button>
 
           <Button
             variant="ghost"
             className={`w-full flex items-center justify-start gap-2 h-auto px-3 py-1.5 text-left transition-colors ${
-              config.all && !activeOrg ? 'bg-primary/10 text-primary' : 'hover:bg-muted text-foreground'
+              allOrgs ? 'bg-primary/10 text-primary' : 'hover:bg-muted text-foreground'
             }`}
+            aria-pressed={allOrgs}
             onClick={chooseAllOrgs}
           >
             <UiGlobe className="text-base" />
             <span className="flex-1">All orgs (default)</span>
-            {config.all && !activeOrg && <UiCheck className="text-xs" />}
+            {allOrgs && <UiCheck className="text-xs" />}
           </Button>
 
           <div className="border-t border-border my-1" />
@@ -275,7 +289,7 @@ export function OrgChooser({ config, projects: allProjects, onChange, onSetProje
             <div className="px-3 py-2 text-xs text-muted-foreground">No orgs — token has no org memberships</div>
           )}
           {visibleOrgs.map(o => {
-            const selected = config.all && config.org === o.login;
+            const selected = activeOrg === o.login;
             return (
               <div
                 key={o.login}

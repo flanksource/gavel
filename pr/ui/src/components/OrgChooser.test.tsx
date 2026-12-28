@@ -290,6 +290,32 @@ describe('OrgChooser hidden projects', () => {
     expect(onSetProjectHidden).toHaveBeenCalledExactlyOnceWith('archive', false);
   });
 
+  it.each([true, false])('shows a partial repository scope when all is %s and lets users restore all visible projects', all => {
+    const onChange = vi.fn();
+    renderChooser({ config: { repos: ['acme/gavel'], all }, onChange });
+
+    expect(screen.getByTitle('Switch project / GitHub scope').textContent).toBe('acme/gavel');
+    expect(screen.getByRole('button', { name: /All orgs/ }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: /@me/ }).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by all projects' }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      project: '', repos: ['acme/gavel', 'acme/clicky'], org: '', all: false,
+    });
+  });
+
+  it('lists the actual repositories when a saved scope differs from the visible projects', () => {
+    renderChooser({ config: { repos: ['acme/gavel', 'acme/other'], all: true } });
+
+    expect(screen.getByTitle('Switch project / GitHub scope').textContent).toBe('2 repositories');
+    fireEvent.click(screen.getByText('Searching 2 repositories'));
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['acme/gavel', 'acme/other']);
+  });
+
+  it('recognizes the complete visible repository list after an org-wide restart', () => {
+    renderChooser({ config: { repos: ['acme/clicky', 'acme/gavel'], all: true } });
+    expect(screen.getByTitle('Switch project / GitHub scope').textContent).toBe('All projects');
+  });
+
   it('computes all-projects scope from visible projects only', () => {
     const onChange = vi.fn();
     renderChooser({ config: { project: '', repos: ['acme/gavel', 'acme/clicky'], all: false }, onChange });
