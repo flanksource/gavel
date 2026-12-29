@@ -710,6 +710,11 @@
                   "description": "Expected exit code (default 0).",
                   "type": "integer"
                 },
+                "findings": {
+                  "description": "A CEL expression over the command's outputs (stdout, stderr, exitCode, json) returning a list of violation maps {severity, message, rule, code, locations}. Error findings fail the step; warning and info findings warn it. A command that fails its exit code still fails the step. Not available with wait.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "finishWhen": {
                   "format": "cel",
                   "type": "string"
@@ -7941,6 +7946,11 @@
                   },
                   "description": "Env vars for later steps: NAME: \"{{.outputs.x}}\"; \"*\" exports a map; \"\" suppresses a kind default.",
                   "type": "object"
+                },
+                "findings": {
+                  "description": "A CEL expression over the command's outputs (stdout, stderr, exitCode, json) returning a list of violation maps {severity, message, rule, code, locations}. Error findings fail the step; warning and info findings warn it. A command that fails its exit code still fails the step. Not available with wait.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "foreach": {
                   "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}.",
