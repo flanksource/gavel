@@ -63,6 +63,11 @@ func TestCIUploadRetries(t *testing.T) {
 	raw := sent
 	raw.Encoding = ""
 	dropped := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	brokenRefusal := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error"`)
+	}
 	oldServer := func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"decode the results as a gavel snapshot: invalid character '\\x1f'"}`, http.StatusBadRequest)
 	}
@@ -81,6 +86,8 @@ func TestCIUploadRetries(t *testing.T) {
 		"a refusal is final": {
 			answers: []http.HandlerFunc{ciAnswer(http.StatusForbidden, `{"error":"not linked"}`)}, want: []ciAttempt{sent},
 			err: "upload the results: HTTP 403: not linked"},
+		"a refusal whose reply breaks off is final": {
+			answers: []http.HandlerFunc{brokenRefusal}, want: []ciAttempt{sent}, err: "upload the results: HTTP 403"},
 		"results the server can't read are final": {
 			answers: []http.HandlerFunc{ciAnswer(http.StatusBadRequest, `{"error":"not a snapshot"}`)}, want: []ciAttempt{sent},
 			err: "upload the results: HTTP 400: not a snapshot"},

@@ -137,6 +137,16 @@ func TestCIResults(t *testing.T) {
 		assert.JSONEq(t, string(snapshot), string(stored))
 	})
 
+	t.Run("a refusal before the results are read still says gzip is supported", func(t *testing.T) {
+		req, err := http.NewRequest(http.MethodPut, server.URL+"/api/ci/results/not-a-run", nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close() //nolint:errcheck
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, "gzip", resp.Header.Get("Accept-Encoding"))
+	})
+
 	t.Run("a second upload in the same second gets its own run", func(t *testing.T) {
 		resp := post(token("123456"), snapshot)
 		body, _ := io.ReadAll(resp.Body)

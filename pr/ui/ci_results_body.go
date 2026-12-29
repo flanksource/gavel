@@ -23,7 +23,7 @@ var errResultsTooLarge = errors.New("results are limited to 50 MB")
 func readResults(w http.ResponseWriter, r *http.Request, what string) ([]byte, bool) {
 	w.Header().Set("Accept-Encoding", "gzip")
 	started := time.Now()
-	received := &countingReader{r:http.MaxBytesReader(w, r.Body, maxCIResultsBytes)}
+	received := &countingReader{r: http.MaxBytesReader(w, r.Body, maxCIResultsBytes)}
 	data, status, err := decodeResults(received, r.Header.Get("Content-Encoding"))
 	if err != nil {
 		logger.Warnf("refused results for %s: %s %s: %v (%d of %d bytes received in %s)", what, r.Method, r.URL.Path, err,
