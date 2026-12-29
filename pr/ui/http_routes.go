@@ -36,6 +36,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerDashboardRoutes(mux)
 	s.registerTodoRoutes(mux)
 	s.registerAccountRoutes(mux)
+	mux.HandleFunc("POST "+agentTurnsPath, s.handleAgentTurn)
 	s.registerStaticRoutes(mux)
 	s.registerSettingsRoutes(mux)
 	s.registerProjectRoutes(mux)

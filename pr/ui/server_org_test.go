@@ -28,6 +28,8 @@ import (
 func openOrgDB(t *testing.T) (*gorm.DB, *ghcache.Store, uuid.UUID) {
 	t.Helper()
 	dsn := commonsdbtest.ForT(t, databasetest.Migrated("gavel_prui_org")).DSN()
+	t.Setenv(database.EnvDisable, "") // A sandbox job turns gavel's own database off.
+	t.Setenv(database.LegacyEnvDisable, "")
 	t.Setenv(database.EnvDSN, dsn)
 	db, err := database.Open(t.Context())
 	require.NoError(t, err)

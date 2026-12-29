@@ -61,15 +61,24 @@ type accessTokenClaims struct {
 // Verify returns the Clerk user ID of a valid, unrevoked token. A bad token is
 // ErrInvalidToken; any other error means the token couldn't be checked.
 func (v *AccessTokenVerifier) Verify(ctx context.Context, raw string) (string, error) {
+	user, _, err := v.VerifyClient(ctx, raw)
+	return user, err
+}
+
+// VerifyClient is Verify, also returning the ID of the OAuth client the token was issued to.
+func (v *AccessTokenVerifier) VerifyClient(ctx context.Context, raw string) (user, client string, err error) {
 	claims := &accessTokenClaims{}
 	token, err := parseSigned(ctx, v.jwks, raw, claims, jwt.WithIssuer(v.issuer))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if typ, _ := token.Header["typ"].(string); typ != accessTokenType {
-		return "", invalidToken("not an OAuth access token (typ %q)", typ)
+		return "", "", invalidToken("not an OAuth access token (typ %q)", typ)
 	}
-	return v.verifyClaims(ctx, raw, claims)
+	if user, err = v.verifyClaims(ctx, raw, claims); err != nil {
+		return "", "", err
+	}
+	return user, claims.ClientID, nil
 }
 
 // verifyClaims checks the client and revocation status after signature, issuer,

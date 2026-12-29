@@ -1,12 +1,13 @@
 // Shows who is signed in: Clerk's org switcher (whose "Manage organization" opens the organization
-// settings page) and user button (with SSH keys, commit identity and model keys pages) in clerk mode, or a menu on
+// settings page) and user button (with SSH keys, commit identity, model keys and linked apps pages) in clerk mode, or a menu on
 // the local `gavel login` identity in none mode. Both user menus carry the Grabber help.
 import { useState } from 'react';
 import { OrganizationSwitcher, UserButton } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
-import { UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
+import { UiKey, UiLinkExternal, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
 import { currentAuthMode } from '../query';
+import { LinkedAppsPanel } from './AppLinks';
 import { CommitIdentityPanel } from './CommitIdentityPanel';
 import { ConnectGitHubButton } from './GitHubConnect';
 import { GrabberExtensionHelpModal, GRABBER_HELP_TITLE } from './GrabberExtensionHelp';
@@ -52,6 +53,9 @@ function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
         </UserButton.UserProfilePage>
         <UserButton.UserProfilePage label="Model keys" url="model-keys" labelIcon={<UiKey />}>
           <PersonalModelKeysPanel />
+        </UserButton.UserProfilePage>
+        <UserButton.UserProfilePage label="Linked apps" url="linked-apps" labelIcon={<UiLinkExternal />}>
+          <LinkedAppsPanel />
         </UserButton.UserProfilePage>
       </UserButton>
     </div>

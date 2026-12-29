@@ -7,6 +7,10 @@ export const queryKeys = {
   commitIdentity: () => ['commit-identity'] as const,
   modelKeys: (api = '/api') => ['model-keys', api] as const,
   personalModelKeys: () => ['personal-model-keys'] as const,
+  appLinks: () => ['app-links'] as const,
+  appLink: (clientId: string) => ['app-links', clientId] as const,
+  appLinkWorkspaces: (organization: string) => ['app-link-workspaces', organization] as const,
+  memberOrgs: () => ['member-orgs'] as const,
   presetModelKeys: () => ['preset-model-keys'] as const,
   sandboxRuns: (search?: string) => (search ? ['sandbox-runs', search] : ['sandbox-runs']) as readonly string[],
   // api is where an organization's routes are: /api for the member's own, or a platform org's prefix.

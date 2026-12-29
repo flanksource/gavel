@@ -68,6 +68,21 @@ type RunSpec struct {
 	// PresetKeys are the organization's keys, by provider, that the runtime presets of an agent
 	// run's step name, which it uses for those providers.
 	PresetKeys map[string]uuid.UUID `json:"presetKeys,omitempty"`
+	// PersonalKey holds an agent run to its user's own model key: it is refused without one, and
+	// never given the organization's.
+	PersonalKey bool `json:"personalKey,omitempty"`
+}
+
+// KeyChoice narrows which model key an agent run uses, as its RunSpec records it.
+type KeyChoice struct {
+	// Presets are the organization's keys, by provider, that the run's presets name.
+	Presets map[string]uuid.UUID
+	// Personal allows only the run's user's own key.
+	Personal bool
+}
+
+func (s RunSpec) keyChoice() KeyChoice {
+	return KeyChoice{Presets: s.PresetKeys, Personal: s.PersonalKey}
 }
 
 // Dispatcher starts sandbox runs on an Executor.
@@ -117,15 +132,22 @@ type Dispatcher struct {
 // ErrNoModelKey refuses an agent run whose organization has no key of its model's provider.
 var ErrNoModelKey = errors.New("this organization has no model key")
 
+// ErrNoPersonalKey refuses an agent run held to its user's own model key when they have none.
+var ErrNoPersonalKey = errors.New("the run's user has no model key of their own")
+
 // ModelKey is the key the runs of provider that user starts in org use: the key of provider among
-// presetKeys, those the run's presets name, when they name one; else user's personal key of
-// provider when they have one, else org's in use. ok is false when the dispatcher gives runs no
-// keys, or there is none. A run without a user, such as a system job's, never uses a personal key.
-func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, presetKeys map[string]uuid.UUID) (key modelkeys.Summary, ok bool, err error) {
+// those the run's presets name, when they name one; else user's personal key of provider when they
+// have one, else org's in use. ok is false when the dispatcher gives runs no keys, or there is
+// none. A run without a user, such as a system job's, never uses a personal key. With
+// choice.Personal it is user's personal key or ErrNoPersonalKey.
+func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, choice KeyChoice) (key modelkeys.Summary, ok bool, err error) {
+	if choice.Personal {
+		return d.personalKey(ctx, user, provider)
+	}
 	if d.CredentialURI == nil {
 		return key, false, nil
 	}
-	if id, named := presetKeys[provider]; named {
+	if id, named := choice.Presets[provider]; named {
 		key, err := d.Keys.Key(ctx, org, id)
 		if err != nil {
 			return key, false, fmt.Errorf("load the %s key the run's presets name: %w", modelkeys.ProviderLabel(provider), err)
@@ -139,6 +161,24 @@ func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUI
 	return *selected, true, nil
 }
 
+func (d *Dispatcher) personalKey(ctx context.Context, user *uuid.UUID, provider string) (key modelkeys.Summary, ok bool, err error) {
+	// Without credential URIs a run may be on serve's own keys (SecretEnv), which aren't the user's.
+	if d.CredentialURI == nil {
+		return key, false, fmt.Errorf("%w: this sandbox gives runs no keys of users", ErrNoPersonalKey)
+	}
+	if user == nil {
+		return key, false, fmt.Errorf("%w: it has no user", ErrNoPersonalKey)
+	}
+	selected, err := d.Keys.PersonalInUse(ctx, *user, provider)
+	if err != nil {
+		return key, false, err
+	}
+	if selected == nil {
+		return key, false, fmt.Errorf("%w: none of %s's", ErrNoPersonalKey, modelkeys.ProviderLabel(provider))
+	}
+	return *selected, true, nil
+}
+
 // credentials pins a key of each provider the run calls, as ModelKey picks them, an agent run's
 // user's personal keys included. An agent run calls its model's provider, and is refused without a
 // key of it, and each other provider its fallbacks call (FallbackProviders); a run naming no model
@@ -146,7 +186,7 @@ func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUI
 // because OpenRouter and Anthropic runs use the same Claude process, where OpenRouter's bearer
 // token would compete with Anthropic's API key or OAuth token.
 func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.UUID, run uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
-	if d.CredentialURI == nil {
+	if d.CredentialURI == nil && !spec.PersonalKey {
 		return nil, nil, nil
 	}
 	if spec.Kind == "agent" && spec.Provider == "" {
@@ -164,7 +204,7 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 	var credentials []substrate.Credential
 	var keys []modelkeys.Summary
 	for i, provider := range providers {
-		key, ok, err := d.ModelKey(ctx, org, user, provider, spec.PresetKeys)
+		key, ok, err := d.ModelKey(ctx, org, user, provider, spec.keyChoice())
 		switch {
 		case err != nil:
 			return nil, nil, err

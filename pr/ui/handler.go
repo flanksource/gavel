@@ -674,6 +674,13 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderDashboard(w)
 		return
 	}
+	if s.hosted && (r.URL.Path == agentLinkPagePath || r.URL.Path == agentSignInPagePath) {
+		// A page that framed this one could trick its user into approving an app.
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		s.renderDashboard(w)
+		return
+	}
 	req, ok := parseRouteRequest(r)
 	if !ok {
 		http.NotFound(w, r)

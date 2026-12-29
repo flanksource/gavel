@@ -218,7 +218,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 			}
 		})
 		result, err := runner.Execute(runCtx, agent.Task{ID: input.Record.PromptRunID, Input: input, Spec: sandbox.RunSpec{Step: "comment"}})
-		message := hostedFailure(runCtx, err, replyError, running.Load())
+		message := HostedFailure(runCtx, err, replyError, running.Load())
 		if saveErr := FinishHostedRun(user, h.service, c.ID, run.SessionID, actor.ID, message); saveErr != nil {
 			logger.Errorf("record comment run %s: %v", input.Record.PromptRunID, saveErr)
 		}
@@ -230,8 +230,9 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 	return run, nil
 }
 
-// The whole thread can see this message. Keep private backend details out of it.
-func hostedFailure(ctx context.Context, err error, replyError string, started bool) string {
+// HostedFailure says why a hosted run failed. The whole thread can see this message. Keep private
+// backend details out of it.
+func HostedFailure(ctx context.Context, err error, replyError string, started bool) string {
 	switch {
 	case err == nil:
 		return ""
@@ -254,7 +255,7 @@ func hostedFailure(ctx context.Context, err error, replyError string, started bo
 	case !started:
 		return "Gavel could not start the agent. Try again or ask an admin to check the sandbox configuration."
 	default:
-		return "The agent started but failed to finish. Try sending the comment again."
+		return "The agent started but failed to finish. Try again."
 	}
 }
 

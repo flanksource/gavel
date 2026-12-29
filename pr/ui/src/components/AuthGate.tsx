@@ -18,6 +18,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
   );
 }
 
+// SignedInGate asks for a sign-in only, for a page of the user's own that needs no active
+// organization, and comes back to that page.
+export function SignedInGate({ children }: { children: ReactNode }) {
+  const here = window.location.pathname + window.location.search;
+  return (
+    <Show when="signed-in" fallback={<Centered><SignIn routing="hash" forceRedirectUrl={here} signUpForceRedirectUrl={here} /></Centered>}>
+      {children}
+    </Show>
+  );
+}
+
 function ActiveOrganization({ children }: { children: ReactNode }) {
   const { organization, membership } = useOrganization();
   const { user } = useUser();

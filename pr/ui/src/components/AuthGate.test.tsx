@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEffect, type ReactNode } from 'react';
 import { useEventSourceFactory } from '@flanksource/clicky-ui/hooks';
-import { AuthGate } from './AuthGate';
+import { AuthGate, SignedInGate } from './AuthGate';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 
 // Clerk's components are stand-ins: these tests cover which one AuthGate shows
@@ -11,7 +11,7 @@ const clerk = vi.hoisted(() => ({ signedIn: false, organization: null as null | 
 vi.mock('@clerk/react', () => ({
   Show: ({ when, fallback, children }: { when: string; fallback?: ReactNode; children: ReactNode }) =>
     (when === 'signed-in') === clerk.signedIn ? <>{children}</> : <>{fallback}</>,
-  SignIn: (props: { routing?: string }) => <div data-testid="sign-in" data-routing={props.routing} />,
+  SignIn: (props: { routing?: string; forceRedirectUrl?: string }) => <div data-testid="sign-in" data-routing={props.routing} data-after={props.forceRedirectUrl} />,
   OrganizationList: (props: { hidePersonal?: boolean; afterSelectOrganizationUrl?: string }) => (
     <div data-testid="organization-list" data-hide-personal={String(props.hidePersonal)} data-after={props.afterSelectOrganizationUrl} />
   ),
@@ -41,6 +41,16 @@ describe('AuthGate', () => {
     expect(list.dataset.hidePersonal).toBe('true');
     expect(list.dataset.after).toBe('/');
     expect(screen.queryByText('dashboard')).toBeNull();
+  });
+
+  it('brings a page that needs no organization back after the sign-in', () => {
+    window.history.replaceState({}, '', '/link-app?client=client_1');
+    const view = render(<SignedInGate><div>link</div></SignedInGate>);
+    expect(screen.getByTestId('sign-in').dataset.after).toBe('/link-app?client=client_1');
+    clerk.signedIn = true;
+    view.rerender(<SignedInGate><div>link</div></SignedInGate>);
+    expect(screen.getByText('link')).toBeTruthy();
+    window.history.replaceState({}, '', '/');
   });
 
   it('shows the dashboard once an organization is active', () => {

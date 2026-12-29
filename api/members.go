@@ -123,6 +123,30 @@ func (m *Members) orgs(ctx context.Context, userID uuid.UUID) ([]MemberOrg, erro
 	return orgs, nil
 }
 
+// UserID is clerkUserID's gavel user.
+func (m *Members) UserID(ctx context.Context, clerkUserID string) (uuid.UUID, error) {
+	user, err := m.user(ctx, clerkUserID)
+	return user.id, err
+}
+
+// ForOrg scopes clerkUserID to the organization org, which they must belong to.
+func (m *Members) ForOrg(ctx context.Context, clerkUserID string, org uuid.UUID) (tenant.Scope, error) {
+	user, err := m.user(ctx, clerkUserID)
+	if err != nil {
+		return tenant.Scope{}, err
+	}
+	memberships, err := m.orgs(ctx, user.id)
+	if err != nil {
+		return tenant.Scope{}, err
+	}
+	for _, membership := range memberships {
+		if membership.ID == org {
+			return user.scope(membership.ID, membership.Role), nil
+		}
+	}
+	return tenant.Scope{}, ErrNotMember
+}
+
 // ForAccessToken scopes a CLI request to the organization named by selector (a slug
 // or Clerk org ID), or to the user's only organization when selector is empty.
 func (m *Members) ForAccessToken(ctx context.Context, clerkUserID, selector string) (tenant.Scope, error) {

@@ -213,6 +213,7 @@ func (r *Runner) stepModel(ctx context.Context, in promptrun.Input, spec *sandbo
 	if spec.PresetKeys, err = r.presetKeys(ctx, in.RuntimePresets); err != nil {
 		return model, err
 	}
+	keys := sandbox.KeyChoice{Presets: spec.PresetKeys, Personal: spec.PersonalKey}
 	asked := model.Name
 	if model, err = model.Expand(); err != nil {
 		return model, fmt.Errorf("read the step's model %q: %w", asked, err)
@@ -232,11 +233,11 @@ func (r *Runner) stepModel(ctx context.Context, in promptrun.Input, spec *sandbo
 	} else if provider, err = todorun.ModelProvider(model); err != nil {
 		return model, fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
 	}
-	model, requested, _, err := r.onKey(ctx, provider, model, spec.PresetKeys)
+	model, requested, _, err := r.onKey(ctx, provider, model, keys)
 	if err != nil {
 		return model, err
 	}
-	model, fallbackProviders, dropped, err := r.fallbacksOnKeys(ctx, provider, model, spec.PresetKeys)
+	model, fallbackProviders, dropped, err := r.fallbacksOnKeys(ctx, provider, model, keys)
 	if err != nil {
 		return model, err
 	}
@@ -247,11 +248,11 @@ func (r *Runner) stepModel(ctx context.Context, in promptrun.Input, spec *sandbo
 }
 
 // onKey is model as the key provider's runs use enables it (see sandbox.Dispatcher.ModelKey, which
-// presetKeys go to): on the key's default in place of a model or effort it doesn't enable, with
+// keys narrows): on the key's default in place of a model or effort it doesn't enable, with
 // requested saying what the step asked for then. The user's own key enables every model. keyed
 // says there is that key.
-func (r *Runner) onKey(ctx context.Context, provider string, model api.Model, presetKeys map[string]uuid.UUID) (_ api.Model, requested string, keyed bool, err error) {
-	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope.OrgID, r.Scope.UserID, provider, presetKeys)
+func (r *Runner) onKey(ctx context.Context, provider string, model api.Model, keys sandbox.KeyChoice) (_ api.Model, requested string, keyed bool, err error) {
+	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope.OrgID, r.Scope.UserID, provider, keys)
 	if err != nil {
 		return model, "", false, fmt.Errorf("load the %s key the run uses, which says the models it may call: %w", modelkeys.ProviderLabel(provider), err)
 	}
@@ -286,7 +287,7 @@ func (r *Runner) onKey(ctx context.Context, provider string, model api.Model, pr
 // effort its key enables, as onKey runs a model; providers are the providers of their keys other
 // than provider, and dropped are the fallbacks no key enables, which the run goes without. A
 // fallback naming no effort takes model's when it is of provider, as captain runs it.
-func (r *Runner) fallbacksOnKeys(ctx context.Context, provider string, model api.Model, presetKeys map[string]uuid.UUID) (_ api.Model, providers, dropped []string, err error) {
+func (r *Runner) fallbacksOnKeys(ctx context.Context, provider string, model api.Model, keys sandbox.KeyChoice) (_ api.Model, providers, dropped []string, err error) {
 	kept := make(api.ModelList, 0, len(model.Fallbacks))
 	for _, fallback := range model.Fallbacks {
 		if fallback, err = fallback.Expand(); err != nil {
@@ -303,7 +304,7 @@ func (r *Runner) fallbacksOnKeys(ctx context.Context, provider string, model api
 		if fallback.Effort == "" && fallbackProvider == provider {
 			fallback.Effort = model.Effort
 		}
-		ran, _, keyed, err := r.onKey(ctx, fallbackProvider, fallback, presetKeys)
+		ran, _, keyed, err := r.onKey(ctx, fallbackProvider, fallback, keys)
 		if err != nil {
 			return model, nil, nil, err
 		}

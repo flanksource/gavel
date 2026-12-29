@@ -540,6 +540,7 @@ func (h *hostedDashboards) handler(ctx context.Context, auth *ui.Authenticator, 
 		(&ui.MCP{Auth: auth, Clients: opts.MCPClients, Issuer: h.authConfig.Issuer, Dashboard: orgs.Handler()}).Register(root)
 		logger.Infof("Hosted MCP at %s%s", strings.TrimSuffix(opts.PublicURL, "/"), ui.MCPPath)
 	}
+	(&ui.AgentSessions{Auth: auth, Enabled: opts.Sandbox == "substrate", LoginClient: opts.ClerkClientID, Issuer: h.authConfig.Issuer, DB: db, Dashboard: orgs.Handler()}).Register(root)
 	root.Handle("/", auth.Middleware(mux, shell.Handler()))
 	return root, nil
 }

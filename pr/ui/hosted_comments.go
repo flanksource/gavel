@@ -98,6 +98,23 @@ func (s *Server) cancelCommentRun(ctx context.Context, id uuid.UUID) error {
 	return agents.FinishHostedRun(ctx, service, comment, run.SessionID.String(), actor, message)
 }
 
+var errHostedConfig = errors.New("the repository's Gavel configuration is invalid")
+
+// hostedConfig is the configuration in workspace's checkout, or sandbox.ErrCheckoutMoved once that is
+// at another commit.
+func (s *Server) hostedConfig(ctx context.Context, workspace HostedWorkspace) (verify.GavelConfig, error) {
+	release, err := s.workspaces.Sources.HoldCheckout(ctx, workspace.Repo, workspace.SHA)
+	if err != nil {
+		return verify.GavelConfig{}, err
+	}
+	defer release()
+	cfg, err := verify.LoadRepositoryGavelConfig(workspace.Options.RootPath)
+	if err != nil {
+		return cfg, fmt.Errorf("%w: %w", errHostedConfig, err)
+	}
+	return cfg, nil
+}
+
 // A model choice overrides the repository default but not its budget. A comment can't supply a
 // prompt path, setup commands, session, tools or a publication destination.
 func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prompt api.Prompt, tools []api.ToolDefinition, model string) (*agent.Runner, promptrun.Input, error) {
@@ -123,17 +140,15 @@ func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prom
 	if err != nil {
 		return nil, in, err
 	}
-	release, err := s.workspaces.Sources.HoldCheckout(ctx, workspace.Repo, workspace.SHA)
+	cfg, err := s.hostedConfig(ctx, workspace)
 	if errors.Is(err, sandbox.ErrCheckoutMoved) {
 		return nil, in, fmt.Errorf("%w: checkout changed, refresh the preview", comments.ErrConflict)
 	}
+	if errors.Is(err, errHostedConfig) {
+		return nil, in, errors.New("check the repository's Gavel configuration")
+	}
 	if err != nil {
 		return nil, in, err
-	}
-	cfg, err := verify.LoadRepositoryGavelConfig(workspace.Options.RootPath)
-	release()
-	if err != nil {
-		return nil, in, errors.New("check the repository's Gavel configuration")
 	}
 	runtime := cfg.AI
 	key := strings.TrimPrefix(c.Target.URI, c.Target.ScopeURI+"/")

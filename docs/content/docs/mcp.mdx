@@ -59,3 +59,81 @@ The server is off until the operator names the OAuth clients it accepts. Its job
 `--mcp-clients '*'` accepts every OAuth client of the Clerk instance, for clients that register themselves through Clerk's dynamic client registration. Anyone can then register an app that asks your users to sign in, and an app they approve can run jobs as them, so prefer naming clients.
 
 Give each MCP client an OAuth application of its own: its token then opens only `/mcp`, not the rest of Gavel's API. The one application whose tokens open both is the one `gavel login` uses, if you also name it here or accept every client.
+
+## Agent sessions for other apps
+
+Any app that signs its users in with Gavel's Clerk instance can give them an agent in a Gavel sandbox: it sends a prompt and streams the answer. Each turn runs as the user, read-only on one repository of their organization, with the tools of the app's own MCP server. It runs on the user's own model key, from **Model keys** in their Gavel profile, and never on the organization's.
+
+Signing in is not enough to run agents. Each user links the app first, on a Gavel page where they pick the organization and repository. They can move or unlink it later in **Linked apps** of their Gavel profile.
+
+The API is on whenever `gavel serve --auth clerk` has the substrate [sandbox](https://github.com/flanksource/gavel/blob/main/docs/sandbox.md), and answers 404 otherwise.
+
+### Register the app
+
+The app needs an OAuth client of its own in Gavel's Clerk instance. Tokens of the client that `gavel login` uses are refused. Either the operator creates an OAuth application in Clerk, or, with dynamic client registration turned on in Clerk, the app registers itself:
+
+1. Read `authorization_servers` from `https://gavel.example.com/.well-known/oauth-protected-resource/api/agent-sessions`, the API's [protected resource metadata](https://www.rfc-editor.org/rfc/rfc9728). A 401 from the API names this address in `WWW-Authenticate`. Then read `registration_endpoint` from `/.well-known/oauth-authorization-server` of that server.
+2. Post the app's name and redirect URLs there, and keep the `client_id` of the answer:
+
+   ```json
+   {
+     "client_name": "Books",
+     "redirect_uris": ["https://books.example.com/oauth/callback"],
+     "grant_types": ["authorization_code", "refresh_token"],
+     "response_types": ["code"],
+     "token_endpoint_auth_method": "none",
+     "scope": "openid profile email offline_access"
+   }
+   ```
+
+3. Sign the user in with the authorization code flow and PKCE. Gavel itself needs none of the scopes, as it only checks who the token is for and which client it was issued to. `openid`, `profile` and `email` tell the app who signed in, and `offline_access` gives it a refresh token.
+
+The access token must be a JWT, which is what Clerk issues unless the operator chose opaque tokens.
+
+### Link a user
+
+Send the user's access token as `Authorization: Bearer <token>` from the app's server. Requests from web pages are refused.
+
+| Request | What it does |
+| --- | --- |
+| `PUT /api/agent-sessions/link` | Asks for a link: `{"name": "Books", "mcpUrl": "https://books.example.com/mcp", "mcpAuth": "token"}` |
+| `GET /api/agent-sessions/link` | Reads it, or answers 404 `not_linked` |
+| `DELETE /api/agent-sessions/link` | Unlinks the app |
+
+`PUT` and `GET` answer:
+
+```json
+{
+  "status": "pending",
+  "organization": null,
+  "workspace": null,
+  "approvalURL": "https://gavel.example.com/link-app?client=abc123",
+  "personalKey": false,
+  "personalKeyURL": "https://gavel.example.com/link-app?client=abc123",
+  "mcpAuth": "token",
+  "mcpSignedIn": false
+}
+```
+
+Open `approvalURL` in a pop-up or a new tab, and read the link until its `status` is `approved` or it is gone, which means the user declined. Gavel never redirects back to the app. Without a `personalKey`, send the user to `personalKeyURL`, where they add one once the app is linked.
+
+`mcpUrl` must be `https` at a public address, and may not redirect. Gavel checks the address each time it connects. A development server on localhost also accepts MCP servers on localhost. Changing `mcpUrl` or `mcpAuth` stops the app's running turns and needs approval again; an approved link keeps its name.
+
+`mcpAuth` says how turns are let in to the MCP server:
+
+- `token`, the default: the app sends a token for the user as `mcpToken` with each turn. Pick this when the app can issue tokens for its own MCP server. The user has one thing less to do, and nothing is kept in Gavel.
+- `oauth`: the user signs in to the MCP server once, in Gavel, right after they approve the app. Pick this when the server takes only its own OAuth sign-ins, or the app has no token to give. The server follows the [MCP authorization specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization), and its sign-in service allows dynamic client registration and PKCE. Its addresses must be public too. Gavel stores the sign-in encrypted, renews it, and revokes it when the link is removed or changed.
+
+`mcpSignedIn` says whether an `oauth` link can run turns: the user signed in, or the server asks for no sign-in. When the sign-in ends, turns answer 403 `mcp_sign_in_required`; send the user to `approvalURL` to sign in again.
+
+### Run a turn
+
+`POST /api/agent-sessions/turns` runs a turn and streams it as server-sent events:
+
+```json
+{"prompt": "What is in cash?", "system": "You are the Books assistant.", "mcpToken": "<the user's token for the app's MCP server>", "maxCostUsd": 2}
+```
+
+`mcpToken` is required for a `token` link and refused for an `oauth` one. `model` picks a Claude model, and `sessionId`, from the events of an earlier turn, continues its session. The organization, repository and MCP URL come only from the link. The stream ends with one `result`, `error` or `interrupted` event. A turn stops when the app closes the connection, and when the link is removed or changed. A user's apps run 3 turns at once at most.
+
+Gavel calls every tool the MCP server lists without asking the user, so the app must decide what its token may do. Gavel calls the server itself, so neither its address nor the token reaches the sandbox. A server may offer 256 tools, and answer a call with 1 MiB of text.

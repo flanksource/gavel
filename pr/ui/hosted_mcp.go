@@ -31,8 +31,6 @@ const (
 	// MCPPath serves the MCP endpoint. MCPPath/<organization> acts in that organization, for a
 	// member of several whose client can't send X-Gavel-Org.
 	MCPPath = "/mcp"
-	// MCPMetadataPath serves the OAuth metadata (RFC 9728) of the endpoint, which follows it.
-	MCPMetadataPath = "/.well-known/oauth-protected-resource"
 
 	mcpMaxRequest = 1 << 20
 	// mcpMaxWait keeps a waiting call under the minute many clients and proxies allow one.
@@ -70,17 +68,13 @@ func (m *MCP) Register(mux *http.ServeMux) {
 	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { m.serve(w, r, &verifier, transport) })
 	mux.Handle(MCPPath, serve)
 	mux.Handle(MCPPath+"/{org}", serve)
-	mux.HandleFunc("GET "+MCPMetadataPath+MCPPath, m.metadata)
-	mux.HandleFunc("GET "+MCPMetadataPath+MCPPath+"/{org}", m.metadata)
+	metadata := func(w http.ResponseWriter, r *http.Request) { m.resources().describe(w, endpointPath(r)) }
+	mux.HandleFunc("GET "+ProtectedResourcePath+MCPPath, metadata)
+	mux.HandleFunc("GET "+ProtectedResourcePath+MCPPath+"/{org}", metadata)
 }
 
-func (m *MCP) metadata(w http.ResponseWriter, r *http.Request) {
-	// It holds nothing of a user's, and browser-based clients read it from their own origin.
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	respondJSON(w, http.StatusOK, map[string]any{
-		"resource": m.resource(r), "authorization_servers": []string{m.Issuer}, "resource_name": "Gavel",
-		"scopes_supported": []string{"openid", "profile", "email", "offline_access"}, "bearer_methods_supported": []string{"header"},
-	})
+func (m *MCP) resources() protectedResources {
+	return protectedResources{publicURL: m.Auth.PublicURL, issuer: m.Issuer}
 }
 
 func (m *MCP) publicURL() string { return strings.TrimSuffix(m.Auth.PublicURL, "/") }
@@ -92,8 +86,6 @@ func endpointPath(r *http.Request) string {
 	}
 	return MCPPath
 }
-
-func (m *MCP) resource(r *http.Request) string { return m.publicURL() + endpointPath(r) }
 
 func (m *MCP) serve(w http.ResponseWriter, r *http.Request, auth *Authenticator, next http.Handler) {
 	// Clients that aren't web pages send no Origin; a page on another site does.
@@ -125,11 +117,7 @@ func (m *MCP) serve(w http.ResponseWriter, r *http.Request, auth *Authenticator,
 	}
 	if failure != nil {
 		if failure.status == http.StatusUnauthorized {
-			challenge := "Bearer "
-			if r.Header.Get("Authorization") != "" {
-				challenge += `error="invalid_token", `
-			}
-			w.Header().Set("WWW-Authenticate", challenge+fmt.Sprintf("resource_metadata=%q", m.publicURL()+MCPMetadataPath+endpointPath(r)))
+			m.resources().challenge(w, r, endpointPath(r))
 		}
 		writeAuthFailure(w, *failure)
 		return

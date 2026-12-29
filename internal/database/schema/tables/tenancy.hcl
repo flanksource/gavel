@@ -140,6 +140,131 @@ table "user_model_keys" {
   }
 }
 
+# Apps that ask to run agent sessions as a user, one per user and OAuth client. The app makes the row
+# with its access token; only the user, in the browser, approves it and picks where its agents run
+# (pr/ui/agent_links.go).
+table "agent_links" {
+  schema = schema.public
+  column "user_id" {
+    null = false
+    type = uuid
+  }
+  # The app's OAuth client ID, from its access token.
+  column "client_id" {
+    null = false
+    type = text
+  }
+  # What the app calls itself; nothing verifies it.
+  column "name" {
+    null = false
+    type = text
+  }
+  # The app's MCP server, whose tools its agents get.
+  column "mcp_url" {
+    null = false
+    type = text
+  }
+  # How turns are let in to it: token, one the app sends with each turn, or oauth, the user's own
+  # sign-in in agent_link_sign_ins.
+  column "mcp_auth" {
+    null = false
+    type = text
+    default = "token"
+  }
+  column "status" {
+    null = false
+    type = text
+    default = "pending"
+  }
+  column "org_id" {
+    null = true
+    type = uuid
+  }
+  # repo:<id> of a repository of org_id.
+  column "workspace" {
+    null = true
+    type = text
+  }
+  column "created_at" {
+    null = false
+    type = timestamptz
+    default = sql("now()")
+  }
+  column "approved_at" {
+    null = true
+    type = timestamptz
+  }
+  primary_key { columns = [column.user_id, column.client_id] }
+  foreign_key "agent_links_user_id_fkey" {
+    columns = [column.user_id]
+    ref_columns = [table.users.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  foreign_key "agent_links_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  index "agent_links_org_id_idx" { columns = [column.org_id] }
+  check "agent_links_mcp_auth_check" { expr = "mcp_auth IN ('token', 'oauth')" }
+  check "agent_links_status_check" {
+    expr = "((status = 'pending' AND org_id IS NULL AND workspace IS NULL AND approved_at IS NULL) OR (status = 'approved' AND org_id IS NOT NULL AND workspace IS NOT NULL AND approved_at IS NOT NULL))"
+  }
+}
+
+# The user's sign-in to the MCP server of an app they linked, and one under way
+# (pr/ui/agent_link_grants.go). Its secrets are encrypted as user_model_keys are.
+table "agent_link_sign_ins" {
+  schema = schema.public
+  column "user_id" {
+    null = false
+    type = uuid
+  }
+  column "client_id" {
+    null = false
+    type = text
+  }
+  # required, signed_in, or not_needed for a server that asks for none.
+  column "status" {
+    null = false
+    type = text
+    default = "required"
+  }
+  # The tokens and gavel's registration with the sign-in service; without tokens once it ended.
+  column "grant_ciphertext" {
+    null = true
+    type = bytea
+  }
+  # The sign-in under way, taken once, by the SHA-256 of its state.
+  column "flow_ciphertext" {
+    null = true
+    type = bytea
+  }
+  column "flow_state_hash" {
+    null = true
+    type = text
+  }
+  column "flow_expires_at" {
+    null = true
+    type = timestamptz
+  }
+  column "updated_at" {
+    null = false
+    type = timestamptz
+    default = sql("now()")
+  }
+  primary_key { columns = [column.user_id, column.client_id] }
+  foreign_key "agent_link_sign_ins_link_fkey" {
+    columns = [column.user_id, column.client_id]
+    ref_columns = [table.agent_links.column.user_id, table.agent_links.column.client_id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  check "agent_link_sign_ins_status_check" { expr = "status IN ('required', 'signed_in', 'not_needed')" }
+}
+
 # A GitHub App installation is linked to exactly one gavel org.
 table "github_installations" {
   schema = schema.public

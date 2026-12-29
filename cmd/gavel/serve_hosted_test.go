@@ -44,6 +44,7 @@ import (
 	"github.com/flanksource/gavel/sshkeys"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/mission-control-sdk/go/clientapi"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -70,7 +71,7 @@ func newHostedFixture(t *testing.T, configure ...func(*DashboardOptions)) hosted
 	t.Cleanup(func() { tenant.SetHosted(false) })
 	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_serve_hosted"}).DSN()
 	t.Setenv(database.EnvDSN, dsn)
-	t.Setenv(database.EnvDisable, "")
+	t.Setenv(database.EnvDisable, "") // A sandbox job turns gavel's own database off.
 	t.Setenv(ghcache.EnvDisable, "")
 	opened, err := database.Open(t.Context(), database.WithMigrations())
 	require.NoError(t, err)
@@ -220,6 +221,44 @@ func TestHostedMCPIsServedToConfiguredClientsOnly(t *testing.T) {
 		status, body, _ = post(t, f, f.clerk.AccessToken(time.Now().Add(time.Hour)))
 		require.Equal(t, http.StatusOK, status, body)
 		assert.Contains(t, body, `{\"projects\":[]}`)
+	})
+}
+
+func TestHostedAgentSessionsAreServedWithASandbox(t *testing.T) {
+	get := func(t *testing.T, f hostedFixture, path, client string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, f.server.URL+path, nil)
+		require.NoError(t, err)
+		now := time.Now()
+		req.Header.Set("Authorization", "Bearer "+f.clerk.SignWithType("at+jwt", jwt.MapClaims{
+			"sub": "user_ada", "iss": f.clerk.URL, "client_id": client, "jti": uuid.NewString(), "exp": now.Add(time.Hour).Unix(), "iat": now.Unix()}))
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(data)
+	}
+	t.Run("off without one", func(t *testing.T) {
+		status, body := get(t, newHostedFixture(t), "/api/agent-sessions/link", "any-app")
+		assert.Equal(t, http.StatusNotFound, status)
+		assert.Contains(t, body, `"error":"not_found"`)
+	})
+	t.Run("on for any app", func(t *testing.T) {
+		options := substratetest.Start(t).Options()
+		f := newHostedFixture(t, func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.SubstrateEnvAPI, o.SubstrateControl = options.EnvAPI, options.Control
+		})
+		status, body := get(t, f, "/api/agent-sessions/link", "any-app")
+		assert.Equal(t, http.StatusNotFound, status)
+		assert.Contains(t, body, `"error":"not_linked"`)
+		status, body = get(t, f, "/api/agent-sessions/link", "cli")
+		assert.Equal(t, http.StatusUnauthorized, status, "gavel login's client is no app: %s", body)
+		status, body = get(t, f, "/api/agent-links", "cli")
+		assert.Equal(t, http.StatusForbidden, status, "no access token approves apps: %s", body)
+		status, _ = get(t, f, "/link-app?client=any-app", "any-app")
+		assert.Equal(t, http.StatusOK, status)
 	})
 }
 
