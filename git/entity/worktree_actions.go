@@ -62,7 +62,7 @@ func (RebaseOperationOptions) ClickyActionFlags() {}
 
 func worktreeActions() []entity.EntityAction {
 	additive, destructive := false, true
-	writes := entity.MCPToolHints{Group: "Git", DestructiveHint: &additive}
+	writes := entity.MCPToolHints{Group: "Git", ReadOnlyHint: new(false), DestructiveHint: &additive, CELScript: new(false)}
 	publishes := entity.MCPToolHints{Group: "Git", DestructiveHint: &destructive, DefaultPermission: entity.ToolPermissionAsk}
 	actions := []entity.EntityAction{
 		entity.TypedActionWithContext("commit", CommitOptions{}, commitWorktree).

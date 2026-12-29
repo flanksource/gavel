@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -26,51 +27,60 @@ type Verification struct {
 	Steps                             []string
 }
 
-func verificationHistory(ctx context.Context, dir string, o HistoryOptions, tree string) ([]Verification, error) {
+func (page *History) verificationHistory(ctx context.Context, dir string, o HistoryOptions, tree string) error {
 	db, err := database.Require(ctx, "verification history")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	scope, err := tenant.FromContext(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	provider, err := runtime.NewGlobalForOrg(db, scope.OrgID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	repo := provider.Repository()
 	todo, err := repo.GetIssueByGlobalRef(ctx, o.Todo)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	owner, err := repo.GetWorkspace(ctx, todo.WorkspaceID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	checkout, err := projects.ResolveCheckout(ctx, dir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if owner.RootPath != checkout.Dir && owner.RootPath != dir {
-		return nil, fmt.Errorf("TODO belongs to another checkout")
+		return fmt.Errorf("TODO belongs to another checkout")
 	}
 	runs, err := repo.ListIssueRunHistory(ctx, todo.ID, lifecycle.EventLifecycleOutcome)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []Verification
-	for i := len(runs) - 1; i >= 0 && len(out) < 30; i-- {
+	page.Before = o.Before
+	for i := len(runs) - 1; i >= 0; i-- {
 		run := runs[i]
 		if run.Phase != "verify" || o.Run != "" && run.PromptRunID.String() != o.Run {
 			continue
 		}
+		if page.Before != "" && !strings.HasPrefix(page.Before, run.PromptRunID.String()+":") {
+			continue
+		}
 		iterations, err := provider.Captain().ListPromptRunIterations(ctx, run.PromptRunID)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for j := len(iterations) - 1; j >= 0 && len(out) < 30; j-- {
+		for j := len(iterations) - 1; j >= 0; j-- {
 			attempt := iterations[j]
+			if !page.includeIteration(run.PromptRunID.String(), attempt.Iteration) {
+				if page.Truncated {
+					return nil
+				}
+				continue
+			}
 			v := Verification{Started: attempt.StartedAt, Finished: attempt.FinishedAt, ID: run.PromptRunID.String(), Iteration: attempt.Iteration, State: string(attempt.State), Outcome: run.Outcome, Match: "unknown", Reason: attempt.Error}
 			if r := attempt.VerificationResult; r != nil {
 				v.Passed, v.Ran, v.Summary, v.Reason = r.Passed, r.Ran, r.Summary, r.Reason
@@ -78,14 +88,35 @@ func verificationHistory(ctx context.Context, dir string, o HistoryOptions, tree
 					v.Match = snapshots.Attribution(&testui.Revision{SHA: rev.StartSHA, Tree: rev.StartTree, HeadTree: rev.HeadTree}, &testui.Revision{SHA: rev.EndSHA, Tree: rev.EndTree, HeadTree: rev.HeadTree}, o.Head, tree)
 				}
 				if err := v.collect(r.Tests); err != nil {
-					return nil, err
+					return err
 				}
 			}
-			out = append(out, v)
+			page.Verifications = append(page.Verifications, v)
 		}
 	}
-	return out, nil
+	if page.Before != "" {
+		return fmt.Errorf("unknown verification history cursor %q", page.Before)
+	}
+	return nil
 }
+
+// Before is exclusive. Only advertise another page after seeing an extra iteration.
+func (page *History) includeIteration(id string, iteration int) bool {
+	if page.Before != "" {
+		if page.Before == fmt.Sprintf("%s:%d", id, iteration) {
+			page.Before = ""
+		}
+		return false
+	}
+	if len(page.Verifications) < 30 {
+		return true
+	}
+	last := page.Verifications[len(page.Verifications)-1]
+	page.Truncated = true
+	page.Before = fmt.Sprintf("%s:%d", last.ID, last.Iteration)
+	return false
+}
+
 func (v *Verification) collect(nodes []api.VerifyNode) error {
 	for _, n := range nodes {
 		if len(v.Steps) >= 100 {

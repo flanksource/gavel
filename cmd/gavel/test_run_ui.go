@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -141,7 +143,6 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 			return err
 		}
 		rerunStarted := time.Now().UTC()
-		revision := snapshots.CaptureRevision(opts.Context, opts.WorkDir)
 		clicky.ClearGlobalTasks()
 		rerunCtx, cancelRerun := newStopContext(opts.Context, opts.Timeout)
 		defer cancelRerun()
@@ -154,19 +155,28 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 			if before.Metadata != nil {
 				uiServer.SetSavedRun(before.Metadata.SavedRun, before.Metadata.SavedRunPath)
 			}
-			results, err := executeLintRerun(LintOptions{
+			selection := lintRerunOptions(LintOptions{
 				WorkDir: opts.WorkDir, Selection: opts.Selection, Tags: opts.Tags,
-				Timeout: configuredLintTimeout(opts),
-				Runtime: opts.Runtime, ConfigDir: opts.WorkDir,
+				Timeout:   configuredLintTimeout(opts),
 				Context:   rerunCtx,
 				OutputTee: output.StdoutWriter(),
 				Prepare:   opts.Prepare,
 			}, req)
-			snap, saveErr := saveFinishedRun(finishedRun{Revision: revision, Opts: opts, Lint: results, Started: rerunStarted, Trace: trace, Err: err})
+			files := lintScope(lint.GroupFilesByGitRoot(selection))
+			revision := snapshots.CaptureScope(rerunCtx, selection.WorkDir, files)
+			results, err := lint.Execute(selection)
+			snap := lintSnapshot(lintResultOptions{Revision: revision, Options: selection, Files: files, Results: results, Started: rerunStarted, Trace: trace})
+			if err != nil {
+				snap.Error = err.Error()
+				snap.Metadata.ExitCode = new(1)
+			}
+			_, saveErr := snapshots.SavePerRun(opts.Dirs.StateRoot, snap, rerunStarted, "lint")
 			if err != nil || saveErr != nil {
 				return errors.Join(err, saveErr)
 			}
-			uiServer.SetSavedRun(snap.Metadata.SavedRun, snap.Metadata.SavedRunPath)
+			if !slices.ContainsFunc(before.Tests, holdsFixture) {
+				uiServer.SetSavedRun(snap.Metadata.SavedRun, snap.Metadata.SavedRunPath)
+			}
 			uiServer.SetLintResults(results)
 			uiServer.MarkDone()
 			return nil
@@ -182,6 +192,7 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 		if rerunOpts.Prepare {
 			rerunOpts.Preparation = preparationSession()
 		}
+		revision := snapshots.CaptureRevision(rerunCtx, rerunOpts.WorkDir)
 		result, err := testrunner.Run(rerunOpts)
 		<-streamed
 		tests, _ := result.([]parsers.Test)

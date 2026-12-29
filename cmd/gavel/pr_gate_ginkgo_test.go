@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -9,6 +10,11 @@ import (
 )
 
 var _ = Describe("PR gate catalog", func() {
+	It("stops expensive scripts even without a row stream", func() {
+		_, err := toolScripts().Run(context.Background(), "result.exists(x, result.exists(y, x + y < 0))", map[string]any{"result": make([]int, 2000)})
+		Expect(err).To(MatchError(ContainSubstring("cost limit exceeded")))
+	})
+
 	It("binds and executes only scoped read tools", func() {
 		p := newShipProject()
 		catalog, err := newGavelToolCatalog(rootCmd, p.root)

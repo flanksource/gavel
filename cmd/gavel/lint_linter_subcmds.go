@@ -48,8 +48,9 @@ func registerLintLinterSubcommands(parent *cobra.Command) {
 				return nil, err
 			}
 			opts.Linters = []string{entry.linterName}
-			return isolated(ctx, sub, opts.Files, func() (any, error) { return runLintCommand(ctx, sub, opts) })
+			return runLintCommand(ctx, sub, opts)
 		})
+		isolateMCP(sub)
 		sub.Use = entry.subcmd + " [flags] [path...] [-- linter args...]"
 		bindLintSourceFlags(sub)
 		sub.Short = entry.short

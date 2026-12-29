@@ -110,10 +110,42 @@ func (d Deps) status(ctx context.Context, id string, opts StatusOptions) (*Statu
 	}
 	status := &Status{PRWatchResult: result, ExitCode: code}
 	if opts.WholePR && result != nil && result.PR != nil {
-		assessment := readiness.Evaluate(readiness.Input{Snapshot: &model.StatusSnapshot{PR: result.PR, Runs: result.Runs}, Expected: head})
+		assessment := assessStatus(result, head)
 		status.Readiness = &assessment
 	}
 	return status, nil
+}
+
+func assessStatus(result *prwatch.PRWatchResult, head string) readiness.Status {
+	in := readiness.Input{Snapshot: &model.StatusSnapshot{PR: result.PR, Runs: result.Runs}, Expected: head}
+	active := readiness.CurrentRuns(in.Snapshot)
+	e := &in.Evidence
+	for _, artifact := range result.GavelResults {
+		if artifact == nil || artifact.Outdated || (result.Runs[artifact.RunID] != nil && !active[artifact.RunID]) {
+			continue
+		}
+		e.Tests.Total += artifact.TestsTotal
+		e.Tests.Passed += artifact.TestsPassed
+		e.Tests.Failed += artifact.TestsFailed
+		e.Tests.Skipped += artifact.TestsSkipped
+		for _, failure := range artifact.Failures {
+			e.Tests.Failures = append(e.Tests.Failures, failure.FullName())
+		}
+		e.Lint.Linters += artifact.LintLinters
+		e.Lint.Violations += artifact.LintViolations
+		for _, l := range artifact.Lint {
+			if l != nil && (l.TimedOut || (!l.Success && l.Error != "")) {
+				e.Lint.Failed++
+			}
+		}
+		if artifact.Error != "" {
+			e.Errors = append(e.Errors, fmt.Sprintf("artifact %d: %s", artifact.ArtifactID, artifact.Error))
+		}
+		if artifact.BenchRegressions > 0 {
+			e.Errors = append(e.Errors, fmt.Sprintf("artifact %d: %d benchmark regressions", artifact.ArtifactID, artifact.BenchRegressions))
+		}
+	}
+	return readiness.Evaluate(in)
 }
 
 // validateStatus refuses the options the target's kind cannot honour.

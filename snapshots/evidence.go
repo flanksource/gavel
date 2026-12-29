@@ -1,11 +1,14 @@
 package snapshots
 
 import (
+	"bytes"
 	"context"
+	"os/exec"
+	"path/filepath"
+
 	"github.com/flanksource/commons-db/git"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/utils"
-	"path/filepath"
 )
 
 func CaptureScope(ctx context.Context, dir string, paths []string) *testui.Revision {
@@ -31,6 +34,19 @@ func CaptureRevision(ctx context.Context, dir string) *testui.Revision {
 	if err != nil {
 		r.Error = err.Error()
 		return r
+	}
+	// A gitlink records the submodule commit but cannot represent its local files.
+	status, err := exec.CommandContext(ctx, "git", "-C", info.Root, "--no-optional-locks", "status", "--porcelain=v2", "-z", "--no-renames", "--ignore-submodules=none", "--untracked-files=normal").Output()
+	if err != nil {
+		r.Error = "check submodule status: " + err.Error()
+		return r
+	}
+	for record := range bytes.SplitSeq(status, []byte{0}) {
+		// Porcelain v2 tracked entries begin with "1 XY S<c><m><u>".
+		if len(record) >= 9 && record[0] == '1' && record[5] == 'S' && (record[7] == 'M' || record[8] == 'U') {
+			r.Error = "dirty submodule in worktree"
+			return r
+		}
 	}
 	r.HeadTree, r.Tree = trees.Head, trees.Worktree
 	return r

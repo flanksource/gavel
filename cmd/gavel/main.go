@@ -11,7 +11,6 @@ import (
 	"strconv"
 
 	"github.com/flanksource/clicky"
-	"github.com/flanksource/clicky/celscript"
 	"github.com/flanksource/clicky/extensions"
 	"github.com/flanksource/clicky/formatters"
 	"github.com/flanksource/clicky/mcp"
@@ -176,7 +175,7 @@ func gavelMCPBuilder() *mcp.Builder {
 
 	server := mcp.NewMcpServer(rootCmd).
 		WithConfig(cfg).
-		WithScripts(celscript.New(celscript.Options{})).
+		WithScripts(toolScripts()).
 		AutoExpose().
 		WithExclude(gavelMCPExcludedCommands()...)
 	for _, rule := range gavelMCPIgnoredParams() {

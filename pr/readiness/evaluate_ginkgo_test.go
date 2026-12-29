@@ -19,6 +19,21 @@ func green() *model.PRInfo {
 }
 
 var _ = Describe("readiness", func() {
+	It("blocks a successful rollup only for failed jobs on the current run", func() {
+		p := green()
+		p.StatusCheckRollup[0].RunID = 2
+		in := Input{Snapshot: &model.StatusSnapshot{PR: p, Runs: map[int64]*model.WorkflowRun{
+			1: {WorkflowID: 8, HeadSHA: "head", Status: "completed", Jobs: []model.Job{{Name: "old", Conclusion: "failure"}}},
+			2: {WorkflowID: 8, HeadSHA: "head", Status: "completed", Jobs: []model.Job{{Name: "test", Conclusion: "success"}}},
+		}}}
+		Expect(Evaluate(in).PR.Ready).To(BeTrue())
+		in.Snapshot.Runs[2].Jobs[0].Conclusion = "failure"
+		got := Evaluate(in)
+		Expect(got.PR.Ready).To(BeFalse())
+		Expect(got.Checks.Failed).To(Equal([]string{"test"}))
+		Expect(got.Checks.Passing).To(BeEmpty())
+	})
+
 	It("separates required job results from optional failures in the same workflow", func() {
 		p := green()
 		p.StatusCheckRollup[0].RunID = 7

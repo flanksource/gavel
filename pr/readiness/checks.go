@@ -1,6 +1,7 @@
 package readiness
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -75,6 +76,17 @@ func evaluateChecks(in Input) Checks {
 			c.Passing = append(c.Passing, check.Name)
 		default:
 			c.Failed = append(c.Failed, check.Name)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(active)) {
+		for _, job := range in.Snapshot.Runs[id].Jobs {
+			if !model.IsFailureConclusion(job.Conclusion) || (in.Policy.Checks == "required" && !slices.Contains(c.Required, job.Name)) {
+				continue
+			}
+			c.Passing = slices.DeleteFunc(c.Passing, func(name string) bool { return name == job.Name })
+			if !slices.Contains(c.Failed, job.Name) {
+				c.Failed = append(c.Failed, job.Name)
+			}
 		}
 	}
 	for _, name := range c.Required {

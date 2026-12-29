@@ -43,21 +43,29 @@ func markServingMCP(command *cobra.Command) *cobra.Command {
 	return command
 }
 
-// isolated runs run, or, when an MCP tool call started cmd, the same command line in a gavel
-// process of its own; paths are the call's positional arguments. A test or lint run ends by waiting for every clicky task of its process, and
+// Clicky executes a childless copy. Only that copy has the request's Changed
+// flags, and only the registered command has the full command path.
+func isolateMCP(cmd *cobra.Command) {
+	run := cmd.RunE
+	cmd.RunE = func(request *cobra.Command, paths []string) error {
+		if !servingMCP {
+			return run(request, paths)
+		}
+		args, err := commandLine(cmd.CommandPath(), request, paths)
+		if err != nil {
+			return err
+		}
+		return runMCPChild(request.Context(), args)
+	}
+}
+
+// A test or lint run ends by waiting for every clicky task of its process, and
 // a tool call is one of them, so in the server's process it would wait for itself. It would also
 // leave its exit code, captured output and UI server to the next call.
-func isolated(ctx context.Context, cmd *cobra.Command, paths []string, run func() (any, error)) (any, error) {
-	if !servingMCP {
-		return run()
-	}
-	args, err := commandLine(cmd, paths)
-	if err != nil {
-		return nil, err
-	}
+func runMCPChild(ctx context.Context, args []string) error {
 	executable, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("resolve the gavel executable: %w", err)
+		return fmt.Errorf("resolve the gavel executable: %w", err)
 	}
 	child := exec.CommandContext(ctx, executable, args...)
 	// SIGINT lets the run stop its own subprocesses and remove a --ref checkout.
@@ -77,21 +85,20 @@ func isolated(ctx context.Context, cmd *cobra.Command, paths []string, run func(
 		// A dry run only logs.
 		fmt.Print(tail(stderr.String(), mcpLogTail))
 	case errors.As(runErr, &exit) && stdout.Len() > 0:
-		return nil, fmt.Errorf("gavel %s failed (exit code %d)", args[0], exit.ExitCode())
+		return fmt.Errorf("gavel %s failed (exit code %d)", args[0], exit.ExitCode())
 	case runErr != nil:
-		return nil, fmt.Errorf("gavel %s: %w\n%s", args[0], runErr, tail(stderr.String(), mcpLogTail))
+		return fmt.Errorf("gavel %s: %w\n%s", args[0], runErr, tail(stderr.String(), mcpLogTail))
 	}
-	return nil, nil
+	return nil
 }
 
 // commandLine is the command line of a tool call of cmd: its path below gavel, the flags the call
 // sets and its paths.
-func commandLine(cmd *cobra.Command, paths []string) ([]string, error) {
-	args := strings.Fields(cmd.CommandPath())[1:]
+func commandLine(commandPath string, cmd *cobra.Command, paths []string) ([]string, error) {
+	args := strings.Fields(commandPath)[1:]
 	var errs []error
 	seen := map[string]bool{}
 	add := func(flag *pflag.Flag) {
-		// A tool call marks the flags it sets as changed without parsing them, so Visit misses them.
 		// The format is the server's own, markdown, which spells out the raw output of passing tests
 		// too; what gavel prints by default leads with the failures.
 		if !flag.Changed || seen[flag.Name] || flag.Name == "format" {

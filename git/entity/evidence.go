@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/entity"
+	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -47,6 +48,7 @@ type Evidence struct {
 	Git       *testui.SnapshotGit
 	Scope     map[string]any
 	Files     []string
+	Changes   []*changeset.ChangeSet
 	Error     string
 	Results   []string
 	Truncated bool
@@ -55,6 +57,7 @@ type History struct {
 	Verifications []Verification
 	Items         []Evidence
 	Before        string
+	Truncated     bool
 }
 
 func evidenceActions() []entity.EntityAction {
@@ -160,7 +163,7 @@ func readEvidence(ctx context.Context, dir, kind string, o HistoryOptions) (Hist
 		if kind != "verify" {
 			return page, fmt.Errorf("todo requires verify-history")
 		}
-		page.Verifications, err = verificationHistory(ctx, dir, o, tree)
+		err = page.verificationHistory(ctx, dir, o, tree)
 		return page, err
 	}
 	filterKind := kind
@@ -225,6 +228,7 @@ func (p *History) add(info snapshots.RunInfo, s *testui.Snapshot, kind string, o
 	if s.Metadata != nil {
 		e.Scope = s.Metadata.Args
 		e.Files = s.Metadata.LintFiles
+		e.Changes = s.Metadata.Changes
 	}
 	limit := 30
 	if o.Run != "" {
@@ -253,6 +257,15 @@ func (p *History) add(info snapshots.RunInfo, s *testui.Snapshot, kind string, o
 			for _, v := range l.Violations {
 				add(fmt.Sprintf("%s %s:%d", l.Linter, v.File, v.Line))
 			}
+			for _, v := range l.BaselineViolations {
+				add(fmt.Sprintf("%s baseline %s:%d", l.Linter, v.File, v.Line))
+			}
+			for _, v := range l.Ignored {
+				add(fmt.Sprintf("%s ignored %s:%d", l.Linter, v.Violation.File, v.Violation.Line))
+			}
+			for _, v := range l.Dismissed {
+				add(fmt.Sprintf("%s dismissed %s:%d", l.Linter, v.File, v.Line))
+			}
 		}
 	} else {
 		var walk func([]parsers.Test)
@@ -262,7 +275,8 @@ func (p *History) add(info snapshots.RunInfo, s *testui.Snapshot, kind string, o
 					walk(t.Children)
 					continue
 				}
-				add(fmt.Sprintf("%s %s %s passed=%t failed=%t skipped=%t cached=%t aborted=%t inherited=%t baselineFailed=%t", t.File, t.FullName(), t.Command, t.Passed, t.Failed, t.Skipped, t.Cached, t.Aborted, t.Inherited, t.BaselineFailed))
+				detail, _ := t.Detail.(map[string]any)
+				add(fmt.Sprintf("%s %s %s passed=%t failed=%t skipped=%t cached=%t aborted=%t inherited=%t baselineFailed=%t", t.File, t.FullName(), t.Command, t.Passed, t.Failed, t.Skipped, t.Cached, t.Aborted, t.Inherited || detail["reused"] != nil, t.BaselineFailed))
 			}
 		}
 		walk(s.Tests)

@@ -101,7 +101,19 @@ func (r *testCommandRun) finishTests(tests []parsers.Test, result testCommandRes
 	snapshot.Performance = r.performance
 	snapshots.RecordRevision(&snapshot, r.revision, exitCode)
 	if err := persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, r.started); err != nil {
-		return nil, err
+		snapshot.Error = err.Error()
+		snapshot.Metadata.ExitCode = new(1)
+		err = errors.Join(err, r.check.Finish(r.stop, &snapshot, err))
+		err = emitFailure(r.resultPipe, &snapshot, uiServer, err)
+		if isPrettyFormat() {
+			if uiServer == nil || r.detach {
+				clicky.StopCapturingOutput()
+				clicky.WaitForGlobalCompletion()
+				printTestRunResults(tests, opts, fullSummary, lintResults)
+			}
+			return nil, err
+		}
+		return nil, testRunFailure{Snapshot: snapshot, err: err}
 	}
 	if err := r.check.Finish(r.stop, &snapshot, nil); err != nil {
 		return nil, err

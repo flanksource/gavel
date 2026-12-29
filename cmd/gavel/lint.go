@@ -34,8 +34,9 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return isolated(ctx, lintCmd, opts.Files, func() (any, error) { return runLintCommand(ctx, lintCmd, opts) })
+		return runLintCommand(ctx, lintCmd, opts)
 	})
+	isolateMCP(lintCmd)
 	lintCmd.Use = "lint [flags] [path...] [-- linter args...]"
 	lintCmd.Short = "Discover and run project linters"
 	bindLintSourceFlags(lintCmd)
@@ -372,9 +373,13 @@ func startLintUI(opts lintUIOptions) (*testui.Server, error) {
 		srv.BeginRun("lint")
 		srv.SetLintResults(nil)
 		srv.SetLintFix(nil)
-		start := snapshots.CaptureRevision(rerunCtx, srv.GitRoot())
+		root := req.WorkDir
+		if root == "" {
+			root = srv.GitRoot()
+		}
+		start := snapshots.CaptureRevision(rerunCtx, root)
 		results, err := opts.Rerun(rerunCtx, req, output)
-		return finishLintUIRun(srv, opts.PersistRerun, lintAttempt{Start: start, Results: results, Err: err})
+		return finishLintUIRun(srv, opts.PersistRerun, lintAttempt{Root: root, Start: start, Results: results, Err: err})
 	})
 	if opts.Fix != nil {
 		srv.SetLintFixFunc(func(req testui.LintFixRequest, output *testui.RerunOutputBuffer) error {
@@ -391,13 +396,14 @@ func startLintUI(opts lintUIOptions) (*testui.Server, error) {
 			} else {
 				srv.SetLintFix(record)
 			}
-			return finishLintUIRun(srv, opts.PersistRerun, lintAttempt{Start: start, Results: results, Err: err})
+			return finishLintUIRun(srv, opts.PersistRerun, lintAttempt{Root: srv.GitRoot(), Start: start, Results: results, Err: err})
 		})
 	}
 	return srv, nil
 }
 
 type lintAttempt struct {
+	Root    string
 	Start   *testui.Revision
 	Results []*linters.LinterResult
 	Err     error
@@ -416,7 +422,7 @@ func finishLintUIRun(srv *testui.Server, persist func(*testui.Snapshot) error, r
 	snapshot.Status.Running = false
 	snapshot.Metadata.Kind = "lint"
 	snapshot.Metadata.Ended = time.Now().UTC()
-	snapshot.Git = snapshots.GitInfo(srv.GitRoot())
+	snapshot.Git = snapshots.GitInfo(run.Root)
 	snapshot.Lint = run.Results
 	code := 0
 	if run.Err != nil {
@@ -540,6 +546,10 @@ func lintRunReturnValue(snap *testui.Snapshot, opts LintOptions) any {
 }
 
 func executeLintRerun(base LintOptions, req testui.RerunRequest) ([]*linters.LinterResult, error) {
+	return lint.Execute(lintRerunOptions(base, req))
+}
+
+func lintRerunOptions(base LintOptions, req testui.RerunRequest) LintOptions {
 	workDir := base.WorkDir
 	if req.WorkDir != "" {
 		workDir = req.WorkDir
@@ -567,9 +577,5 @@ func executeLintRerun(base LintOptions, req testui.RerunRequest) ([]*linters.Lin
 		rerunOpts.Linters = append([]string(nil), req.LintLinters...)
 	}
 
-	results, err := lint.Execute(rerunOpts)
-	if err != nil {
-		return nil, err
-	}
-	return results, nil
+	return rerunOpts
 }

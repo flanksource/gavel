@@ -12,18 +12,17 @@ func init() {
 	var flags testCommandFlags
 	var verifyCmd *cobra.Command
 	verifyCmd = clicky.AddNamedCommandWithContext("verify", rootCmd, testrunner.RunOptions{}, func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
-		return isolated(ctx, verifyCmd, opts.StartingPaths, func() (any, error) {
-			if opts.Ref == "" {
-				opts.Ref = "HEAD"
-			}
-			// Setting the flag too keeps test.options.lint in .gavel.yaml from turning it off.
-			opts.Lint = true
-			if err := verifyCmd.Flags().Set("lint", "true"); err != nil {
-				return nil, err
-			}
-			return runTestCommand(ctx, verifyCmd, opts, flags)
-		})
+		if opts.Ref == "" {
+			opts.Ref = "HEAD"
+		}
+		// Setting the flag too keeps test.options.lint in .gavel.yaml from turning it off.
+		opts.Lint = true
+		if err := verifyCmd.Flags().Set("lint", "true"); err != nil {
+			return nil, err
+		}
+		return runTestCommand(ctx, verifyCmd, opts, flags)
 	})
+	isolateMCP(verifyCmd)
 	verifyCmd.Use = "verify [flags] [path...] [-- runner args...]"
 	verifyCmd.Short = "Test and lint a git ref in a temporary checkout"
 	verifyCmd.Long = clicky.MustFormat(clicky.Text(`Test and lint one commit, the way a push to hosted gavel checks it.

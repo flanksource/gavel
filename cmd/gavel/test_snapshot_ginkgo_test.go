@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
@@ -9,6 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/flanksource/clicky"
 	"github.com/flanksource/gavel/baseline"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
@@ -18,6 +21,30 @@ import (
 )
 
 var _ = Describe("persisting a completed run", func() {
+	It("returns and delivers the completed tests when snapshot storage fails", func() {
+		previous := clicky.Flags.Format
+		clicky.Flags.Format = "json"
+		DeferCleanup(func() { clicky.Flags.Format = previous })
+		reader, writer, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		defer reader.Close()
+		run := testCommandRun{resultPipe: writer, started: time.Now()}
+		tests := []parsers.Test{{Name: "TestCompleted", Passed: true}}
+		_, err = run.finishTests(tests, testCommandResult{})
+		var failure testRunFailure
+		Expect(errors.As(err, &failure)).To(BeTrue())
+		Expect(failure.Snapshot.Error).To(ContainSubstring("record test execution"))
+		Expect(failure.Tests).To(Equal(tests))
+		stream, err := snapshots.DecodeZstd(reader)
+		Expect(err).NotTo(HaveOccurred())
+		defer stream.Close()
+		var remote testui.Snapshot
+		Expect(json.NewDecoder(stream).Decode(&remote)).To(Succeed())
+		Expect(remote.Error).To(Equal(failure.Snapshot.Error))
+		Expect(remote.Tests).To(HaveExactElements(HaveField("Name", "TestCompleted")))
+		Expect(*remote.Metadata.ExitCode).To(Equal(1))
+	})
+
 	It("moves last.json to the run so a bare --failed re-runs its failures", func() {
 		workDir, err := filepath.EvalSymlinks(GinkgoT().TempDir())
 		Expect(err).ToNot(HaveOccurred())

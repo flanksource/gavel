@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -182,6 +183,17 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	}
 	runnerOpts.Resume = resumed.Resume
 
+	runnerOpts.Paths, err = fixtures.ResolveFixturePaths(runnerOpts.Paths)
+	if err != nil {
+		return err
+	}
+	paths := make([]string, len(runnerOpts.Paths))
+	for i, path := range runnerOpts.Paths {
+		paths[i], err = filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("resolve fixture %q: %w", path, err)
+		}
+	}
 	runner, err := fixtures.NewRunner(runnerOpts)
 	if err != nil {
 		return fmt.Errorf("failed to create fixture runner: %w", err)
@@ -194,7 +206,7 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	}
 	clickytask.SetLiveRenderer(fixtureLiveRenderer{})
 	defer clickytask.SetLiveRenderer(nil)
-	revision := snapshots.CaptureRevision(cmd.Context(), runOpts.WorkDir)
+	revision := snapshots.CaptureScope(cmd.Context(), runOpts.WorkDir, paths)
 	tree, runErr := runner.Run()
 	runErr = errors.Join(runErr, reporter.Stop())
 	if tree != nil {

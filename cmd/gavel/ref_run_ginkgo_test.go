@@ -316,7 +316,7 @@ var _ = Describe("commandLine", func() {
 		set("prepare", "false")
 		set("no-color", "true")
 		set("format", "markdown")
-		args, err := commandLine(command, []string{"./pkg"})
+		args, err := commandLine(command.CommandPath(), command, []string{"./pkg"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(args[0]).To(Equal("test"))
 		Expect(args[1:]).To(ConsistOf("--tags=a", `--tags="b,c"`, "--ref=--x y", "--prepare=false", "--no-color=true", "./pkg"))
@@ -324,7 +324,7 @@ var _ = Describe("commandLine", func() {
 	})
 
 	It("refuses an option among the paths", func() {
-		_, err := commandLine(command, []string{"--ui"})
+		_, err := commandLine(command.CommandPath(), command, []string{"--ui"})
 		Expect(err).To(MatchError(ContainSubstring(`"--ui" is an option`)))
 	})
 })

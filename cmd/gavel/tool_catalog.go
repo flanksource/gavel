@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"cel.dev/cel-go/cel"
 	captools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/aichat"
 	clickyaichat "github.com/flanksource/clicky/aichat"
@@ -17,6 +18,21 @@ import (
 	ui "github.com/flanksource/gavel/pr/ui"
 	"github.com/spf13/cobra"
 )
+
+// Clicky's timeout stops waiting for a result. CEL's runtime cost limit
+// also interrupts computation inside comprehensions that never read rows.
+type scriptBudget struct{}
+
+func (scriptBudget) CompileOptions() []cel.EnvOption { return nil }
+func (scriptBudget) ProgramOptions() []cel.ProgramOption {
+	return []cel.ProgramOption{cel.CostLimit(1_000_000)}
+}
+
+func toolScripts() *celscript.Engine {
+	return celscript.New(celscript.Options{CelEnvs: func(context.Context) []cel.EnvOption {
+		return []cel.EnvOption{cel.Lib(scriptBudget{})}
+	}})
+}
 
 // toolCatalogWorkingDirFlag is the property every catalog tool takes to pin
 // the directory its call runs in (clicky.WorkingDirFromContext).
@@ -52,7 +68,7 @@ func newGavelToolCatalog(root *cobra.Command, workingDirRoot string) (*gavelTool
 	}
 	provider, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{
 		Root:    root,
-		Scripts: celscript.New(celscript.Options{}),
+		Scripts: toolScripts(),
 		Filter: func(info captools.ToolInfo) bool {
 			return info.Operation != nil && !matchesAny(excluded, info.Operation.Name)
 		},

@@ -1999,6 +1999,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -2566,6 +2567,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -2663,6 +2665,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -2876,6 +2879,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -2993,6 +2997,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -3093,6 +3098,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -3288,6 +3294,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -3444,6 +3451,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -4844,6 +4852,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -4938,6 +4947,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -5289,6 +5299,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -5380,6 +5391,7 @@
                   },
                   "maxResultTokens": {
                     "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "maxTokens": {
@@ -6219,6 +6231,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -7197,6 +7210,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -7645,6 +7659,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -7735,6 +7750,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -7844,6 +7860,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -8102,6 +8119,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -8204,6 +8222,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {
@@ -8306,6 +8325,7 @@
                 },
                 "maxResultTokens": {
                   "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
                   "type": "integer"
                 },
                 "maxTokens": {

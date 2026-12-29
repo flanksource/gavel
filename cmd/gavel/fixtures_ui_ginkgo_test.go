@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
+	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -175,6 +177,7 @@ var _ = Describe("fixtures UI command", func() {
 				Command: &fixtures.RerunBase{Cwd: dir},
 			})
 			opts.Context = context.Background()
+			opts.Dirs.Invocation, opts.Dirs.StateRoot = dir, dir
 			setTestUIRerun(opts, nil)
 		})
 
@@ -196,8 +199,36 @@ var _ = Describe("fixtures UI command", func() {
 			}
 		})
 
+		It("saves nested lint scope without replacing the fixture resume run", func() {
+			root := filepath.Join(dir, "nested")
+			Expect(os.Mkdir(root, 0700)).To(Succeed())
+			for _, args := range [][]string{{"init", "-q"}, {"-c", "user.email=t@example.com", "-c", "user.name=Dev", "commit", "--allow-empty", "-m", "initial"}} {
+				Expect(exec.Command("git", append([]string{"-C", root}, args...)...).Run()).To(Succeed())
+			}
+			file := filepath.Join(root, "input.json")
+			Expect(os.WriteFile(file, []byte("{}"), 0600)).To(Succeed())
+			uiServer.SetGitRoot(dir)
+			uiServer.SetResults([]parsers.Test{{Framework: parsers.Fixture, Name: "setup"}})
+			uiServer.SetSavedRun("run-fixture", "saved.json")
+			rec := rerun(`{"lint":true,"work_dir":` + quoteJSON(root) + `,"lint_files":["input.json"],"lint_linters":["json"]}`)
+			Expect(rec.Code).To(Equal(http.StatusAccepted), rec.Body.String())
+			Expect(uiServer.Snapshot().Metadata.SavedRun).To(Equal("run-fixture"))
+			paths, err := snapshots.LatestRuns(dir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(paths).To(HaveLen(1))
+			saved, err := snapshots.LoadRunFile(paths[0])
+			Expect(err).NotTo(HaveOccurred())
+			Expect(saved.Metadata.LintFiles).To(Equal([]string{file}))
+			Expect(saved.Metadata.Args["linters"]).To(ConsistOf("json"))
+			Expect(saved.Git.Root).To(Equal(root))
+			Expect(saved.Git.Start).NotTo(BeNil())
+			Expect(saved.Git.End).To(Equal(saved.Git.Start))
+		})
+
 		It("runs only the file it names", func() {
-			Expect(rerun(`{"fixture":` + quoteJSON(filepath.Join(dir, "two.fixture.yaml")) + `}`).Code).To(Equal(http.StatusAccepted))
+			rec := rerun(`{"fixture":` + quoteJSON(filepath.Join(dir, "two.fixture.yaml")) + `}`)
+			Expect(rec.Code).To(Equal(http.StatusAccepted), rec.Body.String())
+			Expect(uiServer.Snapshot().Metadata.SavedRun).NotTo(BeEmpty())
 			Eventually(func() bool { return uiServer.Snapshot().Status.Running }).WithTimeout(2 * time.Minute).Should(BeFalse())
 			Eventually(func() []string {
 				var files []string
