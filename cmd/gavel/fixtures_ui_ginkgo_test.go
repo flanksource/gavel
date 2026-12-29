@@ -199,6 +199,22 @@ var _ = Describe("fixtures UI command", func() {
 			}
 		})
 
+		It("publishes completed lint results and finishes the run when saving fails", func() {
+			Expect(os.WriteFile(filepath.Join(dir, ".gavel"), []byte("blocked"), 0600)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, "input.json"), []byte("{}"), 0600)).To(Succeed())
+			uiServer.SetSavedRun("run-previous", "saved.json")
+
+			rec := rerun(`{"lint":true,"lint_files":["input.json"],"lint_linters":["json"]}`)
+			Expect(rec.Code).To(Equal(http.StatusInternalServerError), rec.Body.String())
+			Expect(rec.Body.String()).To(ContainSubstring(".gavel"))
+			snapshot := uiServer.Snapshot()
+			Expect(snapshot.Status.Running).To(BeFalse())
+			Expect(snapshot.Metadata.Ended).NotTo(BeZero())
+			Expect(snapshot.Error).To(Equal(strings.TrimSpace(rec.Body.String())))
+			Expect(snapshot.Lint).To(ContainElement(And(HaveField("Linter", "json"), HaveField("Success", true))))
+			Expect(snapshot.Metadata.SavedRun).To(Equal("run-previous"))
+		})
+
 		It("saves nested lint scope without replacing the fixture resume run", func() {
 			root := filepath.Join(dir, "nested")
 			Expect(os.Mkdir(root, 0700)).To(Succeed())

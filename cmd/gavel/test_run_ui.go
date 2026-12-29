@@ -171,15 +171,15 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 				snap.Metadata.ExitCode = new(1)
 			}
 			_, saveErr := snapshots.SavePerRun(opts.Dirs.StateRoot, snap, rerunStarted, "lint")
-			if err != nil || saveErr != nil {
-				return errors.Join(err, saveErr)
-			}
-			if !slices.ContainsFunc(before.Tests, holdsFixture) {
+			err = errors.Join(err, saveErr)
+			if err != nil {
+				uiServer.SetRunError(err)
+			} else if !slices.ContainsFunc(before.Tests, holdsFixture) {
 				uiServer.SetSavedRun(snap.Metadata.SavedRun, snap.Metadata.SavedRunPath)
 			}
 			uiServer.SetLintResults(results)
 			uiServer.MarkDone()
-			return nil
+			return err
 		}
 		updates, streamed := testUIRerunUpdates()
 		rerunOpts := prepareRerunOptions(opts, req, fixture, updates)
