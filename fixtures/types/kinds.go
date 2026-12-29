@@ -8,6 +8,8 @@ import (
 
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/findings"
+	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/processruntime"
 	ghodss "github.com/ghodss/yaml"
 )
@@ -32,8 +34,9 @@ func (execKind) Icon() string { return "terminal" }
 func (execKind) Schema() json.RawMessage { return execSchema }
 
 // RawConfigKeys keeps goProfiles args unrendered: their `{{.path}}` is the
-// profile destination, known only once the command is about to run.
-func (execKind) RawConfigKeys() []string { return []string{"goProfiles"} }
+// profile destination, known only once the command is about to run. findings is
+// evaluated over the command's outputs.
+func (execKind) RawConfigKeys() []string { return []string{"goProfiles", "findings"} }
 
 func (k execKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {
 	return k.run(ctx, step)
@@ -96,6 +99,9 @@ func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		if test, err = cfg.apply(test); err != nil {
 			return fixtures.StepOutcome{}, fmt.Errorf("exec step %q: %w", step.Spec.ID, err)
 		}
+		if cfg.Findings != "" && step.Spec.Wait != nil {
+			return fixtures.StepOutcome{}, fmt.Errorf("exec step %q: findings cannot be combined with wait, which judges a later run: use retry", step.Spec.ID)
+		}
 	}
 	opts := step.Opts
 	if test.DeclaredTimeout() != nil {
@@ -114,10 +120,38 @@ func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		result := (&ExecFixture{Stdout: step.Stdout(), Stderr: step.Stderr()}).Run(ctx, test, opts)
 		outcome = fixtures.StepOutcome{Result: result, Outputs: execOutputs(result)}
 	}
+	if cfg.Findings != "" {
+		outcome.Result = applyFindings(step, cfg.Findings, outcome)
+	}
 	if cfg.Cleanup != "" {
 		outcome.Cleanup, outcome.Reconnects = execCleanup(step, cfg), true
 	}
 	return outcome, nil
+}
+
+// applyFindings evaluates the step's `findings:` once its command ran, whatever
+// its exit code. They explain a failed command, and never turn it into a pass.
+func applyFindings(step *fixtures.StepContext, expression string, outcome fixtures.StepOutcome) fixtures.FixtureResult {
+	result := outcome.Result
+	if result.Status == task.StatusERR {
+		return result
+	}
+	elements, err := findings.Evaluate(step, expression, outcome.Outputs)
+	if err == nil {
+		var violations []models.Violation
+		violations, err = findings.Violations(elements, findings.Options{Source: "exec", Rule: step.Spec.ID, WorkDir: step.WorkDir})
+		if err == nil {
+			err = findings.Record(outcome.Outputs, violations)
+			result = findings.Apply(result, violations)
+		}
+	}
+	switch {
+	case err != nil && result.Status == task.StatusFAIL:
+		result.Error += "; " + err.Error()
+	case err != nil:
+		return result.Errorf(err, "exec step %q", step.Spec.ID)
+	}
+	return result
 }
 
 // execStepConfig is a YAML/JSON exec step. `script` runs under bash -c (or
@@ -138,6 +172,8 @@ type execStepConfig struct {
 	Stdout   string              `json:"stdout,omitempty"`
 	Stderr   string              `json:"stderr,omitempty"`
 	Records  *execRecords        `json:"records,omitempty"`
+	// Findings is CEL over the command's outputs that returns a list of violation maps.
+	Findings string `json:"findings,omitempty"`
 
 	GoProfiles map[string]fixtures.GoProfileOutput `json:"goProfiles,omitempty"`
 }
@@ -228,6 +264,7 @@ var execSchema = json.RawMessage(`{
     "exitCode": {"type": "integer", "description": "Expected exit code (default 0)."},
     "stdout": {"type": "string", "description": "Expected stdout, or @file for a golden file."},
     "stderr": {"type": "string", "description": "Expected stderr, or @file for a golden file."},
+    "findings": {"type": "string", "minLength": 1, "description": "A CEL expression over the command's outputs (stdout, stderr, exitCode, json) returning a list of violation maps {severity, message, rule, code, locations}. Error findings fail the step; warning and info findings warn it. A command that fails its exit code still fails the step. Not available with wait."},
     "records": {
       "type": "object",
       "description": "Record stdout as NDJSON rows. Stderr keeps its live workflow commands and diagnostics.",

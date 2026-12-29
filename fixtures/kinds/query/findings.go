@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	captainapi "github.com/flanksource/captain/pkg/api"
-	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
-	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/fixtures/findings"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gomplate/v4"
 )
@@ -35,15 +33,6 @@ type rowMapper struct {
 	Message   string `json:"message"`
 	Code      string `json:"code,omitempty"`
 	Locations []any  `json:"locations,omitempty"`
-}
-
-// finding is the violation shape a findings element decodes from.
-type finding struct {
-	Severity  models.ViolationSeverity   `json:"severity"`
-	Rule      string                     `json:"rule,omitempty"`
-	Message   string                     `json:"message"`
-	Code      string                     `json:"code,omitempty"`
-	Locations []models.ViolationLocation `json:"locations,omitempty"`
 }
 
 func parseFindings(raw json.RawMessage) (*findingsSpec, error) {
@@ -78,45 +67,12 @@ func (f *findingsSpec) evaluate(step *fixtures.StepContext, outputs map[string]a
 	if f.mapper != nil {
 		elements, err = f.mapper.apply(step, outputs)
 	} else {
-		elements, err = evalFindingsExpression(f.expression, step.CELVars(outputs))
+		elements, err = findings.Evaluate(step, f.expression, outputs)
 	}
 	if err != nil {
 		return nil, err
 	}
-	violations := make([]models.Violation, 0, len(elements))
-	for i, element := range elements {
-		violation, err := decodeFinding(element, stepRule(step))
-		if err != nil {
-			return nil, fmt.Errorf("findings[%d]: %w", i, err)
-		}
-		violations = append(violations, violation)
-	}
-	linters.AssignFingerprints(&linters.LinterResult{Linter: findingsSource, WorkDir: step.WorkDir, Violations: violations})
-	return violations, nil
-}
-
-func evalFindingsExpression(expression string, vars map[string]any) ([]map[string]any, error) {
-	done := fixtures.WatchRecordedReads(vars, expression)
-	output, err := gomplate.RunExpression(vars, gomplate.Template{Expression: expression, CelEnvs: fixtures.ANSICelFunctions()})
-	err = errors.Join(err, done())
-	if err != nil {
-		return nil, fmt.Errorf("findings %s: %w", expression, err)
-	}
-	plain, err := fixtures.PlainValue(output)
-	if err != nil {
-		return nil, err
-	}
-	list, ok := plain.([]any)
-	if !ok {
-		return nil, fmt.Errorf("findings %s returned %T, want a list of maps", expression, plain)
-	}
-	elements := make([]map[string]any, len(list))
-	for i, item := range list {
-		if elements[i], ok = item.(map[string]any); !ok {
-			return nil, fmt.Errorf("findings[%d] is %T, want a map", i, item)
-		}
-	}
-	return elements, nil
+	return findings.Violations(elements, findings.Options{Source: findingsSource, Rule: stepRef(step), WorkDir: step.WorkDir})
 }
 
 // apply renders one violation map per row where When holds, over the rows of
@@ -214,96 +170,6 @@ func renderLeaves(value any, render func(string) (string, error)) (any, error) {
 		return out, nil
 	}
 	return value, nil
-}
-
-func decodeFinding(element map[string]any, defaultRule string) (models.Violation, error) {
-	raw, err := json.Marshal(element)
-	if err != nil {
-		return models.Violation{}, err
-	}
-	var f finding
-	if err := decodeStrict(raw, &f); err != nil {
-		return models.Violation{}, err
-	}
-	switch f.Severity {
-	case models.SeverityError, models.SeverityWarning, models.SeverityInfo:
-	default:
-		return models.Violation{}, fmt.Errorf("unknown severity %q: want error, warning or info", f.Severity)
-	}
-	if strings.TrimSpace(f.Message) == "" {
-		return models.Violation{}, errors.New("message is required")
-	}
-	for i, location := range f.Locations {
-		if err := location.Validate(); err != nil {
-			return models.Violation{}, fmt.Errorf("locations[%d]: %w", i, err)
-		}
-	}
-	return f.violation(defaultRule), nil
-}
-
-func (f finding) violation(defaultRule string) models.Violation {
-	rule := f.Rule
-	if rule == "" {
-		rule = defaultRule
-	}
-	v := models.Violation{
-		Severity: f.Severity, Message: models.StringPtr(f.Message), Source: findingsSource,
-		Rule: &models.Rule{Method: rule}, Locations: f.Locations,
-	}
-	if f.Code != "" {
-		v.Code = models.StringPtr(f.Code)
-	}
-	for _, location := range f.Locations {
-		if location.File != "" {
-			v.File, v.Line, v.Column, v.EndLine = location.File, location.Line, location.Column, location.EndLine
-			break
-		}
-	}
-	return v
-}
-
-func stepRule(step *fixtures.StepContext) string {
-	if step.Spec.ID != "" {
-		return step.Spec.ID
-	}
-	return stepName(step)
-}
-
-// maxFindingOutputs bounds the findings a step's report carries — as children
-// and under its `findings` output — whatever the number its rows produced.
-const maxFindingOutputs = 100
-
-// findingsResult is the step's result: each of the first maxFindingOutputs
-// violations a child, with a Summary over all of them past that, any error
-// failing the step and any warning or info warning it.
-func findingsResult(step *fixtures.StepContext, violations []models.Violation) fixtures.FixtureResult {
-	result := fixtures.FixtureResult{Name: stepName(step), Type: "query"}
-	var errorCount, warnCount, infoCount int
-	for i, v := range violations {
-		switch v.Severity {
-		case models.SeverityError:
-			errorCount++
-		case models.SeverityInfo:
-			infoCount++
-			warnCount++
-		default:
-			warnCount++
-		}
-		if i < maxFindingOutputs {
-			result.Children = append(result.Children, fixtures.ViolationNode(v))
-		}
-	}
-	if len(violations) > maxFindingOutputs {
-		result.Summary = &captainapi.VerifySummary{Total: len(violations), Failed: errorCount, Warned: warnCount - infoCount, Passed: infoCount}
-	}
-	result.Status = fixtures.FindingsStatus(errorCount, warnCount)
-	switch result.Status {
-	case task.StatusFAIL:
-		result.Error = fmt.Sprintf("%d error finding(s), %d other", errorCount, warnCount)
-	case task.StatusWarning:
-		result.Error = fmt.Sprintf("%d warning/info finding(s)", warnCount)
-	}
-	return result
 }
 
 func evalBool(expression string, vars map[string]any) (bool, error) {
