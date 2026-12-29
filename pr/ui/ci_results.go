@@ -49,6 +49,7 @@ func (c *CIResults) Handler() http.Handler {
 var ciRunID = regexp.MustCompile(`^run-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z(-\d+)?$`)
 
 func (c *CIResults) handleUpload(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Accept-Encoding", "gzip")
 	runID := r.PathValue("run")
 	if r.Method == http.MethodPut && !ciRunID.MatchString(runID) {
 		writeCIError(w, http.StatusBadRequest, fmt.Sprintf("%q is not a gavel run ID", runID))

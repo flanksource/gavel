@@ -133,7 +133,7 @@ func (r ciResultsRequest) do(ctx context.Context, client *http.Client) (int, htt
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
+	if err != nil && resp.StatusCode < http.StatusBadRequest {
 		return 0, nil, nil, temporaryUploadError{fmt.Errorf("upload the results: read the server's reply: %w", err)}
 	}
 	return resp.StatusCode, resp.Header, body, nil
