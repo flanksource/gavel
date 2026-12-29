@@ -128,9 +128,9 @@ func oauthLink(app *signInApp) string {
 // linkOAuth links app for ada, who hasn't signed in to it yet.
 func (f *agentSessionsFixture) linkOAuth(t *testing.T, app *signInApp) {
 	t.Helper()
-	status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), oauthLink(app))
+	status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: oauthLink(app)})
 	require.Equal(t, http.StatusOK, status, body)
-	status, body = f.browse(t, http.MethodPost, agentLinksRoute+"/approve?client="+agentAppID, f.approval(&app.agentApp, map[string]any{"mcpAuth": "oauth"}))
+	status, body = f.browse(t, agentTestRequest{method: http.MethodPost, path: agentLinksRoute + "/approve?client=" + agentAppID, body: f.approval(&app.agentApp, map[string]any{"mcpAuth": "oauth"})})
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Contains(t, body, `"mcpSignIn":"required"`)
 }
@@ -138,7 +138,7 @@ func (f *agentSessionsFixture) linkOAuth(t *testing.T, app *signInApp) {
 // begin starts ada's sign-in and returns its state, as the sign-in service gets it.
 func (f *agentSessionsFixture) begin(t *testing.T) string {
 	t.Helper()
-	status, body := f.browse(t, http.MethodPost, signInRoute+"?client="+agentAppID, "")
+	status, body := f.browse(t, agentTestRequest{method: http.MethodPost, path: signInRoute + "?client=" + agentAppID})
 	require.Equal(t, http.StatusOK, status, body)
 	var signIn agentSignIn
 	require.NoError(t, json.Unmarshal([]byte(body), &signIn))
@@ -155,7 +155,7 @@ func answerTo(state string) string {
 
 func (f *agentSessionsFixture) finish(t *testing.T, state string) (int, string) {
 	t.Helper()
-	return f.browse(t, http.MethodPost, signInRoute+"/finish", answerTo(state))
+	return f.browse(t, agentTestRequest{method: http.MethodPost, path: signInRoute + "/finish", body: answerTo(state)})
 }
 
 func (f *agentSessionsFixture) signIn(t *testing.T) {
@@ -188,7 +188,7 @@ func (f *agentSessionsFixture) expire(t *testing.T) {
 
 func (f *agentSessionsFixture) refusedTurn(t *testing.T, changes map[string]any) (int, string) {
 	t.Helper()
-	return f.call(t, http.MethodPost, agentTurnRoute, f.tokenOf(agentAppID), f.turnBody(changes))
+	return f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(changes)})
 }
 
 var withoutToken = map[string]any{"mcpToken": ""}
@@ -207,11 +207,11 @@ func TestAgentTurnsRunOnTheirUsersOwnSignIn(t *testing.T) {
 	assert.Contains(t, body, agentPublicURL+"/link-app?client="+agentAppID)
 	status, body = f.refusedTurn(t, nil)
 	assert.Equal(t, http.StatusBadRequest, status, "a token of the app's: %s", body)
-	_, body = f.call(t, http.MethodGet, agentLinkRoute, f.tokenOf(agentAppID), "")
+	_, body = f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodGet, path: agentLinkRoute})
 	assert.Contains(t, body, `"mcpAuth":"oauth","mcpSignedIn":false`)
 
 	f.signIn(t)
-	_, body = f.call(t, http.MethodGet, agentLinkRoute, f.tokenOf(agentAppID), "")
+	_, body = f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodGet, path: agentLinkRoute})
 	assert.Contains(t, body, `"mcpAuth":"oauth","mcpSignedIn":true`)
 	events := f.turn(t, agentAppID, withoutToken)
 	assert.Contains(t, events, agentEvent{Kind: api.EventToolResult, Text: "Cash for [redacted]", ToolCallID: "call-1", Success: true})
@@ -231,14 +231,14 @@ func TestAgentSignInBelongsToTheLinksUser(t *testing.T) {
 	state := f.begin(t)
 	ada := f.clerk.User
 	f.asGrace()
-	status, body := f.browse(t, http.MethodPost, signInRoute+"?client="+agentAppID, "")
+	status, body := f.browse(t, agentTestRequest{method: http.MethodPost, path: signInRoute + "?client=" + agentAppID})
 	assert.Equal(t, http.StatusNotFound, status, body)
 	status, body = f.finish(t, state)
 	assert.Equal(t, http.StatusNotFound, status, body)
 	assert.Contains(t, body, `"error":"sign_in_expired"`)
 	f.clerk.User = ada
 	for path, body := range map[string]string{signInRoute + "?client=" + agentAppID: "", signInRoute + "/finish": answerTo(state)} {
-		status, answer := f.browse(t, http.MethodPost, path, body, func(r *http.Request) {
+		status, answer := f.browse(t, agentTestRequest{method: http.MethodPost, path: path, body: body}, func(r *http.Request) {
 			r.Header.Del("Cookie")
 			r.Header.Set("Authorization", "Bearer "+f.tokenOf(agentAppID))
 		})
@@ -280,7 +280,7 @@ func TestAgentSignInRejectsAnEarlierApprovalDuringExchange(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("token exchange did not start")
 	}
-	status, _ := f.browse(t, http.MethodDelete, agentLinksRoute+"/app?client="+agentAppID, "")
+	status, _ := f.browse(t, agentTestRequest{method: http.MethodDelete, path: agentLinksRoute + "/app?client=" + agentAppID})
 	require.Equal(t, http.StatusNoContent, status)
 	f.linkOAuth(t, app)
 	next := f.begin(t)
@@ -298,7 +298,7 @@ func TestAgentSignInEndsWithTheLinkItWasFor(t *testing.T) {
 	app := newSignInApp(t)
 	f.linkOAuth(t, app)
 	state := f.begin(t)
-	status, _ := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(&app.agentApp))
+	status, _ := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(&app.agentApp)})
 	require.Equal(t, http.StatusOK, status)
 	status, _ = f.finish(t, state)
 	assert.Equal(t, http.StatusNotFound, status, "the app asked for another kind of link meanwhile")
@@ -309,14 +309,14 @@ func TestAgentSignInEndsWithTheLinkItWasFor(t *testing.T) {
 	require.NoError(t, (agentLinks{DB: f.db}).noSignIn(t.Context(), store.link, true))
 	_, after := f.adasGrant(t)
 	assert.Equal(t, before.AccessToken, after.AccessToken, "a delayed refusal must preserve the newer sign-in")
-	status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(&app.agentApp))
+	status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(&app.agentApp)})
 	require.Equal(t, http.StatusOK, status)
 	assert.Contains(t, body, `"status":"pending"`, "another mcpAuth needs approval again")
 	assert.Equal(t, []string{"refresh-secret-1"}, app.revoked)
 
 	f.linkOAuth(t, app)
 	f.signIn(t)
-	status, _ = f.browse(t, http.MethodDelete, agentLinksRoute+"/app?client="+agentAppID, "")
+	status, _ = f.browse(t, agentTestRequest{method: http.MethodDelete, path: agentLinksRoute + "/app?client=" + agentAppID})
 	require.Equal(t, http.StatusNoContent, status)
 	assert.Equal(t, []string{"refresh-secret-1", "refresh-secret-2"}, app.revoked, "unlinking revokes it")
 	var kept int64
@@ -345,7 +345,7 @@ func TestAgentSignInIsRenewedOnceForAllItsTurns(t *testing.T) {
 	var wait sync.WaitGroup
 	for range 2 {
 		wait.Go(func() {
-			resp := f.request(t, t.Context(), http.MethodPost, agentTurnRoute, f.tokenOf(agentAppID), f.turnBody(withoutToken))
+			resp := f.request(t, t.Context(), f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(withoutToken)})
 			_ = resp.Body.Close()
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 		})
@@ -366,7 +366,7 @@ func TestAgentSignInIsRenewedOnceForAllItsTurns(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, status)
 		assert.Contains(t, body, `"error":"mcp_sign_in_required"`)
 	}
-	_, body = f.browse(t, http.MethodGet, agentLinksRoute, "")
+	_, body = f.browse(t, agentTestRequest{method: http.MethodGet, path: agentLinksRoute})
 	assert.Contains(t, body, `"mcpSignIn":"required"`)
 }
 
@@ -395,10 +395,10 @@ func TestAgentSignInOfAnOpenServerIsNotNeeded(t *testing.T) {
 	open := newAgentApp(t, "accounts")
 	app.agentApp.url = open.url
 	f.linkOAuth(t, app)
-	status, body := f.browse(t, http.MethodPost, signInRoute+"?client="+agentAppID, "")
+	status, body := f.browse(t, agentTestRequest{method: http.MethodPost, path: signInRoute + "?client=" + agentAppID})
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `{"status":"not_needed"}`, body)
-	_, body = f.call(t, http.MethodGet, agentLinkRoute, f.tokenOf(agentAppID), "")
+	_, body = f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodGet, path: agentLinkRoute})
 	assert.Contains(t, body, `"mcpSignedIn":true`)
 	f.turn(t, agentAppID, withoutToken)
 	headers, _ := open.called()
@@ -407,7 +407,7 @@ func TestAgentSignInOfAnOpenServerIsNotNeeded(t *testing.T) {
 	open.refuse = true
 	status, body = f.refusedTurn(t, withoutToken)
 	assert.Equal(t, http.StatusForbidden, status, "it asks for a sign-in now: %s", body)
-	_, body = f.call(t, http.MethodGet, agentLinkRoute, f.tokenOf(agentAppID), "")
+	_, body = f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodGet, path: agentLinkRoute})
 	assert.Contains(t, body, `"mcpSignedIn":false`)
 }
 
@@ -421,7 +421,7 @@ func TestAgentSignInServiceMustBePublic(t *testing.T) {
 	} {
 		before := app.meta[name]
 		app.meta[name] = endpoint
-		status, body := f.browse(t, http.MethodPost, signInRoute+"?client="+agentAppID, "")
+		status, body := f.browse(t, agentTestRequest{method: http.MethodPost, path: signInRoute + "?client=" + agentAppID})
 		assert.Equal(t, http.StatusBadGateway, status, "%s: %s", name, body)
 		app.meta[name] = before
 	}

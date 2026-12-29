@@ -1,6 +1,8 @@
 // Tests approving an app that wants to run agents as the user: what the page says of it, that nothing
 // is approved for a place the user didn't pick, and what happens to a pop-up after the decision.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { queryKeys } from '../query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AppLink, LinkAppPage, LinkedAppsPanel, SignInCallbackPage } from './AppLinks';
 import { queryTestWrapper } from './todos/queryTestWrapper';
@@ -129,6 +131,18 @@ describe('LinkAppPage', () => {
 });
 
 describe('SignInCallbackPage', () => {
+  it('invalidates the linked app and the app list after sign-in', async () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.appLinks(), [oauth]);
+    client.setQueryData(queryKeys.appLink(oauth.clientId), oauth);
+    window.history.replaceState({}, '', '/link-app/callback?code=c&state=s');
+    render(<SignInCallbackPage />, { wrapper: queryTestWrapper(client) });
+    await screen.findByText(/You are signed in to the tools of/);
+    expect(client.getQueryState(queryKeys.appLinks())?.isInvalidated).toBe(true);
+    expect(client.getQueryState(queryKeys.appLink(oauth.clientId))?.isInvalidated).toBe(true);
+    window.history.replaceState({}, '', '/');
+  });
+
   it('hands the answer over once, with a fresh session, and takes it out of the address', async () => {
     Object.defineProperty(window, 'opener', { value: {}, configurable: true });
     const close = vi.spyOn(window, 'close').mockImplementation(() => {});

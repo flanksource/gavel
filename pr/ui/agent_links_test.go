@@ -32,9 +32,9 @@ const (
 
 // browse sends a request as the dashboard's page does for whoever is signed in to the fake Clerk,
 // unless change alters it.
-func (f *agentSessionsFixture) browse(t *testing.T, method, path, body string, change ...func(*http.Request)) (int, string) {
+func (f *agentSessionsFixture) browse(t *testing.T, input agentTestRequest, change ...func(*http.Request)) (int, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, f.url+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), input.method, f.url+input.path, strings.NewReader(input.body))
 	require.NoError(t, err)
 	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.clerk.SessionToken(agentPublicURL, time.Now().Add(time.Hour))})
 	req.Header.Set("Origin", agentPublicURL)
@@ -69,9 +69,9 @@ func (f *agentSessionsFixture) approval(app *agentApp, changes map[string]any) s
 // link links client for ada, as the app and she would.
 func (f *agentSessionsFixture) link(t *testing.T, client string, app *agentApp) {
 	t.Helper()
-	status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(client), linkBody(app))
+	status, body := f.call(t, f.tokenOf(client), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(app)})
 	require.Equal(t, http.StatusOK, status, body)
-	status, body = f.browse(t, http.MethodPost, agentLinksRoute+"/approve?client="+url.QueryEscape(client), f.approval(app, nil))
+	status, body = f.browse(t, agentTestRequest{method: http.MethodPost, path: agentLinksRoute + "/approve?client=" + url.QueryEscape(client), body: f.approval(app, nil)})
 	require.Equal(t, http.StatusOK, status, body)
 }
 
@@ -84,60 +84,60 @@ func TestAgentLinkIsApprovedByItsUserInTheBrowser(t *testing.T) {
 	f := newAgentSessionsFixture(t)
 	f.givePersonalKey(t)
 	token := f.tokenOf(agentAppID)
-	status, body := f.call(t, http.MethodGet, agentLinkRoute, token, "")
+	status, body := f.call(t, token, agentTestRequest{method: http.MethodGet, path: agentLinkRoute})
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Contains(t, body, `"error":"not_linked"`)
-	status, body = f.call(t, http.MethodPost, agentTurnRoute, token, f.turnBody(nil))
+	status, body = f.call(t, token, agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Contains(t, body, `"error":"not_linked"`)
 
 	page := agentPublicURL + "/link-app?client=" + agentAppID
 	pending := `{"status":"pending","organization":null,"workspace":null,"approvalURL":"` + page + `","personalKey":true,"personalKeyURL":"` + page + `","mcpAuth":"token","mcpSignedIn":false}`
-	status, body = f.call(t, http.MethodPut, agentLinkRoute, token, linkBody(f.app))
+	status, body = f.call(t, token, agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.app)})
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, pending, body)
-	status, body = f.call(t, http.MethodPost, agentTurnRoute, token, f.turnBody(nil))
+	status, body = f.call(t, token, agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Contains(t, body, `"error":"link_pending"`)
 
-	status, body = f.browse(t, http.MethodGet, agentLinksRoute+"/app?client="+agentAppID, "")
+	status, body = f.browse(t, agentTestRequest{method: http.MethodGet, path: agentLinksRoute + "/app?client=" + agentAppID})
 	require.Equal(t, http.StatusOK, status, body)
 	var view agentLinkView
 	require.NoError(t, json.Unmarshal([]byte(body), &view))
 	assert.Equal(t, []string{agentAppID, "Books", f.app.url, "pending"}, []string{view.ClientID, view.Name, view.MCPURL, view.Status})
 	assert.Equal(t, strings.TrimSuffix(strings.TrimPrefix(f.app.url, "http://"), "/mcp"), view.MCPHost)
-	status, body = f.browse(t, http.MethodGet, "/api/agent-links/workspaces?organization="+f.org.String(), "")
+	status, body = f.browse(t, agentTestRequest{method: http.MethodGet, path: "/api/agent-links/workspaces?organization=" + f.org.String()})
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `[{"id":"`+f.workspace+`","name":"app"}]`, body)
-	status, body = f.browse(t, http.MethodPost, agentLinksRoute+"/approve?client="+agentAppID, f.approval(f.app, nil))
+	status, body = f.browse(t, agentTestRequest{method: http.MethodPost, path: agentLinksRoute + "/approve?client=" + agentAppID, body: f.approval(f.app, nil)})
 	require.Equal(t, http.StatusOK, status, body)
 
 	approved := `{"status":"approved","organization":{"id":"` + f.org.String() + `","name":"Alpha"},"workspace":{"id":"` + f.workspace + `","name":"app"},"approvalURL":"` + page + `","personalKey":true,"personalKeyURL":"` + page + `","mcpAuth":"token","mcpSignedIn":false}`
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		status, body = f.call(t, method, agentLinkRoute, token, linkBody(f.app))
+		status, body = f.call(t, token, agentTestRequest{method: method, path: agentLinkRoute, body: linkBody(f.app)})
 		require.Equal(t, http.StatusOK, status, body)
 		assert.JSONEq(t, approved, body, "%s of the same link keeps it approved", method)
 	}
-	status, body = f.call(t, http.MethodPut, agentLinkRoute, token, encoded(map[string]any{"name": "Gavel", "mcpUrl": f.app.url}))
+	status, body = f.call(t, token, agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: encoded(map[string]any{"name": "Gavel", "mcpUrl": f.app.url})})
 	assert.Equal(t, http.StatusConflict, status)
 	assert.Contains(t, body, `"error":"name_fixed"`)
 
-	status, body = f.call(t, http.MethodPut, agentLinkRoute, token, linkBody(f.other))
+	status, body = f.call(t, token, agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.other)})
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, pending, body, "another MCP URL needs approval again")
-	status, _ = f.call(t, http.MethodPost, agentTurnRoute, token, f.turnBody(nil))
+	status, _ = f.call(t, token, agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 	assert.Equal(t, http.StatusForbidden, status)
 
-	status, _ = f.call(t, http.MethodDelete, agentLinkRoute, token, "")
+	status, _ = f.call(t, token, agentTestRequest{method: http.MethodDelete, path: agentLinkRoute})
 	assert.Equal(t, http.StatusNoContent, status)
-	status, _ = f.call(t, http.MethodGet, agentLinkRoute, token, "")
+	status, _ = f.call(t, token, agentTestRequest{method: http.MethodGet, path: agentLinkRoute})
 	assert.Equal(t, http.StatusNotFound, status)
 }
 
 func TestAgentAppCannotApproveItself(t *testing.T) {
 	f := newAgentSessionsFixture(t)
 	f.link(t, agentOtherAppID, f.other)
-	status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(f.app))
+	status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.app)})
 	require.Equal(t, http.StatusOK, status, body)
 	bearer := func(token string) func(*http.Request) {
 		return func(r *http.Request) {
@@ -155,17 +155,17 @@ func TestAgentAppCannotApproveItself(t *testing.T) {
 		"a page without its origin": func(r *http.Request) { r.Header.Del("Origin") },
 	}
 	f.auth.TrustAnyChromeExtension = true
-	for _, request := range []struct{ method, path, body string }{
-		{http.MethodPost, "/approve?client=" + agentAppID, f.approval(f.app, nil)},
-		{http.MethodDelete, "/app?client=" + agentOtherAppID, ""},
-		{http.MethodGet, "", ""}, {http.MethodGet, "/app?client=" + agentAppID, ""},
+	for _, request := range []agentTestRequest{
+		{http.MethodPost, agentLinksRoute + "/approve?client=" + agentAppID, f.approval(f.app, nil)},
+		{http.MethodDelete, agentLinksRoute + "/app?client=" + agentOtherAppID, ""},
+		{http.MethodGet, agentLinksRoute, ""}, {http.MethodGet, agentLinksRoute + "/app?client=" + agentAppID, ""},
 	} {
 		for name, change := range callers {
 			crossSite := strings.HasPrefix(name, "another") || strings.HasPrefix(name, "a Chrome") || strings.HasPrefix(name, "a page")
 			if request.method == http.MethodGet && crossSite {
 				continue // The browser keeps the answer from the other site.
 			}
-			status, body := f.browse(t, request.method, agentLinksRoute+request.path, request.body, change)
+			status, body := f.browse(t, request, change)
 			assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, status, "%s %s by %s: %s", request.method, request.path, name, body)
 			assert.NotContains(t, body, f.app.url)
 		}
@@ -177,7 +177,7 @@ func TestAgentAppCannotApproveItself(t *testing.T) {
 
 func TestAgentLinkApprovalNamesWhatItsUserSaw(t *testing.T) {
 	f := newAgentSessionsFixture(t)
-	status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(f.app))
+	status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.app)})
 	require.Equal(t, http.StatusOK, status, body)
 	outside := uuid.New()
 	require.NoError(t, f.db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, slug, name) VALUES (?, ?, 'org_out', 'out', 'Out')`, outside, f.clerk.URL).Error)
@@ -193,11 +193,11 @@ func TestAgentLinkApprovalNamesWhatItsUserSaw(t *testing.T) {
 		"an organization they aren't in": {map[string]any{"organization": outside}, http.StatusForbidden, "not_a_member"},
 		"another's repository":           {map[string]any{"workspace": "repo:" + uuid.NewString()}, http.StatusNotFound, "unknown_workspace"},
 	} {
-		status, body := f.browse(t, http.MethodPost, agentLinksRoute+"/approve?client="+agentAppID, f.approval(f.app, test.changes))
+		status, body := f.browse(t, agentTestRequest{method: http.MethodPost, path: agentLinksRoute + "/approve?client=" + agentAppID, body: f.approval(f.app, test.changes)})
 		assert.Equal(t, test.status, status, "%s: %s", name, body)
 		assert.Contains(t, body, `"error":"`+test.code+`"`, name)
 	}
-	status, _ = f.browse(t, http.MethodGet, "/api/agent-links/workspaces?organization="+outside.String(), "")
+	status, _ = f.browse(t, agentTestRequest{method: http.MethodGet, path: "/api/agent-links/workspaces?organization=" + outside.String()})
 	assert.Equal(t, http.StatusForbidden, status)
 }
 
@@ -206,19 +206,19 @@ func TestAgentLinksBelongToTheirUser(t *testing.T) {
 	f.link(t, agentAppID, f.app)
 	f.asGrace()
 	token := f.tokenFor("user_grace", agentAppID)
-	status, body := f.call(t, http.MethodGet, agentLinkRoute, token, "")
+	status, body := f.call(t, token, agentTestRequest{method: http.MethodGet, path: agentLinkRoute})
 	assert.Equal(t, http.StatusNotFound, status, body)
-	status, body = f.call(t, http.MethodPost, agentTurnRoute, token, f.turnBody(nil))
+	status, body = f.call(t, token, agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Contains(t, body, `"error":"not_linked"`)
-	status, body = f.browse(t, http.MethodGet, agentLinksRoute, "")
+	status, body = f.browse(t, agentTestRequest{method: http.MethodGet, path: agentLinksRoute})
 	require.Equal(t, http.StatusOK, status)
 	assert.JSONEq(t, `[]`, body)
 	for method, path := range map[string]string{http.MethodGet: "/app", http.MethodPost: "/approve"} {
-		status, body = f.browse(t, method, agentLinksRoute+path+"?client="+agentAppID, f.approval(f.app, nil))
+		status, body = f.browse(t, agentTestRequest{method: method, path: agentLinksRoute + path + "?client=" + agentAppID, body: f.approval(f.app, nil)})
 		assert.Equal(t, http.StatusNotFound, status, body)
 	}
-	status, _ = f.browse(t, http.MethodDelete, agentLinksRoute+"/app?client="+agentAppID, "")
+	status, _ = f.browse(t, agentTestRequest{method: http.MethodDelete, path: agentLinksRoute + "/app?client=" + agentAppID})
 	assert.Equal(t, http.StatusNoContent, status)
 	var owners []uuid.UUID
 	require.NoError(t, f.db.Raw(`SELECT user_id FROM agent_links`).Scan(&owners).Error)
@@ -231,14 +231,14 @@ func TestAgentSessionsRefuseWhatIsNoAppOfTheirs(t *testing.T) {
 		"no": "", "gavel login's": f.tokenOf(agentLoginClient), "a clientless": f.tokenOf(""), "a client named *": f.tokenOf("*"),
 		"a browser session's": f.clerk.SessionToken(agentPublicURL, time.Now().Add(time.Hour)),
 	} {
-		for _, request := range []struct{ method, path, body string }{{http.MethodPut, agentLinkRoute, linkBody(f.app)}, {http.MethodPost, agentTurnRoute, f.turnBody(nil)}} {
-			resp := f.request(t, t.Context(), request.method, request.path, token, request.body)
+		for _, request := range []agentTestRequest{{http.MethodPut, agentLinkRoute, linkBody(f.app)}, {http.MethodPost, agentTurnRoute, f.turnBody(nil)}} {
+			resp := f.request(t, t.Context(), token, request)
 			_ = resp.Body.Close()
 			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s token", name)
 			assert.Contains(t, resp.Header.Get("WWW-Authenticate"), `resource_metadata="`+agentPublicURL+agentMetadataRoute+`"`, name)
 		}
 	}
-	status, body := f.call(t, http.MethodGet, agentMetadataRoute, "", "")
+	status, body := f.call(t, "", agentTestRequest{method: http.MethodGet, path: agentMetadataRoute})
 	assert.Equal(t, http.StatusOK, status)
 	assert.JSONEq(t, `{"resource":"`+agentPublicURL+`/api/agent-sessions","authorization_servers":["`+f.clerk.URL+`"],"resource_name":"Gavel",
 		"scopes_supported":["openid","profile","email","offline_access"],"bearer_methods_supported":["header"]}`, body)
@@ -246,21 +246,21 @@ func TestAgentSessionsRefuseWhatIsNoAppOfTheirs(t *testing.T) {
 		"no name": {"mcpUrl": f.app.url}, "a hidden character": {"name": "Books\u202e", "mcpUrl": f.app.url}, "a long name": {"name": strings.Repeat("x", 81), "mcpUrl": f.app.url},
 		"a private address": {"name": "Books", "mcpUrl": "https://10.0.0.1/mcp"}, "an organization": {"name": "Books", "mcpUrl": f.app.url, "organization": f.org.String()},
 	} {
-		status, answer := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), encoded(body))
+		status, answer := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: encoded(body)})
 		assert.Equal(t, http.StatusBadRequest, status, "%s: %s", name, answer)
 	}
 	f.link(t, agentOtherAppID, f.app)
 	var pendingToken string
 	for range agentLinksPendingMax {
 		pendingToken = f.tokenOf(uuid.NewString())
-		status, body := f.call(t, http.MethodPut, agentLinkRoute, pendingToken, linkBody(f.app))
+		status, body := f.call(t, pendingToken, agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.app)})
 		require.Equal(t, http.StatusOK, status, body)
 	}
-	status, body = f.call(t, http.MethodPut, agentLinkRoute, pendingToken, linkBody(f.other))
+	status, body = f.call(t, pendingToken, agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.other)})
 	require.Equal(t, http.StatusOK, status, body)
-	status, body = f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(f.app))
+	status, body = f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.app)})
 	assert.Equal(t, http.StatusTooManyRequests, status, body)
-	status, body = f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentOtherAppID), linkBody(f.other))
+	status, body = f.call(t, f.tokenOf(agentOtherAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.other)})
 	assert.Equal(t, http.StatusTooManyRequests, status, body)
 
 	status, answer := hostedCall(t, f.base, http.MethodPost, agentTurnRoute, f.ada, "org:member", map[string]any{})
@@ -279,10 +279,10 @@ func TestAgentTurnsNeedMembershipOfTheLinkedOrganization(t *testing.T) {
 	f.givePersonalKey(t)
 	f.link(t, agentAppID, f.app)
 	require.NoError(t, f.db.Exec(`DELETE FROM org_memberships WHERE user_id = ?`, f.ada).Error)
-	status, body := f.call(t, http.MethodPost, agentTurnRoute, f.tokenOf(agentAppID), f.turnBody(nil))
+	status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 	assert.Equal(t, http.StatusForbidden, status, body)
 	assert.Contains(t, body, `"error":"not_a_member"`)
-	status, body = f.call(t, http.MethodGet, agentLinkRoute, f.tokenOf(agentAppID), "")
+	status, body = f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodGet, path: agentLinkRoute})
 	assert.Equal(t, http.StatusOK, status)
 	assert.Contains(t, body, `"organization":null,"workspace":null`)
 
@@ -321,25 +321,25 @@ func TestAgentTurnStopsWhenItsLinkIsRemovedOrChanged(t *testing.T) {
 		"retry after a committed URL change": func() {
 			_, _, err := (agentLinks{DB: f.db}).request(t.Context(), f.ada, agentAppID, agentLinkRequest{Name: "Books", MCPURL: f.other.url, MCPAuth: agentAuthToken})
 			require.NoError(t, err)
-			status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(f.other))
+			status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.other)})
 			require.Equal(t, http.StatusOK, status, body)
 		},
 		"retry after a committed move": func() {
 			require.NoError(t, f.db.Exec("UPDATE agent_links SET approved_at = clock_timestamp() WHERE client_id = ?", agentAppID).Error)
-			status, body := f.browse(t, http.MethodPost, agentLinksRoute+"/approve?client="+agentAppID, f.approval(f.app, nil))
+			status, body := f.browse(t, agentTestRequest{method: http.MethodPost, path: agentLinksRoute + "/approve?client=" + agentAppID, body: f.approval(f.app, nil)})
 			require.Equal(t, http.StatusOK, status, body)
 		},
 		"the user unlinks the app": func() {
-			status, body := f.browse(t, http.MethodDelete, agentLinksRoute+"/app?client="+agentAppID, "")
+			status, body := f.browse(t, agentTestRequest{method: http.MethodDelete, path: agentLinksRoute + "/app?client=" + agentAppID})
 			assert.Equal(t, http.StatusNoContent, status, body)
 		},
 		"the app changes its MCP URL": func() {
-			status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(f.other))
+			status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPut, path: agentLinkRoute, body: linkBody(f.other)})
 			assert.Equal(t, http.StatusOK, status, body)
 		},
 	} {
 		f.link(t, agentAppID, f.app)
-		resp := f.request(t, t.Context(), http.MethodPost, agentTurnRoute, f.tokenOf(agentAppID), f.turnBody(nil))
+		resp := f.request(t, t.Context(), f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 		require.Equal(t, http.StatusOK, resp.StatusCode, name)
 		lines := bufio.NewScanner(resp.Body)
 		for lines.Scan() && !strings.Contains(lines.Text(), "working") {
@@ -381,11 +381,11 @@ func TestAgentTurnsOfAUserAreLimited(t *testing.T) {
 	ctx, leave := context.WithCancel(t.Context())
 	defer leave()
 	for range agentTurnsPerUser {
-		resp := f.request(t, ctx, http.MethodPost, agentTurnRoute, f.tokenOf(agentAppID), f.turnBody(nil))
+		resp := f.request(t, ctx, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 	}
-	status, body := f.call(t, http.MethodPost, agentTurnRoute, f.tokenOf(agentAppID), f.turnBody(nil))
+	status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 	assert.Equal(t, http.StatusTooManyRequests, status)
 	assert.Contains(t, body, `"error":"too_many_turns"`)
 }

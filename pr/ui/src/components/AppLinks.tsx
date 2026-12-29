@@ -246,12 +246,16 @@ function CenteredPage({ children }: { children: ReactNode }) {
 // bar and the history, as it holds a code.
 export function SignInCallbackPage() {
   const { getToken } = useAuth();
+  const queryClient = useQueryClient();
   const sent = useRef(false);
   const finish = useMutation({
     mutationFn: async (query: string) => mutationJSON<AppLink>({
       url: '/api/agent-links/sign-in/finish', method: 'POST', token: (await getToken()) ?? undefined, body: { query }, context: 'finish the sign-in',
     }),
-    onSuccess: closePopup,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.appLinks() });
+      closePopup();
+    },
   });
   useEffect(() => {
     if (sent.current) return;

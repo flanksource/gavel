@@ -193,9 +193,13 @@ func (f *agentSessionsFixture) tokenFor(user, client string) string {
 	return f.clerk.SignWithType("at+jwt", jwt.MapClaims{"sub": user, "iss": f.clerk.URL, "client_id": client, "jti": uuid.NewString(), "exp": now.Add(time.Hour).Unix(), "iat": now.Unix()})
 }
 
-func (f *agentSessionsFixture) request(t *testing.T, ctx context.Context, method, path, token, body string) *http.Response {
+type agentTestRequest struct {
+	method, path, body string
+}
+
+func (f *agentSessionsFixture) request(t *testing.T, ctx context.Context, token string, input agentTestRequest) *http.Response {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, method, f.url+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, input.method, f.url+input.path, strings.NewReader(input.body))
 	require.NoError(t, err)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -205,9 +209,9 @@ func (f *agentSessionsFixture) request(t *testing.T, ctx context.Context, method
 	return resp
 }
 
-func (f *agentSessionsFixture) call(t *testing.T, method, path, token, body string) (int, string) {
+func (f *agentSessionsFixture) call(t *testing.T, token string, input agentTestRequest) (int, string) {
 	t.Helper()
-	resp := f.request(t, t.Context(), method, path, token, body)
+	resp := f.request(t, t.Context(), token, input)
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -226,7 +230,7 @@ func (f *agentSessionsFixture) turnBody(changes map[string]any) string {
 // turn runs a turn as ada through client, and returns its events.
 func (f *agentSessionsFixture) turn(t *testing.T, client string, changes map[string]any) []agentEvent {
 	t.Helper()
-	resp := f.request(t, t.Context(), http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(client), f.turnBody(changes))
+	resp := f.request(t, t.Context(), f.tokenOf(client), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(changes)})
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -277,7 +281,7 @@ func TestAgentTurnsAreCheckedBeforeTheyRun(t *testing.T) {
 	addModelKey(t, f.keys, f.org, "anthropic-api-key", modelKeysTestAPIKey)
 	refused := func(name, body string, wantStatus int, wantCode string) {
 		t.Helper()
-		status, answer := f.call(t, http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(agentAppID), body)
+		status, answer := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: body})
 		assert.Equal(t, wantStatus, status, "%s: %s", name, answer)
 		assert.Contains(t, answer, `"error":"`+wantCode+`"`, name)
 		assert.NotContains(t, answer, agentMCPToken, name)
@@ -311,7 +315,7 @@ func TestAgentTurnStreamsTheAgentAndItsAppsTools(t *testing.T) {
 	f.link(t, agentAppID, f.app)
 	f.givePersonalKey(t)
 	f.sandbox.run = answers
-	resp := f.request(t, t.Context(), http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(agentAppID), f.turnBody(map[string]any{"system": "You keep the books.", "maxCostUsd": 2}))
+	resp := f.request(t, t.Context(), f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(map[string]any{"system": "You keep the books.", "maxCostUsd": 2})})
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -394,7 +398,7 @@ func TestAgentTurnsResumeOnlyTheirOwnSessions(t *testing.T) {
 	f.link(t, agentOtherAppID, f.other)
 	f.turn(t, agentAppID, nil)
 	resume := map[string]any{"sessionId": sandboxSessionID}
-	status, body := f.call(t, http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(agentOtherAppID), f.turnBody(resume))
+	status, body := f.call(t, f.tokenOf(agentOtherAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(resume)})
 	assert.Equal(t, http.StatusNotFound, status, "another app's token: %s", body)
 	for _, field := range []string{"initiator", "orgId", "clientId", "workspace"} {
 		var was string
@@ -403,7 +407,7 @@ func TestAgentTurnsResumeOnlyTheirOwnSessions(t *testing.T) {
 			require.NoError(t, f.db.Exec(`UPDATE captain_prompt_runs SET metadata = metadata || jsonb_build_object(?::text, ?::text)`, field, value).Error)
 		}
 		set("someone else's")
-		status, body := f.call(t, http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(agentAppID), f.turnBody(resume))
+		status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(resume)})
 		assert.Equal(t, http.StatusNotFound, status, "%s: %s", field, body)
 		assert.Contains(t, body, `"error":"unknown_session"`, field)
 		set(was)
@@ -416,7 +420,7 @@ func TestAgentTurnsResumeOnlyTheirOwnSessions(t *testing.T) {
 	assert.Contains(t, f.sandbox.handed[1], "-workspace-src/"+sandboxSessionID+".jsonl", "the environment starts with the session's transcript")
 
 	require.NoError(t, safefs.SafeRemove(TranscriptsDir(f.dataDir), safefs.RemoveContext{AllowedRoot: f.dataDir}))
-	status, body = f.call(t, http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(agentAppID), f.turnBody(resume))
+	status, body = f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(resume)})
 	assert.Equal(t, http.StatusConflict, status, body)
 	assert.Contains(t, body, `"error":"session_expired"`)
 }
@@ -490,14 +494,14 @@ func TestAgentTurnStopsWhenItsClientLeaves(t *testing.T) {
 		return promptrun.Result{}, ctx.Err()
 	}
 	ctx, leave := context.WithCancel(t.Context())
-	resp := f.request(t, ctx, http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(agentAppID), f.turnBody(nil))
+	resp := f.request(t, ctx, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(nil)})
 	defer resp.Body.Close()
 	lines := bufio.NewScanner(resp.Body)
 	for lines.Scan() && !strings.Contains(lines.Text(), "working") {
 	}
 	require.NoError(t, lines.Err(), "events arrive while the run works")
 
-	status, body := f.call(t, http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(agentAppID), f.turnBody(map[string]any{"sessionId": sandboxSessionID}))
+	status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(map[string]any{"sessionId": sandboxSessionID})})
 	assert.Equal(t, http.StatusConflict, status, "its transcript isn't kept yet: %s", body)
 
 	leave()
