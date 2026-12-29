@@ -11,6 +11,7 @@ import (
 	captools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/aichat"
 	clickyaichat "github.com/flanksource/clicky/aichat"
+	"github.com/flanksource/clicky/celscript"
 	"github.com/flanksource/clicky/mcp"
 	"github.com/flanksource/clicky/rpc"
 	ui "github.com/flanksource/gavel/pr/ui"
@@ -50,7 +51,8 @@ func newGavelToolCatalog(root *cobra.Command, workingDirRoot string) (*gavelTool
 		return nil, err
 	}
 	provider, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{
-		Root: root,
+		Root:    root,
+		Scripts: celscript.New(celscript.Options{}),
 		Filter: func(info captools.ToolInfo) bool {
 			return info.Operation != nil && !matchesAny(excluded, info.Operation.Name)
 		},

@@ -1,0 +1,30 @@
+{
+  "mode": "submit",
+  "worktree": "/path/to/checkout",
+  "base": "origin/main",
+  "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "goal": "Retry imports without duplicating records.",
+  "requirements": [
+    "Preserve existing records"
+  ],
+  "commits": [
+    {
+      "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "message": "fix: make retries idempotent"
+    }
+  ],
+  "summary": "Check the import key before insertion.",
+  "verification": [
+    {
+      "kind": "test",
+      "command": "gavel test ./import",
+      "result": "passed"
+    },
+    {
+      "kind": "lint",
+      "command": "gavel lint ./import",
+      "result": "passed"
+    }
+  ]
+}

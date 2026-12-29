@@ -18,11 +18,13 @@ import (
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
 )
 
 type testCommandRun struct {
 	check       *checks.Run
+	revision    *testui.Revision
 	opts        testrunner.RunOptions
 	started     time.Time
 	stop        context.Context
@@ -84,7 +86,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	if err := resolveTestRunSelection(&opts); err != nil {
 		return nil, err
 	}
-	run := testCommandRun{opts: opts, started: time.Now().UTC(), stop: stop, resultPipe: resultPipe, detach: detach}
+	run := testCommandRun{revision: snapshots.CaptureScope(context.Background(), opts.WorkDir, opts.StartingPaths), opts: opts, started: time.Now().UTC(), stop: stop, resultPipe: resultPipe, detach: detach}
 	gitInfo := snapshots.GitInfo(opts.WorkDir)
 	if err := run.startTrace(diagnostics); err != nil {
 		return nil, err

@@ -78,7 +78,7 @@ func worktreeActions() []entity.EntityAction {
 				return runRebase(ctx, id, branchrebase.Options{Action: step, Operation: opts.Operation, Resolved: opts.Resolved})
 			}).WithShort(step+" a recoverable worktree rebase").WithMethod("POST").WithToolHints(writes))
 	}
-	return append(actions, worktreeRunActions()...)
+	return append(append(actions, worktreeRunActions()...), evidenceActions()...)
 }
 
 func commitWorktree(ctx context.Context, id string, opts CommitOptions) (*commitpkg.Result, error) {

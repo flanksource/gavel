@@ -162,8 +162,8 @@ func saveFixtureRun(run finishedRun, runner *fixtures.Runner, tree *fixtures.Fix
 	if run.Tests, err = testrunner.FixtureRunTests(runner, tree, run.Opts.WorkDir); err != nil {
 		return fmt.Errorf("save the fixture run: %w", err)
 	}
-	saveFinishedRun(run)
-	return nil
+	_, err = saveFinishedRun(run)
+	return err
 }
 
 func init() {

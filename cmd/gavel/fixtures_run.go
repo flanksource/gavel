@@ -18,6 +18,7 @@ import (
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/flanksource/gavel/pageruntime/pageexport"
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/verify"
 	"github.com/flanksource/gavel/workspace"
 	"github.com/samber/lo"
@@ -193,10 +194,11 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	}
 	clickytask.SetLiveRenderer(fixtureLiveRenderer{})
 	defer clickytask.SetLiveRenderer(nil)
+	revision := snapshots.CaptureRevision(cmd.Context(), runOpts.WorkDir)
 	tree, runErr := runner.Run()
 	runErr = errors.Join(runErr, reporter.Stop())
 	if tree != nil {
-		if err := saveFixtureRun(finishedRun{Opts: runOpts, Started: started, Err: runErr}, runner, tree); err != nil {
+		if err := saveFixtureRun(finishedRun{Revision: revision, Opts: runOpts, Started: started, Err: runErr}, runner, tree); err != nil {
 			runErr = errors.Join(runErr, err)
 		}
 		if runner.BenchmarkReport() != nil && strings.EqualFold(runnerOpts.Format, "json") {

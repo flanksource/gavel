@@ -29,7 +29,7 @@ var _ = Describe("Standalone lint output", func() {
 		Expect(finishLintUIRun(srv, func(snap *testui.Snapshot) error {
 			saved = snap
 			return nil
-		}, nil, nil)).To(Succeed())
+		}, lintAttempt{})).To(Succeed())
 		run, err := testui.TraceRunOf(saved.Metadata)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(run).To(Equal(&testui.TraceRun{RunID: trace.runID(), WorkDir: stateRoot}))

@@ -242,21 +242,22 @@ type SourceFile struct {
 
 // LinterResult represents the result of running a linter
 type LinterResult struct {
-	Linter       string             `json:"linter"`
-	WorkDir      string             `json:"work_dir,omitempty"`
-	Command      string             `json:"command,omitempty"` // resolved executable name, e.g. "eslint"
-	Args         []string           `json:"args,omitempty"`    // argv without the command name
-	Success      bool               `json:"success"`
-	Skipped      bool               `json:"skipped,omitempty"`
-	TimedOut     bool               `json:"timed_out,omitempty"`
-	Duration     time.Duration      `json:"duration"`
-	Violations   []models.Violation `json:"violations"`
-	RawOutput    string             `json:"raw_output,omitempty"`
-	Error        string             `json:"error,omitempty"`
-	Debounced    bool               `json:"debounced,omitempty"`
-	DebounceUsed time.Duration      `json:"debounce_used,omitempty"`
-	FileCount    int                `json:"file_count,omitempty"`
-	RuleCount    int                `json:"rule_count,omitempty"`
+	BaselineViolations []models.Violation `json:"baseline_violations,omitempty"`
+	Linter             string             `json:"linter"`
+	WorkDir            string             `json:"work_dir,omitempty"`
+	Command            string             `json:"command,omitempty"` // resolved executable name, e.g. "eslint"
+	Args               []string           `json:"args,omitempty"`    // argv without the command name
+	Success            bool               `json:"success"`
+	Skipped            bool               `json:"skipped,omitempty"`
+	TimedOut           bool               `json:"timed_out,omitempty"`
+	Duration           time.Duration      `json:"duration"`
+	Violations         []models.Violation `json:"violations"`
+	RawOutput          string             `json:"raw_output,omitempty"`
+	Error              string             `json:"error,omitempty"`
+	Debounced          bool               `json:"debounced,omitempty"`
+	DebounceUsed       time.Duration      `json:"debounce_used,omitempty"`
+	FileCount          int                `json:"file_count,omitempty"`
+	RuleCount          int                `json:"rule_count,omitempty"`
 	// Sources maps a violation's File to where it can be read when it is not
 	// a file under WorkDir: a linter over database rows or other virtual
 	// sources names each with its content and a URL to browse it.

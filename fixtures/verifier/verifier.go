@@ -21,6 +21,7 @@ import (
 
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/verify"
 
 	// Registers every fixture step kind the documents dispatch to (exec, test,
@@ -133,6 +134,7 @@ func (v *Verifier) Verify(ctx context.Context, cwd string, changed []string) (ca
 	if err != nil {
 		return capverify.Verdict{}, err
 	}
+	start := snapshots.CaptureRevision(ctx, cwd)
 	results, snapshot, runErr := fixtures.RunNodes(v.progressContext(ctx), tree.Children,
 		fixtures.RunOptions{WorkDir: cwd, Spec: v.Spec, ResolveSpec: v.ResolveSpec, Changed: changed, ProcessRuntime: runtime, ExecutablePath: executable, Args: runtimeArgs})
 	if runErr != nil {
@@ -151,6 +153,9 @@ func (v *Verifier) Verify(ctx context.Context, cwd string, changed []string) (ca
 	}
 
 	report := Report(results, snapshot)
+	if end := snapshots.CaptureRevision(ctx, cwd); start != nil && end != nil {
+		report.Revision = &api.VerifyRevision{StartSHA: start.SHA, EndSHA: end.SHA, StartTree: start.Tree, EndTree: end.Tree, HeadTree: start.HeadTree}
+	}
 	if err := v.retry.applyRetry(&report); err != nil {
 		return capverify.Verdict{}, err
 	}

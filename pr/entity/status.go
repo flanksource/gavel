@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
+	"github.com/flanksource/gavel/pr/readiness"
 	"github.com/flanksource/gavel/prwatch"
 )
 
@@ -35,6 +36,7 @@ func (StatusOptions) ClickyActionFlags() {}
 // everything the call asked about: checks, jobs, gavel results and mergeability, plus review
 // threads with --whole-pr or --comments.
 type Status struct {
+	Readiness *readiness.Status `json:"readiness,omitempty"`
 	*prwatch.PRWatchResult
 	ExitCode int `json:"exitCode"`
 }
@@ -106,7 +108,12 @@ func (d Deps) status(ctx context.Context, id string, opts StatusOptions) (*Statu
 	if opts.Logs && !result.HasRunNeedingLogs() {
 		logger.Infof("--logs had no effect: no failed, timed out or cancelled jobs found")
 	}
-	return &Status{PRWatchResult: result, ExitCode: code}, nil
+	status := &Status{PRWatchResult: result, ExitCode: code}
+	if opts.WholePR && result != nil && result.PR != nil {
+		assessment := readiness.Evaluate(readiness.Input{Snapshot: &model.StatusSnapshot{PR: result.PR, Runs: result.Runs}, Expected: head})
+		status.Readiness = &assessment
+	}
+	return status, nil
 }
 
 // validateStatus refuses the options the target's kind cannot honour.

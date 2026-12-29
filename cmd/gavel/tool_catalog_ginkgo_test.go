@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/flanksource/captain/pkg/aichat"
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/mcp"
 	"github.com/flanksource/clicky/rpc"
@@ -209,6 +210,7 @@ var _ = Describe("gavel tool catalog", func() {
 	It("publishes every worktree and branch operation exactly once in the catalog, gavel mcp and /api/v1's OpenAPI", func() {
 		want := []string{
 			"git_worktree", "git_worktree_get", "git_worktree_commit", "git_worktree_push", "git_worktree_test", "git_worktree_lint",
+			"git_worktree_compare", "git_worktree_test-history", "git_worktree_lint-history", "git_worktree_verify-history",
 			"git_worktree_rebase-start", "git_worktree_rebase-continue", "git_worktree_rebase-check", "git_worktree_rebase-finish", "git_worktree_rebase-abort",
 			"git_branch", "git_branch_get", "git_branch_delete-plan", "git_branch_delete", "git_branch_merge", "git_branch_rebase",
 		}
@@ -277,8 +279,10 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		set, err := probeCatalog.ToolSet(workspace.With(GinkgoT().Context(), serverDirs))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(set.Definitions).To(HaveLen(1))
-		probe := set.Definitions[0].Handler
+		Expect(toolNames(set)).To(ConsistOf("probe", "celscript_help", "celscript_eval"))
+		var definition api.ToolDefinition
+		Expect(set.Definitions).To(ContainElement(HaveField("Name", "probe"), &definition))
+		probe := definition.Handler
 
 		const calls = 16
 		results := make([]any, calls)

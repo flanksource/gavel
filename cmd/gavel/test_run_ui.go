@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -139,6 +141,7 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 			return err
 		}
 		rerunStarted := time.Now().UTC()
+		revision := snapshots.CaptureRevision(opts.Context, opts.WorkDir)
 		clicky.ClearGlobalTasks()
 		rerunCtx, cancelRerun := newStopContext(opts.Context, opts.Timeout)
 		defer cancelRerun()
@@ -159,9 +162,11 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 				OutputTee: output.StdoutWriter(),
 				Prepare:   opts.Prepare,
 			}, req)
-			if err != nil {
-				return err
+			snap, saveErr := saveFinishedRun(finishedRun{Revision: revision, Opts: opts, Lint: results, Started: rerunStarted, Trace: trace, Err: err})
+			if err != nil || saveErr != nil {
+				return errors.Join(err, saveErr)
 			}
+			uiServer.SetSavedRun(snap.Metadata.SavedRun, snap.Metadata.SavedRunPath)
 			uiServer.SetLintResults(results)
 			uiServer.MarkDone()
 			return nil
@@ -184,7 +189,11 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 		if merge.WholePackages && len(tests) > 0 {
 			uiServer.ClearCompletedPackageInterruptions(tests, merge.WorkDir)
 		}
-		uiServer.SetSavedRun(saveFixtureRerun(before.Tests, finishedRun{Opts: rerunOpts, Tests: tests, Started: rerunStarted, Trace: trace, Err: err}, merge))
+		meta, saveErr := saveRerun(before.Tests, finishedRun{Revision: revision, Opts: rerunOpts, Tests: tests, Started: rerunStarted, Trace: trace, Err: err}, merge)
+		if saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		uiServer.SetSavedRun(meta.SavedRun, meta.SavedRunPath)
 		return err
 	})
 }

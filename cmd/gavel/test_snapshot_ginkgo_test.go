@@ -28,7 +28,7 @@ var _ = Describe("persisting a completed run", func() {
 		opts := testrunner.RunOptions{WorkDir: workDir, Dirs: workspace.Dirs{Invocation: workDir, StateRoot: workDir}}
 		snapshot := buildTestSnapshot(opts, []parsers.Test{failing}, nil, time.Now().UTC(), time.Now().UTC(), nil)
 
-		persistRunSnapshot(workDir, &snapshot, snapshot.Metadata.Started)
+		Expect(persistRunSnapshot(workDir, &snapshot, snapshot.Metadata.Started)).To(Succeed())
 
 		last, err := snapshots.ResolveLast(workDir)
 		Expect(err).ToNot(HaveOccurred())
@@ -50,11 +50,12 @@ var _ = Describe("saving a run the runner failed", func() {
 		completed := parsers.Test{Framework: parsers.GoTest, PackagePath: "./pkg/foo", Name: "TestFoo", Passed: true}
 		runErr := errors.New("test execution failed: read the process samples of pid 3916: session ended")
 
-		saved := saveFinishedRun(finishedRun{
+		saved, saveErr := saveFinishedRun(finishedRun{
 			Opts: testrunner.RunOptions{WorkDir: workDir, Dirs: workspace.Dirs{Invocation: workDir, StateRoot: workDir}}, Tests: []parsers.Test{completed},
 			Started: started, Err: runErr,
 		})
 
+		Expect(saveErr).NotTo(HaveOccurred())
 		paths, err := snapshots.LatestRuns(workDir)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(paths).To(HaveLen(1))
@@ -81,20 +82,26 @@ var _ = Describe("saving a UI rerun", func() {
 	It("keeps the fixtures the rerun left out, so a step of any of them can be resumed", func() {
 		before := []parsers.Test{step("a.fixture.yaml", "a"), step("b.fixture.yaml", "b")}
 
-		id, path := saveFixtureRerun(before, finishedRun{Opts: opts, Tests: []parsers.Test{step("b.fixture.yaml", "b")}, Started: time.Now()}, testui.RerunMergeOptions{})
+		savedMeta, saveErr := saveRerun(before, finishedRun{Opts: opts, Tests: []parsers.Test{step("b.fixture.yaml", "b")}, Started: time.Now()}, testui.RerunMergeOptions{})
 
+		Expect(saveErr).NotTo(HaveOccurred())
+		id, path := savedMeta.SavedRun, savedMeta.SavedRunPath
 		saved, err := snapshots.LoadRun(opts.WorkDir, id)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(saved.Tests).To(HaveExactElements(HaveField("File", "a.fixture.yaml"), HaveField("File", "b.fixture.yaml")))
 		Expect(path).To(Equal(filepath.Join(opts.WorkDir, snapshots.Dir, id+".json")))
 		Expect(path).To(BeAnExistingFile())
+		Expect(saved.Tests[0].Inherited).To(BeTrue())
+		Expect(saved.Tests[1].Inherited).To(BeFalse())
 	})
 
-	It("saves nothing for a run without fixtures", func() {
+	It("records only the fresh tests for a non-fixture rerun", func() {
 		tests := []parsers.Test{{Framework: parsers.GoTest, Name: "TestFoo", Passed: true}}
 
-		id, path := saveFixtureRerun(tests, finishedRun{Opts: opts, Tests: tests, Started: time.Now()}, testui.RerunMergeOptions{})
-		Expect([]string{id, path}).To(Equal([]string{"", ""}))
-		Expect(snapshots.ListRuns(opts.WorkDir, snapshots.ListRunsOptions{})).To(BeEmpty())
+		meta, err := saveRerun(nil, finishedRun{Opts: opts, Tests: tests, Started: time.Now()}, testui.RerunMergeOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		saved, err := snapshots.LoadRun(opts.WorkDir, meta.SavedRun)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved.Tests).To(Equal(tests))
 	})
 })

@@ -22,6 +22,7 @@ import (
 // snapshot: one the runner returned an error for, with what completed, a
 // terminal fixtures run, or a UI rerun.
 type finishedRun struct {
+	Revision    *testui.Revision
 	Opts        testrunner.RunOptions
 	Tests       []parsers.Test
 	Lint        []*linters.LinterResult
@@ -34,7 +35,7 @@ type finishedRun struct {
 
 // saveFinishedRun writes run's per-run snapshot, carrying its error and exit
 // code 1 when it has one, and returns it.
-func saveFinishedRun(run finishedRun) testui.Snapshot {
+func saveFinishedRun(run finishedRun) (testui.Snapshot, error) {
 	snapshot := buildTestSnapshot(run.Opts, run.Tests, run.Lint, run.Started, time.Now().UTC(), run.Trace)
 	run.Offload.attachRemoteRuns(&snapshot)
 	snapshot.Performance = run.Performance
@@ -43,26 +44,33 @@ func saveFinishedRun(run finishedRun) testui.Snapshot {
 	}
 	if run.Err != nil {
 		snapshot.Error = run.Err.Error()
-		failed := 1
-		snapshot.Metadata.ExitCode = &failed
+
 	}
-	persistPerRunSnapshot(run.Opts.Dirs.StateRoot, &snapshot, run.Started)
-	return snapshot
+	code := 0
+	if run.Err != nil || linters.HasFailures(run.Lint) || parsers.Tests(run.Tests).Sum().Failed > 0 {
+		code = 1
+	}
+	snapshots.RecordRevision(&snapshot, run.Revision, code)
+	_, err := snapshots.SavePerRun(run.Opts.Dirs.StateRoot, &snapshot, run.Started, "")
+	return snapshot, err
 }
 
-// saveFixtureRerun saves a UI rerun as the run on screen, before with the
-// rerun's tests over it, so any fixture step of it can be resumed. It returns
-// the saved run's id, empty for a run without fixtures.
-// saveFixtureRerun saves a fixture rerun merged over the run it resumed,
-// returning the id and location it was saved under; both are empty when the
-// rerun holds no fixture.
-func saveFixtureRerun(before []parsers.Test, run finishedRun, merge testui.RerunMergeOptions) (runID, path string) {
-	run.Tests = testui.MergeRerunTests(before, run.Tests, merge)
-	if !slices.ContainsFunc(run.Tests, holdsFixture) {
-		return "", ""
+// Fixture resume needs the entire tree, including results inherited from the previous run.
+func saveRerun(before []parsers.Test, run finishedRun, merge testui.RerunMergeOptions) (*testui.SnapshotMetadata, error) {
+	if slices.ContainsFunc(run.Tests, holdsFixture) || slices.ContainsFunc(before, holdsFixture) {
+		run.Tests = testui.MergeRerunTests(inheritedTests(before), run.Tests, merge)
 	}
-	meta := saveFinishedRun(run).Metadata
-	return meta.SavedRun, meta.SavedRunPath
+	snap, err := saveFinishedRun(run)
+	return snap.Metadata, err
+}
+
+func inheritedTests(tests []parsers.Test) []parsers.Test {
+	out := slices.Clone(tests)
+	for i := range out {
+		out[i].Inherited = true
+		out[i].Children = inheritedTests(out[i].Children)
+	}
+	return out
 }
 
 func holdsFixture(test parsers.Test) bool {
@@ -72,13 +80,19 @@ func holdsFixture(test parsers.Test) bool {
 // persistRunSnapshot writes a completed run as both the per-run timestamped
 // snapshot and the sha-keyed snapshot (refreshing last.json, which a bare
 // --failed resolves).
-func persistRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started time.Time) {
-	persistPerRunSnapshot(stateRoot, snapshot, started)
+func persistRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started time.Time) error {
+	if _, err := snapshots.SavePerRun(stateRoot, snapshot, started, ""); err != nil {
+		return fmt.Errorf("record test execution: %w", err)
+	}
+	if snapshot.Git == nil || snapshot.Git.SHA == "" {
+		return nil
+	}
 	if path, err := snapshots.Save(stateRoot, snapshot); err != nil {
-		logger.Warnf("persist snapshot: %v", err)
+		return fmt.Errorf("persist snapshot: %w", err)
 	} else {
 		logger.V(1).Infof("wrote snapshot to %s", path)
 	}
+	return nil
 }
 
 // emitResult writes snap zstd-compressed to the --result-fd pipe and closes
@@ -120,14 +134,6 @@ func emitFailure(pipe *os.File, snap *testui.Snapshot, srv *testui.Server, err e
 		return errors.Join(err, writeErr)
 	}
 	return reportedError{err}
-}
-
-func persistPerRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started time.Time) {
-	if path, err := snapshots.SavePerRun(stateRoot, snapshot, started, ""); err != nil {
-		logger.Warnf("persist per-run snapshot: %v", err)
-	} else {
-		logger.V(1).Infof("wrote per-run snapshot to %s", path)
-	}
 }
 
 func buildTestSnapshot(
@@ -175,6 +181,9 @@ func installTimeoutDiagnosticsHook(reporter *runDiagnosticsReporter) {
 
 func snapshotArgs(opts testrunner.RunOptions) map[string]any {
 	args := map[string]any{
+		"frameworks":     opts.Frameworks,
+		"failed":         opts.Failed,
+		"baseline":       opts.Baseline,
 		"starting_paths": append([]string(nil), opts.StartingPaths...),
 		"extra_args":     append([]string(nil), opts.ExtraArgs...),
 		"tags":           append([]string(nil), opts.Tags...),
