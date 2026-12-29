@@ -158,6 +158,36 @@ var _ = Describe("SSH runner proxy", func() {
 		Entry("no execution", "never-ran", false),
 	)
 
+	It("runs a command in a temporary workspace with the client's input, verified key and exit code", func() {
+		sha := strings.Repeat("a", 40)
+		ref := remote.OffloadRefPrefix + "snapshot"
+		stdout, stderr, code := fixture.runRaw(proxyCommand, `{"Op":"run","Repo":"acme/app","Ref":"`+ref+`","SHA":"`+sha+`","Argv":["go","test","./..."],"Env":{"FOO":"bar"},"Fingerprint":"spoofed"}`+"\ncommand input")
+		Expect([]any{stdout, stderr, code}).To(Equal([]any{"command output", "", 5}))
+		Expect(nextRequest()).To(Equal(recordedProxyRequest{
+			Op: "run", Fingerprint: clientFingerprint, Repo: repo, Ref: ref, SHA: sha,
+			Argv: []string{"go", "test", "./..."}, Env: map[string]string{"FOO": "bar"}, stdin: "command input",
+		}))
+	})
+
+	It("accepts the run header of a client that sends no environment", func() {
+		_, stderr, code := fixture.runRaw(proxyCommand, `{"Op":"run","Repo":"acme/app","Ref":"refs/gavel/offload/a","SHA":"abc","Argv":["true"],"Env":null}`+"\n")
+		Expect([]any{stderr, code}).To(Equal([]any{"", 5}))
+		Expect(nextRequest().Argv).To(Equal([]string{"true"}))
+	})
+
+	DescribeTable("forwards template operations with the verified key", func(op string) {
+		_, stderr, code := fixture.runRaw(proxyCommand, `{"Op":"`+op+`","Repo":"acme/app","ID":"generation"}`+"\n")
+		Expect([]any{stderr, code}).To(Equal([]any{"", 0}))
+		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: op, Repo: repo, ID: "generation", Fingerprint: clientFingerprint}))
+	}, Entry("inspect", "inspect"), Entry("preview", "preview"), Entry("promote", "promote"))
+
+	It("refuses a command on any operation but run", func() {
+		_, stderr, code := fixture.runRaw(proxyCommand, `{"Op":"warm","Repo":"acme/app","Argv":["sh"]}`+"\n")
+		Expect(code).To(Equal(remote.ExecRefusedExitCode))
+		Expect(stderr).To(ContainSubstring(`operation "warm" does not accept a commit, command or environment`))
+		Expect(recordings).To(BeEmpty())
+	})
+
 	It("allows only repository-scoped admin operations and replaces a supplied fingerprint", func() {
 		stdout, stderr, code := fixture.runRaw(proxyCommand, `{"Op":"status","Repo":"acme/app","Fingerprint":"spoofed"}`+"\n")
 		Expect([]any{stdout, stderr, code}).To(Equal([]any{"proxy status\n", "", 0}))
@@ -262,6 +292,9 @@ func recordProxyRequest(conn *net.UnixConn, requests chan<- recordedProxyRequest
 		frame["Stdout"] = []byte("artifact bytes")
 	case "status":
 		frame["Stdout"] = []byte("proxy status\n")
+	case "run":
+		frame["Stdout"] = []byte("command output")
+		frame["Code"] = 5
 	case "exec":
 		switch req.Env["OUTCOME"] {
 		case "failure":
