@@ -97,12 +97,30 @@ func (t *agentTools) list(ctx context.Context) error {
 // expose is tool as the agent gets it, and its size. Nobody can answer an approval during a turn, so
 // the server alone decides what the token may do; a tool it marks denied stays out, as nil.
 func (t *agentTools) expose(tool mcp.Tool) (*api.ToolDefinition, int, error) {
+	if t.redact(tool.Name) != tool.Name {
+		return nil, 0, fmt.Errorf("%w: a tool name contains a credential", errAgentTools)
+	}
 	if !agentToolNamePattern.MatchString(tool.Name) {
 		return nil, 0, fmt.Errorf("%w: a tool name must match %s", errAgentTools, agentToolNamePattern)
 	}
 	schema, err := json.Marshal(mcp.ToolArgumentsSchema(tool.InputSchema))
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: read the input schema of %s: %w", errAgentTools, tool.Name, err)
+	}
+	tool.Description = t.redact(tool.Description)
+	var input map[string]any
+	if tool.InputSchema.Type != "" || tool.InputSchema.Properties != nil || tool.InputSchema.Defs != nil {
+		if err := json.Unmarshal(schema, &input); err != nil {
+			return nil, 0, fmt.Errorf("%w: read the input schema of %s: %w", errAgentTools, tool.Name, err)
+		}
+	}
+	input = api.ObjectSchema(input)
+	if _, err := t.redactSchema(input); err != nil {
+		return nil, 0, err
+	}
+	schema, err = json.Marshal(input)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: encode the input schema of %s: %w", errAgentTools, tool.Name, err)
 	}
 	if len(tool.Description) > agentToolDescriptionMax || len(schema) > agentToolSchemaMax {
 		return nil, 0, fmt.Errorf("%w: %s has a description over %d bytes or a schema over %d", errAgentTools, tool.Name, agentToolDescriptionMax, agentToolSchemaMax)
@@ -117,13 +135,37 @@ func (t *agentTools) expose(tool mcp.Tool) (*api.ToolDefinition, int, error) {
 	}
 	definition := &api.ToolDefinition{Name: tool.Name, Description: tool.Description, DefaultPermission: api.ToolPolicyAllow,
 		Handler: func(ctx context.Context, input map[string]any) (any, error) { return t.call(ctx, tool.Name, input) }}
-	if tool.InputSchema.Type != "" || tool.InputSchema.Properties != nil || tool.InputSchema.Defs != nil {
-		if err := json.Unmarshal(schema, &definition.InputSchema); err != nil {
-			return nil, 0, fmt.Errorf("%w: read the input schema of %s: %w", errAgentTools, tool.Name, err)
+	definition.InputSchema = input
+	return definition, size, nil
+}
+
+// Work on decoded strings so escaping cannot hide credentials. Renaming a
+// property would change the arguments sent to the server.
+func (t *agentTools) redactSchema(value any) (any, error) {
+	switch v := value.(type) {
+	case string:
+		return t.redact(v), nil
+	case map[string]any:
+		for key, child := range v {
+			if t.redact(key) != key {
+				return nil, fmt.Errorf("%w: a schema key contains a credential", errAgentTools)
+			}
+			clean, err := t.redactSchema(child)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = clean
+		}
+	case []any:
+		for i, child := range v {
+			clean, err := t.redactSchema(child)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = clean
 		}
 	}
-	definition.InputSchema = api.ObjectSchema(definition.InputSchema)
-	return definition, size, nil
+	return value, nil
 }
 
 // call runs a tool and returns its text; a tool's own error is one the agent reads.
@@ -144,10 +186,11 @@ func (t *agentTools) call(ctx context.Context, name string, input map[string]any
 	if err != nil {
 		return "", fmt.Errorf("read the answer of %s: %w", name, err)
 	}
+	text = t.redact(text)
 	if len(text) > agentToolResultMax {
 		return "", fmt.Errorf("%s answered with more than %d bytes; ask it for less", name, agentToolResultMax)
 	}
-	if text = t.redact(text); result.IsError {
+	if result.IsError {
 		return "", errors.New(text)
 	}
 	return text, nil

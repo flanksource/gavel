@@ -39,7 +39,7 @@ beforeEach(() => {
     if (url === '/api/auth/orgs') return json([{ id: 'org-1', name: 'Acme', slug: 'acme' }, { id: 'org-2', name: 'Beta', slug: 'beta' }]);
     if (url.startsWith('/api/agent-links/workspaces')) return json(url.endsWith('=org-1') ? [{ id: 'repo:1', name: 'acme/app' }] : []);
     if (url === '/api/agent-links') return json(links);
-    if (url === '/api/personal-model-keys') return json({ kinds: [], keys: [] });
+    if (url === '/api/personal-model-keys') return json({ kinds: [{ provider: 'anthropic', name: 'anthropic-api-key', label: 'API key', keyPrefix: 'sk-' }], keys: [] });
     return links[0] ? json(links[0]) : json({ error: 'not_linked' }, 404);
   }));
 });
@@ -114,6 +114,8 @@ describe('LinkAppPage', () => {
     await pick();
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Continue to sign in' }));
+    expect(await screen.findByText(/Linked apps require a personal Anthropic key/)).toBeTruthy();
+    expect(screen.queryByText(/Your runs use the organization's/)).toBeNull();
     expect(await screen.findByRole('button', { name: 'Sign in at accounts.example.com' })).toBeTruthy();
     expect(changes.map(change => change.url)).toEqual(['/api/agent-links/approve?client=client_1', '/api/agent-links/sign-in?client=client_1']);
     expect(close).not.toHaveBeenCalled();

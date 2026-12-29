@@ -144,14 +144,12 @@ func (a *AgentSessions) approveLink(w http.ResponseWriter, r *http.Request, call
 	if !slices.ContainsFunc(workspaces, func(workspace agentPlace) bool { return workspace.ID == approval.Workspace }) {
 		return &authFailure{http.StatusNotFound, "unknown_workspace", "the organization has no such repository"}
 	}
-	link, moved, err := a.links().approve(r.Context(), caller.user, caller.client, approval)
+	link, err := a.links().approve(r.Context(), caller.user, caller.client, approval)
 	if err != nil {
 		return agentLinkFailure("approve the link", err)
 	}
-	if moved {
-		if err := a.links().stopTurns(r.Context(), caller.user, caller.client); err != nil {
-			return agentUnavailable("stop the app's running turns", err)
-		}
+	if err := a.links().stopTurns(r.Context(), caller.user, caller.client); err != nil {
+		return agentUnavailable("stop the app's running turns", err)
 	}
 	return a.answerView(w, r, caller, link)
 }

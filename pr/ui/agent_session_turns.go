@@ -353,7 +353,8 @@ func (s *Server) agentTurnInput(ctx context.Context, turn agentTurnRun, workspac
 		placement = promptrun.Placement{SessionID: *turn.session}
 	}
 	in.Record = &promptrun.Recording{DB: db, Origin: agentSessionOrigin, PromptRunID: uuid.New(), SpecProfile: agentSessionStep, Placement: placement, Outcome: agentTurnOutcome,
-		Metadata: map[string]any{"initiator": turn.scope.UserID.String(), "orgId": turn.scope.OrgID.String(), "clientId": turn.link.ClientID, "workspace": *turn.link.Workspace, "headSHA": workspace.SHA}}
+		Metadata: map[string]any{"initiator": turn.scope.UserID.String(), "orgId": turn.scope.OrgID.String(), "clientId": turn.link.ClientID,
+			"linkApprovedAt": turn.link.ApprovedAt.UTC().Format(time.RFC3339Nano), "workspace": *turn.link.Workspace, "headSHA": workspace.SHA}}
 	return in, nil
 }
 

@@ -43,6 +43,7 @@ type signInApp struct {
 	down     bool
 	revoked  []string
 	called   []string
+	onToken  func()
 }
 
 func newSignInApp(t *testing.T) *signInApp {
@@ -97,6 +98,9 @@ func (a *signInApp) access() string {
 }
 
 func (a *signInApp) token(w http.ResponseWriter, r *http.Request) {
+	if a.onToken != nil {
+		a.onToken()
+	}
 	a.state.Lock()
 	defer a.state.Unlock()
 	if a.down {
@@ -253,6 +257,42 @@ func TestAgentSignInBelongsToTheLinksUser(t *testing.T) {
 	assert.Equal(t, 1, app.issued)
 }
 
+func TestAgentSignInRejectsAnEarlierApprovalDuringExchange(t *testing.T) {
+	f := newAgentSessionsFixture(t)
+	app := newSignInApp(t)
+	f.linkOAuth(t, app)
+	state := f.begin(t)
+	started, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	app.onToken = sync.OnceFunc(func() {
+		close(started)
+		<-resume
+	})
+	done := make(chan int, 1)
+	go func() {
+		defer close(done)
+		status, _ := f.finish(t, state)
+		done <- status
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("token exchange did not start")
+	}
+	status, _ := f.browse(t, http.MethodDelete, agentLinksRoute+"/app?client="+agentAppID, "")
+	require.Equal(t, http.StatusNoContent, status)
+	f.linkOAuth(t, app)
+	next := f.begin(t)
+	release()
+	require.Equal(t, http.StatusConflict, <-done)
+	assert.Equal(t, []string{"refresh-secret-1"}, app.revoked)
+	_, grant := f.adasGrant(t)
+	assert.Empty(t, grant.AccessToken)
+	status, body := f.finish(t, next)
+	require.Equal(t, http.StatusOK, status, body)
+}
+
 func TestAgentSignInEndsWithTheLinkItWasFor(t *testing.T) {
 	f := newAgentSessionsFixture(t)
 	app := newSignInApp(t)
@@ -265,6 +305,10 @@ func TestAgentSignInEndsWithTheLinkItWasFor(t *testing.T) {
 
 	f.linkOAuth(t, app)
 	f.signIn(t)
+	store, before := f.adasGrant(t)
+	require.NoError(t, (agentLinks{DB: f.db}).noSignIn(t.Context(), store.link, true))
+	_, after := f.adasGrant(t)
+	assert.Equal(t, before.AccessToken, after.AccessToken, "a delayed refusal must preserve the newer sign-in")
 	status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(&app.agentApp))
 	require.Equal(t, http.StatusOK, status)
 	assert.Contains(t, body, `"status":"pending"`, "another mcpAuth needs approval again")
@@ -371,7 +415,10 @@ func TestAgentSignInServiceMustBePublic(t *testing.T) {
 	f := newAgentSessionsFixture(t)
 	app := newSignInApp(t)
 	f.linkOAuth(t, app)
-	for name, endpoint := range map[string]string{"authorization_endpoint": "https://10.0.0.1/authorize", "registration_endpoint": "https://169.254.169.254/register"} {
+	for name, endpoint := range map[string]string{
+		"authorization_endpoint": "https://10.0.0.1/authorize", "registration_endpoint": "https://169.254.169.254/register",
+		"token_endpoint": "http://accounts.example.com/token", "revocation_endpoint": "http://accounts.example.com/revoke",
+	} {
 		before := app.meta[name]
 		app.meta[name] = endpoint
 		status, body := f.browse(t, http.MethodPost, signInRoute+"?client="+agentAppID, "")

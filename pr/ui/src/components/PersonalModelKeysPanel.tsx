@@ -33,7 +33,7 @@ const providerNames: Record<string, string> = { anthropic: 'Anthropic', openai: 
 
 const inputClass = 'w-full rounded border border-border bg-background px-2 py-1 font-mono text-sm';
 
-export function PersonalModelKeysPanel() {
+export function PersonalModelKeysPanel({ linkedApp = false }: { linkedApp?: boolean }) {
   const keys = useQuery({
     queryKey: queryKeys.personalModelKeys(),
     queryFn: ({ signal }) => fetchJSON<PersonalKeys>({ url: '/api/personal-model-keys', signal, context: 'load your model keys' }),
@@ -43,8 +43,9 @@ export function PersonalModelKeysPanel() {
   return (
     <div className="flex flex-col gap-6 text-sm">
       <p className="text-muted-foreground">
-        Use your own keys for the agent runs you start, in every organization you belong to. Runs started by others,
-        and automated runs, keep using the organization's keys.
+        {linkedApp
+          ? 'Linked apps can only run agents with your personal model key. You pay for their model calls.'
+          : "Use your own keys for the agent runs you start, in every organization you belong to. Runs started by others, and automated runs, keep using the organization's keys."}
       </p>
       <p className="text-muted-foreground">
         An organization's LLM token settings don't apply to your keys: the runs on them can call any model, and never
@@ -56,6 +57,7 @@ export function PersonalModelKeysPanel() {
         <ProviderKey
           key={provider}
           provider={provider}
+          linkedApp={linkedApp}
           kinds={keys.data!.kinds.filter(kind => kind.provider === provider)}
           connected={keys.data!.keys.find(key => key.provider === provider)}
         />
@@ -65,7 +67,7 @@ export function PersonalModelKeysPanel() {
 }
 
 // ProviderKey shows the user's key of provider, if any, and connects one of kinds in its place.
-function ProviderKey({ provider, kinds, connected }: { provider: string; kinds: ModelKeyKind[]; connected?: PersonalKey }) {
+function ProviderKey({ provider, kinds, connected, linkedApp }: { provider: string; kinds: ModelKeyKind[]; connected?: PersonalKey; linkedApp: boolean }) {
   const queryClient = useQueryClient();
   const name = providerNames[provider] ?? provider;
   const [kindName, setKindName] = useState(connected?.kind ?? kinds[0]!.name);
@@ -136,7 +138,9 @@ function ProviderKey({ provider, kinds, connected }: { provider: string; kinds: 
           )}
         </div>
       ) : (
-        <p className="rounded border border-border px-3 py-2 text-muted-foreground">Not connected. Your runs use the organization's {name} key.</p>
+        <p className="rounded border border-border px-3 py-2 text-muted-foreground">
+          Not connected. {linkedApp ? `Linked apps require a personal ${name} key.` : `Your runs use the organization's ${name} key.`}
+        </p>
       )}
       <form
         className="flex flex-col gap-2"

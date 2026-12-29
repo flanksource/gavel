@@ -94,13 +94,15 @@ func (s agentLinks) signInState(ctx context.Context, link agentLink) (string, er
 
 // noSignIn records that link's MCP server asks for none, or, with needed, that it does after all.
 func (s agentLinks) noSignIn(ctx context.Context, link agentLink, needed bool) error {
-	state := agentSignInNotNeeded
 	if needed {
-		state = agentSignInRequired
+		return s.DB.WithContext(ctx).Exec(`UPDATE agent_link_sign_ins SET status = ?, updated_at = now()
+			WHERE user_id = ? AND client_id = ? AND status = ? AND flow_state_hash IS NULL
+			AND EXISTS (SELECT 1 FROM agent_links WHERE user_id = ? AND client_id = ? AND approved_at = ?)`,
+			agentSignInRequired, link.UserID, link.ClientID, agentSignInNotNeeded, link.UserID, link.ClientID, link.ApprovedAt).Error
 	}
 	return s.DB.WithContext(ctx).Exec(`INSERT INTO agent_link_sign_ins (user_id, client_id, status) VALUES (?, ?, ?)
 		ON CONFLICT (user_id, client_id) DO UPDATE SET status = EXCLUDED.status, grant_ciphertext = NULL, flow_ciphertext = NULL,
-			flow_state_hash = NULL, flow_expires_at = NULL, updated_at = now()`, link.UserID, link.ClientID, state).Error
+			flow_state_hash = NULL, flow_expires_at = NULL, updated_at = now()`, link.UserID, link.ClientID, agentSignInNotNeeded).Error
 }
 
 func hashState(state string) string {
@@ -161,7 +163,7 @@ func (s agentLinks) finishSignIn(ctx context.Context, link agentLink, grant mcpa
 		if err != nil {
 			return err
 		}
-		if !now.approved() || now.MCPAuth != agentAuthOAuth || now.MCPURL != link.MCPURL {
+		if now.MCPAuth != agentAuthOAuth || !now.same(link) {
 			return errLinkChanged
 		}
 		result := tx.Exec(`UPDATE agent_link_sign_ins SET status = ?, grant_ciphertext = ?, updated_at = now() WHERE user_id = ? AND client_id = ?`,

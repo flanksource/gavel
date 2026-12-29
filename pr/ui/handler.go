@@ -665,6 +665,11 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/prs", http.StatusFound)
 		return
 	}
+	embeddedTodo := r.URL.Path == "/todos/new" && r.URL.Query().Get("embed") == "1"
+	if s.hosted && !embeddedTodo {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+	}
 	if (r.URL.Path == "/menubar" || r.URL.Path == "/processes") && r.URL.RawQuery == "" {
 		s.renderDashboard(w)
 		return
@@ -675,9 +680,6 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.hosted && (r.URL.Path == agentLinkPagePath || r.URL.Path == agentSignInPagePath) {
-		// A page that framed this one could trick its user into approving an app.
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-		w.Header().Set("X-Frame-Options", "DENY")
 		s.renderDashboard(w)
 		return
 	}

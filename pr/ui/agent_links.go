@@ -96,8 +96,8 @@ func (s agentLinks) list(ctx context.Context, user uuid.UUID) ([]agentLink, erro
 }
 
 // request records that client asks to run agents as user, with the tools asked names. A link approved
-// for others waits for approval again; revoked reports that, and grant is the sign-in it had.
-func (s agentLinks) request(ctx context.Context, user uuid.UUID, client string, asked agentLinkRequest) (link agentLink, revoked bool, grant *mcpauth.Grant, err error) {
+// for others waits for approval again, and grant is the sign-in it had.
+func (s agentLinks) request(ctx context.Context, user uuid.UUID, client string, asked agentLinkRequest) (link agentLink, grant *mcpauth.Grant, err error) {
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// One request of a user at a time, so the count of waiting links holds.
 		if err := tx.Exec(`SELECT 1 FROM users WHERE id = ? FOR UPDATE`, user).Error; err != nil {
@@ -114,7 +114,7 @@ func (s agentLinks) request(ctx context.Context, user uuid.UUID, client string, 
 			link = known
 			return nil
 		}
-		if errors.Is(err, errNotLinked) {
+		if known.Status != agentLinkPending {
 			var pending int64
 			if err := tx.Raw(`SELECT count(*) FROM agent_links WHERE user_id = ? AND status = 'pending'`, user).Scan(&pending).Error; err != nil {
 				return err
@@ -123,7 +123,7 @@ func (s agentLinks) request(ctx context.Context, user uuid.UUID, client string, 
 				return errTooManyPending
 			}
 		}
-		if revoked = known.approved(); revoked {
+		if known.approved() {
 			if grant, err = dropSignIn(ctx, tx, known); err != nil {
 				return err
 			}
@@ -133,7 +133,7 @@ func (s agentLinks) request(ctx context.Context, user uuid.UUID, client string, 
 				status = 'pending', org_id = NULL, workspace = NULL, approved_at = NULL
 			RETURNING *`, user, client, asked.Name, asked.MCPURL, asked.MCPAuth).Scan(&link).Error
 	})
-	return link, revoked, grant, err
+	return link, grant, err
 }
 
 // agentLinkApproval is what a user approved: the app as they saw it, and where its agents run.
@@ -145,9 +145,9 @@ type agentLinkApproval struct {
 	Workspace    string    `json:"workspace"`
 }
 
-// approve approves client's link, or moves an approved one; moved reports the latter. A link the app
+// approve approves client's link, or moves an approved one. A link the app
 // changed since the user saw it is errLinkChanged.
-func (s agentLinks) approve(ctx context.Context, user uuid.UUID, client string, approval agentLinkApproval) (link agentLink, moved bool, err error) {
+func (s agentLinks) approve(ctx context.Context, user uuid.UUID, client string, approval agentLinkApproval) (link agentLink, err error) {
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		known, err := readAgentLink(tx, user, client, "FOR UPDATE")
 		if err != nil {
@@ -160,11 +160,10 @@ func (s agentLinks) approve(ctx context.Context, user uuid.UUID, client string, 
 			link = known
 			return nil
 		}
-		moved = known.approved()
 		return tx.Raw(`UPDATE agent_links SET status = 'approved', org_id = ?, workspace = ?, approved_at = clock_timestamp()
 			WHERE user_id = ? AND client_id = ? RETURNING *`, approval.Organization, approval.Workspace, user, client).Scan(&link).Error
 	})
-	return link, moved, err
+	return link, err
 }
 
 // remove deletes client's link, if there is one, and returns the sign-in it had.
@@ -188,21 +187,23 @@ func (s agentLinks) remove(ctx context.Context, user uuid.UUID, client string) (
 	return grant, nil
 }
 
-// stopTurns stops the turns client runs as user, on whichever replica. One that is admitted
-// meanwhile reads its link again before it starts, and finds it changed.
+// Reconcile unfinished runs on every retry, excluding the current approval even if
+// the user approved a new link while the previous request was stopping turns.
 func (s agentLinks) stopTurns(ctx context.Context, user uuid.UUID, client string) error {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentLinkStopTimeout)
+	defer cancel()
 	var runs []uuid.UUID
-	if err := s.DB.WithContext(ctx).Raw(`SELECT id FROM captain_prompt_runs WHERE origin = ? AND finished_at IS NULL
-		AND metadata->>'initiator' = ? AND metadata->>'clientId' = ?`, agentSessionOrigin, user.String(), client).Scan(&runs).Error; err != nil {
+	if err := s.DB.WithContext(stopCtx).Raw(`SELECT id FROM captain_prompt_runs run WHERE origin = ? AND finished_at IS NULL
+		AND metadata->>'initiator' = ? AND metadata->>'clientId' = ?
+		AND NOT EXISTS (SELECT 1 FROM agent_links WHERE user_id = ? AND client_id = ? AND status = 'approved'
+			AND approved_at = (run.metadata->>'linkApprovedAt')::timestamptz)`,
+		agentSessionOrigin, user.String(), client, user, client).Scan(&runs).Error; err != nil {
 		return fmt.Errorf("find the app's running turns: %w", err)
 	}
 	db, err := captaindb.Use(s.DB)
 	if err != nil {
 		return err
 	}
-	// The caller leaving must not leave turns running.
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentLinkStopTimeout)
-	defer cancel()
 	stopped := make(chan error, len(runs))
 	for _, run := range runs {
 		go func() {

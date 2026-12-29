@@ -136,6 +136,20 @@ func toolServer(t *testing.T, answer string, tools ...mcp.Tool) string {
 }
 
 func TestAgentToolsAreBounded(t *testing.T) {
+	expanded, err := connectAgentTools(t.Context(), toolServer(t, strings.Repeat("x", agentToolResultMax/2), mcp.NewTool("read")), bearerToken("x"), true)
+	require.NoError(t, err)
+	defer expanded.Close()
+	_, err = expanded.definitions[0].Handler(t.Context(), nil)
+	assert.ErrorContains(t, err, "more than 1048576 bytes")
+
+	toolsWithSecret := agentTools{credential: bearerToken("private")}
+	def, _, err := toolsWithSecret.expose(mcp.NewTool("lookup", mcp.WithDescription("use private"), mcp.WithString("query", mcp.Description("private"))))
+	require.NoError(t, err)
+	assert.Equal(t, "use [redacted]", def.Description)
+	assert.NotContains(t, fmt.Sprint(def.InputSchema), "private")
+	_, _, err = toolsWithSecret.expose(mcp.NewTool("lookup_private"))
+	assert.ErrorIs(t, err, errAgentTools)
+
 	var many []mcp.Tool
 	for i := range agentToolsMax + 1 {
 		many = append(many, mcp.NewTool(fmt.Sprintf("tool_%d", i)))

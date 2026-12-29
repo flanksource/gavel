@@ -249,11 +249,18 @@ func TestAgentSessionsRefuseWhatIsNoAppOfTheirs(t *testing.T) {
 		status, answer := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), encoded(body))
 		assert.Equal(t, http.StatusBadRequest, status, "%s: %s", name, answer)
 	}
+	f.link(t, agentOtherAppID, f.app)
+	var pendingToken string
 	for range agentLinksPendingMax {
-		status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(uuid.NewString()), linkBody(f.app))
+		pendingToken = f.tokenOf(uuid.NewString())
+		status, body := f.call(t, http.MethodPut, agentLinkRoute, pendingToken, linkBody(f.app))
 		require.Equal(t, http.StatusOK, status, body)
 	}
+	status, body = f.call(t, http.MethodPut, agentLinkRoute, pendingToken, linkBody(f.other))
+	require.Equal(t, http.StatusOK, status, body)
 	status, body = f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(f.app))
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	status, body = f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentOtherAppID), linkBody(f.other))
 	assert.Equal(t, http.StatusTooManyRequests, status, body)
 
 	status, answer := hostedCall(t, f.base, http.MethodPost, agentTurnRoute, f.ada, "org:member", map[string]any{})
@@ -303,6 +310,25 @@ func TestAgentTurnStopsWhenItsLinkIsRemovedOrChanged(t *testing.T) {
 	f.givePersonalKey(t)
 	f.sandbox.run = waits
 	for name, change := range map[string]func(){
+		"the request disconnects after removal": func() {
+			links := agentLinks{DB: f.db}
+			_, err := links.remove(t.Context(), f.ada, agentAppID)
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.NoError(t, links.stopTurns(ctx, f.ada, agentAppID))
+		},
+		"retry after a committed URL change": func() {
+			_, _, err := (agentLinks{DB: f.db}).request(t.Context(), f.ada, agentAppID, agentLinkRequest{Name: "Books", MCPURL: f.other.url, MCPAuth: agentAuthToken})
+			require.NoError(t, err)
+			status, body := f.call(t, http.MethodPut, agentLinkRoute, f.tokenOf(agentAppID), linkBody(f.other))
+			require.Equal(t, http.StatusOK, status, body)
+		},
+		"retry after a committed move": func() {
+			require.NoError(t, f.db.Exec("UPDATE agent_links SET approved_at = clock_timestamp() WHERE client_id = ?", agentAppID).Error)
+			status, body := f.browse(t, http.MethodPost, agentLinksRoute+"/approve?client="+agentAppID, f.approval(f.app, nil))
+			require.Equal(t, http.StatusOK, status, body)
+		},
 		"the user unlinks the app": func() {
 			status, body := f.browse(t, http.MethodDelete, agentLinksRoute+"/app?client="+agentAppID, "")
 			assert.Equal(t, http.StatusNoContent, status, body)
@@ -318,6 +344,10 @@ func TestAgentTurnStopsWhenItsLinkIsRemovedOrChanged(t *testing.T) {
 		lines := bufio.NewScanner(resp.Body)
 		for lines.Scan() && !strings.Contains(lines.Text(), "working") {
 		}
+		f.link(t, agentAppID, f.app)
+		var running int
+		require.NoError(t, f.db.Raw(`SELECT count(*) FROM captain_prompt_runs WHERE origin = ? AND finished_at IS NULL`, agentSessionOrigin).Scan(&running).Error)
+		require.Equal(t, 1, running, "repeating the current approval keeps its turn running")
 		change()
 		last := ""
 		for lines.Scan() {
@@ -364,8 +394,16 @@ func TestAgentLinkPageCannotBeFramed(t *testing.T) {
 	s := &Server{}
 	s.SetHostedMode(true)
 	setFixtureDashboard(t, s)
+	for _, path := range []string{"/link-app?client=app", "/link-app/callback", "/prs", "/todos/new"} {
+		rec := httptest.NewRecorder()
+		s.handleRoute(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Equal(t, "frame-ancestors 'none'", rec.Header().Get("Content-Security-Policy"), path)
+		assert.Equal(t, "DENY", rec.Header().Get("X-Frame-Options"), path)
+	}
 	rec := httptest.NewRecorder()
-	s.handleRoute(rec, httptest.NewRequest(http.MethodGet, "/link-app?client=app", nil))
+	s.handleRoute(rec, httptest.NewRequest(http.MethodGet, "/todos/new?embed=1", nil))
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "frame-ancestors 'none'", rec.Header().Get("Content-Security-Policy"))
+	assert.Empty(t, rec.Header().Get("X-Frame-Options"))
+	assert.Empty(t, rec.Header().Get("Content-Security-Policy"))
 }

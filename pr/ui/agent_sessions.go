@@ -168,15 +168,13 @@ func (a *AgentSessions) requestLink(w http.ResponseWriter, r *http.Request, call
 	if err := body.validate(a.allowLoopback()); err != nil {
 		return invalidRequest(err.Error())
 	}
-	link, revoked, grant, err := a.links().request(r.Context(), caller.user, caller.client, body)
+	link, grant, err := a.links().request(r.Context(), caller.user, caller.client, body)
 	if err != nil {
 		return agentLinkFailure("record the link", err)
 	}
 	a.revoke(r.Context(), caller.client, grant)
-	if revoked {
-		if err := a.links().stopTurns(r.Context(), caller.user, caller.client); err != nil {
-			return agentUnavailable("stop the app's running turns", err)
-		}
+	if err := a.links().stopTurns(r.Context(), caller.user, caller.client); err != nil {
+		return agentUnavailable("stop the app's running turns", err)
 	}
 	return a.answerLink(w, r, caller, link)
 }

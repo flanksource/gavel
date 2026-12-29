@@ -26,6 +26,7 @@ import (
 	gavelapi "github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/api/clerktest"
 	"github.com/flanksource/gavel/internal/logtest"
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/golang-jwt/jwt/v5"
@@ -414,7 +415,7 @@ func TestAgentTurnsResumeOnlyTheirOwnSessions(t *testing.T) {
 	assert.Equal(t, sandboxSessionID, f.sandbox.specs[1].SessionID)
 	assert.Contains(t, f.sandbox.handed[1], "-workspace-src/"+sandboxSessionID+".jsonl", "the environment starts with the session's transcript")
 
-	require.NoError(t, os.RemoveAll(TranscriptsDir(f.dataDir)))
+	require.NoError(t, safefs.SafeRemove(TranscriptsDir(f.dataDir), safefs.RemoveContext{AllowedRoot: f.dataDir}))
 	status, body = f.call(t, http.MethodPost, "/api/agent-sessions/turns", f.tokenOf(agentAppID), f.turnBody(resume))
 	assert.Equal(t, http.StatusConflict, status, body)
 	assert.Contains(t, body, `"error":"session_expired"`)
@@ -449,10 +450,12 @@ func TestAgentTurnEndsWithOneTerminalEvent(t *testing.T) {
 		err    error
 		want   agentEvent
 	}{
-		"fails without one": {nil, secret, agentEvent{Kind: api.EventError, Error: "Gavel could not start the agent. Try again or ask an admin to check the sandbox configuration."}},
-		"fails after text":  {[]api.Event{{Kind: api.EventText, Text: "hi"}}, secret, agentEvent{Kind: api.EventError, Error: "The agent started but failed to finish. Try again."}},
-		"says nothing":      {nil, nil, agentEvent{Kind: api.EventError, Error: "The agent finished without an answer. Try again."}},
-		"interrupted":       {[]api.Event{{Kind: api.EventInterrupted, Reason: "max turns"}}, secret, agentEvent{Kind: api.EventInterrupted, Reason: "max turns"}},
+		"fails without one":    {nil, secret, agentEvent{Kind: api.EventError, Error: "Gavel could not start the agent. Try again or ask an admin to check the sandbox configuration."}},
+		"fails after text":     {[]api.Event{{Kind: api.EventText, Text: "hi"}}, secret, agentEvent{Kind: api.EventError, Error: "The agent started but failed to finish. Try again."}},
+		"settlement fails":     {[]api.Event{{Kind: api.EventResult, Success: true, Text: "answer"}}, errors.New("settlement failed"), agentEvent{Kind: api.EventError, Text: "answer", Error: "The agent started but failed to finish. Try again."}},
+		"branch discard fails": {[]api.Event{{Kind: api.EventResult, Success: true, Text: "reply"}}, errors.New("discard branch failed"), agentEvent{Kind: api.EventError, Text: "reply", Error: "The agent started but failed to finish. Try again."}},
+		"says nothing":         {nil, nil, agentEvent{Kind: api.EventError, Error: "The agent finished without an answer. Try again."}},
+		"interrupted":          {[]api.Event{{Kind: api.EventInterrupted, Reason: "max turns"}}, secret, agentEvent{Kind: api.EventInterrupted, Reason: "max turns"}},
 		"several results": {[]api.Event{{Kind: api.EventResult}, {Kind: api.EventText, Text: "more"}, {Kind: api.EventResult, Success: true, SessionID: "s-1"}}, nil,
 			agentEvent{Kind: api.EventResult, Success: true, SessionID: "s-1"}},
 	} {

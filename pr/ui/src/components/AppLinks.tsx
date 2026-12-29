@@ -318,7 +318,7 @@ export function LinkAppPage({ search = window.location.search }: { search?: stri
         <LinkedApp link={link.data} />
         {(link.data.mcpSignIn === 'required' || link.data.mcpSignIn === 'signed_in') && <SignInStep key={link.data.mcpSignIn} link={link.data} />}
         <h2 className="font-semibold">Your model keys</h2>
-        <PersonalModelKeysPanel />
+        <PersonalModelKeysPanel linkedApp />
       </>
     );
   }

@@ -102,8 +102,7 @@ func (s *agentStream) observe(event api.Event) {
 	}
 }
 
-// finish ends the stream with the agent's terminal event, or an error saying failure when the run
-// ended without one.
+// A result is provisional until the runner finishes settlement and cleanup.
 func (s *agentStream) finish(failure string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,6 +115,8 @@ func (s *agentStream) finish(failure string) {
 			failure = "The agent finished without an answer. Try again."
 		}
 		last = &agentEvent{Kind: api.EventError, Error: failure}
+	} else if failure != "" && last.Kind == api.EventResult && last.Success {
+		last.Kind, last.Success, last.Error = api.EventError, false, failure
 	}
 	last.SessionID = s.session
 	s.write(*last)
