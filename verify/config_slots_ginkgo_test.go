@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/flanksource/gavel/processruntime"
@@ -66,7 +65,9 @@ var _ = Describe("Slot configuration", func() {
 		Expect(err).NotTo(HaveOccurred())
 		limits, err := config.SlotLimits()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(limits).To(Equal(slots.Limits{Global: 2, Project: max(1, runtime.NumCPU()/2)}))
+		cpus, err := slots.EffectiveCPUs()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits).To(Equal(slots.Limits{Global: 2, Project: max(1, cpus/2)}), "a percentage is of the CPUs the container may use")
 	})
 	DescribeTable("fails on invalid slot values at the configuration boundary", func(key, raw string) {
 		_, err := ParseGavelConfig(".gavel.yaml", []byte("slots: {"+key+": "+raw+"}"))

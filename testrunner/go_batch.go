@@ -612,7 +612,7 @@ func goImportPrefix(workDir string) (string, error) {
 }
 
 // goBatchParallelism is how many test binaries a batch wants to run at once:
-// explicit -p overrides GOFLAGS, which overrides Go's default.
+// explicit -p overrides GOFLAGS, which overrides defaultGoParallelism.
 func goBatchParallelism(plan goBatchPlan) (int, error) {
 	if plan.opts.Parallel > 0 {
 		return plan.opts.Parallel, nil
@@ -638,7 +638,7 @@ func goBatchParallelism(plan goBatchPlan) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("parse GOFLAGS: %w", err)
 	}
-	parallel := goruntime.GOMAXPROCS(0)
+	parallel, _ := defaultGoParallelism(plan.runtime.Env)
 	for _, arg := range args {
 		name, value, _ := strings.Cut(arg, "=")
 		if name != "-p" && name != "--p" {
@@ -652,12 +652,45 @@ func goBatchParallelism(plan goBatchPlan) (int, error) {
 	return parallel, nil
 }
 
+// goProcessMemory is the memory allowed for each compiler, linker or test binary go test runs at once.
+// Large packages need this much to compile or link.
+const goProcessMemory = 4 << 30
+
+// containerMemory is replaced in specs.
+var containerMemory = slots.ContainerMemory
+
+// defaultGoParallelism is Go's default -p, GOMAXPROCS, which follows a container's CPU limit but not its
+// memory limit. limited is set when fewer processes than that fit in the container's memory.
+func defaultGoParallelism(env map[string]string) (parallel int, limited bool) {
+	parallel = goruntime.GOMAXPROCS(0)
+	if n, err := strconv.Atoi(env["GOMAXPROCS"]); err == nil && n > 0 {
+		parallel = n
+	}
+	memory, err := containerMemory()
+	if err != nil {
+		logger.Warnf("Running %d Go processes at once, as the container's memory limit cannot be read: %v", parallel, err)
+		return parallel, false
+	}
+	if fit := max(1, int(memory/goProcessMemory)); memory > 0 && fit < parallel {
+		return fit, true
+	}
+	return parallel, false
+}
+
 // buildGoBatchCommand runs the batch with -p=parallel when parallel is
-// positive, replacing the batch's own -p.
+// positive, replacing the batch's own -p. Otherwise it sets -p only when Go's
+// default would not fit the container's memory.
 func (o *TestOrchestrator) buildGoBatchCommand(plan goBatchPlan, parallel int) (*exec.Process, error) {
 	timeout, err := runtimeTimeout(plan.runtime)
 	if err != nil {
 		return nil, err
+	}
+	if parallel == 0 {
+		if _, limited := defaultGoParallelism(plan.runtime.Env); limited {
+			if parallel, err = goBatchParallelism(plan); err != nil {
+				return nil, err
+			}
+		}
 	}
 	opts := plan.opts.ForPackages(plan.targets...)
 	opts.Timeout = subprocessTimeoutFor(timeout)

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -30,6 +32,34 @@ type Config struct {
 	// CPUTarget is the busy share of host CPU time adaptive admission steers
 	// toward, a percentage from 10% to 95%.
 	CPUTarget *Value `json:"cpuTarget,omitempty" yaml:"cpuTarget,omitempty"`
+}
+
+// CPUs is how many CPUs percentages are taken of: those the container may use, not the machine's. It reads
+// the container's quota only when configs need it, so fixed limits work where the quota cannot be read.
+func CPUs(configs ...Config) (int, error) {
+	for _, c := range configs {
+		if c.Adaptive || c.Go != nil && c.Go.Adaptive || runtime.GOOS == "linux" && c.hasPercentage() {
+			cpus, err := EffectiveCPUs()
+			if err != nil {
+				return 0, fmt.Errorf("resolve slot CPU capacity: %w", err)
+			}
+			return cpus, nil
+		}
+	}
+	return runtime.NumCPU(), nil
+}
+
+func (c Config) hasPercentage() bool {
+	values := []*Value{c.Global, c.ProjectDefault, c.Project}
+	if c.Go != nil {
+		values = append(values, c.Go.Compile, c.Go.Link)
+	}
+	for _, pools := range []map[string]Value{c.Tools, c.Linters} {
+		for _, value := range pools {
+			values = append(values, &value)
+		}
+	}
+	return slices.ContainsFunc(values, func(v *Value) bool { return v != nil && strings.HasSuffix(string(*v), "%") })
 }
 
 type Limits struct {

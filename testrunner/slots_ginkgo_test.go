@@ -30,6 +30,7 @@ var _ = Describe("Test runner slots", func() {
 		GinkgoT().Setenv("GOENV", "off")
 		GinkgoT().Setenv(slots.HeldEnv, "")
 		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {global: 1}\n"), 0o600)).To(Succeed())
+		limitContainer(0, nil)
 	})
 	It("batches an unfocused run into one ./... go test with slots enabled", func() {
 		Expect(os.Mkdir(filepath.Join(root, "plain"), 0o700)).To(Succeed())

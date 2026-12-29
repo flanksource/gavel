@@ -69,6 +69,19 @@ var _ = Describe("Usage of a limited container", func() {
 		Expect(limits).To(Equal(container{MemoryLimited: true}))
 	})
 
+	DescribeTable("finds the lowest memory limit, whichever group has the least left", func(runner, pod string, want uint64) {
+		limit, err := lowestMemoryLimit(files(map[string]string{
+			"sys/fs/cgroup/runner/memory.max": runner, "sys/fs/cgroup/runner/memory.current": "10\n", "sys/fs/cgroup/runner/memory.stat": "inactive_file 0\n",
+			"sys/fs/cgroup/memory.max": pod, "sys/fs/cgroup/memory.current": "9900\n", "sys/fs/cgroup/memory.stat": "inactive_file 0\n",
+		}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limit).To(Equal(want))
+	},
+		Entry("the child's", "8000\n", "10000\n", uint64(8000)),
+		Entry("the parent's", "max\n", "10000\n", uint64(10000)),
+		Entry("none", "max\n", "max\n", uint64(0)),
+	)
+
 	It("leaves an unlimited machine to its host counters, also with a limit above its memory", func() {
 		limits, err := containerLimits(files(map[string]string{
 			"sys/fs/cgroup/runner/cpu.max": "max 100000\n", "sys/fs/cgroup/runner/memory.max": "90000\n",

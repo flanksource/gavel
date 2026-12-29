@@ -38,6 +38,27 @@ func containerLimits(root fs.FS, hostMemory uint64) (container, error) {
 	return limits, nil
 }
 
+// ContainerMemory is the memory limit of the container gavel runs in, in bytes, or 0 without one.
+func ContainerMemory() (uint64, error) { return lowestMemoryLimit(os.DirFS("/")) }
+
+func lowestMemoryLimit(root fs.FS) (uint64, error) {
+	groups, err := runnerCgroups(root)
+	if err != nil {
+		return 0, err
+	}
+	var lowest uint64
+	for _, group := range groups {
+		memory, err := readCgroupMemory(root, group)
+		if err != nil {
+			return 0, err
+		}
+		if memory.limited && (lowest == 0 || memory.limit < lowest) {
+			lowest = memory.limit
+		}
+	}
+	return lowest, nil
+}
+
 // cgroupCPUSeconds is the CPU time group used so far, a float as its counter can exceed a time.Duration.
 func cgroupCPUSeconds(root fs.FS, group string) (float64, error) {
 	stat, err := readCounters(root, path.Join(group, "cpu.stat"), "usage_usec")

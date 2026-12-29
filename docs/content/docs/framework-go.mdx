@@ -62,6 +62,10 @@ test:
 
 `test.frameworks.go.args` supplies native runner arguments; nonempty lists replace inherited lists. Global execution and reporting options are covered by [Test execution](/docs/test-execution) and [Reporting](/docs/reporting).
 
+### Parallelism in a container
+
+Go runs as many compilers, linkers and test binaries at once as the container's CPU limit allows, whatever its memory limit. Gavel lowers that to one per 4 GiB of the container's memory limit, with a minimum of one, so a container with 4 CPUs and 8 GiB runs `go test -p=2`. A `-p` in the runner arguments or in `GOFLAGS` overrides this. Machines without a memory limit keep Go's default.
+
 ## Results
 
 Gavel groups interleaved `go test -json` events by package, uses Go's package pass/fail events as the package outcome, and marks results replayed from Go's test cache. Use `--failed <snapshot>` to verify a repair, and `--show-passed` to expose successful tests. The Go command deadline is separate from the whole-run deadline.
