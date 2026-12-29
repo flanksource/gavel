@@ -1,7 +1,9 @@
 package git
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -123,7 +125,9 @@ func parseCommitTime(iso string) (time.Time, error) {
 	return at.UTC(), nil
 }
 
-// MergeBase is the full sha of the best common ancestor of a and b.
+// MergeBase is the full sha of the best common ancestor of a and b. Commits
+// that share no history have none: it is then git's empty tree, against which
+// everything in either commit counts as added.
 func MergeBase(repo, a, b string) (string, error) {
 	if err := ValidateRevision(a); err != nil {
 		return "", err
@@ -132,6 +136,20 @@ func MergeBase(repo, a, b string) (string, error) {
 		return "", err
 	}
 	out, err := gitOutput(repo, "merge-base", "--end-of-options", a, b)
+	// merge-base exits 1, and only 1, when both commits exist but share no history.
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return emptyTree(repo)
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// emptyTree is the sha of the tree without files, in repo's object format.
+func emptyTree(repo string) (string, error) {
+	out, err := gitOutput(repo, "hash-object", "-t", "tree", "--stdin")
 	if err != nil {
 		return "", err
 	}
