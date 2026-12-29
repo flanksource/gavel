@@ -119,6 +119,24 @@ func TestCIResults(t *testing.T) {
 		assert.Equal(t, "abc123", row.SHA, "the token's commit when the snapshot names none")
 	})
 
+	t.Run("a compressed upload is stored decompressed", func(t *testing.T) {
+		const runID = "run-2026-10-16T09-00-00Z"
+		req, err := http.NewRequest(http.MethodPut, server.URL+"/api/ci/results/"+runID, strings.NewReader(gzipped(t, string(snapshot))))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+token("123456"))
+		req.Header.Set("Content-Encoding", "gzip")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close() //nolint:errcheck
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		reader, err := cache.OrgBlobs(org).Read(context.Background(), "repos/"+repoID.String()+"/runs/"+runID+".json")
+		require.NoError(t, err)
+		stored, err := io.ReadAll(reader)
+		require.NoError(t, reader.Close())
+		require.NoError(t, err)
+		assert.JSONEq(t, string(snapshot), string(stored))
+	})
+
 	t.Run("a second upload in the same second gets its own run", func(t *testing.T) {
 		resp := post(token("123456"), snapshot)
 		body, _ := io.ReadAll(resp.Body)

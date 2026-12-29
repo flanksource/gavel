@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -24,9 +23,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-// maxCIResultsBytes bounds one uploaded snapshot.
-const maxCIResultsBytes = 50 << 20
 
 // CIResults serves POST /api/ci/results, and PUT /api/ci/results/{run} that replaces a run a
 // job streams while it is in progress, authenticated by the job's own credential: a GitHub Actions
@@ -87,18 +83,13 @@ type resultsRepo struct {
 // With runID it replaces that run, or creates it, answering 200.
 // sandboxRun is the sandbox run that uploaded it, nil for a CI upload.
 func storeResults(w http.ResponseWriter, r *http.Request, store *cache.Store, repos []resultsRepo, sha, what, runID string, sandboxRun *uuid.UUID) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCIResultsBytes))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		writeCIError(w, http.StatusRequestEntityTooLarge, "results are limited to 50 MB")
-		return
-	}
-	if err != nil {
-		writeCIError(w, http.StatusBadRequest, fmt.Sprintf("read the results: %v", err))
+	data, ok := readResults(w, r, what)
+	if !ok {
 		return
 	}
 	var snap testui.Snapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
+	err := json.Unmarshal(data, &snap)
+	if err != nil {
 		writeCIError(w, http.StatusBadRequest, fmt.Sprintf("decode the results as a gavel snapshot: %v", err))
 		return
 	}
