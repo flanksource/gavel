@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -52,7 +53,11 @@ func TestCIUpload(t *testing.T) {
 			http.Error(w, `{"error":"rejected"}`, http.StatusForbidden)
 			return
 		}
-		uploaded, _ = io.ReadAll(r.Body)
+		reader, err := gzip.NewReader(r.Body)
+		if !assert.NoError(t, err) {
+			return
+		}
+		uploaded, _ = io.ReadAll(reader)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"runId": "run-2026-10-15T09-00-00Z"})
 	}))
