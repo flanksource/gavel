@@ -135,26 +135,25 @@ var ErrNoModelKey = errors.New("this organization has no model key")
 // ErrNoPersonalKey refuses an agent run held to its user's own model key when they have none.
 var ErrNoPersonalKey = errors.New("the run's user has no model key of their own")
 
-// ModelKey is the key the runs of provider that user starts in org use: the key of provider among
-// those the run's presets name, when they name one; else user's personal key of provider when they
-// have one, else org's in use. ok is false when the dispatcher gives runs no keys, or there is
-// none. A run without a user, such as a system job's, never uses a personal key. With
-// choice.Personal it is user's personal key or ErrNoPersonalKey.
-func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, choice KeyChoice) (key modelkeys.Summary, ok bool, err error) {
+// ModelKey selects the provider key for a run in scope. Presets take precedence over
+// the user's personal key, then the organization's active key. System jobs have no
+// user and never use personal keys. If no key is available, ok is false.
+// Personal runs require the user's own key or return ErrNoPersonalKey.
+func (d *Dispatcher) ModelKey(ctx context.Context, scope tenant.Scope, provider string, choice KeyChoice) (key modelkeys.Summary, ok bool, err error) {
 	if choice.Personal {
-		return d.personalKey(ctx, user, provider)
+		return d.personalKey(ctx, scope.UserID, provider)
 	}
 	if d.CredentialURI == nil {
 		return key, false, nil
 	}
 	if id, named := choice.Presets[provider]; named {
-		key, err := d.Keys.Key(ctx, org, id)
+		key, err := d.Keys.Key(ctx, scope.OrgID, id)
 		if err != nil {
 			return key, false, fmt.Errorf("load the %s key the run's presets name: %w", modelkeys.ProviderLabel(provider), err)
 		}
 		return key, true, nil
 	}
-	selected, err := d.Keys.RunKey(ctx, org, user, provider)
+	selected, err := d.Keys.RunKey(ctx, scope.OrgID, scope.UserID, provider)
 	if selected == nil {
 		return key, false, err
 	}
@@ -185,7 +184,7 @@ func (d *Dispatcher) personalKey(ctx context.Context, user *uuid.UUID, provider 
 // is given Anthropic's, when there is one. A run never holds both OpenRouter's and Anthropic's,
 // because OpenRouter and Anthropic runs use the same Claude process, where OpenRouter's bearer
 // token would compete with Anthropic's API key or OAuth token.
-func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.UUID, run uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
+func (d *Dispatcher) credentials(ctx context.Context, scope tenant.Scope, run uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
 	if d.CredentialURI == nil && !spec.PersonalKey {
 		return nil, nil, nil
 	}
@@ -196,7 +195,7 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 	if spec.Kind == "agent" {
 		providers = append([]string{spec.Provider}, spec.FallbackProviders...)
 	} else {
-		user = nil
+		scope.UserID = nil
 	}
 	if slices.Contains(providers, "openrouter") && slices.Contains(providers, "anthropic") {
 		return nil, nil, errors.New("an agent run can't call OpenRouter and Anthropic together: OpenRouter's token takes the place of Anthropic's key in Claude, so drop one of them from the step's models")
@@ -204,7 +203,7 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 	var credentials []substrate.Credential
 	var keys []modelkeys.Summary
 	for i, provider := range providers {
-		key, ok, err := d.ModelKey(ctx, org, user, provider, spec.keyChoice())
+		key, ok, err := d.ModelKey(ctx, scope, provider, spec.keyChoice())
 		switch {
 		case err != nil:
 			return nil, nil, err
@@ -652,7 +651,7 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if spec.Sandbox != nil {
 		return recordedRun{}, d.recordSticky(ctx, id, scope, spec)
 	}
-	credentials, keys, err := d.credentials(ctx, scope.OrgID, scope.UserID, id, spec)
+	credentials, keys, err := d.credentials(ctx, scope, id, spec)
 	if err != nil {
 		return recordedRun{}, err
 	}

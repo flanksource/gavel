@@ -382,7 +382,8 @@ func TestDispatcherGivesARunTheKeyItsPresetsNameOverTheMembersOwn(t *testing.T) 
 	require.NoError(t, err)
 
 	spec := RunSpec{Kind: "agent", Provider: "anthropic", PresetKeys: map[string]uuid.UUID{"anthropic": research.ID}}
-	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org, UserID: &user}, spec, nil)
+	scope := tenant.Scope{OrgID: org, UserID: &user}
+	run, err := dispatcher.Start(t.Context(), scope, spec, nil)
 	require.NoError(t, err)
 	_, err = run.Wait(t.Context())
 	require.NoError(t, err)
@@ -390,11 +391,11 @@ func TestDispatcherGivesARunTheKeyItsPresetsNameOverTheMembersOwn(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, "sk-ant-api03-dispatch-research", value, "the key the run's presets name, not Ada's subscription nor the one runs use")
 
-	key, ok, err := dispatcher.ModelKey(t.Context(), org, &user, "anthropic", KeyChoice{Presets: spec.PresetKeys})
+	key, ok, err := dispatcher.ModelKey(t.Context(), scope, "anthropic", KeyChoice{Presets: spec.PresetKeys})
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "Research", key.Name)
-	key, ok, err = dispatcher.ModelKey(t.Context(), org, &user, "anthropic", KeyChoice{})
+	key, ok, err = dispatcher.ModelKey(t.Context(), scope, "anthropic", KeyChoice{})
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "claude-code-oauth-token", key.Kind, "without presets naming one, the member's own")

@@ -252,7 +252,7 @@ func (r *Runner) stepModel(ctx context.Context, in promptrun.Input, spec *sandbo
 // requested saying what the step asked for then. The user's own key enables every model. keyed
 // says there is that key.
 func (r *Runner) onKey(ctx context.Context, provider string, model api.Model, keys sandbox.KeyChoice) (_ api.Model, requested string, keyed bool, err error) {
-	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope.OrgID, r.Scope.UserID, provider, keys)
+	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope, provider, keys)
 	if err != nil {
 		return model, "", false, fmt.Errorf("load the %s key the run uses, which says the models it may call: %w", modelkeys.ProviderLabel(provider), err)
 	}
