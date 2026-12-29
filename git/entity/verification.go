@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
+
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/projects"
@@ -12,7 +14,6 @@ import (
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/runtime"
-	"time"
 )
 
 type Verification struct {
@@ -30,7 +31,11 @@ func verificationHistory(ctx context.Context, dir string, o HistoryOptions, tree
 	if err != nil {
 		return nil, err
 	}
-	provider, err := runtime.NewGlobalForOrg(db, tenant.FromContext(ctx).OrgID)
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	provider, err := runtime.NewGlobalForOrg(db, scope.OrgID)
 	if err != nil {
 		return nil, err
 	}
