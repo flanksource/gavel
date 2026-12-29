@@ -1,23 +1,15 @@
 package verify
 
-import (
-	"fmt"
-	"runtime"
-
-	"github.com/flanksource/gavel/slots"
-)
+import "github.com/flanksource/gavel/slots"
 
 func (c GavelConfig) SlotLimits() (slots.Limits, error) {
 	global, err := LoadGlobalGavelConfig()
 	if err != nil {
 		return slots.Limits{}, err
 	}
-	cores := runtime.NumCPU()
-	if global.Slots.Adaptive || global.Slots.Go != nil && global.Slots.Go.Adaptive {
-		cores, err = slots.EffectiveCPUs()
-		if err != nil {
-			return slots.Limits{}, fmt.Errorf("resolve adaptive slot CPU capacity: %w", err)
-		}
+	cores, err := slots.CPUs(global.Slots, slots.Config{Project: c.Slots.Project})
+	if err != nil {
+		return slots.Limits{}, err
 	}
 	return slots.Resolve(global.Slots, c.Slots, cores)
 }
