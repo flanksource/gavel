@@ -168,14 +168,30 @@ func mergeParentContext(primary, parent context.Context) (context.Context, conte
 // captures live goroutine, task, and process state.
 var captureGlobalDiagnostics = func(string) {}
 
-func (o *TestOrchestrator) acquireSlots(ctx commonsCtx.Context, request slots.Request) (*slots.Lease, error) {
+// admission is how a dispatched shard's command gets its slots. The zero value,
+// a command of a run without a Dispatcher, waits for as many as it can use.
+type admission struct {
+	// slots is the most it may take, and the -p of a go test where slots are not
+	// configured.
+	slots int
+	// now fails with slots.ErrNoFreeSlot rather than waiting for a slot.
+	now bool
+}
+
+func (a admission) dispatched() bool { return a.slots > 0 }
+
+func (o *TestOrchestrator) acquireSlots(ctx commonsCtx.Context, request slots.Request, admit admission) (*slots.Lease, error) {
+	acquire := slots.Acquire
+	if admit.now {
+		acquire = slots.TryAcquire
+	}
 	if !request.Limits.Enabled() {
-		return slots.Acquire(ctx, request)
+		return acquire(ctx, request)
 	}
 	parent, cancel := mergeParentContext(ctx, o.Context)
 	defer cancel()
 	for {
-		lease, err := slots.Acquire(parent, request)
+		lease, err := acquire(parent, request)
 		if err != nil {
 			return nil, err
 		}
@@ -185,6 +201,9 @@ func (o *TestOrchestrator) acquireSlots(ctx commonsCtx.Context, request slots.Re
 		}
 		if err := errors.Join(err, lease.Close()); err != nil {
 			return nil, err
+		}
+		if admit.now {
+			return nil, fmt.Errorf("%w: this machine came under pressure", slots.ErrNoFreeSlot)
 		}
 	}
 }

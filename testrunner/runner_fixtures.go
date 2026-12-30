@@ -18,10 +18,11 @@ import (
 
 // resolveFixtureGlobs decides whether fixtures should run and with which globs.
 // Returns nil when fixtures are disabled (neither the --fixtures flag nor
-// .gavel.yaml fixtures.enabled is set). Flag-supplied globs take precedence
+// .gavel.yaml fixtures.enabled is set) or the run is a pushed job of packages,
+// whose sender runs them. Flag-supplied globs take precedence
 // over config; config takes precedence over the default glob.
 func resolveFixtureGlobs(opts RunOptions) []string {
-	if opts.OptionFields["fixtures"] && !opts.Fixtures {
+	if opts.ExactPackages || opts.OptionFields["fixtures"] && !opts.Fixtures {
 		return nil
 	}
 	cfg, err := verify.LoadGavelConfig(opts.runtimeWorkDir())

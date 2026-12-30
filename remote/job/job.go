@@ -6,6 +6,7 @@ package job
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -50,6 +51,12 @@ type Job struct {
 	Timeout      string      `json:"timeout,omitempty"`
 	// Paths are git-root-relative test paths or lint files, passed positionally.
 	Paths []string `json:"paths,omitempty"`
+	// Packages makes Paths the test packages themselves, tested whether or not
+	// they have tests, rather than trees to discover packages in (test only).
+	Packages bool `json:"packages,omitempty"`
+	// WholeSuites runs every test of a Ginkgo package, not only its RunSpecs
+	// bootstrap (test only).
+	WholeSuites bool `json:"wholeSuites,omitempty"`
 	// PassThrough are the arguments after --.
 	PassThrough        []string `json:"passThrough,omitempty"`
 	Focus              string   `json:"focus,omitempty"`     // test only
@@ -62,6 +69,10 @@ type Job struct {
 	// Failed is the snapshot JSON of the tests to re-run, resolved by the
 	// client (test only); the child gets it as --failed=<file>.
 	Failed json.RawMessage `json:"failed,omitempty"`
+	// Slots is how many of the runner's slots the router chose for the job. The
+	// runner takes up to that many without waiting and answers EventBusy when
+	// none is free; 0 lets the child take and wait for slots of its own.
+	Slots int `json:"slots,omitempty"`
 	// Env is the child's environment on top of the runner's own
 	// (verify.RemoteConfig.ResolveEnv).
 	Env map[string]string `json:"env,omitempty"`
@@ -96,7 +107,12 @@ const (
 	EventUI     = "ui"
 	EventResult = "result"
 	EventError  = "error"
+	// EventBusy ends a job with Slots set that found none free: nothing ran.
+	EventBusy = "busy"
 )
+
+// ErrBusy is a job its runner turned away with EventBusy.
+var ErrBusy = errors.New("the runner has no free slot")
 
 // EncodingZstd is the result event's only encoding: zstd-compressed snapshot JSON.
 const EncodingZstd = "zstd"
@@ -131,8 +147,10 @@ func (j Job) Validate() error {
 		return fmt.Errorf("test job lists linters %v: send them as a lint job", j.Linters)
 	case j.Kind == KindLint && len(j.Frameworks) > 0:
 		return fmt.Errorf("lint job lists frameworks %v: send them as a test job", j.Frameworks)
-	case j.Kind == KindLint && (j.Focus != "" || len(j.ExtraArgs) > 0 || j.Bench != "" || len(j.Failed) > 0 || j.Cell != "" || j.Shard != "" || j.NoMatrix || j.AssignedFrameworks):
+	case j.Kind == KindLint && (j.Focus != "" || len(j.ExtraArgs) > 0 || j.Bench != "" || len(j.Failed) > 0 || j.Cell != "" || j.Shard != "" || j.NoMatrix || j.AssignedFrameworks || j.Packages || j.WholeSuites):
 		return fmt.Errorf("lint job sets a test selector")
+	case j.Packages && len(j.Paths) == 0:
+		return fmt.Errorf("job packages: lists none in paths")
 	case j.Cell != "" && (j.NoMatrix || j.Shard != ""):
 		return fmt.Errorf("job cell conflicts with shard or noMatrix")
 	}
@@ -142,6 +160,9 @@ func (j Job) Validate() error {
 // ValidateValues checks every selector value whatever the kind: none may be
 // read as a flag, split by the child, or leave the checkout.
 func (j Job) ValidateValues() error {
+	if j.Slots < 0 {
+		return fmt.Errorf("job slots %d: must not be negative", j.Slots)
+	}
 	if len(j.Failed) > 0 && !json.Valid(j.Failed) {
 		return fmt.Errorf("job failed: not valid JSON")
 	}
@@ -253,6 +274,12 @@ func SelectorArgs(j Job) []string {
 	add("shard", j.Shard)
 	if j.NoMatrix {
 		args = append(args, "--no-matrix")
+	}
+	if j.Packages {
+		args = append(args, "--exact-packages")
+	}
+	if j.WholeSuites {
+		args = append(args, "--whole-suites")
 	}
 	add("linters", j.Linters...)
 	add("tags", j.Tags...)

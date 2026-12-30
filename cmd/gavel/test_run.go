@@ -137,6 +137,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	if err != nil {
 		return nil, err
 	}
+	run.offload.publishRoutes(reporter)
 
 	tee := recorderTee{Recorder: recorder, Reporter: reporter, Stream: stream, Started: run.started}
 	if len(opts.FixtureEvents) > 0 {
@@ -227,12 +228,22 @@ func dryRunTests(opts testrunner.RunOptions, gavelCfg verify.GavelConfig) error 
 	if !opts.SkipHooks {
 		printDryRunHooks(opts.WorkDir, gavelCfg.Pre, "pre-hook")
 	}
+	var offload *remoteOffload
+	if gavelCfg.Remote.Router != nil {
+		var err error
+		if offload, err = planTestOffload(opts, gavelCfg.Remote); err != nil {
+			return err
+		}
+		defer offload.close()
+		opts.Dispatcher = offload.preview(opts.Context)
+	}
 	if _, err := testrunner.Run(opts); err != nil {
 		return err
 	}
 	if opts.Lint {
 		for _, workDir := range lintWorkDirs(opts.WorkDir, opts.StartingPaths) {
-			if err := lint.DryRun(LintOptions{WorkDir: workDir, Selection: opts.Selection, Tags: opts.Tags, Runtime: opts.Runtime, ConfigDir: opts.WorkDir, Timeout: configuredLintTimeout(opts)}); err != nil {
+			if err := lint.DryRun(LintOptions{WorkDir: workDir, Selection: opts.Selection, Tags: opts.Tags, Runtime: opts.Runtime, ConfigDir: opts.WorkDir, Timeout: configuredLintTimeout(opts),
+				Context: opts.Context, Dirs: opts.Dirs, Dispatcher: offload.dispatcher()}); err != nil {
 				return err
 			}
 		}
@@ -288,6 +299,7 @@ func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (
 	if err := offload.start(opts.Context, uiServer); err != nil {
 		return nil, err
 	}
+	defer offload.close()
 	opts.Updates = offload.relay(opts.Updates)
 	r.opts.Updates = opts.Updates
 
@@ -322,7 +334,7 @@ func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (
 	}
 	var lintErr error
 	result.lint, lintErr = waitForLint()
-	result.err = errors.Join(result.err, offload.mergeFinal(offloadMerge{Result: &result.value, Summary: &result.summary, Lint: &result.lint}))
+	result.err = errors.Join(result.err, offload.mergeFinal(offloadMerge{Result: &result.value, Summary: &result.summary, Lint: &result.lint, AllowEmpty: opts.Selection.Active()}))
 	if uiServer != nil && opts.Lint {
 		uiServer.SetLintResults(result.lint)
 	}
@@ -354,13 +366,13 @@ func startTestRunLint(opts testrunner.RunOptions, offload *remoteOffload) func()
 			}
 			for _, dir := range lintWorkDirs(workDir, opts.StartingPaths) {
 				lintOpts := testLintOptions(opts, dir)
-				lintOpts.RemoteLinters = offload.remoteLinters()
+				lintOpts.RemoteLinters, lintOpts.Dispatcher = offload.remoteLinters(), offload.dispatcher()
 				results, err := lint.Execute(lintOpts)
+				lintResults = append(lintResults, results...)
 				if err != nil {
 					lintErr = err
 					break
 				}
-				lintResults = append(lintResults, results...)
 			}
 			if uiServer != nil {
 				uiServer.SetLintResults(lintResults)

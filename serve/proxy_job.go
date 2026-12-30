@@ -2,9 +2,13 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +25,63 @@ type proxyJobResult struct {
 	mu      sync.Mutex
 	success bool
 	expires time.Time
+}
+
+// acquireJob asks gavel-proxy for a job workspace and returns its id and src.
+func (p *runnerProxy) acquireJob(sess ssh.Session, req proxyRequest) (id, src string, err error) {
+	req.Op = "job"
+	var acquired bytes.Buffer
+	code, err := p.call(sess.Context(), req, proxyStreams{stdout: &acquired, stderr: sess.Stderr()})
+	if err != nil {
+		return "", "", err
+	}
+	if code != 0 {
+		return "", "", fmt.Errorf("proxy job workspace request exited %d", code)
+	}
+	id, src, ok := strings.Cut(strings.TrimSpace(acquired.String()), "\t")
+	location, err := proxyLocationFor(src)
+	if !ok || err != nil || location.kind != jobsDir || location.repo != req.Repo || location.id != id || location.root != src {
+		return "", "", fmt.Errorf("invalid proxy job workspace %q", acquired.String())
+	}
+	return id, src, nil
+}
+
+// releaseJob releases a job workspace, which its client may already have left.
+func (p *runnerProxy) releaseJob(sess ssh.Session, req proxyRequest) error {
+	req.Op = "release"
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(sess.Context()), time.Minute)
+	defer cancel()
+	code, err := p.call(ctx, req, proxyStreams{stdout: io.Discard, stderr: sess.Stderr()})
+	if err == nil && code != 0 {
+		err = fmt.Errorf("exited %d", code)
+	}
+	if err != nil {
+		return fmt.Errorf("release proxy job workspace %s: %w", req.ID, err)
+	}
+	return nil
+}
+
+// handleLease serves the lease verb with a job workspace, released when the
+// client closes its stdin or goes away: gavel-proxy manages its own
+// workspaces and has no lease operation.
+func (p *runnerProxy) handleLease(sess ssh.Session, req proxyRequest, in io.Reader) int {
+	id, src, err := p.acquireJob(sess, req)
+	if err != nil {
+		fmt.Fprintln(sess.Stderr(), err)
+		return 1
+	}
+	_, printErr := fmt.Fprintln(sess, src)
+	if printErr == nil {
+		// A dropped connection ends this too; either way the lease is over.
+		_, _ = io.Copy(io.Discard, in)
+	}
+	err = p.releaseJob(sess, proxyRequest{Fingerprint: req.Fingerprint, Repo: req.Repo, ID: id,
+		Success: p.releasedJobSucceeded(proxyJobKey{fingerprint: req.Fingerprint, repo: req.Repo, id: id})})
+	if err = errors.Join(printErr, err); err != nil {
+		fmt.Fprintln(sess.Stderr(), err)
+		return 1
+	}
+	return 0
 }
 
 func (p *runnerProxy) handleJobExec(sess ssh.Session, req proxyRequest, in io.Reader, key proxyJobKey) {

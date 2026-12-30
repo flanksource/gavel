@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
+	"sync"
 
 	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -17,17 +19,16 @@ type preparedPackage struct {
 	path      string
 }
 
-func (o *TestOrchestrator) preparePackages(frameworks []Framework, packages map[Framework][]string) error {
+type preparedPackages struct {
+	mu           sync.RWMutex
+	environments map[preparedPackage]prepare.Environment
+}
+
+func (o *TestOrchestrator) preparePackages(ctx context.Context, frameworks []Framework, packages map[Framework][]string) error {
 	if !o.Prepare {
 		return nil
 	}
-	if o.Preparation == nil {
-		o.Preparation = prepare.NewSession(nil)
-	}
-	if o.prepared == nil {
-		o.prepared = map[preparedPackage]prepare.Environment{}
-	}
-	ctx := o.Context
+	o.startPreparation()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -42,8 +43,7 @@ func (o *TestOrchestrator) preparePackages(frameworks []Framework, packages map[
 }
 
 func (o *TestOrchestrator) preparePackage(ctx context.Context, framework Framework, pkg string) error {
-	key := preparedPackage{framework, pkg}
-	if _, ok := o.prepared[key]; ok {
+	if _, ok := o.environment(framework, pkg); ok {
 		return nil
 	}
 	target, err := o.preparationTarget(framework, pkg)
@@ -54,8 +54,32 @@ func (o *TestOrchestrator) preparePackage(ctx context.Context, framework Framewo
 	if err != nil {
 		return err
 	}
-	o.prepared[key] = env
+	o.prepared.mu.Lock()
+	defer o.prepared.mu.Unlock()
+	o.prepared.environments[preparedPackage{framework, pkg}] = env
 	return nil
+}
+
+// startPreparation makes what preparePackages fills. Dispatched shards prepare
+// side by side, so it must have run before they do.
+func (o *TestOrchestrator) startPreparation() {
+	if o.Preparation == nil {
+		o.Preparation = prepare.NewSession(nil)
+	}
+	if o.prepared == nil {
+		o.prepared = &preparedPackages{environments: map[preparedPackage]prepare.Environment{}}
+	}
+}
+
+// environment is what preparing pkg gave, if it was prepared.
+func (o *TestOrchestrator) environment(framework Framework, pkg string) (prepare.Environment, bool) {
+	if o.prepared == nil {
+		return prepare.Environment{}, false
+	}
+	o.prepared.mu.RLock()
+	defer o.prepared.mu.RUnlock()
+	env, ok := o.prepared.environments[preparedPackage{framework, pkg}]
+	return env, ok
 }
 
 func (o *TestOrchestrator) preparationTarget(framework Framework, pkg string) (prepare.Target, error) {
@@ -102,7 +126,32 @@ func (o *TestOrchestrator) discoverPackages(detected map[Framework]*runners.Test
 			return nil, err
 		}
 	}
+	if o.ExactPackages && detected[parsers.GoTest] != nil {
+		o.untested = o.withoutTests(selected)
+		selected[parsers.GoTest] = append(selected[parsers.GoTest], o.untested...)
+	}
 	return selected, nil
+}
+
+// withoutTests are the starting paths in which no selected framework has a package.
+func (o *TestOrchestrator) withoutTests(selected map[Framework][]string) []string {
+	known := map[string]bool{}
+	for _, packages := range selected {
+		for _, pkg := range packages {
+			known[o.absolute(pkg)] = true
+		}
+	}
+	var untested []string
+	for _, path := range o.StartingPaths {
+		if known[o.absolute(path)] {
+			continue
+		}
+		if path != "." {
+			path = "./" + strings.TrimPrefix(filepath.ToSlash(path), "./")
+		}
+		untested = append(untested, path)
+	}
+	return untested
 }
 
 // PreparationTargets discovers the projects used by doctor without running tests.

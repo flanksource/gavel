@@ -49,6 +49,7 @@ type Reporter struct {
 	// dirty publishes the next refresh even if progress did not change.
 	dirty  bool
 	tests  *status.Summary
+	routes []status.Route
 	err    error
 	server *socketServer
 }
@@ -115,6 +116,17 @@ func (r *Reporter) SetTests(tests []parsers.Test) {
 	r.mu.Unlock()
 }
 
+// SetRoutes records where a routed run's shards went so far. The reporter
+// keeps routes, which the caller must not change.
+func (r *Reporter) SetRoutes(routes []status.Route) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.routes = routes
+	r.mu.Unlock()
+}
+
 // Status is what the reporter last published.
 func (r *Reporter) Status() status.Status {
 	r.mu.Lock()
@@ -160,7 +172,7 @@ func (r *Reporter) refresh() error {
 	leases := slots.Leases()
 	r.mu.Lock()
 	next := r.current
-	next.Tests, next.Groups, next.Running, next.Slots = r.tests, groups, running, leases
+	next.Tests, next.Groups, next.Running, next.Slots, next.Routes = r.tests, groups, running, leases, r.routes
 	if !r.dirty && reflect.DeepEqual(next, r.current) {
 		r.mu.Unlock()
 		return nil

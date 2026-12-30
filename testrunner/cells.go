@@ -38,6 +38,16 @@ type cellScope struct {
 type shardDraw struct {
 	assigned, elsewhere bool
 	delegated           map[rerunPackage]bool
+	// dispatched is set when RunOptions.Dispatcher ran packages elsewhere, which leaves this
+	// machine's run without their results.
+	dispatched bool
+}
+
+func (d *shardDraw) delegate(pkg rerunPackage) {
+	if d.delegated == nil {
+		d.delegated = map[rerunPackage]bool{}
+	}
+	d.delegated[pkg] = true
 }
 
 func (s cellScope) narrows() bool { return len(s.claimed) > 0 || s.shards > 1 }
@@ -139,7 +149,7 @@ func runCell(opts RunOptions) (any, error) {
 		tests, _ := result.([]parsers.Test)
 		err = opts.checkRerun(tests)
 	}
-	allowEmpty := opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty || (draw.elsewhere && !draw.assigned)
+	allowEmpty := opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty || opts.ExactPackages || draw.dispatched || (draw.elsewhere && !draw.assigned)
 	return requireExecutedTests(result, err, allowEmpty)
 }
 
@@ -447,10 +457,7 @@ func (o *TestOrchestrator) ownPackages(packagesByFramework map[Framework][]strin
 		if o.Failed != "" && o.scope.draw != nil {
 			for _, pkg := range packages {
 				if !slices.Contains(own, pkg) {
-					if o.scope.draw.delegated == nil {
-						o.scope.draw.delegated = map[rerunPackage]bool{}
-					}
-					o.scope.draw.delegated[o.rerunPackage(framework, o.WorkDir, pkg)] = true
+					o.scope.draw.delegate(o.rerunPackage(framework, o.WorkDir, pkg))
 				}
 			}
 		}

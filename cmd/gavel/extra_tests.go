@@ -15,7 +15,14 @@ import (
 type extraTestSlot struct {
 	mu     sync.Mutex
 	hooks  []parsers.Test
-	remote []parsers.Test
+	remote []remoteTests
+}
+
+// remoteTests are the latest tests of one part of a runner's work: a job or a
+// shard. A runner's parts show under one node.
+type remoteTests struct {
+	runner, part string
+	tests        []parsers.Test
 }
 
 var extraTests extraTestSlot
@@ -55,15 +62,38 @@ func (s *extraTestSlot) finishHook(idx int, dur time.Duration, output string, ru
 	}
 }
 
-// setRemote replaces the remote node with node's name, or appends it.
-func (s *extraTestSlot) setRemote(node parsers.Test) {
+// setRemote replaces the tests of a part of a runner's work, or adds them.
+func (s *extraTestSlot) setRemote(runner, part string, tests []parsers.Test) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if i := slices.IndexFunc(s.remote, func(t parsers.Test) bool { return t.Name == node.Name }); i >= 0 {
-		s.remote[i] = node
+	if i := slices.IndexFunc(s.remote, func(t remoteTests) bool { return t.runner == runner && t.part == part }); i >= 0 {
+		s.remote[i].tests = tests
 		return
 	}
-	s.remote = append(s.remote, node)
+	s.remote = append(s.remote, remoteTests{runner: runner, part: part, tests: tests})
+}
+
+// dropRemote forgets a part whose work goes elsewhere.
+func (s *extraTestSlot) dropRemote(runner, part string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.remote = slices.DeleteFunc(s.remote, func(t remoteTests) bool { return t.runner == runner && t.part == part })
+}
+
+// remoteTestTrees are the parts as one remote:<runner> node per runner, in the
+// order the runners first appear.
+func remoteTestTrees(parts []remoteTests) []parsers.Test {
+	var runners []string
+	tests := map[string][]parsers.Test{}
+	for _, part := range parts {
+		runners = appendNew(runners, part.runner)
+		tests[part.runner] = append(tests[part.runner], part.tests...)
+	}
+	var trees []parsers.Test
+	for _, runner := range runners {
+		trees = append(trees, remoteTestTree(runner, tests[runner]))
+	}
+	return trees
 }
 
 // merge returns a new slice with the hooks, then the remote nodes, before batch.
@@ -75,7 +105,7 @@ func (s *extraTestSlot) merge(batch []parsers.Test) []parsers.Test {
 	}
 	merged := make([]parsers.Test, 0, len(s.hooks)+len(s.remote)+len(batch))
 	merged = append(merged, s.hooks...)
-	merged = append(merged, s.remote...)
+	merged = append(merged, remoteTestTrees(s.remote)...)
 	return append(merged, batch...)
 }
 

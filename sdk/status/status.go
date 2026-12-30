@@ -32,7 +32,39 @@ type Status struct {
 	// Running are the tasks running now, oldest first.
 	Running []Item  `json:"running"`
 	Slots   []Lease `json:"slots"`
+	// Routes are the shards remote.router placed so far, on this machine and on runners.
+	Routes []Route `json:"routes,omitempty"`
 }
+
+// Route is what happened to one shard of a routed run. A runner lost without a
+// shard on it has a route without units. A unit that ran or cannot run is in
+// exactly one done or failed route.
+type Route struct {
+	// ID counts from 1, and is the same in every update of the route.
+	ID     int    `json:"id"`
+	Target string `json:"target,omitempty"` // a runner, or "local"
+	Kind   string `json:"kind,omitempty"`   // "test" or "lint"
+	// Units are "<kind>|<framework or linter>|<path>".
+	Units []string `json:"units,omitempty"`
+	Slots int      `json:"slots,omitempty"`
+	// Reason says why Target was chosen.
+	Reason   string    `json:"reason,omitempty"`
+	Outcome  string    `json:"outcome"`
+	Error    string    `json:"error,omitempty"`
+	Started  time.Time `json:"started,omitzero"`
+	Finished time.Time `json:"finished,omitzero"`
+}
+
+// Route outcomes. The units of a busy, lost or cancelled route did not run
+// there; those of a busy or lost one are placed again.
+const (
+	RouteRunning   = "running"
+	RouteDone      = "done"
+	RouteBusy      = "busy"
+	RouteLost      = "lost"
+	RouteFailed    = "failed"
+	RouteCancelled = "cancelled"
+)
 
 // Summary counts outcomes; TimedOut is a subset of Failed.
 type Summary struct {

@@ -1,6 +1,7 @@
 package testrunner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,12 +44,19 @@ type goBatchPlan struct {
 	framework Framework
 	// coverProfile, when set, is the -coverprofile the batch writes.
 	coverProfile string
+	admit        admission
 }
 
 // goBatchCount numbers the batches' coverage profiles under CoverDir.
 var goBatchCount atomic.Int64
 
+// unfocusedGoRun reports a run whose Go packages one ./... can name. A
+// dispatched run's cannot: it would also run those that went elsewhere.
 func (o *TestOrchestrator) unfocusedGoRun() bool {
+	return !o.dispatched && o.wholeGoRun()
+}
+
+func (o *TestOrchestrator) wholeGoRun() bool {
 	return !o.configurationScoped && len(o.StartingPaths) == 0 && (len(o.Frameworks) == 0 || o.UIRRunAll) && len(o.Ignore) == 0 &&
 		!o.hasChangeSelector() && o.Failed == "" && len(o.PassThroughArgs) == 0 && o.Focus == "" && o.UIRSkippable == nil
 }
@@ -76,7 +84,7 @@ func (o *TestOrchestrator) goPackageOptions(framework Framework, pkg string, opt
 	if skippable := o.UIRSkippable[pkg]; framework == parsers.GoTest && len(skippable) > 0 {
 		opts.Skip = opts.Skip.Merge(runners.FileSelection{Exact: skippable})
 	}
-	if environment, ok := o.prepared[preparedPackage{framework, pkg}]; ok {
+	if environment, ok := o.environment(framework, pkg); ok {
 		runtime = (processruntime.Options{Env: environment.Variables()}).Merge(runtime)
 	}
 	runtime.Slots = runtime.Slots.ForTool("go")
@@ -154,7 +162,7 @@ func (o *TestOrchestrator) planGoBatches(packagesByFramework map[Framework][]str
 			framework, opts := parsers.GoTest, base.opts
 			if slices.Contains(base.ginkgo, pkg) {
 				framework = parsers.Ginkgo
-				opts.GinkgoOnly = base.framework == parsers.Ginkgo
+				opts.GinkgoOnly = base.framework == parsers.Ginkgo && !o.WholeSuites && !o.wholeSuites[pkg]
 			} else {
 				opts = o.benchOptions(pkg, opts)
 			}
@@ -162,7 +170,7 @@ func (o *TestOrchestrator) planGoBatches(packagesByFramework map[Framework][]str
 			if err != nil {
 				return nil, err
 			}
-			plans = addGoBatch(plans, goBatchPlan{runtime: base.runtime, opts: opts, key: key}, framework, pkg)
+			plans = addGoBatch(plans, goBatchPlan{runtime: base.runtime, opts: opts, key: key, skipEmpty: o.untested}, framework, pkg)
 		}
 	}
 	return plans, nil
@@ -194,21 +202,30 @@ func (o *TestOrchestrator) planUnfocusedGoBatch(base goBatchPlan) ([]goBatchPlan
 }
 
 // acquireGoBatchSlots takes up to one slot per test binary the batch would run
-// at once (-p) and returns the -p it may use: 0 with slots disabled, else the granted
-// count (or the wanted one when running on an inherited lease).
+// at once (-p) and returns the -p it may use: 0 with slots disabled, else at most the
+// granted count, the count of the lease this process runs under, or the plan's
+// admission.
 func (o *TestOrchestrator) acquireGoBatchSlots(ctx commonsCtx.Context, plan goBatchPlan) (*slots.Lease, int, error) {
-	if !plan.runtime.Slots.Enabled() {
+	inherited, err := slots.Inherited()
+	if err != nil {
+		return nil, 0, err
+	}
+	// A pushed job's lease binds it even where slots are not configured.
+	if !plan.runtime.Slots.Enabled() && inherited == 0 && !plan.admit.dispatched() {
 		return nil, 0, nil
 	}
 	wanted, err := goBatchParallelism(plan)
 	if err != nil {
 		return nil, 0, err
 	}
-	lease, err := o.acquireSlots(ctx, slots.Request{Limits: plan.runtime.Slots, WorkDir: o.WorkDir, Command: "go test " + strings.Join(plan.targets, " "), Count: wanted})
+	if plan.admit.dispatched() {
+		wanted = min(wanted, plan.admit.slots)
+	}
+	lease, err := o.acquireSlots(ctx, slots.Request{Limits: plan.runtime.Slots, WorkDir: o.WorkDir, Command: "go test " + strings.Join(plan.targets, " "), Count: wanted}, plan.admit)
 	if err != nil {
 		return lease, 0, err
 	}
-	if granted := lease.Count(); granted > 0 && granted < wanted {
+	if granted := cmp.Or(lease.Count(), inherited); granted > 0 && granted < wanted {
 		logger.Infof("Downgraded go test parallelism from %d to %d to fit available slots", wanted, granted)
 		return lease, granted, nil
 	}
@@ -246,10 +263,11 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	t.SetName(formatRunningCommand(process.Cmd, process.Args))
 	process.WithEnv(lease.Env()).WithEnv(testProcessEnv)
 	o.goCache.instrument(process)
-	suites, err := o.executeGoBatch(ctx, process, lease, plan)
+	result, err := o.executeGoBatch(ctx, process, lease, plan)
 	if err != nil {
 		return packageResult{}, err
 	}
+	suites := result.testResults
 	var firstFail *parsers.Test
 	if suites.All().Sum().Failed > 0 {
 		firstFail = firstFailingLeaf(suites)
@@ -261,10 +279,10 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	} else {
 		t.Success()
 	}
-	return packageResult{framework: parsers.GoTest, testResults: suites}, nil
+	return result, nil
 }
 
-func (o *TestOrchestrator) executeGoBatch(ctx commonsCtx.Context, process *exec.Process, lease *slots.Lease, plan goBatchPlan) (parsers.TestSuiteResults, error) {
+func (o *TestOrchestrator) executeGoBatch(ctx commonsCtx.Context, process *exec.Process, lease *slots.Lease, plan goBatchPlan) (packageResult, error) {
 	started := time.Now()
 	// --test-timeout bounds each package, not the batch: the process itself
 	// is held only to the run's --timeout.
@@ -292,12 +310,12 @@ func (o *TestOrchestrator) executeGoBatch(ctx commonsCtx.Context, process *exec.
 	}
 	span, err := o.beginProcessSpan()
 	if err != nil {
-		return nil, err
+		return packageResult{}, err
 	}
 	result := process.WithContext(runContext).Run().Result()
 	cancel()
 	if err := lease.Close(); err != nil {
-		return nil, err
+		return packageResult{}, err
 	}
 	var dumped []goTestBinary
 	if deadlines != nil {
@@ -308,11 +326,11 @@ func (o *TestOrchestrator) executeGoBatch(ctx commonsCtx.Context, process *exec.
 		dumped = append(dumped, supervision.Dumped()...)
 	}
 	if result == nil {
-		return nil, fmt.Errorf("go test produced no process result")
+		return packageResult{}, fmt.Errorf("go test produced no process result")
 	}
 	usage, err := span.usage(process.Pid())
 	if err != nil {
-		return nil, err
+		return packageResult{}, err
 	}
 	return o.collectGoBatch(goBatchExecution{
 		plan: plan, result: result, interrupted: supervision.interrupted,
@@ -341,7 +359,7 @@ func (batch goBatchExecution) packageTimedOut(importPath string) bool {
 	return batch.deadlines != nil && batch.deadlines.TimedOut(importPath)
 }
 
-func (o *TestOrchestrator) collectGoBatch(batch goBatchExecution) (parsers.TestSuiteResults, error) {
+func (o *TestOrchestrator) collectGoBatch(batch goBatchExecution) (packageResult, error) {
 	output := batch.result.Stdout
 	if batch.interrupted != nil {
 		// The final write can end halfway through a JSON event after a group kill.
@@ -349,12 +367,12 @@ func (o *TestOrchestrator) collectGoBatch(batch goBatchExecution) (parsers.TestS
 	}
 	stderr, err := o.goCache.collect(output, batch.result.Stderr)
 	if err != nil {
-		return nil, err
+		return packageResult{}, err
 	}
 	batch.result.Stderr = stderr
 	parsed, err := parsers.ParseGoTestBatch(strings.NewReader(output), o.WorkDir, nil)
 	if err != nil {
-		return nil, err
+		return packageResult{}, err
 	}
 	importPaths := make([]string, 0, len(parsed))
 	for importPath := range parsed {
@@ -362,12 +380,12 @@ func (o *TestOrchestrator) collectGoBatch(batch goBatchExecution) (parsers.TestS
 	}
 	paths, err := resolveGoBatchPaths(o.WorkDir, batch.plan.packages, importPaths)
 	if err != nil {
-		return nil, err
+		return packageResult{}, err
 	}
 
 	var suites parsers.TestSuiteResults
 	interruptionReported := false
-	var undumped []string
+	var undumped, unfinished []string
 	marker := fmt.Sprintf("killed by gavel test-timeout supervisor after %s", time.Since(batch.started).Round(time.Millisecond))
 	plan := batch.plan
 	for importPath, pkgPath := range paths {
@@ -383,6 +401,9 @@ func (o *TestOrchestrator) collectGoBatch(batch goBatchExecution) (parsers.TestS
 			undumped = append(undumped, pkgPath)
 		}
 		suites = append(suites, packageSuites...)
+		if notRun || packageSuites.All().Sum().Failed > 0 {
+			unfinished = append(unfinished, pkgPath)
+		}
 		if o.streamer != nil {
 			for _, suite := range packageSuites {
 				o.streamer.CompletePackage(pkgPath, suite.Framework, parsers.TestSuiteResults{suite})
@@ -408,7 +429,8 @@ func (o *TestOrchestrator) collectGoBatch(batch goBatchExecution) (parsers.TestS
 	if batch.result.ExitCode != 0 && suites.All().Sum().Failed == 0 {
 		suites = append(suites, batch.stop.batchFailure(batch.result))
 	}
-	return suites, nil
+	outcomes, err := batch.outcomes(output, paths, unfinished)
+	return packageResult{framework: parsers.GoTest, testResults: suites, outcomes: outcomes}, err
 }
 
 func (batch goBatchExecution) packageSuites(parsed map[string]parsers.TestSuiteResults, importPath, pkgPath string, reported bool) (parsers.TestSuiteResults, bool, bool) {

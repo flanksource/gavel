@@ -38,7 +38,7 @@ func (o *TestOrchestrator) buildCommand(runner runners.Runner, pkg string, opts 
 			return nil, fmt.Errorf("runtime env %s conflicts with %s report output", key, runner.Name())
 		}
 	}
-	if environment, ok := o.prepared[preparedPackage{runner.Name(), pkg}]; ok {
+	if environment, ok := o.environment(runner.Name(), pkg); ok {
 		run.Process.Cmd = environment.Executable(run.Process.Cmd)
 		run.Process.WithEnv(environment.Variables())
 	}

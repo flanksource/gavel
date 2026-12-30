@@ -151,13 +151,19 @@ func staleError(s Status) error {
 // run runs argv in the runner and returns its stdout; a non-zero exit is an
 // error carrying its stderr.
 func run(ctx context.Context, e Execer, argv []string, stdin io.Reader) (string, error) {
+	return runRequest(ctx, e, runnerapi.ExecRequest{Argv: argv, Stdin: stdin})
+}
+
+// runRequest is run for a req that also sets an environment or directory.
+func runRequest(ctx context.Context, e Execer, req runnerapi.ExecRequest) (string, error) {
 	var stdout, stderr bytes.Buffer
-	code, err := e.Exec(ctx, runnerapi.ExecRequest{Argv: argv, Stdin: stdin, Stdout: &stdout, Stderr: &stderr})
+	req.Stdout, req.Stderr = &stdout, &stderr
+	code, err := e.Exec(ctx, req)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+		return "", fmt.Errorf("%s: %w", strings.Join(req.Argv, " "), err)
 	}
 	if code != 0 {
-		return "", fmt.Errorf("%s exited %d: %s", strings.Join(argv, " "), code, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("%s exited %d: %s", strings.Join(req.Argv, " "), code, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
 }

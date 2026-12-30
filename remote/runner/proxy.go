@@ -19,6 +19,7 @@ import (
 
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/runnerapi"
+	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
@@ -31,13 +32,21 @@ type proxyTarget struct {
 }
 
 func (t proxyTarget) Syncer() string { return verify.SyncGit }
-func (t proxyTarget) Job(ctx context.Context, root string) (runnerapi.Runner, func(context.Context) error, error) {
-	p, err := t.open(ctx, root)
+func (t proxyTarget) Job(ctx context.Context, source JobSource) (runnerapi.Runner, func(context.Context) error, error) {
+	p, err := t.open(ctx, source)
 	if err != nil {
 		return nil, nil, err
 	}
 	return p, p.release, nil
 }
+
+// Load is refused: a proxy leases a sandbox per job, which has no slots.
+func (t proxyTarget) Load(context.Context) (serve.RunnerStatus, error) {
+	return serve.RunnerStatus{}, fmt.Errorf("proxy runner %s does not report free slots", t.name)
+}
+
+// Close does nothing: each job's sandbox has a connection of its own.
+func (t proxyTarget) Close() error { return nil }
 
 type proxyRunner struct {
 	proxyTarget
@@ -78,11 +87,11 @@ func (r workerRequest) command() (string, error) {
 	return "workspace-v1 " + base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func (t proxyTarget) open(ctx context.Context, dir string) (*proxyRunner, error) {
+func (t proxyTarget) open(ctx context.Context, source JobSource) (*proxyRunner, error) {
 	if err := t.cfg.Validate(); err != nil {
 		return nil, err
 	}
-	local, err := filepath.Abs(dir)
+	local, err := filepath.Abs(source.Root)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +100,7 @@ func (t proxyTarget) open(ctx context.Context, dir string) (*proxyRunner, error)
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := remote.SnapshotCommit(ctx, local)
+	snapshot, err := source.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -102,17 +111,17 @@ func (t proxyTarget) open(ctx context.Context, dir string) (*proxyRunner, error)
 	}
 	client, err := remote.DialRunner(ctx, cfg.SSHRunner)
 	if err != nil {
-		return nil, err
+		return nil, gone(err)
 	}
 	p := &proxyRunner{proxyTarget: t, local: local, client: client}
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stop()
 	if err = p.start(workerRequest{Op: "worker", Repo: repo, Name: name, Worker: &binding}); err != nil {
 		_ = client.Close()
-		return nil, fmt.Errorf("lease proxy runner %s: %w", t.name, err)
+		return nil, gone(fmt.Errorf("lease proxy runner %s: %w", t.name, err))
 	}
 	if err = p.checkout(ctx, snapshot.SHA); err != nil {
-		return nil, errors.Join(err, p.release(ctx))
+		return nil, gone(errors.Join(err, p.release(ctx)))
 	}
 	return p, nil
 }

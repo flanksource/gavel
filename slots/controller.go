@@ -15,6 +15,9 @@ import (
 
 const stateFile = "pressure.json"
 
+// waitingForSample is why admission waits until it has two samples to compare.
+const waitingForSample = "waiting-for-sample"
+
 type controller struct {
 	quiet  bool
 	global pool
@@ -182,8 +185,8 @@ func (c *controller) try(ctx context.Context, pools []pool, owner Owner, count i
 		return nil, nil, nil, err
 	}
 	err = c.locked(ctx, func(state adaptiveState) error {
-		if state.Sample.At.IsZero() && state.ProbeError != "" {
-			return fmt.Errorf("slots.adaptive: %s", state.ProbeError)
+		if err := state.unavailable(); err != nil {
+			return err
 		}
 		if !state.fresh(c.now()) || state.admission() == 0 {
 			blocked := c.global
@@ -221,7 +224,15 @@ func (s adaptiveState) reason(now time.Time) string {
 		if s.ProbeError != "" {
 			return "probe-unavailable"
 		}
-		return "waiting-for-sample"
+		return waitingForSample
 	}
 	return s.Pressure
+}
+
+// unavailable is why host pressure has never been readable, if it has not.
+func (s adaptiveState) unavailable() error {
+	if s.Sample.At.IsZero() && s.ProbeError != "" {
+		return fmt.Errorf("slots.adaptive: %s", s.ProbeError)
+	}
+	return nil
 }

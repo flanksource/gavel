@@ -158,6 +158,13 @@ var _ = Describe("SSH runner proxy", func() {
 		Entry("no execution", "never-ran", false),
 	)
 
+	It("serves a lease with a job workspace, released once the client closes its stdin", func() {
+		stdout, stderr, code := command("lease", repo, remote.OffloadRefPrefix+"snapshot")
+		Expect([]any{stdout, stderr, code}).To(Equal([]any{jobDir + "\n", "", 0}))
+		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: "job", Fingerprint: clientFingerprint, Repo: repo, Ref: remote.OffloadRefPrefix + "snapshot"}))
+		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: "release", Fingerprint: clientFingerprint, Repo: repo, ID: jobID}))
+	})
+
 	It("runs a command in a temporary workspace with the client's input, verified key and exit code", func() {
 		sha := strings.Repeat("a", 40)
 		ref := remote.OffloadRefPrefix + "snapshot"

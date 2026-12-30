@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +18,15 @@ const testJobGavelEnv = "GAVEL_TEST_JOB_GAVEL"
 // TestMain lets the test binary be the gavel a hook shim execs
 // (`<test binary> ssh hook <phase>`), so pushes in these tests run the real
 // shims and RunHook; the jobs themselves run the fake gavel testJobGavelEnv names.
+// As `<test binary> __workspace ...` it is a runner's gavel.
 func TestMain(m *testing.M) {
+	if len(os.Args) >= 2 && os.Args[1] == WorkspaceCommand {
+		if err := RunWorkspaceCommand(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) >= 2 && os.Getenv("GAVEL_TEST_HTTPS_CHILD") == "1" && (os.Args[1] == "test" || os.Args[1] == "lint") {
 		os.Exit(runHTTPSFixtureChild(os.Args[1]))
 	}

@@ -18,7 +18,8 @@ import (
 // <RepoDir>/<repo>.git, checked out at <dir>/src:
 //
 //	<WorkRoot>/workspaces/<repo-dir>/<name>/  stable, one per origin and branch
-//	<WorkRoot>/jobs/<repo-dir>/<job-id>/      one per offload job
+//	<WorkRoot>/jobs/<repo-dir>/pool-<n>/      leased to one offload job at a time, reused by the next
+//	<WorkRoot>/jobs/<repo-dir>/<job-id>/      one per offload job of a client that takes no leases
 //
 // where <repo-dir> is WorkspaceRepoDir(repo), always two segments.
 //

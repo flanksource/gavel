@@ -58,6 +58,13 @@ type runnerEndpoint struct {
 // ErrNotAuthorized is a runner that refused this client's key.
 var ErrNotAuthorized = errors.New("this client's key is not authorized on the runner")
 
+// ConnectError is a runner that could not be reached or refused the SSH
+// handshake, unlike a problem on this machine such as an unreadable identity.
+type ConnectError struct{ Err error }
+
+func (e *ConnectError) Error() string { return e.Err.Error() }
+func (e *ConnectError) Unwrap() error { return e.Err }
+
 // Handshake asks the runner for its version, protocol and platform. A runner
 // that refuses this client's key fails with ErrNotAuthorized.
 func Handshake(ctx context.Context, runner verify.RemoteRunner) (RunnerInfo, error) {
@@ -75,7 +82,8 @@ func Handshake(ctx context.Context, runner verify.RemoteRunner) (RunnerInfo, err
 }
 
 // DialRunner opens an SSH connection to an ssh runner with its identity and
-// known hosts; the caller closes it.
+// known hosts; the caller closes it. A runner it cannot connect to, also
+// because ctx ended first, fails with a *ConnectError.
 func DialRunner(ctx context.Context, runner verify.SSHRunner) (*ssh.Client, error) {
 	endpoint, err := parseEndpoint(runner)
 	if err != nil {
@@ -188,19 +196,33 @@ func dial(ctx context.Context, runner verify.SSHRunner, endpoint runnerEndpoint)
 	addr := net.JoinHostPort(endpoint.host, strconv.Itoa(endpoint.port))
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("connect %s: %w", addr, err)
+		return nil, &ConnectError{fmt.Errorf("connect %s: %w", addr, err)}
 	}
+	// The negotiation takes no context, and may be waiting for the runner or
+	// for the ssh-agent to sign.
+	stop := context.AfterFunc(ctx, func() {
+		conn.Close()
+		closeAuth()
+	})
 	clientConn, chans, reqs, err := ssh.NewClientConn(conn, addr, &ssh.ClientConfig{User: endpoint.user, Auth: []ssh.AuthMethod{auth}, HostKeyCallback: hostKeys})
+	if !stop() {
+		conn.Close()
+		return nil, &ConnectError{fmt.Errorf("ssh %s: %w", addr, context.Cause(ctx))}
+	}
 	if err != nil {
 		conn.Close()
-		// x/crypto/ssh reports a refused key only in its error text.
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, fmt.Errorf("ssh %s as %s: %w: authorize it with `gavel remote add` from this client, or `gavel ssh authorize <pubkey-file>` on the runner (%v)",
-				addr, endpoint.user, ErrNotAuthorized, err)
-		}
-		return nil, fmt.Errorf("ssh %s: %w", addr, err)
+		return nil, &ConnectError{negotiationError(addr, endpoint.user, err)}
 	}
 	return ssh.NewClient(clientConn, chans, reqs), nil
+}
+
+func negotiationError(addr, user string, err error) error {
+	// x/crypto/ssh reports a refused key only in its error text.
+	if strings.Contains(err.Error(), "unable to authenticate") {
+		return fmt.Errorf("ssh %s as %s: %w: authorize it with `gavel remote add` from this client, or `gavel ssh authorize <pubkey-file>` on the runner (%v)",
+			addr, user, ErrNotAuthorized, err)
+	}
+	return fmt.Errorf("ssh %s: %w", addr, err)
 }
 
 func runnerAuth(user, identity string) (ssh.AuthMethod, func(), error) {

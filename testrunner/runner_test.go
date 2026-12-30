@@ -151,7 +151,7 @@ func TestGroupPathsByGitRoot(t *testing.T) {
 		{"empty paths returns single group with workdir", nil, []testGroup{{workDir: repoA}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			groups, err := groupPathsByGitRoot(repoA, tc.paths)
+			groups, err := groupPathsByGitRoot(RunOptions{WorkDir: repoA, Recursive: true}, tc.paths)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -178,7 +178,7 @@ func testNestedModuleGroups(t *testing.T) {
 			t.Fatalf("write nested go.mod: %v", err)
 		}
 
-		groups, err := groupPathsByGitRoot(repo, []string{"./submodule/pkg"})
+		groups, err := groupPathsByGitRoot(RunOptions{WorkDir: repo, Recursive: true}, []string{"./submodule/pkg"})
 		if err != nil {
 			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
 		}
@@ -216,7 +216,7 @@ func testNestedModuleGroups(t *testing.T) {
 			t.Fatalf("write nested repo go.mod: %v", err)
 		}
 
-		groups, err := groupPathsByGitRoot(repo, nil)
+		groups, err := groupPathsByGitRoot(RunOptions{WorkDir: repo, Recursive: true}, nil)
 		if err != nil {
 			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
 		}

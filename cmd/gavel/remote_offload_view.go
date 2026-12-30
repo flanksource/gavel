@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
@@ -94,6 +95,11 @@ func (p *jobProgress) finishRemoteTasks(success bool) {
 func (o *remoteOffload) attachRemoteRuns(snapshot *testui.Snapshot) {
 	if o == nil || snapshot.Metadata == nil {
 		return
+	}
+	if o.router != nil {
+		o.router.mu.Lock()
+		snapshot.Metadata.Routes = slices.Clone(o.router.routes)
+		o.router.mu.Unlock()
 	}
 	for _, job := range o.jobs {
 		if job.view.ID != "" {

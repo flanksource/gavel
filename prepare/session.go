@@ -19,7 +19,8 @@ import (
 
 type StepReporter func(Step, func(io.Writer) error) error
 
-// Session shares preparation among the selected tests and linters of one run.
+// Session shares preparation among the selected tests and linters of one run,
+// and with the other jobs of its worktree's lease (LeaseEnv).
 type Session struct {
 	report StepReporter
 	mu     sync.Mutex
@@ -39,7 +40,7 @@ func (s *Session) Ensure(ctx context.Context, target Target) (Environment, error
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	steps, err := s.plan(target)
+	steps, err := s.plan(ctx, target)
 	if err != nil {
 		return Environment{}, err
 	}
@@ -61,7 +62,7 @@ func (s *Session) Ensure(ctx context.Context, target Target) (Environment, error
 	return Environment{project: tools.Environment}, nil
 }
 
-func (s *Session) plan(target Target) ([]Step, error) {
+func (s *Session) plan(ctx context.Context, target Target) ([]Step, error) {
 	family := Toolchain(target.Name)
 	dir, err := target.projectDir(family)
 	if err != nil {
@@ -79,7 +80,15 @@ func (s *Session) plan(target Target) ([]Step, error) {
 	if steps, ok := s.plans[key]; ok {
 		return steps, nil
 	}
-	steps, err := target.planProject(family, dir)
+	leased, err := leaseOf(dir)
+	if err != nil {
+		return nil, err
+	}
+	var steps []Step
+	err = leased.exclusive(ctx, func() (err error) {
+		steps, err = target.planProject(family, dir)
+		return err
+	})
 	if err == nil {
 		s.plans[key] = steps
 	}
@@ -90,9 +99,15 @@ func (s *Session) provision(ctx context.Context, target Target, cache string, st
 	if result, ok := s.tools[step.dir]; ok {
 		return result, nil
 	}
+	leased, err := leaseOf(step.dir)
+	if err != nil {
+		return projectenv.Result{}, err
+	}
 	var result projectenv.Result
-	err := s.perform(step, func(out io.Writer) (status string, err error) {
-		result, status, err = prepareToolchain(ctx, target, cache, step, inherited, out)
+	err = s.perform(step, func(out io.Writer) (status string, err error) {
+		result, status, err = once(ctx, leased, "toolchains", func() (projectenv.Result, string, error) {
+			return prepareToolchain(ctx, target, cache, step, inherited, out)
+		})
 		return status, err
 	})
 	if err == nil {
@@ -103,16 +118,24 @@ func (s *Session) provision(ctx context.Context, target Target, cache string, st
 
 func (s *Session) runStep(ctx context.Context, target Target, cache string, step Step, tools projectenv.Result) error {
 	step.toolID = toolVersions(tools.Tools)
-	identity, err := json.Marshal([]any{step.dir, step.Command, step.cache, step.toolID})
+	identity, err := json.Marshal([]any{step.Command, step.cache, step.toolID})
 	if err != nil {
 		return err
 	}
-	key := string(identity)
+	key := step.dir + "\x00" + string(identity)
 	if s.done[key] {
 		return nil
 	}
+	leased, err := leaseOf(step.dir)
+	if err != nil {
+		return err
+	}
 	if err := s.perform(step, func(out io.Writer) (string, error) {
-		return runArtifact(ctx, cache, target.cacheScope(step.dir), step, tools.Environment.Apply(os.Environ()), out)
+		_, status, err := once(ctx, leased, string(identity), func() (struct{}, string, error) {
+			status, err := runArtifact(ctx, cache, target.cacheScope(step.dir), step, tools.Environment.Apply(os.Environ()), out)
+			return struct{}{}, status, err
+		})
+		return status, err
 	}); err != nil {
 		return err
 	}

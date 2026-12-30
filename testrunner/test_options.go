@@ -29,7 +29,7 @@ func (o *TestOrchestrator) baseTestOptions() (runners.TestOptions, error) {
 	if err != nil {
 		return runners.TestOptions{}, err
 	}
-	opts := runners.TestOptions{Cwd: cwd, Recursive: o.Recursive, Tags: slices.Clone(o.Tags)}
+	opts := runners.TestOptions{Cwd: cwd, Recursive: o.Recursive && !o.ExactPackages, Tags: slices.Clone(o.Tags)}
 	if strings.TrimSpace(o.Focus) != "" {
 		if _, err := regexp.Compile(o.Focus); err != nil {
 			return opts, fmt.Errorf("--focus %q: %w", o.Focus, err)

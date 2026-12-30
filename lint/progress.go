@@ -22,6 +22,13 @@ func (p *lintProgress) scheduled() {
 	p.scheduledN++
 }
 
+// withdrawn takes invocations that ran on another machine out of the total.
+func (p *lintProgress) withdrawn(invocations int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.scheduledN -= invocations
+}
+
 func (p *lintProgress) finished() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -85,6 +85,24 @@ var _ = Describe("Test runner slots", func() {
 		Entry("more slots than -p", 4, 2),
 		Entry("fewer slots than -p", 1, 1),
 	)
+	DescribeTable("runs a nested batch on the slots its parent was granted", func(limits slots.Limits, granted, wanted, expected int) {
+		GinkgoT().Setenv(slots.HeldEnv, "1")
+		GinkgoT().Setenv(slots.CountEnv, fmt.Sprint(granted))
+		o := &TestOrchestrator{RunOptions: RunOptions{WorkDir: root}}
+		plan := goBatchPlan{targets: []string{"."}}
+		plan.opts.Cwd, plan.opts.Parallel, plan.runtime.Slots = root, wanted, limits
+		lease, parallel, err := o.acquireGoBatchSlots(commonsCtx.NewContext(context.Background()), plan)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(lease.Close)
+		Expect(lease.Count()).To(BeZero(), "the parent's slots are not taken twice")
+		process, err := o.buildGoBatchCommand(plan, parallel)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(process.Args).To(ContainElement(fmt.Sprintf("-p=%d", expected)))
+	},
+		Entry("fewer than wanted", slots.Limits{Global: 8}, 3, 6, 3),
+		Entry("more than wanted", slots.Limits{Global: 8}, 6, 2, 2),
+		Entry("where slots are not configured", slots.Limits{}, 3, 6, 3),
+	)
 	It("uses the batch environment and honors explicit test flags first", func() {
 		GinkgoT().Setenv("GOFLAGS", "-p=1")
 		plan := goBatchPlan{}

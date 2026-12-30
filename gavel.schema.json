@@ -5717,7 +5717,7 @@
       "properties": {
         "env": {
           "additionalProperties": false,
-          "description": "Environment for every runner's offloaded jobs and fixture steps. Sent to the runner as one compact JSON git push option on the offload push. PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.",
+          "description": "Environment for every runner's offloaded jobs and fixture steps. Sent to the runner as one compact JSON git push option on the offload push. PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_SLOT_COUNT, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.",
           "properties": {
             "forward": {
               "description": "Client environment variables forwarded by name. A trailing '*' forwards every variable with that prefix; an exact name must be set on the client. Appended and deduped across layers.",
@@ -5736,11 +5736,46 @@
           },
           "type": "object"
         },
+        "router": {
+          "additionalProperties": false,
+          "description": "Spreads the test packages and linters no rule claims over this machine and a pool of runners, by load and by how long the work took on each before.",
+          "properties": {
+            "minGain": {
+              "default": "5s",
+              "description": "How much sooner a runner must be expected to finish than this machine, as a duration.",
+              "type": "string"
+            },
+            "runners": {
+              "description": "The pool: ssh, docker and kubernetes runners that sync with git. A runner left out is used only when a rule or --remote names it.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "when": {
+              "description": "CEL boolean over the variables of a rule's when. False keeps unclaimed work on this machine.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "rules": {
           "description": "Offload rules, appended across layers in layer order.",
           "items": {
             "additionalProperties": false,
             "description": "Assigns the frameworks and linters it lists to a runner when its paths and when conditions pass. Rules are evaluated in order; the first matching rule wins.",
+            "oneOf": [
+              {
+                "required": [
+                  "runner"
+                ]
+              },
+              {
+                "required": [
+                  "runners"
+                ]
+              }
+            ],
             "properties": {
               "frameworks": {
                 "description": "Test frameworks this rule offloads (e.g. go, vitest).",
@@ -5768,17 +5803,21 @@
                 "type": "array"
               },
               "runner": {
-                "description": "Name of a runner under remote.runners.",
+                "description": "The runner that takes the work: a name under remote.runners, or local for this machine.",
                 "type": "string"
+              },
+              "runners": {
+                "description": "Runners the router chooses among; local is this machine. Without routing the first one takes the work.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "when": {
                 "description": "CEL boolean over changed (list\u003cstring\u003e), frameworks (list\u003cstring\u003e), linters (list\u003cstring\u003e), os (string), ci (bool) and env (map\u003cstring,string\u003e).",
                 "type": "string"
               }
             },
-            "required": [
-              "runner"
-            ],
             "type": "object"
           },
           "type": "array"
@@ -5851,7 +5890,7 @@
               },
               "env": {
                 "additionalProperties": false,
-                "description": "Environment for this runner's jobs and steps, added to remote.env; its set values win. Sent to the runner as one compact JSON git push option on the offload push. PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.",
+                "description": "Environment for this runner's jobs and steps, added to remote.env; its set values win. Sent to the runner as one compact JSON git push option on the offload push. PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_SLOT_COUNT, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.",
                 "properties": {
                   "forward": {
                     "description": "Client environment variables forwarded by name. A trailing '*' forwards every variable with that prefix; an exact name must be set on the client. Appended and deduped across layers.",

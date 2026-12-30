@@ -32,10 +32,10 @@ func removeRunDir(stderr io.Writer, dir string) {
 	logger.Infof("gavel session: removed %s", dir)
 }
 
-// independentJobEnv drops the slot lease marker a runner may have inherited,
-// so a job's gavel takes its own slots rather than running as a nested gavel.
+// independentJobEnv drops the slot lease a runner may have inherited, so a
+// job's gavel takes its own slots rather than running as a nested gavel.
 func independentJobEnv(env []string) []string {
 	return slices.DeleteFunc(env, func(entry string) bool {
-		return strings.HasPrefix(entry, slots.HeldEnv+"=")
+		return strings.HasPrefix(entry, slots.HeldEnv+"=") || strings.HasPrefix(entry, slots.CountEnv+"=")
 	})
 }

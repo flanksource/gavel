@@ -1,7 +1,9 @@
 package runner
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,10 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofrs/flock"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/flanksource/gavel/remote/runnerapi"
+	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -129,24 +133,63 @@ var _ = Describe("a container runner's git workspaces", func() {
 		Expect(gitOut(filepath.Join(root, "repos", "acme", "app.git"), "worktree", "list")).NotTo(ContainSubstring(src))
 	})
 
-	It("gives each job a worktree of its own and removes it on release", func() {
+	It("leases concurrent jobs worktrees of their own, and a released one to the next job with its ignored files", func() {
 		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
+		writeFiles(local, map[string]string{".gitignore": "cache/\n"})
 		r := containerGitRemote(root)
-		var srcs []string
-		var releases []func(context.Context) error
-		for range 2 {
-			job, release, err := r.Job(ctx, local)
+		lease := func() (string, func(context.Context) error) {
+			GinkgoHelper()
+			job, release, err := r.Job(ctx, JobSource{Root: local})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(filepath.Join(job.SourceDir(), "main.go")).To(BeAnExistingFile())
-			srcs, releases = append(srcs, job.SourceDir()), append(releases, release)
+			return job.SourceDir(), release
 		}
-		Expect(srcs[0]).NotTo(Equal(srcs[1]))
-		for i, src := range srcs {
-			Expect(src).To(HavePrefix(filepath.Join(root, "jobs", "acme", "app") + "/"))
-			Expect(releases[i](ctx)).To(Succeed())
-			Expect(filepath.Dir(src)).NotTo(BeADirectory())
-		}
-		Expect(strings.Count(gitOut(filepath.Join(root, "repos", "acme", "app.git"), "worktree", "list"), "\n")).To(Equal(1), "only the bare repository is left")
+		first, releaseFirst := lease()
+		second, releaseSecond := lease()
+		pool := filepath.Join(root, "jobs", "acme", "app")
+		Expect([]string{first, second}).To(Equal([]string{filepath.Join(pool, "pool-1", "src"), filepath.Join(pool, "pool-2", "src")}))
+		writeFiles(first, map[string]string{"cache/build.bin": "kept", "stray.txt": "removed"})
+		Expect(releaseFirst(ctx)).To(Succeed())
+
+		again, releaseAgain := lease()
+		Expect(again).To(Equal(first))
+		Expect(readFiles(again, "cache/build.bin", "stray.txt")).To(Equal(map[string]string{"cache/build.bin": "kept"}))
+		Expect(releaseAgain(ctx)).To(Succeed())
+		Expect(releaseSecond(ctx)).To(Succeed())
+	})
+
+	It("keeps a leased worktree from the next job while a command of the last one still runs in it", func() {
+		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
+		r := containerGitRemote(root)
+		r.driver = localDriver{name: "linux"}
+		job, release, err := r.Job(ctx, JobSource{Root: local})
+		Expect(err).NotTo(HaveOccurred())
+		stdin, stdinW := io.Pipe()
+		DeferCleanup(stdinW.Close)
+		stdout, stdoutW := io.Pipe()
+		exited := make(chan int, 1)
+		go func() {
+			defer GinkgoRecover()
+			code, err := job.Exec(ctx, runnerapi.ExecRequest{Argv: []string{"sh", "-c", `echo "$GREETING"; cat; exit 3`},
+				Env: map[string]string{"GREETING": "hello"}, Stdin: stdin, Stdout: stdoutW, Stderr: GinkgoWriter})
+			_ = stdoutW.Close()
+			Expect(err).NotTo(HaveOccurred())
+			exited <- code
+		}()
+		Expect(bufio.NewReader(stdout).ReadString('\n')).To(Equal("hello\n"))
+		Expect(release(ctx)).To(Succeed())
+
+		next, releaseNext, err := r.Job(ctx, JobSource{Root: local})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(releaseNext(ctx)).To(Succeed())
+		Expect(next.SourceDir()).NotTo(Equal(job.SourceDir()))
+
+		Expect(stdinW.Close()).To(Succeed())
+		Eventually(exited).WithTimeout(10 * time.Second).Should(Receive(Equal(3)))
+		next, releaseNext, err = r.Job(ctx, JobSource{Root: local})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(releaseNext(ctx)).To(Succeed())
+		Expect(next.SourceDir()).To(Equal(job.SourceDir()))
 	})
 
 	It("skips the push and checkout of an unchanged tree, but still uploads the extra paths", func() {
@@ -165,37 +208,101 @@ var _ = Describe("a container runner's git workspaces", func() {
 		Expect(readFiles(r.SourceDir(), "stray.txt", "main.go")).To(Equal(map[string]string{"main.go": "package main // changed\n"}))
 	})
 
-	It("drops the offload ref when the job checkout fails, and recovers a stale index.lock", func() {
+	It("recovers the stable workspace's sync from a stale index.lock", func() {
 		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
-		r := containerGitRemote(root)
-		bare := filepath.Join(root, "repos", "acme", "app.git")
-		_, _, err := r.Job(ctx, local)
+		r, err := containerGitRemote(root).Stable(ctx)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(r.SyncUp(ctx, local, nil)).To(Succeed())
+		bare := filepath.Join(root, "repos", "acme", "app.git")
 		stale := filepath.Join(bare, "index.lock")
 		writeFiles(bare, map[string]string{"index.lock": ""})
 		Expect(os.Chtimes(stale, time.Now().Add(-time.Minute), time.Now().Add(-time.Minute))).To(Succeed())
-
-		Expect(os.Chmod(filepath.Join(root, "jobs", "acme", "app"), 0o555)).To(Succeed())
-		DeferCleanup(os.Chmod, filepath.Join(root, "jobs", "acme", "app"), os.FileMode(0o755))
-		_, _, err = r.Job(ctx, local)
-		Expect(err).To(MatchError(ContainSubstring("add job workspace")))
-		Expect(gitOut(bare, "for-each-ref", "refs/gavel/")).To(BeEmpty(), "the failed job's offload ref is dropped")
+		writeFiles(local, map[string]string{"main.go": "package main // changed\n"})
+		Expect(r.SyncUp(ctx, local, nil)).To(Succeed())
 		Expect(stale).NotTo(BeAnExistingFile())
 	})
 
-	It("sweeps job workspaces unused for 48h before the next job", func() {
+	It("waits to sync the stable workspace while a lease changes the repository's worktrees", func() {
+		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
+		r, err := containerGitRemote(root).Stable(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.SyncUp(ctx, local, nil)).To(Succeed())
+		leasing := flock.New(filepath.Join(root, "repos", "acme", "app.git", serve.WorktreeLock))
+		Expect(leasing.TryLock()).To(BeTrue(), "no sync holds the lock a lease takes")
+		writeFiles(local, map[string]string{"main.go": "package main // changed\n"})
+		synced := make(chan error, 1)
+		go func() { synced <- r.SyncUp(ctx, local, nil) }()
+		Consistently(synced).WithTimeout(2 * time.Second).ShouldNot(Receive())
+		Expect(readFiles(r.SourceDir(), "main.go")).To(Equal(map[string]string{"main.go": "package main\n"}))
+		Expect(leasing.Unlock()).To(Succeed())
+		Eventually(synced).WithTimeout(10 * time.Second).Should(Receive(BeNil()))
+	})
+
+	It("refuses to sync without flock, which nothing else keeps clear of a lease", func() {
+		git, err := exec.LookPath("git")
+		Expect(err).NotTo(HaveOccurred())
+		bin := GinkgoT().TempDir()
+		Expect(os.Symlink(git, filepath.Join(bin, "git"))).To(Succeed())
+		cmd := exec.Command("/bin/sh", "-c", gitWorktreeSyncScript(GinkgoT().TempDir(), "/nowhere/src", "abc", "refs/x"))
+		cmd.Env = []string{"PATH=" + bin}
+		out, err := cmd.CombinedOutput()
+		Expect(err).To(HaveOccurred())
+		Expect(string(out)).To(ContainSubstring("git sync needs flock on the runner, to stay clear of running jobs: install util-linux"))
+	})
+
+	It("drops the offload ref when the job checkout fails", func() {
 		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
 		r := containerGitRemote(root)
-		old, _, err := r.Job(ctx, local)
+		_, release, err := r.Job(ctx, JobSource{Root: local})
 		Expect(err).NotTo(HaveOccurred())
-		abandoned := filepath.Dir(old.SourceDir())
-		Expect(os.Chtimes(abandoned, time.Now().Add(-49*time.Hour), time.Now().Add(-49*time.Hour))).To(Succeed())
+		DeferCleanup(func() { Expect(release(ctx)).To(Succeed()) })
+		Expect(os.Chmod(filepath.Join(root, "jobs", "acme", "app"), 0o555)).To(Succeed())
+		DeferCleanup(os.Chmod, filepath.Join(root, "jobs", "acme", "app"), os.FileMode(0o755))
 
-		current, _, err := r.Job(ctx, local)
+		_, _, err = r.Job(ctx, JobSource{Root: local})
+		Expect(err).To(MatchError(ContainSubstring("remote runner linux: lease a job workspace")))
+		Expect(gitOut(filepath.Join(root, "repos", "acme", "app.git"), "for-each-ref", "refs/gavel/")).To(BeEmpty())
+	})
+
+	It("sweeps worktrees no job used for 14 days before the next job", func() {
+		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
+		r := containerGitRemote(root)
+		var srcs []string
+		var releases []func(context.Context) error
+		for range 2 {
+			job, release, err := r.Job(ctx, JobSource{Root: local})
+			Expect(err).NotTo(HaveOccurred())
+			srcs, releases = append(srcs, job.SourceDir()), append(releases, release)
+		}
+		for _, release := range releases {
+			Expect(release(ctx)).To(Succeed())
+		}
+		old := time.Now().Add(-15 * 24 * time.Hour)
+		Expect(os.Chtimes(filepath.Join(filepath.Dir(srcs[1]), ".gavel-workspace"), old, old)).To(Succeed())
+
+		_, release, err := r.Job(ctx, JobSource{Root: local})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(abandoned).NotTo(BeADirectory())
-		worktrees := gitOut(filepath.Join(root, "repos", "acme", "app.git"), "worktree", "list")
-		Expect([]bool{strings.Contains(worktrees, old.SourceDir()), strings.Contains(worktrees, current.SourceDir())}).To(Equal([]bool{false, true}))
+		Expect(release(ctx)).To(Succeed())
+		Expect(srcs[0]).To(BeADirectory())
+		Expect(filepath.Dir(srcs[1])).NotTo(BeADirectory())
+	})
+
+	It("says to update a gavel that cannot lease, and gives up with the caller's context", func() {
+		old := execFunc(func(_ context.Context, req runnerapi.ExecRequest) (int, error) {
+			_, err := io.WriteString(req.Stderr, "usage: gavel __workspace open <repo> <name> (got [\"lease\"])\n")
+			return 1, err
+		})
+		_, _, err := leaseWorkspace(ctx, old, "linux", runnerapi.ExecRequest{Argv: []string{"gavel"}})
+		Expect(err).To(MatchError(ContainSubstring("remote runner linux: lease a job workspace: the runner's gavel is too old to lease workspaces: update it")))
+
+		hung := execFunc(func(ctx context.Context, _ runnerapi.ExecRequest) (int, error) {
+			<-ctx.Done()
+			return 0, ctx.Err()
+		})
+		cancelled, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		_, _, err = leaseWorkspace(cancelled, hung, "linux", runnerapi.ExecRequest{Argv: []string{"gavel"}})
+		Expect(err).To(MatchError(context.DeadlineExceeded))
 	})
 })
 
@@ -282,7 +389,7 @@ var _ = Describe("an rsync runner's jobs", func() {
 		for range 2 {
 			jobs.Go(func() {
 				defer GinkgoRecover()
-				job, release, err := r.Job(context.Background(), "/work/app")
+				job, release, err := r.Job(context.Background(), JobSource{Root: "/work/app"})
 				Expect(err).NotTo(HaveOccurred())
 				record("done " + job.SourceDir())
 				Expect(release(context.Background())).To(Succeed())
@@ -299,7 +406,7 @@ var _ = Describe("an rsync runner's jobs", func() {
 		r.jobs <- struct{}{}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
-		_, _, err := r.Job(ctx, "/work/app")
+		_, _, err := r.Job(ctx, JobSource{Root: "/work/app"})
 		Expect(err).To(MatchError(ContainSubstring("remote runner linux: wait for the job running on it: context deadline exceeded")))
 	})
 })

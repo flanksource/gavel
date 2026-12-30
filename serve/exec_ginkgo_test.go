@@ -154,6 +154,9 @@ var _ = Describe("gavel-exec", func() {
 		Entry("a workspace command with a dir", func() remote.ExecRequest {
 			return remote.ExecRequest{Argv: []string{"gavel", "__workspace", "list"}, Dir: filepath.Join(workRoot, "workspaces", "acme", "app", "main", "src")}
 		}, "gavel __workspace runs in the work root"),
+		Entry("a workspace held for an arbitrary command", func() remote.ExecRequest {
+			return remote.ExecRequest{Argv: []string{"gavel", "__workspace", "hold", filepath.Join(workRoot, "workspaces", "acme", "app", "main", "src"), "sh"}}
+		}, "gavel __workspace hold is not available through gavel-exec"),
 	)
 
 	It("stops the child's process group when the client goes away mid-run", func() {

@@ -1,7 +1,9 @@
 package runner
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -22,14 +24,14 @@ import (
 	"github.com/flanksource/gavel/verify"
 )
 
-// workspaceReleaseTimeout bounds releasing a job workspace, which runs after
-// the job's context may already be cancelled.
+// workspaceReleaseTimeout is the longest releasing a job workspace may take
+// (releaseContext).
 const workspaceReleaseTimeout = time.Minute
 
 // sshWorkspace is the workspace an ssh runner's syncer is bound to: the
 // server picks where it lives (serve.WorkspaceCommand), so its src is known
-// before anything moves. job is the job's id on a job workspace, "" on a
-// stable one.
+// before anything moves. job is the leased worktree's id on a job workspace,
+// "" on a stable one.
 type sshWorkspace struct {
 	key      WorkspaceKey
 	src, job string
@@ -82,27 +84,117 @@ func openSSHWorkspace(ctx context.Context, e Execer, runner string, key Workspac
 	return srcPrinted(runner, out)
 }
 
-// sshJobWorkspace checks req.Ref out into a job workspace of its own and
-// returns its src with the release that removes it.
-func sshJobWorkspace(ctx context.Context, e Execer, runner string, req WorkspaceRequest) (*sshWorkspace, func(context.Context) error, error) {
-	out, err := workspace(ctx, e, runner, append([]string{"job", req.Key.Repo, req.Ref}, baseArgs(req.Base)...)...)
+// sshJobWorkspace checks req.Ref out into a worktree leased to this job and
+// returns it with the lease that holds it.
+func sshJobWorkspace(ctx context.Context, e Execer, runner string, req WorkspaceRequest) (*sshWorkspace, *workspaceLease, error) {
+	src, lease, err := leaseWorkspace(ctx, e, runner, runnerapi.ExecRequest{
+		Argv: append([]string{sshGavel, serve.WorkspaceCommand, "lease", req.Key.Repo, req.Ref}, baseArgs(req.Base)...)})
 	if err != nil {
 		return nil, nil, err
 	}
-	id, src, ok := strings.Cut(out, "\t")
-	if !ok || id == "" {
-		return nil, nil, fmt.Errorf("remote runner %s: %s job printed %q, want <id>\\t<src>", runner, serve.WorkspaceCommand, out)
+	return &sshWorkspace{key: req.Key, src: src, job: path.Base(path.Dir(src))}, lease, nil
+}
+
+// workspaceLease is a running `gavel __workspace lease`, which holds its
+// worktree until its stdin closes.
+type workspaceLease struct {
+	runner string
+	stdin  *os.File
+	stop   context.CancelFunc
+	exited chan struct{}
+	// err is why the process ended, valid once exited is closed.
+	err error
+}
+
+// leaseWorkspace runs the lease command req and returns the src it prints
+// once the worktree is ready. The lease outlives ctx: its release, called
+// whatever the job's outcome, ends it.
+func leaseWorkspace(ctx context.Context, e Execer, runner string, req runnerapi.ExecRequest) (string, *workspaceLease, error) {
+	// Not an io.Pipe: exec.Cmd copies from one, and would wait for its end
+	// after a lease that failed has already exited.
+	stdin, stdinW, err := os.Pipe()
+	if err != nil {
+		return "", nil, fmt.Errorf("remote runner %s: lease a job workspace: %w", runner, err)
 	}
-	if src, err = srcPrinted(runner, src); err != nil {
-		return nil, nil, err
+	run, stop := context.WithCancel(context.WithoutCancel(ctx))
+	giveUp := context.AfterFunc(ctx, stop)
+	stdout, stdoutW := io.Pipe()
+	lease := &workspaceLease{runner: runner, stdin: stdinW, stop: stop, exited: make(chan struct{})}
+	req.Stdin, req.Stdout = stdin, stdoutW
+	go func() {
+		defer close(lease.exited)
+		lease.err = execLease(run, e, req)
+		_, _, _ = stdin.Close(), stdinW.Close(), stdoutW.Close()
+	}()
+	out := bufio.NewReader(stdout)
+	line, err := out.ReadString('\n')
+	if !giveUp() {
+		stop()
+		<-lease.exited
+		return "", nil, fmt.Errorf("remote runner %s: lease a job workspace: %w", runner, context.Cause(ctx))
 	}
-	release := func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workspaceReleaseTimeout)
-		defer cancel()
-		_, err := workspace(ctx, e, runner, "release", req.Key.Repo, id)
+	if err != nil {
+		stop()
+		<-lease.exited
+		return "", nil, fmt.Errorf("remote runner %s: lease a job workspace: %w", runner, cmp.Or(lease.err, err))
+	}
+	go func() { _, _ = io.Copy(io.Discard, out) }()
+	src, err := srcPrinted(runner, strings.TrimSpace(line))
+	if err != nil {
+		return "", nil, errors.Join(err, lease.release(ctx))
+	}
+	return src, lease, nil
+}
+
+// ended is why a lease that has exited no longer holds its worktree.
+func (l *workspaceLease) ended() error {
+	return gone(fmt.Errorf("the lease of its workspace ended: %w", cmp.Or(l.err, errors.New("its command exited"))))
+}
+
+// execLease runs the lease command to its end.
+func execLease(ctx context.Context, e Execer, req runnerapi.ExecRequest) error {
+	var stderr bytes.Buffer
+	req.Stderr = &stderr
+	code, err := e.Exec(ctx, req)
+	message := strings.TrimSpace(stderr.String())
+	switch {
+	case err != nil:
 		return err
+	case strings.Contains(message, "usage: gavel "+serve.WorkspaceCommand):
+		return fmt.Errorf("the runner's gavel is too old to lease workspaces: update it (gavel remote update for an ssh runner): %s", message)
+	case code != 0:
+		return fmt.Errorf("%s exited %d: %s", strings.Join(req.Argv, " "), code, message)
 	}
-	return &sshWorkspace{key: req.Key, src: src, job: id}, release, nil
+	return nil
+}
+
+// releaseContext bounds releasing a workspace with workspaceReleaseTimeout and
+// ctx's deadline. Cancelling ctx, which often is why the job ended, does not
+// cut the release short.
+func releaseContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	latest := time.Now().Add(workspaceReleaseTimeout)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(latest) {
+		latest = deadline
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), latest)
+}
+
+// release closes the lease's stdin and waits for it to end, and stops it once
+// releaseContext is over.
+func (l *workspaceLease) release(ctx context.Context) error {
+	ctx, cancel := releaseContext(ctx)
+	defer cancel()
+	defer l.stop()
+	_ = l.stdin.Close()
+	select {
+	case <-l.exited:
+	case <-ctx.Done():
+		return fmt.Errorf("remote runner %s: the job workspace's lease did not end in time and was stopped: %w", l.runner, ctx.Err())
+	}
+	if l.err != nil {
+		return fmt.Errorf("remote runner %s: the job workspace's lease ended: %w", l.runner, l.err)
+	}
+	return nil
 }
 
 func baseArgs(base job.SourceBase) []string {

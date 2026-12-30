@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/remote/runner"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
@@ -27,10 +28,12 @@ import (
 // error event only. The downloaded result is saved as a local run before the
 // runner is told to shut down. The remote UI stream is followed for live progress
 // alone; it is stopped before the final result is published so a late
-// stream snapshot cannot overwrite it.
-func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
+// stream snapshot cannot overwrite it. A routed shard runs in its runner's
+// session instead, and is saved with the runner's other shards by mergeFinal;
+// its error is the session's, which says whether to place it again.
+func (o *remoteOffload) runJob(ctx context.Context, progress *jobProgress) (remoteJobResult, error) {
 	j, t := progress.job, progress.task
-	runCtx, cancelRun := context.WithCancel(o.ctx)
+	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	watchCtx, stopWatch := context.WithCancel(runCtx)
 	defer stopWatch()
@@ -57,7 +60,7 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 			o.watch(watchCtx, progress, ui)
 		}()
 	}
-	snapshot, code, err := runner.RunJob(runCtx, o.runners, j.runner, j.job, runner.RunJobOptions{
+	snapshot, code, err := o.execute(runCtx, j, runner.RunJobOptions{
 		GitRoot: o.gitRoot, Stderr: log, GitOutput: gitLog, OnUI: onUI,
 		OnPushDone: func(err error) {
 			gitLog.Flush()
@@ -69,6 +72,9 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 		OnResult: func(snapshot *testui.Snapshot) error {
 			stopWatch()
 			watching.Wait()
+			if j.session != nil {
+				return nil
+			}
 			o.publishRemoteView(progress, snapshot)
 			return o.saveRemoteRun(j, snapshot)
 		},
@@ -94,9 +100,24 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 	return result, nil
 }
 
+func (o *remoteOffload) execute(ctx context.Context, j *remoteJob, opts runner.RunJobOptions) (*testui.Snapshot, int, error) {
+	if j.session == nil {
+		return runner.RunJob(ctx, o.runners, j.runner, j.job, opts)
+	}
+	snapshot, code, err := j.session.Run(ctx, j.job, opts)
+	if errors.Is(err, job.ErrBusy) {
+		err = fmt.Errorf("%w: %w", router.ErrBusy, err)
+	}
+	return snapshot, code, err
+}
+
 // Clicky logs errors returned by the job on its task. Failures outside the
-// callback (such as worker admission errors) still need the CLI printer.
+// callback (such as worker admission errors) still need the CLI printer. The
+// router names a shard and its runner in the error itself.
 func (j *remoteJob) failure(err error) error {
+	if j.session != nil {
+		return err
+	}
 	err = fmt.Errorf("%s: %w", j.label(), err)
 	if clicky.Flags.NoProgress || clickytask.IsNoRender() {
 		return err
@@ -261,7 +282,12 @@ func (o *remoteOffload) publish(progress *jobProgress, snapshot *testui.Snapshot
 	node := remoteTestTree(j.runner, snapshot.Tests)
 	sum := parsers.Tests(collectLeaves(node.Children, func(parsers.Test) bool { return true })).Sum()
 	progress.running(sum.Total-sum.Pending-sum.Running, sum.Total)
-	extraTests.setRemote(node)
+	extraTests.setRemote(j.runner, j.part, node.Children)
+	o.poke()
+}
+
+// poke has relay send the remote tests on.
+func (o *remoteOffload) poke() {
 	select {
 	case o.pokes <- struct{}{}:
 	default:
@@ -312,7 +338,7 @@ func (o *remoteOffload) runLocalTests(opts testrunner.RunOptions) (any, error) {
 		}
 		return []parsers.Test{}, nil
 	}
-	opts.RemoteFrameworks = o.remoteFrameworks()
+	opts.RemoteFrameworks, opts.Dispatcher = o.remoteFrameworks(), o.dispatcher()
 	result, err := testrunner.Run(opts)
 	// Only a bare empty local share is optional. Cell errors can also be joined with other failures.
 	if o != nil && len(o.frameworks) > 0 && opts.Cell == "" && opts.Shard == "" && err == testrunner.ErrNoTestsExecuted {
@@ -327,7 +353,7 @@ func (o *remoteOffload) runLocalLint(ctx context.Context, opts LintOptions) ([]*
 		logger.Infof("Every detected linter runs remotely (%v); no local linters", o.linters)
 		return nil, nil
 	}
-	opts.RemoteLinters = o.remoteLinters()
+	opts.RemoteLinters, opts.Dispatcher = o.remoteLinters(), o.dispatcher()
 	return lint.Run(ctx, opts)
 }
 

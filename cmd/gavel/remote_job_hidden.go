@@ -11,6 +11,8 @@ import (
 
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runner"
+	"github.com/flanksource/gavel/slots"
+	"github.com/flanksource/gavel/verify"
 )
 
 func init() {
@@ -46,7 +48,7 @@ func newRunJobCommand() *cobra.Command {
 			// cancelling the job stops the child's process group too.
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 			code := job.Serve(ctx, os.Stdin, job.Options{SourceDir: dir, GavelPath: self, Host: "127.0.0.1",
-				Events: events, Stderr: os.Stderr})
+				Events: events, Stderr: os.Stderr, SlotLimits: func() (slots.Limits, error) { return runnerSlotLimits(dir) }})
 			stop()
 			os.Exit(code)
 			return nil
@@ -54,6 +56,16 @@ func newRunJobCommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&stdio, "stdio", false, "Read the job on stdin and write its events on stdout")
 	return cmd
+}
+
+// runnerSlotLimits are the limits a gavel run in dir would take slots under:
+// this machine's own, with the synced repository's share.
+func runnerSlotLimits(dir string) (slots.Limits, error) {
+	config, err := verify.LoadGavelConfig(dir)
+	if err != nil {
+		return slots.Limits{}, err
+	}
+	return config.SlotLimits()
 }
 
 // protocolStdout takes stdout for the event stream and points fd 1 at

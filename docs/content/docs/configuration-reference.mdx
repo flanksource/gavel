@@ -566,7 +566,7 @@ SSH post-receive hook / push backend.
 
 ## `remote`
 
-Offloads test frameworks and linters from `gavel test` and `gavel lint` to a [remote runner](/docs/infrastructure#remote-runners). Each rule claims the frameworks and linters it lists for its runner; the first matching rule wins for each one, and anything no rule claims runs locally. A rule naming an unknown runner, a runner that cannot be reached, or a runner that fails its run fails the whole run: nothing silently falls back to local. `--no-remote` ignores this section; `--remote <runner>` sends every selected framework and linter to that runner. Paths, `--focus`, `--extra-args`, `--bench`, `--failed`/`--pr` and arguments after `--` carry over to the runner, and its result is downloaded into the local run before the runner shuts down.
+Offloads test frameworks and linters from `gavel test` and `gavel lint` to a [remote runner](/docs/infrastructure#remote-runners). Each rule claims the frameworks and linters it lists for its runner or runners; the first matching rule wins for each one. Anything no rule claims runs locally, unless `remote.router` [spreads it over several machines](/docs/infrastructure#spread-a-run-over-several-machines). A rule naming an unknown runner fails the run. For work sent to one runner, a runner that cannot be reached or that fails its run also fails the whole run: nothing silently falls back to local. Routed work moves elsewhere when a runner is lost. `--no-remote` ignores this section; `--remote=<runner>` sends every selected framework and linter to that runner. Paths, `--focus`, `--extra-args`, `--bench`, `--failed`/`--pr` and arguments after `--` carry over to the runner, and its result is downloaded into the local run before the runner shuts down.
 
 | Key | Type | Default | Merge | Description |
 | --- | --- | --- | --- | --- |
@@ -577,9 +577,13 @@ Offloads test frameworks and linters from `gavel test` and `gavel lint` to a [re
 | `remote.runners.<name>.env` | object | `{}` | replaced with its runner | This runner's job environment, in the same shape as `remote.env` and added to it. Its `set` values win over `remote.env.set`. `gavel remote add` and `update` keep it when they re-save the runner. |
 | `remote.env.forward` | string[] | `[]` | appended + deduped | Client environment variables forwarded to every runner's jobs by name. A trailing `*` forwards every variable with that prefix (`AWS_*`). An exact name that is unset on the client fails the run. |
 | `remote.env.set` | map | `{}` | merged by key | Variables set to literal values in every runner's jobs. A name may not be both forwarded and set. |
+| `remote.router.runners` | string[] | `[]` | a later non-empty list replaces | Pool of runners that unclaimed test packages and linters are spread over, together with this machine. Takes ssh runners, and docker, podman and kubernetes runners with `sync.mode: git`; not `https` or `proxy`. Do not list `local`. |
+| `remote.router.when` | string | — | last non-empty wins | CEL condition over the variables of a rule's `when`. False keeps unclaimed work on this machine. |
+| `remote.router.minGain` | duration | `5s` | last non-empty wins | How much sooner than this machine a runner must be expected to finish to get work. |
 | `remote.rules` | object[] | `[]` | appended in load order | Offload rules, evaluated in order. |
 | `remote.rules[].name` | string | `#<index>` | — | Name used in error messages. |
-| `remote.rules[].runner` | string | — | — | Runner the rule assigns to; must name a `remote.runners` entry. |
+| `remote.rules[].runner` | string | — | — | Runner the rule assigns to: a `remote.runners` entry, or `local` for this machine. Set `runner` or `runners`, not both. |
+| `remote.rules[].runners` | string[] | `[]` | — | Runners the router chooses among; may include `local`. With more than one entry, each runner must be one the pool accepts. Without routing, the first entry takes the work. |
 | `remote.rules[].frameworks` | string[] | `[]` | — | Frameworks to offload, in any spelling `--framework` accepts (`go`, `ginkgo`, `vitest`, ...). |
 | `remote.rules[].linters` | string[] | `[]` | — | Linters to offload, by registry name (`golangci-lint`, `eslint`, ...). |
 | `remote.rules[].paths` | string[] | `[]` | — | Doublestar globs; when set, the rule only applies if a changed or selected file matches one. A run with no change selection matches none. |

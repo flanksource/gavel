@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -74,13 +75,17 @@ type stdioJob struct {
 }
 
 func serveJob(child *fakeChild, job Job, sourceDir string) stdioJob {
+	return serveJobWith(Options{SourceDir: sourceDir, RunCommand: child.run}, job)
+}
+
+func serveJobWith(opts Options, job Job) stdioJob {
 	stdinR, stdinW := io.Pipe()
 	eventsR, eventsW := io.Pipe()
 	s := stdioJob{stdin: stdinW, events: json.NewDecoder(eventsR), exit: make(chan int, 1)}
+	opts.GavelPath, opts.Host, opts.Events, opts.Stderr = "/opt/gavel/bin/gavel", "127.0.0.1", eventsW, GinkgoWriter
 	go func() {
 		defer GinkgoRecover()
-		s.exit <- Serve(context.Background(), stdinR, Options{SourceDir: sourceDir, GavelPath: "/opt/gavel/bin/gavel", Host: "127.0.0.1",
-			Events: eventsW, Stderr: GinkgoWriter, RunCommand: child.run})
+		s.exit <- Serve(context.Background(), stdinR, opts)
 		Expect(eventsW.Close()).To(Succeed())
 	}()
 	line, err := json.Marshal(job)
@@ -140,6 +145,32 @@ var _ = Describe("Serve", func() {
 		Eventually(s.exit).Should(Receive(Equal(0)))
 		Expect(child.stopped).To(BeClosed())
 	})
+
+	DescribeTable("tells the child which lease it prepares for, whatever the client says",
+		func(leased bool) {
+			dir := GinkgoT().TempDir()
+			src, want := filepath.Join(dir, "src"), ""
+			Expect(os.Mkdir(src, 0o755)).To(Succeed())
+			if leased {
+				want = filepath.Join(dir, prepare.LeaseDirName)
+				Expect(os.Mkdir(want, 0o755)).To(Succeed())
+			}
+			child := newFakeChild(nil, 0)
+			s := serveJob(child, Job{Protocol: ProtocolVersion, Kind: KindTest, Env: map[string]string{prepare.LeaseEnv: "/elsewhere"}}, src)
+			Expect(s.next().Event).To(Equal(EventUI))
+			Expect(s.next().Event).To(Equal(EventError))
+			spec, _ := child.recorded()
+			var got string
+			for _, entry := range spec.Env { // the last entry of a name wins
+				if value, ok := strings.CutPrefix(entry, prepare.LeaseEnv+"="); ok {
+					got = value
+				}
+			}
+			Expect(got).To(Equal(want))
+		},
+		Entry("a leased worktree", true),
+		Entry("any other workspace", false),
+	)
 
 	DescribeTable("ends a job that cannot deliver a result with an error event",
 		func(child *fakeChild, job Job, wantExit int, want string) {

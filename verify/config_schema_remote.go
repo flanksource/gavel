@@ -4,7 +4,8 @@ func remoteSchema() map[string]any {
 	rule := object("Assigns the frameworks and linters it lists to a runner when its paths and when "+
 		"conditions pass. Rules are evaluated in order; the first matching rule wins.", map[string]any{
 		"name":       stringProp("Label used in errors and run output."),
-		"runner":     stringProp("Name of a runner under remote.runners."),
+		"runner":     stringProp("The runner that takes the work: a name under remote.runners, or local for this machine."),
+		"runners":    stringArray("Runners the router chooses among; local is this machine. Without routing the first one takes the work."),
 		"frameworks": stringArray("Test frameworks this rule offloads (e.g. go, vitest)."),
 		"linters":    stringArray("Linters this rule offloads (e.g. golangci-lint, eslint)."),
 		"paths": stringArray("Doublestar globs; at least one changed file must match. A rule with paths " +
@@ -12,12 +13,20 @@ func remoteSchema() map[string]any {
 		"when": stringProp("CEL boolean over changed (list<string>), frameworks (list<string>), " +
 			"linters (list<string>), os (string), ci (bool) and env (map<string,string>)."),
 	})
-	rule["required"] = []any{"runner"}
+	rule["oneOf"] = []any{map[string]any{"required": []any{"runner"}}, map[string]any{"required": []any{"runners"}}}
+	router := object("Spreads the test packages and linters no rule claims over this machine and a pool of runners, "+
+		"by load and by how long the work took on each before.", map[string]any{
+		"runners": stringArray("The pool: ssh, docker and kubernetes runners that sync with git. A runner left out " +
+			"is used only when a rule or --remote names it."),
+		"when":    stringProp("CEL boolean over the variables of a rule's when. False keeps unclaimed work on this machine."),
+		"minGain": stringWithDefault("How much sooner a runner must be expected to finish than this machine, as a duration.", "5s"),
+	})
 	return object("Runners that gavel test and lint offload to through rules, and that fixture steps run on with `runsOn: <name>`.", map[string]any{
 		"runners": mapObject("Runners by name: lowercase letters, digits and '-', at most 50 characters. "+
 			"A later layer naming a runner replaces it wholesale.", remoteRunnerSchema()),
-		"rules": arrayOf("Offload rules, appended across layers in layer order.", rule),
-		"env":   remoteEnvSchema("Environment for every runner's offloaded jobs and fixture steps."),
+		"rules":  arrayOf("Offload rules, appended across layers in layer order.", rule),
+		"router": router,
+		"env":    remoteEnvSchema("Environment for every runner's offloaded jobs and fixture steps."),
 	})
 }
 

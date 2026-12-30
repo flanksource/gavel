@@ -11,6 +11,7 @@ import (
 
 	"cel.dev/cel-go/cel"
 	"github.com/bmatcuk/doublestar/v4"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/verify"
 )
@@ -36,12 +37,24 @@ type Assignment struct {
 	Linters    []string
 }
 
-// Plan assigns each framework and linter to the runner of the first rule that
-// lists it and whose paths and when conditions pass. Anything no rule claims
-// stays local and is absent from the result.
-func Plan(cfg verify.RemoteConfig, in PlanInput) ([]Assignment, error) {
+// Placement is where one framework or linter may run.
+type Placement struct {
+	Kind string // job.KindTest or job.KindLint
+	Name string // the framework or linter, as PlanInput spells it
+	// Candidates are runner names and verify.LocalRunner. One is an assignment;
+	// several are the router's to choose from.
+	Candidates []string
+	// Ruled is set when a rule or --remote chose the candidates.
+	Ruled bool
+}
+
+// Place gives each framework, then each linter, its candidates: those of the
+// first rule that lists it and whose paths and when conditions pass, else this
+// machine and, while routing is on, the router's pool. With routing off a rule
+// that lists several runners assigns its first.
+func Place(cfg verify.RemoteConfig, in PlanInput) ([]Placement, error) {
 	if in.Force != "" {
-		return forcedPlan(cfg, in)
+		return forcedPlacements(cfg, in)
 	}
 	rules, err := compileRules(cfg)
 	if err != nil {
@@ -52,41 +65,98 @@ func Plan(cfg verify.RemoteConfig, in PlanInput) ([]Assignment, error) {
 		return nil, err
 	}
 	vars := celVars(in)
-	planned := map[string]*Assignment{}
-	var order []string
-	claimed := map[string]bool{}
-	for _, rule := range rules {
-		frameworks := unclaimed(in.Frameworks, rule.Frameworks, claimed, frameworkKeys)
-		linters := unclaimed(in.Linters, rule.Linters, claimed, nil)
-		if len(frameworks)+len(linters) == 0 {
-			continue
-		}
-		ok, err := rule.matches(in.Changed, vars)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		claim(claimed, frameworks, frameworkKeys)
-		claim(claimed, linters, nil)
-		a, seen := planned[rule.Runner]
-		if !seen {
-			a = &Assignment{Runner: rule.Runner, Config: cfg.Runners[rule.Runner]}
-			planned[rule.Runner] = a
-			order = append(order, rule.Runner)
-		}
-		a.Frameworks = append(a.Frameworks, frameworks...)
-		a.Linters = append(a.Linters, linters...)
+	pool, routing, err := routerPool(cfg, vars)
+	if err != nil {
+		return nil, err
 	}
-	var out []Assignment
-	for _, runner := range order {
-		out = append(out, *planned[runner])
+	placements := make([]Placement, 0, len(in.Frameworks)+len(in.Linters))
+	for _, item := range workItems(in) {
+		placement := Placement{Kind: item.Kind, Name: item.Name, Candidates: append([]string{verify.LocalRunner}, pool...)}
+		for _, rule := range rules {
+			listed := slices.Contains(rule.Linters, item.Name)
+			if item.Kind == job.KindTest {
+				listed = slices.Contains(rule.Frameworks, frameworkKeys[item.Name])
+			}
+			if !listed {
+				continue
+			}
+			ok, err := rule.matches(in.Changed, vars)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			placement.Candidates, placement.Ruled = rule.Targets(), true
+			if !routing {
+				placement.Candidates = placement.Candidates[:1]
+			}
+			break
+		}
+		placements = append(placements, placement)
 	}
-	return out, nil
+	return placements, nil
 }
 
-func forcedPlan(cfg verify.RemoteConfig, in PlanInput) ([]Assignment, error) {
+// workItems are the run's frameworks, then its linters.
+func workItems(in PlanInput) []Placement {
+	var items []Placement
+	for _, name := range in.Frameworks {
+		items = append(items, Placement{Kind: job.KindTest, Name: name})
+	}
+	for _, name := range in.Linters {
+		items = append(items, Placement{Kind: job.KindLint, Name: name})
+	}
+	return items
+}
+
+// routerPool is the router's runners, and whether it routes this run: there is
+// a router with a pool, and its when holds.
+func routerPool(cfg verify.RemoteConfig, vars map[string]any) (pool []string, routing bool, err error) {
+	if pool, err = cfg.RouterPool(); err != nil || len(pool) == 0 {
+		return nil, false, err
+	}
+	env, err := whenEnv()
+	if err != nil {
+		return nil, false, err
+	}
+	when, err := compileWhen(env, cfg.Router.When)
+	if err == nil {
+		routing, err = evaluateWhen(when, cfg.Router.When, vars)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("remote.router: %w", err)
+	}
+	if !routing {
+		return nil, false, nil
+	}
+	return pool, true, nil
+}
+
+// Assignments gathers the work placed on one runner alone into an assignment
+// per runner. Work placed on this machine, or left to the router, is absent.
+func Assignments(cfg verify.RemoteConfig, placements []Placement) []Assignment {
+	var out []Assignment
+	for _, p := range placements {
+		if len(p.Candidates) != 1 || p.Candidates[0] == verify.LocalRunner {
+			continue
+		}
+		runner := p.Candidates[0]
+		i := slices.IndexFunc(out, func(a Assignment) bool { return a.Runner == runner })
+		if i < 0 {
+			i = len(out)
+			out = append(out, Assignment{Runner: runner, Config: cfg.Runners[runner]})
+		}
+		if p.Kind == job.KindTest {
+			out[i].Frameworks = append(out[i].Frameworks, p.Name)
+		} else {
+			out[i].Linters = append(out[i].Linters, p.Name)
+		}
+	}
+	return out
+}
+
+func forcedPlacements(cfg verify.RemoteConfig, in PlanInput) ([]Placement, error) {
 	flag := fmt.Sprintf("--remote %q", in.Force)
 	if in.Force == AnyRunner {
 		flag = "--remote"
@@ -101,50 +171,14 @@ func forcedPlan(cfg verify.RemoteConfig, in PlanInput) ([]Assignment, error) {
 			in.Force = name
 		}
 	}
-	runner, ok := cfg.Runners[in.Force]
-	if !ok {
+	if _, ok := cfg.Runners[in.Force]; !ok {
 		return nil, fmt.Errorf("--remote %q: unknown runner (known: %s)", in.Force, knownRunners(cfg))
 	}
-	if len(in.Frameworks)+len(in.Linters) == 0 {
-		return nil, nil
+	placements := workItems(in)
+	for i := range placements {
+		placements[i].Candidates, placements[i].Ruled = []string{in.Force}, true
 	}
-	return []Assignment{{
-		Runner:     in.Force,
-		Config:     runner,
-		Frameworks: slices.Clone(in.Frameworks),
-		Linters:    slices.Clone(in.Linters),
-	}}, nil
-}
-
-// unclaimed returns the items of input the rule lists that no earlier rule has
-// claimed, in input order. keys, when set, maps each item to the canonical
-// name rules are compared by.
-func unclaimed(input, listed []string, claimed map[string]bool, keys map[string]string) []string {
-	var out []string
-	for _, item := range input {
-		name, key := claimKey(item, keys)
-		if slices.Contains(listed, name) && !claimed[key] {
-			out = append(out, item)
-		}
-	}
-	return out
-}
-
-func claim(claimed map[string]bool, items []string, keys map[string]string) {
-	for _, item := range items {
-		_, key := claimKey(item, keys)
-		claimed[key] = true
-	}
-}
-
-// claimKey returns the name rules list item under and its claim key, which
-// keeps a framework and a linter of the same name apart. frameworkKeys is nil
-// for linters.
-func claimKey(item string, frameworkKeys map[string]string) (name, key string) {
-	if frameworkKeys == nil {
-		return item, "linter:" + item
-	}
-	return frameworkKeys[item], "framework:" + frameworkKeys[item]
+	return placements, nil
 }
 
 // canonicalFrameworks maps each input framework to its canonical name, the
@@ -196,13 +230,21 @@ func compileRules(cfg verify.RemoteConfig) ([]*compiledRule, error) {
 }
 
 func compileRule(env *cel.Env, cfg verify.RemoteConfig, index int, rule verify.RemoteRule) (*compiledRule, error) {
-	label := rule.Name
-	if label == "" {
-		label = fmt.Sprintf("#%d", index+1)
-	}
+	label := rule.Label(index)
 	out := &compiledRule{RemoteRule: rule, label: label}
-	if _, ok := cfg.Runners[rule.Runner]; !ok {
-		return nil, fmt.Errorf("remote rule %q: unknown runner %q (known: %s)", label, rule.Runner, knownRunners(cfg))
+	for _, name := range rule.Targets() {
+		if name == verify.LocalRunner {
+			continue
+		}
+		runner, ok := cfg.Runners[name]
+		if !ok {
+			return nil, fmt.Errorf("remote rule %q: unknown runner %q (known: %s)", label, name, knownRunners(cfg))
+		}
+		if len(rule.Targets()) > 1 {
+			if err := runner.Routable(); err != nil {
+				return nil, fmt.Errorf("remote rule %q: runners: %s: %w", label, name, err)
+			}
+		}
 	}
 	// Detected frameworks arrive canonical ("go test"); rules may use any
 	// spelling the --framework flag accepts ("go").
@@ -219,22 +261,46 @@ func compileRule(env *cel.Env, cfg verify.RemoteConfig, index int, rule verify.R
 			return nil, fmt.Errorf("remote rule %q: invalid paths glob %q", label, pattern)
 		}
 	}
-	if rule.When == "" {
-		return out, nil
+	var err error
+	if out.when, err = compileWhen(env, rule.When); err != nil {
+		return nil, fmt.Errorf("remote rule %q: %w", label, err)
 	}
-	ast, issues := env.Compile(rule.When)
+	return out, nil
+}
+
+// compileWhen is a when expression's program, nil for an empty one.
+func compileWhen(env *cel.Env, when string) (cel.Program, error) {
+	if when == "" {
+		return nil, nil
+	}
+	ast, issues := env.Compile(when)
 	if issues != nil && issues.Err() != nil {
-		return nil, fmt.Errorf("remote rule %q: when %q: %w", label, rule.When, issues.Err())
+		return nil, fmt.Errorf("when %q: %w", when, issues.Err())
 	}
 	if ast.OutputType() != cel.BoolType {
-		return nil, fmt.Errorf("remote rule %q: when must be a bool, %q is %s", label, rule.When, ast.OutputType())
+		return nil, fmt.Errorf("when must be a bool, %q is %s", when, ast.OutputType())
 	}
 	program, err := env.Program(ast)
 	if err != nil {
-		return nil, fmt.Errorf("remote rule %q: when %q: %w", label, rule.When, err)
+		return nil, fmt.Errorf("when %q: %w", when, err)
 	}
-	out.when = program
-	return out, nil
+	return program, nil
+}
+
+// evaluateWhen is whether program, compiled from when, holds; nil always does.
+func evaluateWhen(program cel.Program, when string, vars map[string]any) (bool, error) {
+	if program == nil {
+		return true, nil
+	}
+	out, _, err := program.Eval(vars)
+	if err != nil {
+		return false, fmt.Errorf("when %q: %w", when, err)
+	}
+	value, ok := out.Value().(bool)
+	if !ok {
+		return false, fmt.Errorf("when must be a bool, %q returned %T", when, out.Value())
+	}
+	return value, nil
 }
 
 // matches evaluates the rule's paths and when conditions once per Plan; the
@@ -255,18 +321,7 @@ func (r *compiledRule) evaluate(changed []string, vars map[string]any) (bool, er
 	if len(r.Paths) > 0 && !anyPathMatches(r.Paths, changed) {
 		return false, nil
 	}
-	if r.when == nil {
-		return true, nil
-	}
-	out, _, err := r.when.Eval(vars)
-	if err != nil {
-		return false, fmt.Errorf("when %q: %w", r.When, err)
-	}
-	value, ok := out.Value().(bool)
-	if !ok {
-		return false, fmt.Errorf("when must be a bool, %q returned %T", r.When, out.Value())
-	}
-	return value, nil
+	return evaluateWhen(r.when, r.When, vars)
 }
 
 // anyPathMatches reports whether any changed file matches any pattern. The

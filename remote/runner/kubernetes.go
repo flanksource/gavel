@@ -168,7 +168,7 @@ func (k *kubernetesDriver) Status(ctx context.Context) (Status, error) {
 		return status, nil
 	}
 	if err != nil {
-		return status, fmt.Errorf("remote runner %s: get pod %s/%s: %w", k.name, k.namespace, ResourceName(k.name), err)
+		return status, gone(fmt.Errorf("remote runner %s: get pod %s/%s: %w", k.name, k.namespace, ResourceName(k.name), err))
 	}
 	status.Ref, status.Spec, status.State = k.namespace+"/"+pod.Name, pod.Labels[LabelSpec], StateStopped
 	if pod.Status.Phase == corev1.PodRunning {
@@ -205,7 +205,7 @@ func (k *kubernetesDriver) Start(ctx context.Context, opts StartOptions) error {
 			return err
 		}
 	}
-	return k.waitRunning(ctx)
+	return gone(k.waitRunning(ctx))
 }
 
 func (k *kubernetesDriver) create(ctx context.Context) error {
@@ -214,7 +214,7 @@ func (k *kubernetesDriver) create(ctx context.Context) error {
 		return fmt.Errorf("remote runner %s: %w", k.name, err)
 	}
 	if _, err := k.pods().Create(ctx, pod, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("remote runner %s: create pod %s/%s: %w", k.name, k.namespace, pod.Name, err)
+		return gone(fmt.Errorf("remote runner %s: create pod %s/%s: %w", k.name, k.namespace, pod.Name, err))
 	}
 	return nil
 }
@@ -321,7 +321,7 @@ func (k *kubernetesDriver) stream(ctx context.Context, req runnerapi.ExecRequest
 		return exitErr.ExitStatus(), nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("remote runner %s: exec: %w", k.name, err)
+		return 0, gone(fmt.Errorf("remote runner %s: exec: %w", k.name, err))
 	}
 	return 0, nil
 }

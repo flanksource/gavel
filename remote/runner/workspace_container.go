@@ -1,15 +1,16 @@
 package runner
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
+	"io"
+	"maps"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/utils"
 )
@@ -19,7 +20,8 @@ import (
 //
 //	<root>/repos/<repo>.git                     shared bare repository (git syncer)
 //	<root>/workspaces/<repo dir>/<name>/src     stable workspace, one per origin and branch
-//	<root>/jobs/<repo dir>/<id>/src             one per offload job, removed when it ends
+//	<root>/jobs/<repo dir>/pool-<n>/src         leased to one offload job at a time, reused by the next
+//	<root>/locks/                               the locks of the leases and of the commands running in them
 //
 // <repo dir> is serve.WorkspaceRepoDir: always two segments, so a one-segment
 // repository's workspace never collides with an <owner>/<repo>'s.
@@ -29,68 +31,58 @@ func workspaceDir(root string, key WorkspaceKey) string {
 	return path.Join(root, "workspaces", serve.WorkspaceRepoDir(key.Repo), key.Name)
 }
 
-func jobDir(root, repo, id string) string {
-	return path.Join(root, "jobs", serve.WorkspaceRepoDir(repo), id)
+// containerGavel runs the `gavel __workspace` of a container runner, which has
+// no gavel server: it gives the command the directories a server would.
+type containerGavel struct {
+	t     Transport
+	gavel string
 }
 
-// containerJobWorkspace adds a job worktree at req.Ref, already pushed into
-// the repository's bare repository, and returns its src with the release
-// that removes it.
-func containerJobWorkspace(ctx context.Context, t Transport, req WorkspaceRequest) (string, func(context.Context) error, error) {
-	id := make([]byte, 8)
-	if _, err := rand.Read(id); err != nil {
-		return "", nil, fmt.Errorf("remote runner %s: job id: %w", t.Runner, err)
+func (c containerGavel) request(args ...string) runnerapi.ExecRequest {
+	return runnerapi.ExecRequest{
+		Argv: append([]string{c.gavel, serve.WorkspaceCommand}, args...),
+		Env:  map[string]string{serve.RepoDirEnv: path.Join(c.t.Root, "repos"), serve.WorkRootEnv: c.t.Root},
 	}
-	bare, dir := repoPath(t.Root, req.Key.Repo), jobDir(t.Root, req.Key.Repo, hex.EncodeToString(id))
-	src := path.Join(dir, "src")
-	if _, err := runScript(ctx, t.Exec, gitJobScript(bare, src, req.Ref), nil); err != nil {
-		return "", nil, fmt.Errorf("remote runner %s: add job workspace %s: %w", t.Runner, src, err)
-	}
-	release := func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workspaceReleaseTimeout)
-		defer cancel()
-		if _, err := runScript(ctx, t.Exec, gitRemoveWorktreeScript(bare, dir), nil); err != nil {
-			return fmt.Errorf("remote runner %s: release job workspace %s: %w", t.Runner, dir, err)
-		}
-		return nil
-	}
-	return src, release, nil
 }
 
-// containerJobLifetime is how long a container runner keeps a job workspace
-// no release removed (the host died mid-job), as an ssh runner's server does.
-const containerJobLifetime = 48 * time.Hour
-
-// containerSweepScript removes every job workspace under root not modified
-// for lifetime, printing each, and prunes its repository's worktree records,
-// both under the repository's lock.
-func containerSweepScript(root string, lifetime time.Duration) string {
-	repos := utils.ShellQuote(path.Join(root, "repos"))
-	return lockedRepoScript("", ":",
-		"cd "+utils.ShellQuote(path.Join(root, "jobs"))+" 2>/dev/null || exit 0",
-		fmt.Sprintf("for d in $(find . -mindepth 3 -maxdepth 3 -type d -mmin +%d); do", int(lifetime.Minutes())),
-		`d=${d#./}; gavel_owner=${d%%/*}; gavel_rest=${d#*/}; gavel_repo=${gavel_rest%%/*}`,
-		`if [ "$gavel_owner" = `+utils.ShellQuote(serve.NoOwnerDir)+` ]; then gavel_bare=`+repos+`/"$gavel_repo".git; else gavel_bare=`+repos+`/"$gavel_owner/$gavel_repo".git; fi`,
-		`if [ -d "$gavel_bare" ]; then lock_repo "$gavel_bare"; fi`,
-		`rm -rf -- "$d"`,
-		`echo "$d"`,
-		`if [ -d "$gavel_bare" ]; then git -C "$gavel_bare" worktree prune; unlock_repo; fi`,
-		"done",
-	)
+// job checks req.Ref, already pushed into the repository's bare repository,
+// out into a worktree leased to this job, and returns its src with the lease
+// that holds it. The ref's base is not retained: nothing on a container
+// runner would expire it.
+func (c containerGavel) job(ctx context.Context, req WorkspaceRequest) (string, *workspaceLease, error) {
+	return leaseWorkspace(ctx, c.t.Exec, c.t.Runner, c.request("lease", req.Key.Repo, req.Ref))
 }
 
-// sweepContainerJobs removes the runner's job workspaces older than
-// containerJobLifetime. It is upkeep before a job, so a failure is logged as
+// sweep removes the leased worktrees no job has used for a while, as an ssh
+// runner's server does. It is upkeep before a job, so a failure is logged as
 // a warning rather than failing the job.
-func sweepContainerJobs(ctx context.Context, t Transport) {
-	out, err := runScript(ctx, t.Exec, containerSweepScript(t.Root, containerJobLifetime), nil)
-	if err != nil {
-		logger.Warnf("remote runner %s: sweep job workspaces unused for %s: %v", t.Runner, containerJobLifetime, err)
-		return
+func (c containerGavel) sweep(ctx context.Context) {
+	var stderr bytes.Buffer
+	req := c.request("gc")
+	req.Stdout, req.Stderr = io.Discard, &stderr
+	if code, err := c.t.Exec.Exec(ctx, req); err != nil || code != 0 {
+		logger.Warnf("remote runner %s: sweep unused job workspaces: exited %d: %v %s", c.t.Runner, code, err, strings.TrimSpace(stderr.String()))
 	}
-	for line := range strings.Lines(out) {
-		logger.Infof("remote runner %s: removed job workspace %s, unused for %s", t.Runner, strings.TrimSpace(line), containerJobLifetime)
+}
+
+// heldDriver runs every command holding src's worktree, as gavel-exec does on
+// an ssh runner: once a client is gone its lease ends at once, but the
+// worktree is not free until its commands have ended too.
+type heldDriver struct {
+	Driver
+	gavel containerGavel
+	src   string
+}
+
+func (d heldDriver) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, error) {
+	held := d.gavel.request(append([]string{"hold", d.src}, req.Argv...)...)
+	env := maps.Clone(req.Env)
+	if env == nil {
+		env = map[string]string{}
 	}
+	maps.Copy(env, held.Env)
+	req.Argv, req.Env = held.Argv, env
+	return d.Driver.Exec(ctx, req)
 }
 
 // containerWorkspacesScript prints "<repo dir>/<name>\t<synced>" for every

@@ -9,17 +9,22 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"golang.org/x/sys/unix"
 
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/serve"
+	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
+	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -76,10 +81,33 @@ var gavelSubcommands = map[string]func(args []string) error{
 			return err
 		}
 		os.Exit(job.Serve(context.Background(), os.Stdin, job.Options{SourceDir: dir, GavelPath: os.Args[0], Host: "127.0.0.1",
-			Events: os.Stdout, Stderr: os.Stderr, RunCommand: fakeJobChild(runnerResult)}))
+			Events: os.Stdout, Stderr: os.Stderr, RunCommand: fakeJobChild(runnerResult),
+			SlotLimits: func() (slots.Limits, error) { return runnerSlots, nil }}))
 		return nil
 	},
+	flockCommand: func(args []string) error {
+		if !slices.Equal(args, []string{"-n", "9"}) {
+			return fmt.Errorf("test flock: want -n 9, got %q", args)
+		}
+		return unix.Flock(9, unix.LOCK_EX|unix.LOCK_NB)
+	},
 }
+
+// runnerSlots are the limits of a job run by this test binary.
+var runnerSlots = slots.Limits{Global: 1}
+
+// flockCommand makes the test binary act as flock(1), which macOS lacks, on
+// the descriptor a git sync script opens.
+const flockCommand = "__flock"
+
+var _ = BeforeSuite(func() {
+	if _, err := exec.LookPath("flock"); err == nil {
+		return
+	}
+	dir := GinkgoT().TempDir()
+	Expect(os.WriteFile(filepath.Join(dir, "flock"), []byte("#!/bin/sh\nexec "+utils.ShellQuote(os.Args[0])+" "+flockCommand+" \"$@\"\n"), 0o755)).To(Succeed())
+	GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+})
 
 // runnerResult is the result a job run by this test binary reports.
 var runnerResult = testui.Snapshot{Tests: []parsers.Test{{Name: "TestOnRunner", Package: "example.com/acme", Passed: true}}}

@@ -166,12 +166,12 @@ var _ = Describe("remote offload", func() {
 		extraTests.reset()
 		DeferCleanup(extraTests.reset)
 		extraTests.appendRunningHook("pre", "deps", "make deps")
-		extraTests.setRemote(parsers.Test{Name: "remote:builder", Pending: true})
-		extraTests.setRemote(parsers.Test{Name: "remote:builder", Passed: true})
+		extraTests.setRemote("builder", "", []parsers.Test{{Name: "A", Pending: true}})
+		extraTests.setRemote("builder", "", []parsers.Test{{Name: "A", Passed: true}})
 		merged := extraTests.merge([]parsers.Test{{Name: "TestLocal", Passed: true}})
 		Expect(merged).To(Equal([]parsers.Test{
 			{Name: "deps", Package: "hook:pre", Framework: parsers.Framework("hook"), Command: "make deps", Pending: true},
-			{Name: "remote:builder", Passed: true},
+			remoteTestTree("builder", []parsers.Test{{Name: "A", Passed: true}}),
 			{Name: "TestLocal", Passed: true},
 		}))
 	})
@@ -242,7 +242,7 @@ var _ = Describe("remote offload", func() {
 		}))
 		Expect([]int{summary.Total, summary.Failed, summary.Passed}).To(Equal([]int{2, 1, 1}))
 		Expect(lint).To(Equal([]*linters.LinterResult{violation}))
-		Expect(exitCode).To(Equal(1))
+		Expect(exitCode).To(BeZero(), "the failing results decide it, once the baseline is applied")
 	})
 
 	DescribeTable("names a finished job's task by its counts, or by the phase it failed in",

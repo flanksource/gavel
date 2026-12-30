@@ -15,25 +15,36 @@ import (
 const (
 	// workspaceJobLifetime is how long an unreleased job worktree is kept.
 	workspaceJobLifetime = 48 * time.Hour
-	// workspaceLifetime is how long an unused stable workspace is kept.
+	// workspaceLifetime is how long an unused stable workspace or pool
+	// worktree is kept.
 	workspaceLifetime = 14 * 24 * time.Hour
 )
 
+// oneShotJob reports whether dir is a job of its own, not a pool worktree or
+// a stable workspace.
+func (w workspaces) oneShotJob(dir string) bool {
+	return isWithin(filepath.Join(w.workRoot, jobsDir), dir) && !poolIDPattern.MatchString(filepath.Base(dir))
+}
+
 // collect removes every job unused for workspaceJobLifetime and every stable
-// workspace unused for workspaceLifetime, skipping any a gavel-exec child
-// holds, then prunes the worktree records of each repository it touched.
+// workspace and pool worktree unused for workspaceLifetime, skipping any a
+// gavel-exec child or lease holds, then prunes the worktree records of each
+// repository it touched.
 func (w workspaces) collect(ctx context.Context, now time.Time) error {
 	var errs []error
 	touched := map[string]bool{}
 	for _, kind := range []struct {
-		dir      string
-		pattern  *regexp.Regexp
-		lifetime time.Duration
-	}{{jobsDir, jobIDPattern, workspaceJobLifetime}, {workspacesDir, WorkspaceNamePattern, workspaceLifetime}} {
+		dir     string
+		pattern *regexp.Regexp
+	}{{jobsDir, jobIDPattern}, {workspacesDir, WorkspaceNamePattern}} {
 		dirs, err := markedDirs(filepath.Join(w.workRoot, kind.dir), kind.pattern, "")
 		errs = append(errs, err)
 		for _, dir := range dirs {
-			repo, removed, err := w.expire(ctx, dir, now.Add(-kind.lifetime))
+			lifetime := workspaceLifetime
+			if w.oneShotJob(dir) {
+				lifetime = workspaceJobLifetime
+			}
+			repo, removed, err := w.expire(ctx, dir, now.Add(-lifetime))
 			if err != nil {
 				errs = append(errs, fmt.Errorf("expire %s: %w", dir, err))
 			}
@@ -49,11 +60,10 @@ func (w workspaces) collect(ctx context.Context, now time.Time) error {
 }
 
 // expire removes dir when its marker was last touched before cutoff and no
-// gavel-exec child or sync holds it, with a job's locks.
+// gavel-exec child, lease or sync holds it, with a one-shot job's locks.
 func (w workspaces) expire(ctx context.Context, dir string, cutoff time.Time) (repo string, removed bool, err error) {
 	repo, _ = workspaceRepo(dir)
-	marker, err := os.Stat(filepath.Join(dir, workspaceMarker))
-	if err != nil || !marker.ModTime().Before(cutoff) {
+	if expired, err := usedBefore(dir, cutoff); err != nil || !expired {
 		return repo, false, err
 	}
 	lock, held, err := lockWorkspace(dir, useExclusive, 0)
@@ -61,13 +71,22 @@ func (w workspaces) expire(ctx context.Context, dir string, cutoff time.Time) (r
 		return repo, false, err
 	}
 	defer unlockWorkspace(lock)
+	// A lease may have marked it since, about to hold it.
+	if expired, err := usedBefore(dir, cutoff); err != nil || !expired {
+		return repo, false, err
+	}
 	if err := w.removeWorkspace(ctx, repo, dir, true); err != nil {
 		return repo, true, err
 	}
-	if isWithin(filepath.Join(w.workRoot, jobsDir), dir) {
+	if w.oneShotJob(dir) {
 		return repo, true, removeJobLocks(dir)
 	}
 	return repo, true, nil
+}
+
+func usedBefore(dir string, cutoff time.Time) (bool, error) {
+	marker, err := os.Stat(filepath.Join(dir, workspaceMarker))
+	return err == nil && marker.ModTime().Before(cutoff), err
 }
 
 // startWorkspaceGC collects workspaces now and every offload GC interval
