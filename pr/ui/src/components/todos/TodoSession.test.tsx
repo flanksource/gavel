@@ -2,40 +2,33 @@ import type React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionCollectionInput, SessionCollectionItem, SessionMetadataSummary, SessionPendingTool, SessionToolDecision } from '@flanksource/clicky-ui/ai';
+import type { SessionMetadataSummary, SessionPendingTool, SessionToolDecision } from '@flanksource/clicky-ui/ai';
 import type { TodoItem, TodoSessionAttempt } from '../../types';
 import { TodoSession, useSessionStatus } from './TodoSession';
 import { SessionErrorDetails } from './SessionErrorDetails';
 import { queryTestWrapper } from './queryTestWrapper';
 import { todoQueryKeys } from './todoQueries';
+import { runUsage } from './runUsageFixture';
 
 interface InspectorDouble {
-  session?: SessionCollectionInput;
   src?: string;
   layout?: string;
   metadata?: SessionMetadataSummary;
   toolbarActions?: React.ReactNode;
   transcriptProps?: { pendingTools?: SessionPendingTool[]; onPendingToolDecision?: (decision: SessionToolDecision) => Promise<void> };
-  renderSessionActions?: (item: SessionCollectionItem) => React.ReactNode;
-  selectedSessionIds?: readonly string[];
-  onSelectedSessionIdsChange?: (ids: string[]) => void;
 }
 
-// The inspector itself is clicky-ui's (it fetches each item's `src`); the
-// double exposes what TodoSession hands it and drives its callbacks the way the
-// real attempt picker and transcript do.
+// The inspector itself is clicky-ui's (it fetches its `src`); the double exposes
+// what TodoSession hands it and drives its callbacks the way the real transcript
+// does.
 vi.mock('@flanksource/clicky-ui/ai', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   SessionInspector: (props: InspectorDouble) => {
     const decide = (decision: SessionToolDecision) => void props.transcriptProps?.onPendingToolDecision?.(decision);
-    const items = props.session?.sessions ?? [];
     return (
       <div
         data-testid="session-inspector"
         data-src={props.src}
-        data-current={props.session?.currentSessionId}
-        data-items={JSON.stringify(items.map(({ id, label, status, src }) => ({ id, label, status, src })))}
-        data-selected={(props.selectedSessionIds ?? []).join(',')}
         data-pending={JSON.stringify(props.transcriptProps?.pendingTools ?? [])}
         data-layout={props.layout}
         data-provider={props.metadata?.provider}
@@ -43,15 +36,9 @@ vi.mock('@flanksource/clicky-ui/ai', async (importOriginal) => ({
         data-model={props.metadata?.model}
         data-effort={props.metadata?.reasoningEffort}
         data-context={props.metadata?.context?.freePercent}
+        data-cost={props.metadata?.cost?.inputCost}
       >
         {props.toolbarActions}
-        {items.map(item => (
-          <span key={item.id}>
-            {/* oxlint-disable-next-line clicky-ui/prefer-clicky-components -- test control standing in for the attempt picker. */}
-            <button type="button" onClick={() => props.onSelectedSessionIdsChange?.([item.id])}>{`Pick ${item.label}`}</button>
-            {props.renderSessionActions?.(item)}
-          </span>
-        ))}
         {/* oxlint-disable-next-line clicky-ui/prefer-clicky-components -- test control for the transcript decision callback. */}
         <button type="button" onClick={() => decide({ event: { id: 'question-1', kind: 'tool', tool: 'AskUserQuestion' }, allow: true, message: 'Proceed' })}>Answer question</button>
         {/* A decision whose event carries an approvalId is a live tool-approval
@@ -252,7 +239,7 @@ describe('TodoSession', () => {
   function attempt(ordinal: number, overrides: Partial<TodoSessionAttempt> = {}): TodoSessionAttempt {
     return {
       promptRunId: `run-${ordinal}`,
-      ordinal,
+      ordinal, usage: runUsage(),
       step: 'implement',
       requested: {},
       resolved: {},
@@ -321,31 +308,92 @@ describe('TodoSession', () => {
     return { client, invalidateQueries, onChanged };
   }
 
-  const items = (inspector: HTMLElement) => JSON.parse(inspector.getAttribute('data-items') ?? '[]');
+  const row = (ordinal: number) => screen.getByRole('button', { name: new RegExp(`^Run #${ordinal} `) }).closest('tr')!;
+  const cells = (tableRow: HTMLElement) => [...tableRow.querySelectorAll('th, td')].map(cell => cell.textContent);
+  const toggle = (ordinal: number) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^Run #${ordinal} `) }));
 
-  it('hands the inspector one attempt per prompt run, each loaded from its admission session', async () => {
-    stubServer(statsRoute({}));
+  const spent = {
+    finishedAt: '2026-08-02T10:10:00Z', startedAt: '2026-08-02T10:00:00Z', provider: 'anthropic', runtimeMode: 'agent', model: 'claude-opus-5', effort: 'high',
+  };
+  const threeRuns = [
+    attempt(3, { ...spent, providerSessionId: 'session-1', usage: runUsage({ costUsd: 1.25, durationMs: 60_000, totalTokens: 2_000, inputTokens: 1_500, outputTokens: 500, contextTokens: 50_000, contextWindow: 200_000 }) }),
+    attempt(2, { ...spent, status: 'failed', usage: runUsage({ costUsd: 2, durationMs: 120_000, totalTokens: 1_000, contextTokens: 180_000, contextWindow: 200_000 }) }),
+    attempt(1, { ...spent, usage: runUsage({ costUsd: 4.5, durationMs: 180_000, totalTokens: 500, contextTokens: 20_000, contextWindow: 200_000 }) }),
+  ];
+
+  it('shows the same figures for every run, and their total', async () => {
+    stubServer(statsRoute({ state: 'completed', inProgress: false }), threeRuns);
     renderSession();
 
-    const inspector = await screen.findByTestId('session-inspector');
-    await waitFor(() => expect(items(inspector)).toEqual([
-      { id: 'run-2', label: 'Attempt #2', status: 'running', src: '/api/v1/sessions/admission-2' },
-      { id: 'run-1', label: 'Attempt #1', status: 'completed', src: '/api/v1/sessions/admission-1' },
-    ]));
-    expect(inspector.getAttribute('data-current')).toBe('run-2');
+    await screen.findByRole('table', { name: 'Runs' });
+    const figures = [3, 2, 1].map(ordinal => cells(row(ordinal)));
+    expect(figures.map(([, status, cost, time, model, context, tokens]) => [status, cost, time?.slice(0, 6), model, context, tokens?.slice(0, 4)])).toEqual([
+      ['Completed', '$1.25', '1m 00s', 'claude-opus-5high · agent', '25%', '2.0k'],
+      ['Failed', '$2.00', '2m 00s', 'claude-opus-5high · agent', '90%', '1.0k'],
+      ['Completed', '$4.50', '3m 00s', 'claude-opus-5high · agent', '10%', '5000'],
+    ]);
+    expect(cells(screen.getByRole('rowheader', { name: 'Total of 3 runs' }).closest('tr')!)).toEqual(['Total of 3 runs', '$7.75', '6m 00s', '', '3.5k', '']);
   });
 
-  it('reports a picked attempt so the view can route it to ?sessions=', async () => {
+  it('opens a run directly under its own row, one at a time', async () => {
+    stubServer(statsRoute({ state: 'completed', inProgress: false }), threeRuns);
+    renderSession();
+
+    await screen.findByRole('table', { name: 'Runs' });
+    const openUnder = (ordinal: number) => row(ordinal).nextElementSibling?.querySelector('[data-testid=session-inspector]')?.getAttribute('data-src');
+    expect(screen.queryByTestId('session-inspector')).toBeNull();
+
+    toggle(3);
+    expect(openUnder(3)).toBe('/api/v1/sessions/admission-3');
+
+    toggle(1);
+    expect(openUnder(1)).toBe('/api/v1/sessions/admission-1');
+    expect(screen.getAllByTestId('session-inspector')).toHaveLength(1);
+    expect(screen.getByTestId('session-inspector').getAttribute('data-cost')).toBe('4.5');
+
+    toggle(1);
+    expect(screen.queryByTestId('session-inspector')).toBeNull();
+  });
+
+  it('opens a run that is still going by itself, and keeps it open when it finishes', async () => {
+    let attempts = [current, older];
+    stubServer(url => url.startsWith('/api/todos/session/detail') ? Response.json({ attempts }) : statsRoute({})(url));
+    const { client } = renderSession();
+    expect((await screen.findByTestId('session-inspector')).getAttribute('data-src')).toBe('/api/v1/sessions/admission-2');
+
+    attempts = [{ ...current, state: 'succeeded', status: 'completed' }, older];
+    await act(() => client.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail('/repo', 'todo-1') }));
+    await waitFor(() => expect(row(2).textContent).toContain('Completed'));
+    expect(screen.getByTestId('session-inspector').getAttribute('data-src')).toBe('/api/v1/sessions/admission-2');
+  });
+
+  it('routes the open run to ?sessions=', async () => {
     stubServer(statsRoute({}));
     const onSessionIdsChange = vi.fn();
-    renderSession({ sessionIds: ['run-2'], onSessionIdsChange });
+    renderSession({ sessionIds: ['run-1'], onSessionIdsChange });
 
     const inspector = await screen.findByTestId('session-inspector');
-    await waitFor(() => expect(items(inspector)).toHaveLength(2));
-    expect(inspector.getAttribute('data-selected')).toBe('run-2');
-    fireEvent.click(screen.getByRole('button', { name: 'Pick Attempt #1' }));
+    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/admission-1');
+    toggle(2);
+    expect(onSessionIdsChange).toHaveBeenLastCalledWith(['run-2']);
+    toggle(1);
+    expect(onSessionIdsChange).toHaveBeenLastCalledWith([]);
+  });
 
-    expect(onSessionIdsChange).toHaveBeenCalledWith(['run-1']);
+  it('keeps a question with the run that asked it, and points to it from another run', async () => {
+    stubServer(url => {
+      if (url.includes('/session/stats')) return Response.json(sessionStats);
+      return url === '/api/v1/sessions/admission-2' ? Response.json({ id: 'admission-2', messages: [] }) : undefined;
+    });
+    renderSession();
+    const pending = () => JSON.parse(screen.getByTestId('session-inspector').getAttribute('data-pending') ?? '[]');
+    await waitFor(() => expect(pending()).toHaveLength(1));
+
+    toggle(1);
+    expect(pending()).toEqual([]);
+    expect(screen.getByRole('status').textContent).toContain('Run #2 is waiting for you');
+    fireEvent.click(screen.getByRole('button', { name: 'Show it' }));
+    expect(pending()).toHaveLength(1);
   });
 
   it('uses the compact inspector with the attempt runtime identity and live context', async () => {
@@ -420,10 +468,8 @@ describe('TodoSession', () => {
     client.setQueryData(todoQueryKeys.launch('/repo', 'todo-1'), { status: 'preparing', step: 'run', requestedSpec: { model: 'gpt-5.5' } });
     renderSession({ sessionId: undefined, todo: { ...todo, sessionId: undefined } }, client);
 
-    const inspector = screen.getByTestId('session-inspector');
-    expect(inspector.getAttribute('data-current')).toBe('pending-launch');
-    expect(inspector.getAttribute('data-layout')).toBe('default');
-    expect(items(inspector)).toEqual([{ id: 'pending-launch', label: 'Attempt #1', status: 'starting' }]);
+    expect(row(1).textContent).toContain('Starting');
+    expect(screen.getByTestId('run-detail').textContent).toContain('Starting the run');
   });
 
   // An API-mode attempt that failed before the provider reported a session
@@ -436,9 +482,8 @@ describe('TodoSession', () => {
     renderSession({ sessionId: undefined, todo: { ...todo, status: 'failed', sessionId: undefined, attempts: 1 } });
 
     const inspector = await screen.findByTestId('session-inspector');
-    await waitFor(() => expect(items(inspector)).toEqual([
-      { id: 'run-1', label: 'Attempt #1', status: 'failed', src: '/api/v1/sessions/admission-1' },
-    ]));
+    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/admission-1');
+    expect(row(1).textContent).toContain('Failed');
   });
 
   it('reads a session no attempt owns straight from Captain by its provider id', async () => {
@@ -571,7 +616,7 @@ describe('TodoSession', () => {
     });
   });
 
-  it('stops the attempt from its picker row and invalidates the attempt and session caches', async () => {
+  it('stops the attempt from its row and invalidates the attempt and session caches', async () => {
     stubServer(url => {
       if (url.includes('/session/stats')) return Response.json({ ...sessionStats, state: 'working', inProgress: true });
       if (url.includes('/session/stop')) return Response.json({ status: 'stopping', promptRunId: 'run-2' });

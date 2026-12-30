@@ -10,6 +10,7 @@ import type { TodoDetailView } from '../../routes';
 import type { ComponentProps } from 'react';
 import type { TodoRunAdvancedDialog } from './TodoRunAdvancedDialog';
 import { readRunChoiceState } from './runChoiceStorage';
+import { runUsage } from './runUsageFixture';
 
 const execution = vi.hoisted(() => ({ run: vi.fn(), verify: vi.fn(), reset: vi.fn(), step: 'verify', spec: undefined as Record<string, unknown> | undefined }));
 const session = vi.hoisted(() => ({ stop: vi.fn(), detail: undefined as TodoSessionDetailResponse | undefined }));
@@ -165,7 +166,7 @@ describe('TodoDetail stop control', () => {
     { processActive: true, canStop: false },
   ])('uses canStop=$canStop when processActive=$processActive', async ({ processActive, canStop }) => {
     const attempt = {
-      promptRunId: 'active-run', admissionSessionId: 'admission-session', ordinal: 1, step: 'run',
+      promptRunId: 'active-run', admissionSessionId: 'admission-session', ordinal: 1, usage: runUsage(), step: 'run',
       requested: {}, resolved: {}, state: 'running', status: 'running', phase: 'generate',
       queuedAt: '2026-10-05T09:24:56Z', createdAt: '2026-10-05T09:24:56Z', updatedAt: '2026-10-05T09:24:56Z',
       verification: null, processActive, canStop,

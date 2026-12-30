@@ -56,7 +56,10 @@ type Provider struct {
 	// columns off the per-row query path.
 	phasesMu    sync.RWMutex
 	phasesCache map[uuid.UUID]map[uuid.UUID]types.PhaseRuns
-	listAliases map[uuid.UUID][]native.Alias
+	// listRunTotals holds the run totals an organization listing loaded for all
+	// its workspaces.
+	listRunTotals map[uuid.UUID]types.RunTotals
+	listAliases   map[uuid.UUID][]native.Alias
 }
 
 var _ todos.Provider = (*Provider)(nil)
@@ -370,6 +373,13 @@ func (p *Provider) listIssues(ctx context.Context, filters todos.DiscoveryFilter
 			return nil, err
 		}
 	}
+	totals := p.listRunTotals
+	if totals == nil {
+		var err error
+		if totals, err = p.repository.ListRunTotals(ctx, native.RunTotalsSelection{WorkspaceIDs: []uuid.UUID{p.workspace.ID}}); err != nil {
+			return nil, err
+		}
+	}
 	result := make(types.TODOS, 0, len(issues))
 	for index := range issues {
 		todo, err := p.todoFromIssue(ctx, &issues[index], p.workDir, false)
@@ -377,12 +387,22 @@ func (p *Provider) listIssues(ctx context.Context, filters todos.DiscoveryFilter
 			return nil, fmt.Errorf("decode native TODO %s: %w", issues[index].ID, err)
 		}
 		todo.ExternalIssue = externalIssueFrom(links[issues[index].ID])
+		todo.RunTotals = runTotalsOf(totals, issues[index].ID)
 		if filters.Matches(todo) {
 			result = append(result, todo)
 		}
 	}
 	result.Sort()
 	return result, nil
+}
+
+// runTotalsOf is the issue's entry in totals, nil when it never ran.
+func runTotalsOf(totals map[uuid.UUID]types.RunTotals, issueID uuid.UUID) *types.RunTotals {
+	total, ok := totals[issueID]
+	if !ok {
+		return nil
+	}
+	return &total
 }
 
 func (p *Provider) Get(ctx context.Context, ref string) (*types.TODO, error) {

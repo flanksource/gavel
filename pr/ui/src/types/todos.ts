@@ -88,6 +88,8 @@ export interface TodoItem {
   // and to resume it. Recorded in the native issue execution state.
   sessionId?: string;
   sessionSummary?: { found: boolean; inProgress: boolean; state: string; durationMs: number; costUsd: number; updatedAt: string };
+  // What every run came to; sessionSummary describes the active run alone.
+  runTotals?: { runs: number; costUsd: number; durationMs: number };
   // Present only when this detail was resolved from a session UUID. It selects
   // that exact historical transcript while sessionId continues to identify the
   // Todo's active/latest run for lifecycle actions.

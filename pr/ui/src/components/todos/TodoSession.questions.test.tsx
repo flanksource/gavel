@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TodoItem, TodoSessionAttempt } from '../../types';
 import { TodoSession } from './TodoSession';
+import { runUsage } from './runUsageFixture';
 
 afterEach(() => {
   cleanup();
@@ -16,7 +17,7 @@ it('answers an envelope question in the real Transcript after failed verificatio
     sessionId: 'ask-session', questions: [question],
   };
   const attempt: TodoSessionAttempt = {
-    promptRunId: 'ask-run', ordinal: 1, step: 'run', requested: {}, resolved: {},
+    promptRunId: 'ask-run', ordinal: 1, usage: runUsage(), step: 'run', requested: {}, resolved: {},
     status: 'ask', processActive: false, state: 'waiting', phase: 'generate',
     admissionSessionId: 'ask-admission', providerSessionId: todo.sessionId,
     queuedAt: '2026-10-14T10:00:00Z', createdAt: '2026-10-14T10:00:00Z', updatedAt: '2026-10-14T10:01:00Z',

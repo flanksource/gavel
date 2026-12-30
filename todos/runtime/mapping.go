@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/flanksource/gavel/todos/types"
+	"github.com/google/uuid"
 )
 
 func (p *Provider) todoFromIssue(
@@ -100,7 +101,13 @@ func (p *Provider) todoFromIssue(
 	lastActivity := issue.UpdatedAt
 	todo.LastRun = &lastActivity
 	todo.CWD = sourceDir
+	// A listing reads every issue's run totals at once. See listIssues.
 	if includeEvents {
+		totals, err := p.repository.ListRunTotals(ctx, native.RunTotalsSelection{WorkspaceIDs: []uuid.UUID{issue.WorkspaceID}, IssueID: &issue.ID})
+		if err != nil {
+			return nil, err
+		}
+		todo.RunTotals = runTotalsOf(totals, issue.ID)
 		events, err := p.repository.ListEvents(ctx, issue.ID)
 		if err != nil {
 			return nil, err

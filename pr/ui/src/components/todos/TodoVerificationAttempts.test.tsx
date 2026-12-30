@@ -5,6 +5,7 @@ import type { VerificationResultsProps, VerifyReport } from '@flanksource/clicky
 import type { TodoSessionAttempt, TodoSessionDetailResponse } from '../../types';
 import { TodoVerificationAttempts } from './TodoVerificationAttempts';
 import { queryTestWrapper } from './queryTestWrapper';
+import { runUsage } from './runUsageFixture';
 
 const verificationResultsCalls = vi.hoisted(() => ({ props: [] as VerificationResultsProps[] }));
 
@@ -58,7 +59,7 @@ vi.mock('./VerificationAttemptSession', () => ({
 function attempt(ordinal: number, overrides: Partial<TodoSessionAttempt> = {}): TodoSessionAttempt {
   return {
     promptRunId: `run-${ordinal}`,
-    ordinal,
+    ordinal, usage: runUsage(),
     step: 'verify',
     requested: {},
     resolved: {},

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TodoEvent, TodoSessionAttempt } from '../../types';
 import { TodoRunBranch } from './TodoRunBranch';
 import { queryTestWrapper } from './queryTestWrapper';
+import { runUsage } from './runUsageFixture';
 
 vi.mock('@flanksource/clicky-ui/data', async importOriginal => ({
   ...(await importOriginal<typeof import('@flanksource/clicky-ui/data')>()),
@@ -24,7 +25,7 @@ const HEAD = 'd0b5c966aaaa1111bbbb2222cccc3333dddd4444';
 
 const attempt: TodoSessionAttempt = {
   promptRunId: 'run-2',
-  ordinal: 2,
+  ordinal: 2, usage: runUsage(),
   step: 'run',
   requested: {},
   resolved: {},

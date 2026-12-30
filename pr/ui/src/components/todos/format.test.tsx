@@ -101,6 +101,17 @@ describe('TodoRow', () => {
     render(<TodoRow todo={{ ...baseTodo, pr }} density={density} active={false} onSelect={() => {}} />);
     expect(screen.getByTitle(pr.url).textContent).toBe('PR #27');
   });
+  it('shows what every run came to, beside the active run\'s state', () => {
+    render(<TodoRow
+      todo={{
+        ...baseTodo, sessionId: SESSION_ID, runTotals: { runs: 4, costUsd: 9.75, durationMs: 40 * 60_000 },
+        sessionSummary: { found: true, inProgress: false, state: 'completed', durationMs: RUN_MS, costUsd: RUN_COST, updatedAt: new Date().toISOString() },
+      }}
+      dir="/repo" active={false} onSelect={() => {}}
+    />);
+    expect(screen.getByTitle('Done · total of 4 runs').textContent).toBe('40m 00s$9.754 runs');
+  });
+
   it('shows a plan indicator when hasPlan is true', () => {
     render(<TodoRow todo={{ ...baseTodo, hasPlan: true, hasVerification: false }} active={false} onSelect={() => {}} />);
 

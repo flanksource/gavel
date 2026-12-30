@@ -76,7 +76,7 @@ function modelLabel(stats: SessionStats): string {
 
 // ctxBarColor shades the context-usage bar from healthy (green) through filling
 // (amber) to nearly-exhausted (red) so an overfull window reads at a glance.
-function ctxBarColor(pct: number): string {
+export function ctxBarColor(pct: number): string {
   if (pct >= 85) return 'bg-red-500';
   if (pct >= 60) return 'bg-amber-500';
   return 'bg-emerald-500';

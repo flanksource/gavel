@@ -42,6 +42,9 @@ type todoAttemptDetail struct {
 	// Landing is how the attempt's worktree commits reached a branch; absent
 	// until `todo land` records one.
 	Landing *native.RunLanding `json:"landing,omitempty"`
+	// Usage is what this attempt alone spent, also when it shares its agent
+	// session with the attempts it resumed.
+	Usage native.RunUsage `json:"usage"`
 	// OutcomeError is why gavel could not persist the outcome of a run Captain
 	// had finished. Such an attempt failed: its status reads failed and its
 	// error carries this, while State stays the run state Captain filed.
@@ -167,8 +170,12 @@ func listTodoAttempts(ctx context.Context, provider sessionDetailProvider, issue
 	if err != nil {
 		return nil, fmt.Errorf("read lifecycle outcomes of TODO %s: %w", issueID, err)
 	}
+	usage, err := provider.Repository().ListRunUsage(ctx, issueID)
+	if err != nil {
+		return nil, fmt.Errorf("read what the runs of TODO %s spent: %w", issueID, err)
+	}
 	return assembleTodoAttempts(todoAttemptRecords{
-		Links: links, Overviews: overviews, Verifications: verifications, Landings: landings, Unpersisted: unpersisted,
+		Links: links, Overviews: overviews, Verifications: verifications, Landings: landings, Unpersisted: unpersisted, Usage: usage,
 	})
 }
 
@@ -178,6 +185,7 @@ type todoAttemptRecords struct {
 	Overviews     []captaindb.PromptRunOverview
 	Verifications map[uuid.UUID]captaindb.PromptRunVerification
 	Landings      []native.RunLanding
+	Usage         []native.RunUsage
 	// Unpersisted maps a run to why its outcome could not be persisted.
 	Unpersisted map[uuid.UUID]string
 }
@@ -231,6 +239,10 @@ func assembleTodoAttempts(records todoAttemptRecords) ([]todoAttemptDetail, erro
 	for index := range records.Landings {
 		landingByRun[records.Landings[index].PromptRunID] = &records.Landings[index]
 	}
+	usageByRun := make(map[uuid.UUID]native.RunUsage, len(records.Usage))
+	for _, usage := range records.Usage {
+		usageByRun[usage.PromptRunID] = usage
+	}
 	attempts := make([]todoAttemptDetail, len(links))
 	for index, link := range links {
 		overview, ok := byID[link.PromptRunID]
@@ -240,6 +252,7 @@ func assembleTodoAttempts(records todoAttemptRecords) ([]todoAttemptDetail, erro
 		attempt := todoAttemptDetail{
 			PromptRunOverview: overview, PromptRunID: overview.ID, AdmissionSession: overview.SessionID,
 			Ordinal: index + 1, Step: string(link.StepKind),
+			Usage: usageByRun[link.PromptRunID],
 		}
 		if verification, ok := records.Verifications[link.PromptRunID]; ok {
 			attempt.Verification = verification.Report

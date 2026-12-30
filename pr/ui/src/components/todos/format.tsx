@@ -271,8 +271,8 @@ export function isLiveRun(todo: TodoItem): boolean {
 }
 
 // SessionBadge replaces the static status icon for a todo that has an agent
-// session: the session's state drives the chrome, icon, and elapsed time (plus
-// cost, once known), and a finished run settles to Done/Ended rather than
+// session: the active session's state drives the chrome and icon, beside the time
+// and cost of all the todo's runs, and a finished run settles to Done/Ended rather than
 // spinning forever. Until the session resolves there is nothing to report, so a
 // settled todo falls back to its own status icon and only a live run claims to be
 // in progress. Render it only for a row that has a session id.
@@ -280,8 +280,9 @@ export function isLiveRun(todo: TodoItem): boolean {
 // `variant="meta"` is the phone row's form: the row already leads with its status
 // icon, so the run contributes only its elapsed time and cost to the meta line,
 // and nothing until the session has reported.
-export function SessionBadge({ stats, status, live, variant = 'badge' }: {
+export function SessionBadge({ stats, totals, status, live, variant = 'badge' }: {
   stats?: TodoItem['sessionSummary'];
+  totals?: TodoItem['runTotals'];
   status: TodoStatus | string;
   live: boolean;
   variant?: 'badge' | 'meta';
@@ -292,15 +293,19 @@ export function SessionBadge({ stats, status, live, variant = 'badge' }: {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [stats?.inProgress]);
-  const elapsedMs = stats ? stats.durationMs + (stats.inProgress ? Math.max(0, now - Date.parse(stats.updatedAt)) : 0) : 0;
-  const cost = stats ? formatCost(stats.costUsd) : '';
+  // The state is the active run's; the time and the cost are every run's.
+  const spent = totals ?? stats;
+  const elapsedMs = (spent?.durationMs ?? 0) + (stats?.inProgress ? Math.max(0, now - Date.parse(stats.updatedAt)) : 0);
+  const cost = spent ? formatCost(spent.costUsd) : '';
+  const runs = totals && totals.runs > 1 ? `${totals.runs} runs` : '';
   if (variant === 'meta') {
     if (!stats?.found) return null;
     const duration = formatDuration(elapsedMs);
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title={`Agent run: ${duration}${cost ? `, ${cost}` : ''}`}>
+      <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title={`${runs ? `Total of ${runs}` : 'Agent run'}: ${duration}${cost ? `, ${cost}` : ''}`}>
         {duration}
         {cost && <span className="opacity-80">{cost}</span>}
+        {runs && <span className="opacity-80">{runs}</span>}
       </span>
     );
   }
@@ -310,11 +315,12 @@ export function SessionBadge({ stats, status, live, variant = 'badge' }: {
   return (
     <span
       className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${view.className}`}
-      title={`${view.label} · agent session`}
+      title={`${view.label} · ${runs ? `total of ${runs}` : 'agent session'}`}
     >
       <ViewIcon className="text-[11px]" />
       {stats?.found ? formatDuration(elapsedMs) : view.label}
       {cost && <span className="opacity-80">{cost}</span>}
+      {runs && <span className="opacity-80">{runs}</span>}
     </span>
   );
 }
@@ -606,7 +612,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
   const sessionId = dir ? todo.sessionId : undefined;
   const ages = mobile || inbox ? <TodoAges todo={todo} short anchor="updated" /> : <TodoAges todo={todo} short={compact} />;
   const run = (mobile || inbox) && sessionId
-    ? <SessionBadge stats={todo.sessionSummary} status={todo.status} live={isLiveRun(todo)} variant="meta" />
+    ? <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} variant="meta" />
     : null;
   return (
     <ListMenuItem
@@ -643,7 +649,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
           {inbox && todo.status === 'draft' ? (
             <span className="inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground" role="img" aria-label="Draft"><UiEdit /></span>
           ) : sessionId && !mobile && !inbox ? (
-            <SessionBadge stats={todo.sessionSummary} status={todo.status} live={isLiveRun(todo)} />
+            <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} />
           ) : (
             <StatusIcon status={todo.status} />
           )}

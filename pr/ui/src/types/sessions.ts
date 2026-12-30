@@ -109,6 +109,23 @@ export interface TodoLandResponse {
   error?: string;
 }
 
+// What one run spent (gavel's native.RunUsage). Runs that resumed one another
+// share an agent session; each still counts only its own model calls, so the
+// runs of a todo add up to its runTotals.
+export interface TodoRunUsage {
+  durationMs: number;
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  // The run's last model call; 0 when no call reported its context.
+  contextTokens: number;
+  contextWindow: number;
+}
+
 export interface TodoSessionAttempt {
   promptRunId: string;
   ordinal: number;
@@ -140,6 +157,7 @@ export interface TodoSessionAttempt {
   // attempt that was never verified) — see todo_session_detail.go's
   // todoAttemptDetail.Verification.
   verification: VerifyReport | null;
+  usage: TodoRunUsage;
   // Recorded after setup, before the first turn; updated with the final outcome.
   workspace?: TodoRunWorkspace;
   // How the run's commits were landed; absent until `todo land` records one.

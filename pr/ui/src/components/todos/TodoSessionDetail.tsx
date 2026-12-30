@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { fetchRemoteSession, type SessionCollectionInput, type SessionCollectionItem } from '@flanksource/clicky-ui/ai';
+import { fetchRemoteSession } from '@flanksource/clicky-ui/ai';
 import { Button } from '@flanksource/clicky-ui/components';
 import { UiCheck, UiCopy, UiGitBranch, UiStop, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import type { TodoRunLanding, TodoRunWorktree, TodoSessionAttempt, TodoSessionDetailResponse } from '../../types';
@@ -8,7 +8,6 @@ import { Spinner } from '../../icons/Spinner';
 import { copyText } from '../../clipboard';
 import { sessionDetailQueryOptions } from './todoQueries';
 import { hasRunWorkspace, shortSha } from './runWorkspace';
-import type { TodoLaunchProgress } from './todoLaunch';
 
 export function useTodoSessionDetail(dir: string, ref: string, active: boolean) {
   const enabled = active && !!ref;
@@ -44,57 +43,6 @@ export function selectAttempt(attempts: TodoSessionAttempt[], sessionId: string 
 }
 
 export const PENDING_LAUNCH_ID = 'pending-launch';
-
-/**
- * One collection item per attempt, loaded from its Captain session via `src`
- * (SessionInspector fetches, and follows while live). Only a launch still being
- * admitted — no attempt, so no session yet — shows as an empty session.
- */
-export function attemptCollection({ todoRef, attempts, currentId, launch }: {
-  todoRef: string;
-  attempts: TodoSessionAttempt[];
-  currentId: string;
-  launch: TodoLaunchProgress | null;
-}): SessionCollectionInput {
-  const launchItem: SessionCollectionItem[] = launch && !attempts.some(attempt => attempt.promptRunId === currentId)
-    ? [{
-      id: currentId,
-      label: `Attempt #${attempts.length + 1}`,
-      mode: launch.step,
-      status: launch.status === 'admitted' ? 'running' : 'starting',
-      session: { id: currentId, messages: [] },
-    }]
-    : [];
-  return {
-    kind: 'session-collection',
-    id: `todo-attempts:${todoRef}`,
-    currentSessionId: currentId,
-    sessions: [...launchItem, ...attempts.map(attemptItem)],
-  };
-}
-
-function attemptItem(attempt: TodoSessionAttempt): SessionCollectionItem {
-  const status = attempt.stopping ? 'stopping' : attempt.status;
-  const mode = attempt.mode || attempt.step;
-  return {
-    id: attempt.promptRunId,
-    label: `Attempt #${attempt.ordinal}`,
-    mode,
-    status,
-    summary: {
-      provider: attempt.provider,
-      modelMode: attempt.runtimeMode,
-      model: attempt.model,
-      effort: attempt.effort,
-      mode,
-      status,
-      pid: attempt.pid,
-      durationMs: attempt.durationMs,
-      updatedAt: attempt.updatedAt,
-    },
-    src: captainSessionUrl(attempt.admissionSessionId),
-  };
-}
 
 function worktreeFate(worktree: TodoRunWorktree | undefined) {
   if (!worktree) return '';

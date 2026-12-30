@@ -24,6 +24,10 @@ func prepareWorkspaceLists(ctx context.Context, providers []*Provider, ids []uui
 	if err != nil {
 		return nil, err
 	}
+	totals, err := repository.ListRunTotals(ctx, native.RunTotalsSelection{WorkspaceIDs: ids})
+	if err != nil {
+		return nil, err
+	}
 	workspaceByIssue := map[uuid.UUID]uuid.UUID{}
 	for _, issue := range issues {
 		workspaceByIssue[issue.ID] = issue.WorkspaceID
@@ -51,6 +55,7 @@ func prepareWorkspaceLists(ctx context.Context, providers []*Provider, ids []uui
 			}
 		}
 		provider.listAliases = aliases
+		provider.listRunTotals = totals
 		provider.labelsCache = map[uuid.UUID]*labels.Resolver{provider.workspace.ID: labels.NewResolver(local, global)}
 		provider.phasesCache = map[uuid.UUID]map[uuid.UUID]types.PhaseRuns{provider.workspace.ID: phases}
 	}

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TodoDetailTabs, type TodoDetailTabKey } from './TodoDetailTabs';
 import { verificationAttempts, verificationBadge } from './verificationReport';
 import type { TodoSessionAttempt } from '../../types';
+import { runUsage } from './runUsageFixture';
 
 describe('verification failure tab', () => {
   it.each<TodoDetailTabKey>(['session', 'verification'])('highlights the entire tab while %s is selected', selected => {
@@ -21,13 +22,13 @@ describe('verification failure tab', () => {
 
   it('clears the tab highlight after a newer verification passes', () => {
     const failed: TodoSessionAttempt = {
-      promptRunId: 'failed-run', admissionSessionId: 'admission', ordinal: 1, step: 'run',
+      promptRunId: 'failed-run', admissionSessionId: 'admission', ordinal: 1, usage: runUsage(), step: 'run',
       requested: {}, resolved: {}, status: 'failed', processActive: false, state: 'failed', phase: 'verify',
       queuedAt: '2026-10-11T10:00:00Z', createdAt: '2026-10-11T10:00:00Z', updatedAt: '2026-10-11T10:01:00Z',
       verification: { kind: 'todo', ran: true, passed: false, state: 'failed', summary: { total: 1, passed: 0, failed: 1, warned: 0, skipped: 0, pending: 0, running: 0, timedout: 0 } },
     };
     const passed: TodoSessionAttempt = {
-      ...failed, promptRunId: 'passed-run', ordinal: 2, queuedAt: '2026-10-12T10:00:00Z',
+      ...failed, promptRunId: 'passed-run', ordinal: 2, usage: runUsage(), queuedAt: '2026-10-12T10:00:00Z',
       verification: { ...failed.verification!, passed: true, state: 'passed', summary: { ...failed.verification!.summary, passed: 1, failed: 0 } },
     };
     const props = { tab: 'session' as const, onSelect: vi.fn(), sessionAttempts: 2 };
