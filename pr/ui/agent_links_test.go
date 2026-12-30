@@ -394,15 +394,17 @@ func TestAgentLinkPageCannotBeFramed(t *testing.T) {
 	s := &Server{}
 	s.SetHostedMode(true)
 	setFixtureDashboard(t, s)
-	for _, path := range []string{"/link-app?client=app", "/link-app/callback", "/prs", "/todos/new"} {
+	for _, path := range []string{"/link-app?client=app", "/link-app/callback", "/prs", "/todos/new", "/todos/new?embed=1"} {
 		rec := httptest.NewRecorder()
 		s.handleRoute(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		assert.Equal(t, http.StatusOK, rec.Code, path)
 		assert.Equal(t, "frame-ancestors 'none'", rec.Header().Get("Content-Security-Policy"), path)
 		assert.Equal(t, "DENY", rec.Header().Get("X-Frame-Options"), path)
 	}
+	local := &Server{}
+	setFixtureDashboard(t, local)
 	rec := httptest.NewRecorder()
-	s.handleRoute(rec, httptest.NewRequest(http.MethodGet, "/todos/new?embed=1", nil))
+	local.handleRoute(rec, httptest.NewRequest(http.MethodGet, "/todos/new?embed=1", nil))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Empty(t, rec.Header().Get("X-Frame-Options"))
 	assert.Empty(t, rec.Header().Get("Content-Security-Policy"))

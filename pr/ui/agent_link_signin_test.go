@@ -333,6 +333,47 @@ func TestAgentSignInEndsWithTheLinkItWasFor(t *testing.T) {
 	assert.ErrorIs(t, links.finishSignIn(t.Context(), link, mcpauth.Grant{AccessToken: "x"}), errLinkChanged)
 }
 
+func TestAgentSignInOutlivesAnEarlierApprovalsNoSignIn(t *testing.T) {
+	f := newAgentSessionsFixture(t)
+	app := newSignInApp(t)
+	f.linkOAuth(t, app)
+	links := agentLinks{DB: f.db}
+	earlier, err := links.get(t.Context(), f.ada, agentAppID)
+	require.NoError(t, err)
+	status, body := f.browse(t, agentTestRequest{method: http.MethodDelete, path: agentLinksRoute + "/app?client=" + agentAppID})
+	require.Equal(t, http.StatusNoContent, status, body)
+	assert.ErrorIs(t, links.noSignIn(t.Context(), earlier, false), errNotLinked, "the link is gone")
+	f.linkOAuth(t, app)
+	f.signIn(t)
+	store, before := f.adasGrant(t)
+	assert.ErrorIs(t, links.noSignIn(t.Context(), earlier, false), errLinkChanged)
+	_, after := f.adasGrant(t)
+	assert.Equal(t, before.AccessToken, after.AccessToken)
+	state, err := links.signInState(t.Context(), store.link)
+	require.NoError(t, err)
+	assert.Equal(t, agentSignInDone, state)
+}
+
+func TestAgentSignInIsNeededAgainAfterAnAbandonedOne(t *testing.T) {
+	f := newAgentSessionsFixture(t)
+	app := newSignInApp(t)
+	f.linkOAuth(t, app)
+	links := agentLinks{DB: f.db}
+	link, err := links.get(t.Context(), f.ada, agentAppID)
+	require.NoError(t, err)
+	require.NoError(t, links.noSignIn(t.Context(), link, false))
+	f.begin(t)
+	refusedState := func() string {
+		require.NoError(t, links.noSignIn(t.Context(), link, true))
+		state, err := links.signInState(t.Context(), link)
+		require.NoError(t, err)
+		return state
+	}
+	assert.Equal(t, agentSignInNotNeeded, refusedState(), "a sign-in is under way")
+	require.NoError(t, f.db.Exec(`UPDATE agent_link_sign_ins SET flow_expires_at = now() - interval '1 second'`).Error)
+	assert.Equal(t, agentSignInRequired, refusedState(), "the sign-in was abandoned")
+}
+
 func TestAgentSignInIsRenewedOnceForAllItsTurns(t *testing.T) {
 	f := newAgentSessionsFixture(t)
 	f.givePersonalKey(t)

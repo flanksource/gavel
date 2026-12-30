@@ -665,8 +665,7 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/prs", http.StatusFound)
 		return
 	}
-	embeddedTodo := r.URL.Path == "/todos/new" && r.URL.Query().Get("embed") == "1"
-	if s.hosted && !embeddedTodo {
+	if s.hosted {
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
 	}

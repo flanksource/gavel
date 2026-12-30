@@ -96,13 +96,22 @@ func (s agentLinks) signInState(ctx context.Context, link agentLink) (string, er
 func (s agentLinks) noSignIn(ctx context.Context, link agentLink, needed bool) error {
 	if needed {
 		return s.DB.WithContext(ctx).Exec(`UPDATE agent_link_sign_ins SET status = ?, updated_at = now()
-			WHERE user_id = ? AND client_id = ? AND status = ? AND flow_state_hash IS NULL
+			WHERE user_id = ? AND client_id = ? AND status = ? AND (flow_state_hash IS NULL OR flow_expires_at <= clock_timestamp())
 			AND EXISTS (SELECT 1 FROM agent_links WHERE user_id = ? AND client_id = ? AND approved_at = ?)`,
 			agentSignInRequired, link.UserID, link.ClientID, agentSignInNotNeeded, link.UserID, link.ClientID, link.ApprovedAt).Error
 	}
-	return s.DB.WithContext(ctx).Exec(`INSERT INTO agent_link_sign_ins (user_id, client_id, status) VALUES (?, ?, ?)
-		ON CONFLICT (user_id, client_id) DO UPDATE SET status = EXCLUDED.status, grant_ciphertext = NULL, flow_ciphertext = NULL,
-			flow_state_hash = NULL, flow_expires_at = NULL, updated_at = now()`, link.UserID, link.ClientID, agentSignInNotNeeded).Error
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now, err := readAgentLink(tx, link.UserID, link.ClientID, "FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		if !now.same(link) {
+			return errLinkChanged
+		}
+		return tx.Exec(`INSERT INTO agent_link_sign_ins (user_id, client_id, status) VALUES (?, ?, ?)
+			ON CONFLICT (user_id, client_id) DO UPDATE SET status = EXCLUDED.status, grant_ciphertext = NULL, flow_ciphertext = NULL,
+				flow_state_hash = NULL, flow_expires_at = NULL, updated_at = now()`, link.UserID, link.ClientID, agentSignInNotNeeded).Error
+	})
 }
 
 func hashState(state string) string {

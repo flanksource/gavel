@@ -425,6 +425,21 @@ func TestAgentTurnsResumeOnlyTheirOwnSessions(t *testing.T) {
 	assert.Contains(t, body, `"error":"session_expired"`)
 }
 
+func TestAgentTurnsResumeOnlySessionsOfTheirApproval(t *testing.T) {
+	f := newAgentSessionsFixture(t)
+	f.link(t, agentAppID, f.app)
+	f.givePersonalKey(t)
+	f.sandbox.run = answers
+	f.turn(t, agentAppID, nil)
+	status, body := f.browse(t, agentTestRequest{method: http.MethodDelete, path: agentLinksRoute + "/app?client=" + agentAppID})
+	require.Equal(t, http.StatusNoContent, status, body)
+	f.link(t, agentAppID, f.app)
+	status, body = f.refusedTurn(t, map[string]any{"sessionId": sandboxSessionID})
+	assert.Equal(t, http.StatusNotFound, status, body)
+	assert.Contains(t, body, `"error":"unknown_session"`)
+	assert.Len(t, f.sandbox.specs, 1, "nothing of the earlier approval ran again")
+}
+
 func TestAgentTurnNeverMovesToTheOrganizationsKey(t *testing.T) {
 	f := newAgentSessionsFixture(t)
 	f.link(t, agentAppID, f.app)

@@ -78,7 +78,7 @@ func (a *AgentSessions) beginSignIn(w http.ResponseWriter, r *http.Request, call
 	flow, page, err := a.signInConfig().Begin(ctx, link.MCPURL, earlier.Client)
 	if errors.Is(err, mcpauth.ErrNoSignIn) {
 		if err := a.links().noSignIn(r.Context(), link, false); err != nil {
-			return agentUnavailable("record that the app's tools need no sign-in", err)
+			return agentLinkFailure("record that the app's tools need no sign-in", err)
 		}
 		respondJSON(w, http.StatusOK, agentSignIn{Status: agentSignInNotNeeded})
 		return nil

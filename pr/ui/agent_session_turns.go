@@ -222,8 +222,9 @@ func (s *Server) checkAgentTurn(ctx context.Context, turn *agentTurnRun) *authFa
 	if err := s.orgDB.WithContext(ctx).Raw(`SELECT run.session_id FROM captain_prompt_runs run
 		JOIN captain_sessions session ON session.id = run.session_id
 		WHERE run.origin = ? AND session.provider_session_id = ? AND run.metadata->>'initiator' = ? AND run.metadata->>'orgId' = ?
-		AND run.metadata->>'clientId' = ? AND run.metadata->>'workspace' = ? ORDER BY run.queued_at DESC LIMIT 1`,
-		agentSessionOrigin, turn.SessionID, turn.scope.UserID.String(), turn.scope.OrgID.String(), turn.link.ClientID, *turn.link.Workspace).Scan(&found).Error; err != nil {
+		AND run.metadata->>'clientId' = ? AND run.metadata->>'workspace' = ?
+		AND (run.metadata->>'linkApprovedAt')::timestamptz = ? ORDER BY run.queued_at DESC LIMIT 1`,
+		agentSessionOrigin, turn.SessionID, turn.scope.UserID.String(), turn.scope.OrgID.String(), turn.link.ClientID, *turn.link.Workspace, turn.link.ApprovedAt).Scan(&found).Error; err != nil {
 		return agentUnavailable("find the session", err)
 	}
 	if len(found) == 0 {
