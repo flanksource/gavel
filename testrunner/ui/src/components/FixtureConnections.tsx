@@ -1,5 +1,5 @@
-import { useContext, useEffect, useMemo, useState } from 'react';
-import { Button, Combobox, SegmentedControl, type FieldOption, type FieldTypeProps, type LookupFetcher } from '@flanksource/clicky-ui/components';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Combobox, ExpressionInput, SegmentedControl, ValueSourceButton, type FieldOption, type FieldTypeProps, type LookupFetcher } from '@flanksource/clicky-ui/components';
 import { UiAdd, UiTrash } from '@flanksource/clicky-ui/icons';
 import { declaredConnections, formatConnection, parseConnection, type ConnectionUse } from '../fixtureEditors';
 import { DocumentContext } from './fixtureContext';
@@ -10,8 +10,8 @@ type Values = Record<string, unknown>;
 
 const LOOKUP = { url: '/api/v1/connection', filter: 'connection', searchParam: '__lookup_q', multi: false };
 const NAMING = [
-  { id: 'name', label: 'Connection', title: 'A connection by name' },
-  { id: 'cel', label: 'CEL', title: 'The name is computed by a CEL expression' },
+  { id: 'plain', label: 'Connection' },
+  { id: 'cel', label: 'CEL' },
 ];
 const ACCESS = [
   { id: 'stored', label: 'Stored', title: 'The connection’s own credential' },
@@ -79,19 +79,30 @@ function ConnectionRow({ use, options, readOnly, onChange, onRemove }: {
   use: ConnectionUse; options: FieldOption[]; readOnly: boolean; onChange: (next: ConnectionUse) => void; onRemove: () => void;
 }) {
   const [open, setOpen] = useState(Object.keys(use.settings).length > 0);
-  const name = (next: string) => onChange({ ...use, name: next });
+  const [switched, setSwitched] = useState(false);
+  // What the other way of naming it held, unless another connection has taken this row since.
+  const held = useRef({ now: '', other: '' });
+  const at = ({ cel, name }: Pick<ConnectionUse, 'cel' | 'name'>) => JSON.stringify([cel, name]);
+  const other = () => (held.current.now === at(use) ? held.current.other : '');
+  const name = (next: string) => {
+    held.current = { now: at({ cel: use.cel, name: next }), other: other() };
+    onChange({ ...use, name: next });
+  };
+  const pick = () => {
+    const next = { cel: !use.cel, name: other() };
+    held.current = { now: at(next), other: use.name };
+    setSwitched(true);
+    onChange({ ...use, ...next });
+  };
+  const source = <ValueSourceButton label="Connection" value={use.cel ? 'cel' : 'plain'} options={NAMING} disabled={readOnly} onPick={pick} takeFocus={() => { if (switched) setSwitched(false); return switched; }} />;
   return (
     <li className="flex min-w-0 flex-col gap-3 p-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <SegmentedControl aria-label="Connection source" size="sm" value={use.cel ? 'cel' : 'name'} options={NAMING.map(item => ({ ...item, disabled: readOnly }))}
-          onChange={id => onChange({ ...use, name: '', cel: id === 'cel' })} />
         {use.cel ? (
-          <>
-            <input aria-label="Connection expression" className={`${INPUT} flex-1`} value={use.name} placeholder="params.db" spellCheck={false} disabled={readOnly} onChange={event => name(event.target.value)} />
-            <CelTest value={use.name} onChange={name} title="Connection" before disabled={readOnly} />
-          </>
+          <ExpressionInput aria-label="Connection expression" className="min-w-48 flex-1" value={use.name} placeholder="params.db" readOnly={readOnly} onChange={name} prefix={source}
+            suffix={<CelTest value={use.name} onChange={name} title="Connection" before disabled={readOnly} />} />
         ) : (
-          <Combobox ariaLabel="Connection" className="min-w-48 flex-1" options={options} value={use.name} allowCustomValue disabled={readOnly}
+          <Combobox ariaLabel="Connection" className="min-w-48 flex-1" options={options} value={use.name} allowCustomValue disabled={readOnly} prefix={source}
             placeholder="Pick one, or type a name or params.<name>" onChange={next => name(next ?? '')} />
         )}
         <button type="button" className="shrink-0 text-xs text-primary hover:underline" aria-expanded={open} onClick={() => setOpen(shown => !shown)}>{open ? 'Hide settings' : 'Settings'}</button>

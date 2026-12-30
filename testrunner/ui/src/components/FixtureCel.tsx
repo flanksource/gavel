@@ -1,5 +1,5 @@
 import { Suspense, lazy, useContext, useMemo, useState } from 'react';
-import { Button, type FieldTypeProps } from '@flanksource/clicky-ui/components';
+import type { TryExpressionProps } from '@flanksource/clicky-ui/components';
 import { UiPlay } from '@flanksource/clicky-ui/icons';
 import type { CelEnvironment } from '@flanksource/clicky-ui/profiles';
 import { celSamples } from '../fixtureEditors';
@@ -38,9 +38,10 @@ export function CelTest({ value, onChange, title, before = false, predicate = fa
   if (!environment) return null;
   return (
     <>
-      <Button type="button" size="sm" variant="outline" className="shrink-0" disabled={disabled} aria-label={`Test ${title}`} title="Try it on the last run’s results" onClick={() => setOpen(true)}>
-        <UiPlay className="mr-1" />Test
-      </Button>
+      <button type="button" disabled={disabled} aria-label={`Test ${title}`} title="Try it on the last run’s results" onClick={() => setOpen(true)}
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+        <UiPlay />
+      </button>
       {open && (
         <Suspense fallback={null}>
           <CelEditorDialog value={value} scope={environment} rows={rows} title={title} onChange={onChange} onClose={() => setOpen(false)} />
@@ -50,17 +51,7 @@ export function CelTest({ value, onChange, title, before = false, predicate = fa
   );
 }
 
-/** A CEL field: the expression, growing with its lines, and the playground beside it. */
-export function CelField({ field, value, onChange, fieldId, readOnly }: FieldTypeProps) {
-  const text = typeof value === 'string' ? value : '';
-  const write = (next: string) => onChange(next === '' && !field.required ? undefined : next);
-  return (
-    <div className="flex min-w-0 items-start gap-2">
-      <textarea id={fieldId} value={text} rows={Math.min(12, text.split('\n').length)} spellCheck={false} disabled={readOnly}
-        placeholder={field.key === 'cel' ? 'exitCode == 0' : ''}
-        className="min-h-9 min-w-0 flex-1 resize-y rounded-md border border-input bg-background px-3 py-1.5 font-mono text-sm disabled:opacity-50"
-        onChange={event => write(event.target.value)} />
-      <CelTest value={text} onChange={write} title={field.label} before={BEFORE.includes(field.key)} predicate={!VALUES.includes(field.key)} disabled={readOnly} />
-    </div>
-  );
-}
+/** Tries a field's expression. A value that can be computed is computed before its step runs. */
+export const TryCel = ({ field, value, onChange, readOnly, always }: TryExpressionProps) => (
+  <CelTest value={value} onChange={onChange} title={field.label} before={!always || BEFORE.includes(field.key)} predicate={always && !VALUES.includes(field.key)} disabled={readOnly} />
+);

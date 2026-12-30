@@ -19,7 +19,9 @@ describe('withChoices', () => {
       },
     })).properties!;
     const { object, ...named } = choice(marked!);
-    expect([named, Object.keys(object.properties!), choice(checks!).key, args!.format, items!.format]).toEqual([{ options: ['git', 'folder'], key: 'mode', fallback: 'git' }, ['up'], undefined, undefined, undefined]);
+    expect([named, Object.keys(object!.properties!), args!.format, items!.format]).toEqual([{ options: ['git', 'folder'], key: 'mode', fallback: 'git' }, ['up'], undefined, undefined]);
+    // An expression beside names is the form's to switch to, so only the names are marked.
+    expect([checks!.format, choice(checks!.oneOf![0]!), checks!.oneOf![1]!.format]).toEqual([undefined, { options: ['all', 'required'] }, undefined]);
   });
 });
 

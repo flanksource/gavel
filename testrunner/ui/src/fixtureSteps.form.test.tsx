@@ -240,23 +240,35 @@ describe('verification steps form', () => {
     expect(written().steps).toEqual([{ kind: 'test', id: 'suite' }]);
   });
 
-  it('picks whether an argument is text, CEL or a file, keeping what each held', () => {
+  it('opens values given by CEL or a file without changing them', () => {
+    const steps = [{ name: 'unit', exec: 'printf', args: ['hi', { $cel: 'build.stdout' }, { $file: 'a.json', format: 'json' }] }];
+    render(<Form initial={{ kind: 'Fixture', steps }} />);
+    fireEvent.click(row('unit'));
+    expect([screen.getByDisplayValue('build.stdout').tagName, screen.getByDisplayValue('a.json').tagName, written().steps]).toEqual(['TEXTAREA', 'INPUT', steps]);
+  });
+
+  it('picks whether an argument is text, CEL or a file, keeping what each held', async () => {
     render(<Form initial={{ kind: 'Fixture', steps: [{ name: 'unit', exec: 'printf', args: ['hi', '-n'] }] }} />);
     fireEvent.click(row('unit'));
     const args = () => (written().steps as { args: unknown[] }[])[0]!.args;
-    const source = () => screen.getAllByRole('radiogroup', { name: /source/ })[0]!;
-    const input = () => source().parentElement!.querySelector('input')!;
+    const source = () => screen.getAllByRole('button', { name: /is given/ })[0]!;
+    const input = () => source().closest('[data-jsf-control]')!.querySelector<HTMLElement>('input, textarea')!;
+    const pick = async (name: string) => {
+      fireEvent.click(source());
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name }));
+    };
 
-    fireEvent.click(within(source()).getByRole('radio', { name: 'File' }));
+    expect(screen.queryByRole('radio', { name: 'CEL' })).toBeNull();
+    await pick('File');
     fireEvent.change(input(), { target: { value: 'a.json' } });
     fireEvent.change(screen.getByLabelText('File format'), { target: { value: 'json' } });
     expect(args()).toEqual([{ $file: 'a.json', format: 'json' }, '-n']);
 
-    fireEvent.click(within(source()).getByRole('radio', { name: 'CEL' }));
+    await pick('CEL');
     fireEvent.change(input(), { target: { value: 'build.stdout' } });
     expect(args()).toEqual([{ $cel: 'build.stdout' }, '-n']);
 
-    fireEvent.click(within(source()).getByRole('radio', { name: 'Text' }));
+    await pick('Plain');
     expect(args()).toEqual(['hi', '-n']);
     fireEvent.change(input(), { target: { value: '' } });
     expect(args()).toEqual(['', '-n']);

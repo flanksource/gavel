@@ -101,6 +101,7 @@ export function fromEnvSource(source: SecretKeyValue | undefined): Values {
     case 'value': return { value: source.value };
     case 'serviceaccount': return { valueFrom: { serviceAccount: source.name } };
     case 'onepassword': return { valueFrom: { onePassword: source.ref } };
+    case 'oidc': throw new Error('A fixture variable cannot be read from an OIDC token exchange');
     default: return { valueFrom: { [REFS[source.kind]]: { name: source.name, key: source.key } } };
   }
 }

@@ -4,7 +4,8 @@ import { DEFAULT_KEY, mapSchema } from './schemaDefaults';
 /** A value that is one of a few names, or an object with more to set. */
 export interface Choice {
   options: string[];
-  object: JsonSchemaProperty;
+  /** Left out where the names are all there is. */
+  object?: JsonSchemaProperty;
   /** The object's own field for the same names; without one, the object is a choice beside them. */
   key?: string;
   /** What the object means when it leaves key out. */
@@ -44,7 +45,12 @@ export function withChoices<T extends JsonSchemaProperty>(schema: T): T {
   const defs = (schema.$defs ?? {}) as Record<string, JsonSchemaProperty>;
   const resolve = (branch: JsonSchemaProperty) => (typeof branch.$ref === 'string' ? defs[branch.$ref.replace('#/$defs/', '')] ?? branch : branch);
   return mapSchema(schema, node => {
-    const choice = node.format ? undefined : choiceOf((node.oneOf ?? node.anyOf ?? []).map(resolve));
+    const branches = (node.oneOf ?? node.anyOf ?? []).map(resolve);
+    const choice = node.format ? undefined : choiceOf(branches);
+    // An expression is no choice beside the names: the form's icon switches to it.
+    if (choice && !choice.key && choice.object?.properties?.$cel) {
+      return { ...node, oneOf: branches.map(branch => (branch.properties ? branch : { ...branch, format: CHOICE_FORMAT, [CHOICE_KEY]: { options: choice.options } })) };
+    }
     return choice ? { ...node, format: CHOICE_FORMAT, [CHOICE_KEY]: choice } : node;
   }) as T;
 }
