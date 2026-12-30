@@ -1,37 +1,60 @@
-import { useId, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
 import { MonacoEditor } from '@flanksource/clicky-ui/monaco';
 import { parse, stringify } from 'yaml';
+import { FixtureEditorContext } from './fixtureContext';
 
 type Values = Record<string, unknown>;
 
+/** Text that is not a step yet, kept while another of the step's tabs is open. */
+export interface StepDraft { text: string; problem: string; step: string }
+
+// A document keeps its own order of fields, so what was written can come back in another.
+const asWritten = (step: unknown) => JSON.stringify(step, (_key, value: unknown) => (
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value));
+
 /** One step as YAML. An edit is written once the text is a step again; until then the reason it is not is shown. */
-export default function FixtureStepYaml({ step, onChange }: { step: Values; onChange: (step: Values) => void }) {
+export default function FixtureStepYaml({ step, onChange, draft, onDraft }: {
+  step: Values; onChange: (step: Values) => void; draft?: StepDraft | undefined; onDraft: (draft: StepDraft | undefined) => void;
+}) {
   const id = useId();
-  const [text, setText] = useState(() => stringify(step));
-  const [written, setWritten] = useState(() => JSON.stringify(step));
-  const [problem, setProblem] = useState('');
-  const current = JSON.stringify(step);
+  const { onInvalidStep } = useContext(FixtureEditorContext);
+  const current = asWritten(step);
+  const kept = draft?.step === current ? draft : undefined;
+  const [text, setText] = useState(() => kept?.text ?? stringify(step));
+  const [written, setWritten] = useState(current);
+  const [problem, setProblem] = useState(kept?.problem ?? '');
+  const invalid = problem !== '';
+  useEffect(() => {
+    if (!invalid || !onInvalidStep) return;
+    onInvalidStep(true);
+    return () => onInvalidStep(false);
+  }, [invalid, onInvalidStep]);
   // The step changed elsewhere, such as in its breadcrumbs.
   if (current !== written) {
     setWritten(current);
     setText(stringify(step));
     setProblem('');
   }
+  const refuse = (next: string, reason: string) => {
+    setProblem(reason);
+    onDraft({ text: next, problem: reason, step: current });
+  };
   const edit = (next: string) => {
     setText(next);
     let parsed: unknown;
     try {
       parsed = parse(next);
     } catch (cause) {
-      setProblem(cause instanceof Error ? cause.message : String(cause));
+      refuse(next, cause instanceof Error ? cause.message : String(cause));
       return;
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      setProblem('A step is a set of fields, such as `exec: make test`.');
+      refuse(next, 'A step is a set of fields, such as `exec: make test`.');
       return;
     }
     setProblem('');
-    setWritten(JSON.stringify(parsed));
+    onDraft(undefined);
+    setWritten(asWritten(parsed));
     onChange(parsed as Values);
   };
   return (

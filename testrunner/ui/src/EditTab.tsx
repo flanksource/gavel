@@ -59,6 +59,8 @@ export interface EditTabProps {
   stepResults: (file: FixtureEditFile) => StepResult[];
   /** The runs of this file its steps show their results in, newest first. */
   recentRuns: (file: FixtureEditFile) => RecentRun[];
+  /** Where the runs' files and long details are read from. */
+  runsBase: string;
   onReloadListing: () => void;
   /** Reports unsaved edits, so the page asks before it leaves the editor. */
   onDirtyChange: (file: string | null) => void;
@@ -267,7 +269,7 @@ function useFormTabs() {
   return { host, formTabs, showing, setPicked, setCrumbs };
 }
 
-function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, onReload, onSelect, hasResults, stepResults, recentRuns, mode: wantedMode, onModeChange, runBusy, scope }: EditTabProps & {
+function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, onReload, onSelect, hasResults, stepResults, recentRuns, runsBase, mode: wantedMode, onModeChange, runBusy, scope }: EditTabProps & {
   file: FixtureEditFile;
   state: FixtureDocumentState;
   focus: FocusedStep;
@@ -279,7 +281,7 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
   const { doc, draft, setDraft, dirty, saving, steps, diagnostics } = state;
   const { bundle, error: schemaError } = useFixtureSchema(scope);
   const Form = useMemo(() => fixtureForm(scope ?? {}, useEditorRuns), [scope]);
-  const runs = useMemo(() => ({ runs: recentRuns(file) }), [recentRuns, file]);
+  const runs = useMemo(() => ({ runs: recentRuns(file), base: runsBase }), [recentRuns, runsBase, file]);
   const [problem, setProblem] = useState<Reveal | null>(null);
   const stepSource = useStepSource({ state, line: steps[focus.index]?.line, id: `${file.path}.step${focus.index}` });
   useEffect(() => setProblem(null), [focus.reveal]);
