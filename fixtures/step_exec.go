@@ -14,12 +14,15 @@ import (
 
 // StepRef identifies a step on its result: Metadata["step"].
 type StepRef struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	Icon string `json:"icon,omitempty"`
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Icon     string `json:"icon,omitempty"`
+	Position int    `json:"position,omitempty"` // One-based document position for steps without an ID or name.
 }
 
-func (s StepSpec) ref() StepRef { return StepRef{ID: s.ID, Kind: s.Kind, Icon: s.Icon} }
+func (s StepSpec) ref() StepRef {
+	return StepRef{ID: s.ID, Kind: s.Kind, Icon: s.Icon, Position: s.position}
+}
 
 // runStep runs one fixture test through its Kind. It is the one execution path
 // for every frontend: render the step's config, Execute it (or Start it in the

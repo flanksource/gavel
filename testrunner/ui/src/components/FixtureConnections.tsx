@@ -46,9 +46,9 @@ function useConnectionOptions(lookupFetcher: LookupFetcher | undefined) {
 /** The connections a step's commands are given: which, whose credential, and the variables it is read from. */
 export function ConnectionsField({ field, value, onChange, readOnly, lookupFetcher }: FieldTypeProps & { lookupFetcher?: LookupFetcher }) {
   const { options, error } = useConnectionOptions(lookupFetcher);
-  const [rows, setRows] = useRows<ConnectionUse, unknown>({
+  const [rows, setRows] = useRows<ConnectionUse & { rowId: string }, unknown>({
     value,
-    read: held => (Array.isArray(held) ? held : []).map(parseConnection),
+    read: held => (Array.isArray(held) ? held : []).map(entry => ({ ...parseConnection(entry), rowId: crypto.randomUUID() })),
     write: next => {
       const named = next.filter(use => use.name !== '');
       return named.length > 0 ? named.map(formatConnection) : undefined;
@@ -59,16 +59,16 @@ export function ConnectionsField({ field, value, onChange, readOnly, lookupFetch
     <div role="group" aria-label={field.label} className="flex min-w-0 flex-col gap-2">
       {rows.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border">
-          {rows.map((use, i) => (
-            <ConnectionRow key={i} use={use} options={options} readOnly={readOnly}
-              onChange={next => setRows(rows.map((row, at) => (at === i ? next : row)))} onRemove={() => setRows(rows.filter((_, at) => at !== i))} />
+          {rows.map(use => (
+            <ConnectionRow key={use.rowId} use={use} options={options} readOnly={readOnly}
+              onChange={next => setRows(rows.map(row => row === use ? { ...next, rowId: use.rowId } : row))} onRemove={() => setRows(rows.filter(row => row !== use))} />
           ))}
         </ul>
       )}
       {error && <p role="alert" className="text-xs text-destructive">Connections could not be listed, so type the name: {error}</p>}
       {!readOnly && (
         <div>
-          <Button type="button" size="sm" variant="outline" onClick={() => setRows([...rows, { name: '', cel: false, settings: {} }])}><UiAdd className="mr-1" />Add connection</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => setRows([...rows, { rowId: crypto.randomUUID(), name: '', cel: false, settings: {} }])}><UiAdd className="mr-1" />Add connection</Button>
         </div>
       )}
     </div>

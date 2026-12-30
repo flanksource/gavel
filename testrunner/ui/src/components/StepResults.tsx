@@ -9,6 +9,7 @@ import { stepFileUrl } from '../stepFiles';
 import type { Test } from '../types';
 import { recentStepOutcomes, shownOutcome, type RecentRuns, type StepOutcome, type UseRecentRuns } from '../stepHistory';
 import type { HostedTab } from './fixtureContext';
+import { useStepPosition } from './stepDrafts';
 
 const NO_RUNS: RecentRuns = { runs: [] };
 const useNoRuns: UseRecentRuns = () => NO_RUNS;
@@ -38,8 +39,9 @@ const describe = ({ run, outcome }: StepOutcome) => [run.label, TEST_OUTCOMES[ou
 export function StepHistory({ step }: { step: unknown }) {
   const recent = useContext(RecentRunsContext);
   const { runs, onSelectRun, selectedRun } = recent;
-  const outcomes = useMemo(() => recentStepOutcomes(runs, step), [runs, step]);
-  const latest = useMemo(() => shownOutcome(recent, step), [recent, step]);
+  const position = useStepPosition(step);
+  const outcomes = useMemo(() => recentStepOutcomes(runs, step, position), [runs, step, position]);
+  const latest = useMemo(() => shownOutcome(recent, step, position), [recent, step, position]);
   if (outcomes.length === 0) return null;
   return (
     <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
@@ -70,12 +72,11 @@ const ignore = () => {};
 /** What the run shown made of the step, and whether the step opens on it: only when it did not go well. */
 export function useStepResult(step: unknown): { latest: StepOutcome; opens: boolean } | undefined {
   const recent = useContext(RecentRunsContext);
-  const latest = useMemo(() => shownOutcome(recent, step), [recent, step]);
+  const position = useStepPosition(step);
+  const latest = useMemo(() => shownOutcome(recent, step, position), [recent, step, position]);
   // Settled once, so a run that ends while a step is being edited does not turn the tab.
-  const [opens, setOpens] = useState<boolean | null>(null);
-  const now = opens ?? (latest ? !WENT_WELL.has(latest.outcome) : null);
-  if (now !== opens) setOpens(now);
-  return latest && { latest, opens: now ?? false };
+  const [opens] = useState(() => !!latest && !WENT_WELL.has(latest.outcome));
+  return latest && { latest, opens };
 }
 
 export function StepResult({ latest }: { latest: StepOutcome }) {

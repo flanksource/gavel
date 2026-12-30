@@ -164,6 +164,18 @@ describe('settings behind a switch', () => {
 });
 
 describe('connections', () => {
+  it('does not transfer a deleted connection’s expression to another row with the same name', () => {
+    openStep({ exec: 'ls', connections: ['db', 'db'] });
+    fireEvent.click(screen.getAllByRole('tab', { name: /Environment/ }).pop()!);
+    const switchFirst = () => fireEvent.click(screen.getAllByRole('button', { name: 'Use CEL for Connection' })[0]!);
+    switchFirst();
+    fireEvent.change(screen.getByLabelText('Connection expression'), { target: { value: 'params.archive' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use a plain value for Connection' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove db' })[0]!);
+    switchFirst();
+    expect(screen.getByLabelText('Connection expression')).toHaveProperty('value', '');
+  });
+
   it.each(['db', { $cel: 'params.db' }, { connection: 'db', mode: 'proxied' }, { connection: { $cel: 'params.db' }, env: { URL: 'url' } }])('keep %j as written', entry => {
     expect(formatConnection(parseConnection(entry))).toEqual(entry);
   });

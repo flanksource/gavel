@@ -43,6 +43,27 @@ var _ = Describe("ParseFixtureFile (YAML/JSON documents)", func() {
 			observe: func(context.Context, *StepContext, any) (map[string]any, error) { return nil, nil }})
 	})
 
+	It("identifies unnamed results by their one-based document position", func() {
+		file, err := ParseFixtureDocuments("steps.fixture.yaml", []byte(`kind: Fixture
+steps:
+  - { name: named, kind: probe, url: http://example.org }
+  - { kind: probe, url: http://example.org }
+  - { kind: probe, url: http://example.org }
+`), ParseOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		tests := testsOf(file)
+		Expect(tests).To(HaveLen(3))
+		for i, test := range tests {
+			ref, err := json.Marshal(test.Step.ref())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ref).To(MatchJSON([]string{
+				`{"id":"","kind":"probe"}`,
+				`{"id":"","kind":"probe","position":2}`,
+				`{"id":"","kind":"probe","position":3}`,
+			}[i]))
+		}
+	})
+
 	It("records the lines each step spans, leaving out the comments and separator that follow it", func() {
 		path := writeDocument("spans.fixture.yaml", `kind: Fixture
 steps:
