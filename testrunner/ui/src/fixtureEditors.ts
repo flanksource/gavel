@@ -2,7 +2,6 @@ import type { JsonSchemaObject, JsonSchemaProperty } from '@flanksource/clicky-u
 import { withChoices } from './fixtureChoice';
 import { numberRange } from './fixtureNumbers';
 import { PICKERS } from './fixturePickers';
-import { withValuePicker } from './fixtureValue';
 import { DEFAULT_KEY, mapSchema, withoutDefaults } from './schemaDefaults';
 import type { Test } from './types';
 
@@ -31,8 +30,6 @@ export const SERVICES_FORMAT = 'fixture-services';
 export const RECORDS_FORMAT = 'fixture-records';
 /** A switch that is on unless the file turns it off. */
 export const ON_FORMAT = 'fixture-on';
-/** The format of every CEL field in the fixture schema. */
-export const CEL_FORMAT = 'cel';
 
 // What most steps and documents leave out.
 const SECTIONS = ['retry', 'wait', 'backoff', 'defaults', 'group', 'runtime', 'connection', 'migrations'];
@@ -84,7 +81,7 @@ const usesConnections = (node: JsonSchemaProperty) =>
 
 /** Marks the fields that have an editor of their own: variables, the connections given to a step, and values given more than one way. */
 export function withFixtureEditors<T extends JsonSchemaProperty>(schema: T): T {
-  return withChoices(withValuePicker(mapSchema(schema, node => {
+  return withChoices(mapSchema(schema, node => {
     if (node.type === 'boolean' && node[DEFAULT_KEY] === true) return { ...node, format: ON_FORMAT };
     if (!node.properties) return node;
     const { env, envVars, connections, prompt, export: exported } = node.properties;
@@ -104,8 +101,9 @@ export function withFixtureEditors<T extends JsonSchemaProperty>(schema: T): T {
       if (has.every(name => properties[name])) for (const [name, format] of Object.entries(formats)) if (properties[name]) properties[name] = { ...properties[name], format };
     }
     if (properties.data && properties.template) properties.data = { ...properties.data, format: DATA_FORMAT };
-    const readiness = properties.readiness?.oneOf?.find(branch => branch.properties && !branch.properties.$cel);
-    if (readiness) properties.readiness = { ...readiness, format: SECTION_FORMAT };
+    if (properties.readiness?.oneOf) {
+      properties.readiness = { ...properties.readiness, oneOf: properties.readiness.oneOf.map(branch => (branch.properties && !branch.properties.$cel ? { ...branch, format: SECTION_FORMAT } : branch)) };
+    }
     const service = (node.definitions as Values | undefined)?.entry;
     if (properties.services && service) properties.services = { ...properties.services, format: SERVICES_FORMAT, 'x-service': serviceSchema(service as JsonSchemaProperty, node.definitions as Record<string, JsonSchemaProperty>) };
     if (properties.terminal && flagValue(properties.terminal)) properties.terminal = { ...properties.terminal, format: FLAG_FORMAT };
@@ -119,7 +117,7 @@ export function withFixtureEditors<T extends JsonSchemaProperty>(schema: T): T {
       properties.connections = { ...connections, oneOf: connections.oneOf.map(branch => (usesConnections(branch) ? { ...branch, format: CONNECTIONS_FORMAT } : branch)) };
     }
     return { ...node, properties };
-  }) as T));
+  }) as T);
 }
 
 /** What a step of the last run gave, which its CEL can be tried on. */

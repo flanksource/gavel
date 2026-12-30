@@ -16,7 +16,7 @@ import { FixtureReport } from './FixtureReport';
 import { FixtureCheckout } from './FixtureSetup';
 import { FixtureTraces } from './FixtureTraces';
 import { DocumentContext, FixtureEditorContext, type HostedTab, StepContext, TabHostContext, shownTab, useLoaded } from './fixtureContext';
-import { fixtureExtension } from './fixtureExtension';
+import { fixtureExtensions } from './fixtureExtension';
 import { StepCrumbs } from './FixtureStepIdentity';
 import { RecentRunsProvider, StepHistory, StepResult, tabItem, useStepResult } from './StepResults';
 import type { StepOutcome, UseRecentRuns } from '../stepHistory';
@@ -142,7 +142,7 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
   step?: { kind: string; value: Values; onChange: (step: Values) => void; result: { latest: StepOutcome; opens: boolean } | undefined };
 }) {
   const id = useId();
-  const registered = useMemo(() => [...(extensions ?? []), fixtureExtension(form.lookupFetcher)], [extensions, form.lookupFetcher]);
+  const registered = useMemo(() => [...(extensions ?? []), ...fixtureExtensions(form.lookupFetcher)], [extensions, form.lookupFetcher]);
   const host = useContext(TabHostContext);
   const [own, setOwn] = useState('');
   const picked = host ? host.picked : own;
@@ -190,7 +190,8 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
         {view.fields.includes('setup') && (
           <Setup {...form} layout={layout} schema={properties.setup!} value={asValues(value.setup)} onChange={next => onChange(withKey(value, 'setup', next))} />
         )}
-        {inForm.length > 0 && <JsonSchemaForm
+        {/* A step's fields fill the width, so the form's options button gets a margin of its own. */}
+        {inForm.length > 0 && <div className={`min-w-0 ${step ? '[&>div]:pr-8' : ''}`}><JsonSchemaForm
           key={`${step?.kind ?? ''}-${view.id}`}
           {...form}
           idPrefix={`${id}-${view.id}`}
@@ -201,7 +202,7 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
           layout={{ mode: 'inline', ...layout, help: 'hover' }}
           pre={STEP_ROWS}
           extensions={registered}
-        />}
+        /></div>}
         {reportFields && <FixtureReport step={value} onChange={onChange} />}
       </div>
     </div>

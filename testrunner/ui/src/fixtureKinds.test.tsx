@@ -138,6 +138,11 @@ describe('a pull request step', () => {
     toggle('readiness');
     type('checks', 'all');
     expect(steps()[0]!.readiness).toEqual({ checks: 'all' });
+    press('Use CEL for readiness');
+    fireEvent.change(screen.getByLabelText('readiness', { selector: 'textarea' }), { target: { value: 'params.ready' } });
+    expect(steps()[0]!.readiness).toEqual({ $cel: 'params.ready' });
+    press('Use a plain value for readiness');
+    expect(steps()[0]!.readiness).toEqual({ checks: 'all' });
     toggle('readiness');
     fireEvent.click(screen.getByRole('radio', { name: 'Commit' }));
     expect(steps()[0]).toEqual({ id: 'one', kind: 'pull_request', action: 'commit' });
@@ -146,11 +151,19 @@ describe('a pull request step', () => {
     expect(steps()[0]).toEqual({ id: 'one', kind: 'pull_request', action: 'push', url: 'https://x/pull/1', headSha: 'abc' });
   });
 
-  it('takes its URL from a link, a parameter or an earlier step', () => {
+  it('takes its URL from a link, a parameter or an earlier step', async () => {
     open({ kind: 'pull_request', url: 'https://x/pull/1' }, { params: { properties: { pr: { type: 'object', properties: { url: { type: 'string' } } } } } });
-    expect(screen.queryByRole('radio', { name: 'Earlier step' })).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: 'Parameter' }));
+    const menu = async () => {
+      press(/^How url is given/);
+      return within(await screen.findByRole('menu'));
+    };
+    const ways = await menu();
+    expect(ways.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Link', 'Parameter', 'CEL']);
+    fireEvent.click(ways.getByRole('menuitem', { name: 'Parameter' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'pr.url' }));
     expect(steps()[0]!.url).toEqual({ $cel: 'params.pr.url' });
+    fireEvent.click((await menu()).getByRole('menuitem', { name: 'Link' }));
+    expect(steps()[0]!.url).toBe('https://x/pull/1');
     const second = { id: 'b', kind: 'pull_request' };
     expect(stepUrls({ steps: [{ id: 'a', kind: 'pull_request' }, second] }, second)).toEqual([{ label: 'a', cel: 'a.pr.url' }]);
     expect(ruledOut({ type: 'object' }, {})).toEqual([]);
