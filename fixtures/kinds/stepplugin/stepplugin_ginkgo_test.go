@@ -60,7 +60,7 @@ func (a acme) Execute(_ context.Context, request fixturestep.ExecuteRequest, run
 		return fixturestep.Outcome{}, err
 	}
 	outcome := fixturestep.Outcome{Status: fixturestep.StatusPassed, Message: "done", Handle: json.RawMessage(`{"n":1}`),
-		View: json.RawMessage(`{"node":{"kind":"text"}}`),
+		View:    json.RawMessage(`{"node":{"kind":"text"}}`),
 		Outputs: map[string]any{"say": config.Say, "raw": config.Raw, "count": 3, "dir": request.FixtureDir, "connections": request.Connections}}
 	if config.Warn != "" {
 		outcome.Findings = []fixturestep.Finding{{Severity: fixturestep.SeverityWarning, Rule: "acme-rule", Message: config.Warn, File: "a.yaml", Line: 3}}
