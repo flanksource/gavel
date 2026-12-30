@@ -41,6 +41,10 @@ export type PhaseRunOptions = Partial<Record<string, TodoRunOptions>>;
 // two human-decision statuses outrank the server's `next` — those are the
 // only client-side decisions left; which step, whether it applies, and why is
 // the server's call.
+//
+// A tab about one step (tabStep) offers that step instead of `next`: Definition
+// of done always verifies, and Plan plans while the server lets it, unless its
+// plan is waiting for a decision.
 export type LifecyclePrimaryAction =
   | { kind: 'step'; name: string; label: string; reason: string }
   | { kind: 'stop' }
@@ -48,10 +52,13 @@ export type LifecyclePrimaryAction =
   | { kind: 'answer' }
   | { kind: 'none'; reason: string };
 
-export function primaryLifecycleAction(todo: TodoItem, sessionInProgress: boolean): LifecyclePrimaryAction {
+export function primaryLifecycleAction(todo: TodoItem, sessionInProgress: boolean, tabStep?: string): LifecyclePrimaryAction {
   if (sessionInProgress) return { kind: 'stop' };
+  const onTab = tabStep ? todo.lifecycle?.steps.find(entry => entry.name === tabStep) : undefined;
+  if (tabStep === 'verify') return { kind: 'step', name: 'verify', label: onTab?.label ?? 'Verify', reason: 'Run the definition of done' };
   if (todo.status === 'review') return { kind: 'review' };
   if (todo.status === 'ask') return { kind: 'answer' };
+  if (onTab?.applicable) return { kind: 'step', name: onTab.name, label: onTab.label, reason: `Run the ${onTab.label} step` };
   const lifecycle = todo.lifecycle;
   const next = lifecycle?.next ?? null;
   if (!next) return { kind: 'none', reason: lifecycle?.reason ?? 'Nothing to run.' };
@@ -119,6 +126,8 @@ function stepGlyph(name: string): StepGlyph {
 export type TodoPhaseButtonProps = {
   todo: TodoItem;
   sessionInProgress: boolean;
+  /** The step the open tab is about, offered instead of the suggested one. */
+  tabStep?: string | undefined;
   context: RunContext | null;
   /** Effective run options per step, already reconciled against the catalog. */
   options: PhaseRunOptions;
@@ -283,6 +292,7 @@ export function TodoPhaseTicks({ todo, className }: { todo: TodoItem; className?
 export function TodoPhaseButton({
   todo,
   sessionInProgress,
+  tabStep,
   context,
   options,
   disabled,
@@ -294,7 +304,7 @@ export function TodoPhaseButton({
   onAdvanced,
   branchChoice,
 }: TodoPhaseButtonProps) {
-  const primary = primaryLifecycleAction(todo, sessionInProgress);
+  const primary = primaryLifecycleAction(todo, sessionInProgress, tabStep);
   const targetOptions = primary.kind === 'step' ? options[primary.name] : undefined;
   const targetGlyph = primary.kind === 'step' ? stepGlyph(primary.name) : undefined;
   const primaryExtras = primaryRunExtras(primary, branchChoice);

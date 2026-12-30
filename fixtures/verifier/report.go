@@ -1,6 +1,7 @@
 package verifier
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -60,8 +61,8 @@ func Report(results []fixtures.FixtureResult, snapshot *fixtures.ExecutionSnapsh
 }
 
 // RunningReport renders an in-flight execution snapshot as a report a reader can
-// draw while the checks are still going. Only the tree's shape and states are
-// known mid-run, so the nodes carry no output — the verdict report replaces it.
+// draw while the checks are still going. The nodes carry their step, state and
+// error, but no output — the verdict report replaces it.
 //
 // Passed stays false throughout: a snapshot records what has happened, and
 // nothing has judged it yet. The state is the one the tree justifies (queued
@@ -93,7 +94,7 @@ func snapshotNodes(node *fixtures.ExecutionNode) []api.VerifyNode {
 	}
 	nodes := make([]api.VerifyNode, 0, len(node.Children))
 	for _, child := range node.Children {
-		mapped := api.VerifyNode{Name: child.Name, Framework: string(child.Kind), Duration: child.Duration}
+		mapped := api.VerifyNode{Name: child.Name, Framework: string(child.Kind), Duration: child.Duration, Message: child.Error, Detail: stepDetail(child.Step)}
 		if len(child.Children) > 0 {
 			mapped.Children = snapshotNodes(child)
 		} else {
@@ -105,6 +106,19 @@ func snapshotNodes(node *fixtures.ExecutionNode) []api.VerifyNode {
 		nodes = append(nodes, mapped)
 	}
 	return nodes
+}
+
+// stepDetail names a live node's step as fixtures.ResultDetail does a finished
+// one's, so a reader matches both to the step the same way.
+func stepDetail(step *fixtures.StepRef) json.RawMessage {
+	if step == nil {
+		return nil
+	}
+	raw, err := json.Marshal(map[string]*fixtures.StepRef{"step": step})
+	if err != nil {
+		return nil
+	}
+	return raw
 }
 
 func applySnapshotState(node *api.VerifyNode, state fixtures.ExecutionState) {

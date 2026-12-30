@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import { Badge } from '@flanksource/clicky-ui/data';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
-import { UiComment, UiListDashes, UiListFlat, UiServer } from '@flanksource/clicky-ui/icons';
+import { UiBeaker, UiComment, UiListDashes, UiListFlat, UiServer } from '@flanksource/clicky-ui/icons';
 
 export const TODO_DETAIL_TABS = ['overview', 'verification', 'session', 'plan', 'sandbox'] as const;
 export type TodoDetailTabKey = typeof TODO_DETAIL_TABS[number];
@@ -13,7 +13,7 @@ export function isTodoDetailTab(value: string): value is TodoDetailTabKey {
 
 export interface TodoDetailBadge {
   count: number;
-  /** Highlights the tab red — the last verification attempt did not pass. */
+  /** Turns the count badge red — the last verification attempt did not pass. */
   failing: boolean;
   title: string;
 }
@@ -39,8 +39,8 @@ export function TodoDetailTabs({
       <DetailTab
         active={tab === 'verification'}
         onClick={() => onSelect('verification')}
-        icon={UiListDashes}
-        label="Verification"
+        icon={UiBeaker}
+        label="Definition of done"
         count={verification.count}
         tone={verification.failing ? 'danger' : 'default'}
         title={verification.title}
@@ -84,9 +84,7 @@ export function DetailTab({
       aria-pressed={active}
       title={title}
       className={`-mb-px inline-flex h-auto shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-1.5 text-xs font-medium transition-colors ${
-        tone === 'danger'
-          ? `bg-red-500/10 text-red-700 hover:bg-red-500/15 hover:text-red-700 [[data-theme=dark]_&]:text-red-400 [[data-theme=dark]_&]:hover:text-red-400 ${active ? 'border-red-500' : 'border-transparent'}`
-          : active
+        active
           ? 'border-primary text-foreground'
           : 'border-transparent text-muted-foreground hover:text-foreground'
       }`}

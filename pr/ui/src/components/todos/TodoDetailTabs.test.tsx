@@ -6,21 +6,19 @@ import type { TodoSessionAttempt } from '../../types';
 import { runUsage } from './runUsageFixture';
 
 describe('verification failure tab', () => {
-  it.each<TodoDetailTabKey>(['session', 'verification'])('highlights the entire tab while %s is selected', selected => {
+  it.each<TodoDetailTabKey>(['session', 'verification'])('marks only the badge as an error while %s is selected', selected => {
     const onSelect = vi.fn();
-    render(<TodoDetailTabs tab={selected} onSelect={onSelect} sessionAttempts={1} verification={{ count: 1, failing: true, title: 'Latest verification failed' }} />);
-    const tab = screen.getByRole('button', { name: /Verification/ });
-    expect(tab.className).toContain('bg-red-500/10');
-    expect(tab.className).toContain('text-red-700');
-    expect(tab.className).toContain('[[data-theme=dark]_&]:text-red-400');
+    render(<TodoDetailTabs tab={selected} onSelect={onSelect} sessionAttempts={0} verification={{ count: 1, failing: true, title: 'Latest verification failed' }} />);
+    const tab = screen.getByRole('button', { name: /Definition of done/ });
+    expect(tab.className).not.toMatch(/red-/);
+    expect(screen.getByText('1', { selector: 'span' }).className).toContain('bg-red-500/10');
     expect(tab.getAttribute('aria-pressed')).toBe(String(selected === 'verification'));
-    if (selected === 'verification') expect(tab.className).toContain('border-red-500');
     expect(onSelect).not.toHaveBeenCalled();
     fireEvent.click(tab);
     expect(onSelect).toHaveBeenCalledWith('verification');
   });
 
-  it('clears the tab highlight after a newer verification passes', () => {
+  it('clears the badge error after a newer verification passes', () => {
     const failed: TodoSessionAttempt = {
       promptRunId: 'failed-run', admissionSessionId: 'admission', ordinal: 1, usage: runUsage(), step: 'run',
       requested: {}, resolved: {}, status: 'failed', processActive: false, state: 'failed', phase: 'verify',
@@ -31,11 +29,11 @@ describe('verification failure tab', () => {
       ...failed, promptRunId: 'passed-run', ordinal: 2, usage: runUsage(), queuedAt: '2026-10-12T10:00:00Z',
       verification: { ...failed.verification!, passed: true, state: 'passed', summary: { ...failed.verification!.summary, passed: 1, failed: 0 } },
     };
-    const props = { tab: 'session' as const, onSelect: vi.fn(), sessionAttempts: 2 };
+    const props = { tab: 'session' as const, onSelect: vi.fn(), sessionAttempts: 0 };
     const { rerender } = render(<TodoDetailTabs {...props} verification={verificationBadge(verificationAttempts({ attempts: [failed] }))} />);
-    expect(screen.getByRole('button', { name: /Verification/ }).className).toContain('bg-red-500/10');
+    expect(screen.getByText('1').className).toContain('bg-red-500/10');
     rerender(<TodoDetailTabs {...props} verification={verificationBadge(verificationAttempts({ attempts: [passed, failed] }))} />);
-    expect(screen.getByRole('button', { name: /Verification/ }).className).not.toContain('bg-red-500/10');
+    expect(screen.getByText('2').className).not.toContain('bg-red-500/10');
   });
 });
 

@@ -109,9 +109,26 @@ var _ = Describe("verifier.RunningReport", func() {
 
 		Expect(live).To(BeTrue())
 		Expect(report.Tests).To(Equal([]api.VerifyNode{
-			{Name: "wait for ready", Framework: "command", Failed: true, TimedOut: true},
+			{Name: "wait for ready", Framework: "command", Failed: true, TimedOut: true, Message: "wait timed out after 1s"},
 			{Name: "next step", Framework: "command", Running: true},
 		}))
+		Expect(report.Validate()).To(Succeed())
+	})
+
+	// The todo page matches a result to its step by this id, in a finished
+	// report and a live one alike.
+	It("names the step of each node as the final report does", func() {
+		busy, each := leaf("Build it", fixtures.ExecutionRunning), leaf("For each", fixtures.ExecutionRunning)
+		busy.Step = &fixtures.StepRef{ID: "build", Kind: "exec"}
+		each.Step = &fixtures.StepRef{ID: "each", Kind: "query"}
+		each.Children = []*fixtures.ExecutionNode{leaf("item", fixtures.ExecutionRunning)}
+
+		report, _ := verifier.RunningReport(snapshotOf(busy, each))
+
+		Expect(report.Tests).To(HaveLen(2))
+		Expect(report.Tests[0].Detail).To(MatchJSON(`{"step":{"id":"build","kind":"exec"}}`))
+		Expect(report.Tests[1].Detail).To(MatchJSON(`{"step":{"id":"each","kind":"query"}}`))
+		Expect(report.Tests[1].Children[0].Detail).To(BeNil())
 		Expect(report.Validate()).To(Succeed())
 	})
 

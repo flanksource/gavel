@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import './TodoDetail.css';
 import { Markdown } from '@flanksource/clicky-ui/data';
@@ -90,6 +91,8 @@ export function TodoDetail(props: TodoDetailProps) {
   const reusableBranch = useReusableRunBranch(dir, todo?.ref ?? '', events);
   const mobile = useIsMobile();
   const hosted = !hostControlsVisible(currentAuthMode());
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  const actionsSlot = mobile ? null : headerSlot;
 
   if (!todo) {
     return (
@@ -161,6 +164,30 @@ export function TodoDetail(props: TodoDetailProps) {
   );
   // A run's page takes the whole pane: its own title and tabs replace the todo's.
   if (openRunId) return <div className="flex h-full flex-col bg-muted/30">{sessionView}</div>;
+  // The one control that runs a step: the open tab's, else the one that comes
+  // next. A verification saves the definition of done on screen first.
+  const phaseButton = (save?: () => Promise<boolean>) => (
+    <TodoPhaseButton
+      todo={todo}
+      sessionInProgress={sessionInProgress}
+      tabStep={tab === 'verification' ? 'verify' : tab === 'plan' ? 'plan' : undefined}
+      context={runContext}
+      options={phaseOptions}
+      disabled={busy || !runContext}
+      busy={runBusy || verificationRun.isPending}
+      onRunStep={async (name, extras) => {
+        if (name === 'verify' && save && !await save()) return;
+        await runPhase(name, { ...(phaseOptions[name] ?? loadLastTodoRunOptions(name, runContext)), ...extras });
+      }}
+      branchChoice={todo.pr ? undefined : reusableBranch}
+      onReview={() => setTab(todo.status === 'review' ? 'plan' : 'overview')}
+      onOptionsChange={changePhaseOptions}
+      onAdvanced={async name => {
+        if (name === 'verify' && save && !await save()) return;
+        setAdvancedMode(name);
+      }}
+    />
+  );
 
   return (
     <div className="todo-detail flex h-full flex-col">
@@ -284,24 +311,10 @@ export function TodoDetail(props: TodoDetailProps) {
                   stopping={sessionStop.isPending || stoppableAttempt?.stopping}
                   onStop={stoppableAttempt ? stopRun : undefined}
                 />
-              ) : (
-                <>
-                  {!hosted && <TodoPhaseTicks todo={todo} />}
-                  <TodoPhaseButton
-                    todo={todo}
-                    sessionInProgress={sessionInProgress}
-                    context={runContext}
-                    options={phaseOptions}
-                    disabled={busy || !runContext}
-                    busy={runBusy || verificationRun.isPending}
-                    onRunStep={(name, extras) => runPhase(name, { ...(phaseOptions[name] ?? loadLastTodoRunOptions(name, runContext)), ...extras })}
-                    branchChoice={todo.pr ? undefined : reusableBranch}
-                    onReview={() => setTab(todo.status === 'review' ? 'plan' : 'overview')}
-                    onOptionsChange={changePhaseOptions}
-                    onAdvanced={setAdvancedMode}
-                  />
-                </>
-              )}
+              ) : !hosted && <TodoPhaseTicks todo={todo} />}
+              {/* The open tab's own actions, such as Save. Definition of done brings the run control too, as it saves first. */}
+              <div ref={setHeaderSlot} className="contents" />
+              {!sessionInProgress && tab !== 'verification' && phaseButton()}
               <HeaderActionsMenu
                 todo={todo}
                 dir={dir}
@@ -437,7 +450,7 @@ export function TodoDetail(props: TodoDetailProps) {
         {tab === 'session' ? (
           sessionView
         ) : tab === 'plan' ? (
-          <TodoPlan dir={dir} todo={todo} active={tab === 'plan'} onChanged={onChanged} />
+          <TodoPlan dir={dir} todo={todo} active={tab === 'plan'} onChanged={onChanged} actionsSlot={actionsSlot} />
         ) : tab === 'sandbox' && sandboxRunsVisible(currentAuthMode()) && todo.id ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
             <TodoSandboxRuns todoId={todo.id} />
@@ -450,6 +463,8 @@ export function TodoDetail(props: TodoDetailProps) {
               onChanged={onChanged}
               attempts={verificationDetail}
               attemptsError={verificationError}
+              actionsSlot={actionsSlot}
+              runAction={sessionInProgress ? undefined : phaseButton}
             />
           </div>
         ) : (

@@ -5,6 +5,7 @@ import { UiSave } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../../icons/Spinner';
 import type { TodoItem } from '../../types';
 import { inputClass, todoQuery } from './format';
+import { TabActions } from './TabActions';
 import { PlanTldrCallout, usePlanQuery, type PlanResponse } from './PlanTldr';
 import { setTodoCaches, todoMutationJSON } from './todoMutations';
 import { todoQueryKeys } from './todoQueries';
@@ -24,11 +25,14 @@ export function TodoPlan({
   todo,
   active,
   onChanged,
+  actionsSlot = null,
 }: {
   dir: string;
   todo: TodoItem;
   active: boolean;
   onChanged?: (todo: TodoItem) => void;
+  /** Where the header takes the tab's Save; without it, it stays here. */
+  actionsSlot?: HTMLElement | null;
 }) {
   const queryClient = useQueryClient();
   const [loaded, setLoaded] = useState(''); // server content — the save baseline
@@ -87,10 +91,12 @@ export function TodoPlan({
         <div className="min-w-0 truncate text-xs text-muted-foreground" title={path}>
           {path || 'PostgreSQL plan revision'}
         </div>
-        <Button size="sm" variant="outline" disabled={!dirty || saving} onClick={() => saveMutation.mutate(draft)}>
-          {saving ? <Spinner /> : <UiSave />}
-          Save
-        </Button>
+        <TabActions slot={actionsSlot}>
+          <Button size="sm" variant="outline" title="Save the plan" disabled={!dirty || saving} onClick={() => saveMutation.mutate(draft)}>
+            {saving ? <Spinner /> : <UiSave />}
+            Save
+          </Button>
+        </TabActions>
       </div>
       <PlanTldrCallout plan={planQuery.data} />
       {saveMutation.error &&<div className="shrink-0 text-xs text-red-600">{saveMutation.error.message}</div>}
