@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/commons-db/plugin/fixturestep"
 
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/findings"
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
 	"github.com/flanksource/gavel/models"
 )
@@ -100,8 +101,35 @@ func (k Kind) request(ctx context.Context, step *fixtures.StepContext) (fixtures
 		*dir = absolute
 	}
 	var err error
-	request.Connections, err = k.connections(ctx, step, request.Config)
+	if request.Connections, err = k.connections(ctx, step, request.Config); err != nil {
+		return request, err
+	}
+	request.Config, err = k.withoutSecrets(request.Config, request.Connections)
 	return request, err
+}
+
+// withoutSecrets is config with only the name and type of each connection
+// written inline that the plugin did not ask the credentials of.
+func (k Kind) withoutSecrets(config json.RawMessage, connections map[string]fixturestep.Connection) (json.RawMessage, error) {
+	if len(connections) == 0 {
+		return config, nil
+	}
+	var given map[string]json.RawMessage
+	if err := json.Unmarshal(config, &given); err != nil {
+		return nil, err
+	}
+	for _, key := range k.info.Connections {
+		connection, ok := connections[key.Key]
+		if !ok || key.Credentials || connection.Reference != "" {
+			continue
+		}
+		public, err := json.Marshal(connection)
+		if err != nil {
+			return nil, err
+		}
+		given[key.Key] = public
+	}
+	return json.Marshal(given)
 }
 
 func (k Kind) connections(ctx context.Context, step *fixtures.StepContext, config json.RawMessage) (map[string]fixturestep.Connection, error) {
@@ -177,18 +205,17 @@ func (k Kind) outcome(step *fixtures.StepContext, outcome fixturestep.Outcome) (
 		return fixtures.StepOutcome{}, err
 	}
 	result := fixtures.FixtureResult{Name: stepName(step), Type: k.info.Kind, Status: task.StatusPASS}
-	for _, finding := range outcome.Findings {
-		result.Children = append(result.Children, fixtures.ViolationNode(violationOf(k.info.Kind, finding)))
-		if finding.Severity != fixturestep.SeverityInfo {
-			result.Status, result.Error = task.StatusWarning, outcome.Message
-		}
-	}
 	if outcome.Status == fixturestep.StatusFailed {
 		result.Status, result.Error = task.StatusFAIL, outcome.Message
 	}
 	if len(outcome.View) > 0 {
 		result.Metadata = map[string]any{fixtures.ViewMetadataKey: outcome.View}
 	}
+	violations := make([]models.Violation, 0, len(outcome.Findings))
+	for _, finding := range outcome.Findings {
+		violations = append(violations, violationOf(k.info.Kind, finding))
+	}
+	result = findings.Apply(result, violations)
 	return fixtures.StepOutcome{Result: result, Outputs: outputs, Handle: outcome.Handle}, nil
 }
 
