@@ -1,14 +1,12 @@
 import type React from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FixtureEditorProps } from '@flanksource/clicky-ui/data';
-import type { TodoItem, TodoSessionDetailResponse } from '../../types';
+import type { TodoItem, TodoSessionAttempt, TodoSessionDetailResponse } from '../../types';
 import { TodoVerification } from './TodoVerification';
 import { queryTestWrapper } from './queryTestWrapper';
-import { todoQueryKeys } from './todoQueries';
-import { setAuthMode } from '../../query';
+import type { VerificationAttemptEntry } from './verificationReport';
 
 const fixtureEditorCalls = vi.hoisted(() => ({
   props: [] as FixtureEditorProps[],
@@ -20,6 +18,7 @@ vi.mock('@flanksource/clicky-ui/data', () => ({
     fixtureEditorCalls.props.push(props);
     return <div data-testid="fixture-editor" />;
   },
+  VerificationResults: ({ report }: { report: { state: string } | null }) => <div data-testid="results">{report?.state ?? 'none'}</div>,
 }));
 
 vi.mock('@flanksource/clicky-ui/components', () => ({
@@ -65,7 +64,7 @@ vi.mock('@flanksource/clicky-ui/components', () => ({
   ),
 }));
 
-type YamlEditorProps = { todoRef: string; value: string; onChange: (value: string) => void; schema: unknown; schemaError?: string };
+type YamlEditorProps = { view: string; selectedAttempt: string | null; todoRef: string; value: string; onChange: (value: string) => void; schema: unknown; schemaError?: string; attempts: TodoSessionDetailResponse | null; onSelectAttempt: (promptRunId: string) => void };
 
 const yamlEditorCalls = vi.hoisted(() => ({
   props: [] as YamlEditorProps[],
@@ -78,41 +77,17 @@ vi.mock('./VerificationYamlEditor', () => ({
   },
 }));
 
-vi.mock('@flanksource/clicky-ui/chat', () => ({
-  ModelSelector: () => null,
-  providerIcon: () => (props: React.SVGProps<SVGSVGElement>) => <svg {...props} />,
-}));
-
-vi.mock('@flanksource/clicky-ui/ai', () => ({
-  effortOptionsForModel: (_model: unknown, fallback: string[]) => fallback,
-  familiesFromRuntimeCatalog: () => [{
-    id: 'codex',
-    label: 'Codex',
-    provider: 'openai',
-    modes: [{ id: 'agent', label: 'Agent', defaultModel: 'gpt-5.6-sol' }],
-  }],
-  promptRuntimeValueToPayload: (value: unknown) => ({ spec: value }),
-  reconcileModelCapabilities: (value: unknown) => value,
-  runtimeSpecFields: () => [],
-  RuntimeBar: ({ ariaLabel }: { ariaLabel?: string }) => <Button type="button" aria-label={ariaLabel}>Runtime</Button>,
-  SpecRuntimeEditor: () => <div>Verification runtime editor</div>,
-  OrderedPresetSelect: () => null,
-  workspacesFromSandboxCatalog: () => [],
-}));
-
 vi.mock('@flanksource/clicky-ui/icons', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  UiBeaker: (props: React.SVGProps<SVGSVGElement>) => <svg {...props} />,
   UiCopy: (props: React.SVGProps<SVGSVGElement>) => <svg {...props} />,
 }));
 
-vi.mock('./AcceptanceCriteria', () => ({
-  AcceptanceCriteria: () => <div data-testid="acceptance-criteria" />,
-}));
-
-vi.mock('./TodoVerificationAttempts', () => ({
-  TodoVerificationAttempts: ({ detail }: { detail: TodoSessionDetailResponse | null }) => (
-    <div data-testid="verification-attempts">{detail ? `${detail.attempts.length} attempts` : 'loading'}</div>
+vi.mock('./VerificationAttemptPicker', () => ({
+  VerificationAttemptPicker: ({ attempts, shown, loading, onSelect }: { attempts: VerificationAttemptEntry[]; shown: VerificationAttemptEntry | null; loading: boolean; onSelect: (id: string) => void }) => (
+    // oxlint-disable-next-line clicky-ui/prefer-clicky-components -- a stand-in for the picker, whose own spec renders it.
+    <select aria-label="Attempt" disabled={loading} value={shown?.attempt.promptRunId ?? ''} onChange={event => onSelect(event.target.value)}>
+      {attempts.map(({ attempt }) => <option key={attempt.promptRunId}>{attempt.promptRunId}</option>)}
+    </select>
   ),
 }));
 
@@ -137,48 +112,8 @@ const yamlTodo: TodoItem = {
 const documentSchema = { type: 'object' as const, properties: { steps: { type: 'array' } } };
 const testSchema = { type: 'object' as const, properties: { paths: { type: 'array' } } };
 const lintSchema = { type: 'object' as const, properties: { files: { type: 'array' } } };
-const verificationRunContext = {
-  defaultMode: 'agent',
-  defaultProvider: 'openai',
-  efforts: ['low', 'medium', 'high'],
-  tools: [],
-  lifecycle: { steps: [{ name: 'verify', label: 'Verify', prompt: 'verify', readOnly: false }] },
-  runtimes: [{
-    family: 'codex',
-    provider: 'openai',
-    catalogPrefix: 'openai',
-    modes: [{ mode: 'agent', schema: { type: 'object' }, defaultModel: 'gpt-5.6-sol' }],
-  }],
-  models: [{
-    id: 'gpt-5.6-sol',
-    provider: 'openai',
-    label: 'GPT-5.6 Sol',
-    reasoning: true,
-    configured: true,
-    runtime: { model: 'gpt-5.6-sol' },
-  }],
-  modes: [{
-    id: 'agent',
-    label: 'Codex Agent',
-    provider: 'openai',
-    agent: 'codex',
-    defaultModel: 'gpt-5.6-sol',
-    driver: 'agent',
-    mechanisms: [{ value: 'agent', label: 'Agent', driver: 'agent' }],
-    models: [{ id: 'gpt-5.6-sol', provider: 'openai', label: 'GPT-5.6 Sol', reasoning: true, configured: true }],
-    configured: true,
-  }],
-};
-
 function mockSchemaFetch() {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-    if (String(input) === '/api/todos/run/context?dir=%2Fworkspace') {
-      return {
-        ok: true,
-        json: async () => verificationRunContext,
-        text: async (): Promise<string> => '',
-      };
-    }
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL) => {
     return {
       ok: true,
       json: async () => ({
@@ -231,13 +166,68 @@ describe('TodoVerification', () => {
     expect(screen.queryByRole('button', { name: /add from body/i })).toBeNull();
   });
 
+  const attempt = (ordinal: number, over: Partial<TodoSessionAttempt> = {}): TodoSessionAttempt => ({
+    promptRunId: `run-${ordinal}`, ordinal, step: 'verify', requested: {}, resolved: {}, status: 'succeeded', processActive: false, state: 'succeeded', phase: 'done',
+    queuedAt: `2026-07-30T09:0${ordinal}:00Z`, admissionSessionId: '', createdAt: `2026-07-30T09:0${ordinal}:00Z`, updatedAt: '',
+    verification: { kind: 'fixture', ran: true, passed: ordinal === 1, state: ordinal === 1 ? 'passed' : 'failed', summary: { total: 1, passed: 0, failed: 1, warned: 0, skipped: 0, pending: 0, running: 0, timedout: 0 } },
+    ...over,
+  });
+  const picker = () => screen.getByLabelText<HTMLSelectElement>('Attempt');
+
+  it('shows the steps the newest attempt until one is picked, in the toolbar or on a step', async () => {
+    const show = (...attempts: TodoSessionAttempt[]) => <TodoVerification dir="/workspace" todo={yamlTodo} onChanged={() => {}} attempts={{ attempts }} />;
+    const { rerender } = render(show(attempt(1), attempt(2)), { wrapper: queryTestWrapper() });
+    await waitFor(() => expect(yamlEditorCalls.props.at(-1)?.attempts?.attempts).toHaveLength(2));
+    const selected = () => [picker().value, yamlEditorCalls.props.at(-1)?.selectedAttempt];
+    expect(selected()).toEqual(['run-2', null]);
+
+    rerender(show(attempt(1), attempt(2), attempt(3)));
+    expect(selected()).toEqual(['run-3', null]);
+    fireEvent.change(picker(), { target: { value: 'run-1' } });
+    rerender(show(attempt(1), attempt(2), attempt(3), attempt(4)));
+    expect(selected()).toEqual(['run-1', 'run-1']);
+    act(() => yamlEditorCalls.props.at(-1)?.onSelectAttempt('run-2'));
+    expect(selected()).toEqual(['run-2', 'run-2']);
+    act(() => yamlEditorCalls.props.at(-1)?.onSelectAttempt('run-4'));
+    expect(selected()).toEqual(['run-4', null]);
+  });
+
+  it('says why the attempt shown, or the list of them, went wrong', () => {
+    const wrong = attempt(1, { error: 'agent exited' });
+    wrong.verification = { ...wrong.verification!, reason: 'no checks configured' };
+    render(<TodoVerification dir="/workspace" todo={yamlTodo} onChanged={() => {}} attempts={{ attempts: [wrong] }} attemptsError="session detail unavailable" />, { wrapper: queryTestWrapper() });
+    expect(screen.getAllByRole('alert').map(alert => alert.textContent)).toEqual(['session detail unavailable', 'agent exited', 'no checks configured']);
+    cleanup();
+
+    render(<TodoVerification dir="/workspace" todo={yamlTodo} onChanged={() => {}} attempts={{ attempts: [{ ...wrong, error: 'no checks configured' }] }} />, { wrapper: queryTestWrapper() });
+    expect(screen.getAllByRole('alert').map(alert => alert.textContent)).toEqual(['no checks configured']);
+  });
+
+  it('shows a Markdown definition, which has no step rows, the results of the attempt below it', async () => {
+    render(<TodoVerification dir="/workspace" todo={todo} onChanged={() => {}} attempts={{ attempts: [attempt(1), attempt(2)] }} />, { wrapper: queryTestWrapper() });
+    expect(screen.getByTestId('results').textContent).toBe('failed');
+    fireEvent.change(picker(), { target: { value: 'run-1' } });
+    expect(screen.getByTestId('results').textContent).toBe('passed');
+  });
+
+  it('turns between the form and the whole file, keeping unsaved edits', async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    render(<TodoVerification dir="/workspace" todo={yamlTodo} onChanged={() => {}} attempts={null} />, { wrapper: queryTestWrapper() });
+    await waitFor(() => expect(yamlEditorCalls.props.at(-1)?.view).toBe('form'));
+    act(() => yamlEditorCalls.props.at(-1)?.onChange('kind: Fixture\nsteps: []\n# edited\n'));
+    fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+    expect([yamlEditorCalls.props.at(-1)?.view, yamlEditorCalls.props.at(-1)?.value, confirm.mock.calls.length]).toEqual(['yaml', 'kind: Fixture\nsteps: []\n# edited\n', 0]);
+    expect(screen.queryByTestId('results')).toBeNull();
+  });
+
   it('saves the edited YAML document with its format', async () => {
     const edited = 'kind: Fixture\nsteps:\n  - exec: make test\n';
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
       const body: unknown = url.startsWith('/api/todos/verification/fixture')
         ? { ...yamlTodo, verificationYaml: edited }
-        : url.startsWith('/api/todos/run/context') ? verificationRunContext : { document: documentSchema };
+        : { document: documentSchema };
       return { ok: true, json: async () => body, text: async (): Promise<string> => '' };
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -338,203 +328,35 @@ describe('TodoVerification', () => {
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === '/api/todos/verification/schema')).toHaveLength(1);
   });
 
-  it('saves a dirty fixture before running the shared verification endpoint', async () => {
-    const updatedTodo = { ...todo, verificationMarkdown: '### command: smoke' };
-    const onChanged = vi.fn();
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const invalidateQueries = vi.spyOn(client, 'invalidateQueries');
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url === '/api/todos/verification/schema') {
-        return { ok: true, json: async () => ({ fences: {} }), text: async (): Promise<string> => '' };
-      }
-      if (url === '/api/todos/run/context?dir=%2Fworkspace') {
-        return { ok: true, json: async () => verificationRunContext, text: async (): Promise<string> => '' };
-      }
-      if (url.startsWith('/api/todos/verification/fixture')) {
-        expect(init?.method).toBe('POST');
-        return { ok: true, json: async () => updatedTodo, text: async (): Promise<string> => '' };
-      }
-      if (url.startsWith('/api/todos/run?')) {
-        expect(init?.method).toBe('POST');
-        return {
-          ok: true,
-          json: async () => ({
-            status: 'started',
-            ref: 'todo-1',
-            dir: '/workspace',
-            step: 'verify',
-            timeout: '0s',
-            commit: false,
-            message: 'Verification started',
-          }),
-          text: async (): Promise<string> => '',
-        };
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    localStorage.setItem(
-      'gavel.pr-ui.promptRunChoices.v2',
-      JSON.stringify({
-        verification: {
-          last: { spec: { mode: 'agent', model: 'gpt-5.6-sol', effort: 'high' } },
-          recent: [],
-        },
-      }),
-    );
-
-    const attempts: TodoSessionDetailResponse = {
-      attempts: [
-        {
-          promptRunId: 'run-1',
-          ordinal: 1,
-          step: 'verify',
-          requested: {},
-          resolved: {},
-          status: 'succeeded',
-          processActive: false,
-          state: 'succeeded',
-          phase: 'done',
-          queuedAt: '2026-07-30T09:00:00Z',
-          admissionSessionId: 'admission-1',
-          createdAt: '2026-07-30T09:00:00Z',
-          updatedAt: '2026-07-30T09:01:00Z',
-          resultJson: { definitionOfDone: { ran: true, passed: true } },
-          verification: null,
-        },
-      ],
-    };
-    render(<TodoVerification dir="/workspace" todo={todo} onChanged={onChanged} attempts={attempts} />, {
-      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-    });
-    await waitFor(() => expect(fixtureEditorCalls.props.at(-1)).toBeDefined());
-    act(() => fixtureEditorCalls.props.at(-1)?.onChange('### command: smoke'));
-    fireEvent.click(screen.getByRole('button', { name: /^run verification$/i }));
-
-    // onChanged fires once, from the fixture save — the shared /api/todos/run
-    // endpoint answers a bare run status, not an updated todo, so the attempt
-    // list (invalidated below) is the only place a fresh verdict shows up.
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText('Verification passed')).toBeNull();
-    expect(screen.getByTestId('verification-attempts').textContent).toBe('1 attempts');
-    const mutationURLs = fetchMock.mock.calls
-      .map(call => String(call[0]))
-      .filter(url => url.startsWith('/api/todos/verification/fixture') || url.startsWith('/api/todos/run?'));
-    expect(mutationURLs[0]).toContain('/api/todos/verification/fixture');
-    expect(mutationURLs[1]).toContain('/api/todos/run?');
-    const saveCall = fetchMock.mock.calls.find(call => String(call[0]).startsWith('/api/todos/verification/fixture'));
-    expect(JSON.parse(String(saveCall?.[1]?.body))).toEqual({ ref: 'todo-1', fixture: '### command: smoke', format: 'markdown' });
-    const runCall = fetchMock.mock.calls.find(call => String(call[0]).startsWith('/api/todos/run?'));
-    expect(JSON.parse(String(runCall?.[1]?.body))).toMatchObject({
-      ref: 'todo-1',
-      step: 'verify',
-      spec: { model: 'gpt-5.6-sol', effort: 'high' },
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
-    });
-    expect(screen.getByText('Verification runtime editor')).toBeTruthy();
-    expect(onChanged).toHaveBeenCalledTimes(1);
-    // The literal listingKey('todos'): importing cacheListings here loads clicky-ui's real hooks entry ahead
-    // of this file's '@flanksource/clicky-ui/data' mock and the editor mock is then never used.
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['cache-resource', '/api/cache-data', 'todos'] });
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: todoQueryKeys.sessionDetail('/workspace', 'todo-1'),
-    });
-    expect(client.getQueryState(todoQueryKeys.verificationSchema())?.isInvalidated).toBe(false);
+  it('puts its actions in the header when given a place there, and in the toolbar otherwise', async () => {
+    const slot = document.createElement('div');
+    const runAction = () => <Button>Verify</Button>;
+    const show = (actionsSlot: HTMLElement | null) => <TodoVerification dir="/workspace" todo={todo} onChanged={() => {}} attempts={null} actionsSlot={actionsSlot} runAction={runAction} />;
+    const { container, rerender } = render(show(slot), { wrapper: queryTestWrapper() });
+    expect([...slot.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Add from body', 'Save', 'Verify']);
+    expect(container.textContent).not.toContain('Verify');
+    rerender(show(null));
+    expect([slot.childElementCount, screen.getAllByRole('button', { name: 'Verify' }).length]).toEqual([0, 1]);
   });
 
-  // The shared /api/todos/run endpoint rejects a verify step with nothing to
-  // check as an HTTP error rather than a soft 200 — there is no prompt run to
-  // record, so the banner is the only place this can be seen.
-  it('runs a hosted organization\'s verification with no runtime of its own', async () => {
-    setAuthMode('clerk', vi.fn());
-    try {
-      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === '/api/todos/verification/schema') return { ok: true, json: async () => ({ fences: {} }), text: async (): Promise<string> => '' };
-        if (url === '/api/todos/run/context?dir=%2Fworkspace') return { ok: true, json: async () => verificationRunContext, text: async (): Promise<string> => '' };
-        if (url.startsWith('/api/todos/run?')) {
-          return { ok: true, json: async () => ({ status: 'started', ref: 'todo-1', dir: '/workspace', step: 'verify', timeout: '0s', commit: false }), text: async (): Promise<string> => '' };
-        }
-        throw new Error(`unexpected fetch ${url}`);
-      });
-      vi.stubGlobal('fetch', fetchMock);
-      localStorage.setItem('gavel.pr-ui.promptRunChoices.v2', JSON.stringify({
-        verification: { last: { spec: { mode: 'agent', model: 'gpt-5.6-sol', effort: 'high' } }, recent: [] },
-      }));
-      render(<TodoVerification dir="/workspace" todo={todo} onChanged={() => {}} attempts={null} />, { wrapper: queryTestWrapper() });
-      const run = await screen.findByRole('button', { name: /^run verification$/i });
-      await waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
-      fireEvent.click(run);
-
-      await waitFor(() => expect(fetchMock.mock.calls.some(call => String(call[0]).startsWith('/api/todos/run?'))).toBe(true));
-      const runCall = fetchMock.mock.calls.find(call => String(call[0]).startsWith('/api/todos/run?')) as unknown as [string, RequestInit];
-      const body = JSON.parse(String(runCall[1].body));
-      expect(body.step).toBe('verify');
-      expect(body.spec).toEqual({ effort: 'high' });
-    } finally {
-      setAuthMode('none', vi.fn());
-    }
-  });
-
-  it('surfaces a pre-execution verification error in the banner', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === '/api/todos/verification/schema') {
-        return { ok: true, json: async () => ({ fences: {} }), text: async (): Promise<string> => '' };
-      }
-      if (url === '/api/todos/run/context?dir=%2Fworkspace') {
-        return { ok: true, json: async () => verificationRunContext, text: async (): Promise<string> => '' };
-      }
-      if (url.startsWith('/api/todos/run?')) {
-        return {
-          ok: false,
-          status: 422,
-          json: async () => ({ error: 'no verification fixture, acceptance criteria, or configured checks' }),
-          text: async () => JSON.stringify({ error: 'no verification fixture, acceptance criteria, or configured checks' }),
-        };
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    render(<TodoVerification dir="/workspace" todo={todo} onChanged={() => {}} attempts={{ attempts: [] }} />, {
-      wrapper: queryTestWrapper(),
-    });
-    await waitFor(() => expect(fixtureEditorCalls.props.at(-1)).toBeDefined());
-    fireEvent.click(screen.getByRole('button', { name: /^run verification$/i }));
-
-    expect(await screen.findByText(/verification run failed.*no verification fixture/i)).toBeTruthy();
-  });
-
-  it('surfaces verification request failures with action context', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === '/api/todos/verification/schema') {
-        return { ok: true, json: async () => ({ fences: {} }), text: async (): Promise<string> => '' };
-      }
-      if (url === '/api/todos/run/context?dir=%2Fworkspace') {
-        return { ok: true, json: async () => verificationRunContext, text: async (): Promise<string> => '' };
-      }
-      if (url.startsWith('/api/todos/run?')) {
-        return {
-          ok: false,
-          status: 409,
-          json: async () => ({ error: 'verification is already running' }),
-          text: async () => JSON.stringify({ error: 'verification is already running' }),
-        };
-      }
-      throw new Error(`unexpected fetch ${url}`);
+  it('saves unsaved edits before a run, and says when it could not', async () => {
+    let ok = true;
+    const saves: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).startsWith('/api/todos/verification/fixture')) return { ok: true, json: async () => ({ fences: {} }), text: async (): Promise<string> => '' };
+      saves.push(JSON.parse(String(init?.body)).fixture);
+      const body = ok ? { ...todo, verificationMarkdown: saves.at(-1) } : { error: 'version conflict' };
+      return { ok, status: ok ? 200 : 409, json: async () => body, text: async () => JSON.stringify(body) };
     }));
-    render(<TodoVerification dir="/workspace" todo={todo} onChanged={() => {}} attempts={{ attempts: [] }} />, {
-      wrapper: queryTestWrapper(),
-    });
-    await waitFor(() => expect(fixtureEditorCalls.props.at(-1)).toBeDefined());
+    let save: () => Promise<boolean> = async () => false;
+    render(<TodoVerification dir="/workspace" todo={todo} onChanged={() => {}} attempts={null} runAction={given => { save = given; return null; }} />, { wrapper: queryTestWrapper() });
+    const saved = async () => { let result; await act(async () => { result = await save(); }); return result; };
+    expect([await saved(), saves]).toEqual([true, []]);
 
-    fireEvent.click(screen.getByRole('button', { name: /^run verification$/i }));
-
-    expect(await screen.findByText(/verification run failed.*verification is already running/i)).toBeTruthy();
+    act(() => fixtureEditorCalls.props.at(-1)?.onChange('### command: smoke'));
+    expect([await saved(), saves]).toEqual([true, ['### command: smoke']]);
+    ok = false;
+    expect(await saved()).toBe(false);
+    expect(await screen.findByText(/Definition of done save failed.*version conflict/)).toBeTruthy();
   });
 });

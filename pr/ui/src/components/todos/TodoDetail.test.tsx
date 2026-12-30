@@ -558,8 +558,8 @@ describe('TodoDetail verification badge', () => {
   }
 
   function verificationTab(): HTMLElement {
-    const tab = screen.getByText('Verification').closest('button');
-    if (!tab) throw new Error('Verification tab not rendered');
+    const tab = screen.getByText('Definition of done').closest('button');
+    if (!tab) throw new Error('Definition of done tab not rendered');
     return tab;
   }
 

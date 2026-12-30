@@ -44,7 +44,6 @@ describe('verificationAttempts', () => {
     const set = verificationAttempts(detail([attempt(1, { verification: report({ passed: false, state: 'failed' }) })]));
     expect(set.attempts).toHaveLength(1);
     expect(set.attempts[0]?.outcome).toBe('failed');
-    expect(set.malformed).toHaveLength(0);
   });
 
   it('reads a running snapshot the same way, distinguished only by report.state', () => {
@@ -68,7 +67,6 @@ describe('verificationAttempts', () => {
   it('excludes a run-step attempt that never evaluated a definition of done', () => {
     const set = verificationAttempts(detail([attempt(1, { step: 'run' })]));
     expect(set.attempts).toHaveLength(0);
-    expect(set.malformed).toHaveLength(0);
   });
 });
 

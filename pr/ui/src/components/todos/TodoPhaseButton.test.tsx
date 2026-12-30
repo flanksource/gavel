@@ -51,6 +51,18 @@ describe('primaryLifecycleAction', () => {
     });
   });
 
+  it('offers the open tab’s step instead of the next one', () => {
+    const step = (name: string, applicable: boolean) => ({ name, label: `${name}!`, applicable, suggested: false, done: false, lastRun: null });
+    const lifecycle = { steps: [step('plan', true), step('run', true), step('verify', false)], next: 'run', reason: 'Ready to run.' };
+    const name = (overrides: Partial<TodoItem>, tab: string) => {
+      const action = primaryLifecycleAction(todoWith({ lifecycle, ...overrides }), false, tab);
+      return action.kind === 'step' ? action.label : action.kind;
+    };
+    expect([name({}, 'plan'), name({}, 'verify'), name({ lifecycle: { ...lifecycle, steps: [step('plan', false), step('run', true)] } }, 'plan')]).toEqual(['plan!', 'verify!', 'run!']);
+    expect([name({ status: 'review' }, 'plan'), name({ status: 'review' }, 'verify')]).toEqual(['review', 'verify!']);
+    expect(primaryLifecycleAction(todoWith({ lifecycle }), true, 'verify')).toEqual({ kind: 'stop' });
+  });
+
   // A live session outranks the stored status and the server's `next`:
   // whatever either says, the only action that applies while an agent is
   // running is stopping it.

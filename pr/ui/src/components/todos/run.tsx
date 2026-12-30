@@ -70,7 +70,7 @@ export interface TodoRunContextState {
   error: string;
 }
 
-function unavailableRunContextError(context: RunContext): string {
+export function unavailableRunContextError(context: RunContext): string {
   if (context.runtimes.length === 0) return "Captain returned no runtime catalog";
   if (context.modes.some(runtime => runtime.models.length > 0)) return "";
   const details = context.modes.map(runtime => runtime.modelError?.trim()).filter(Boolean);

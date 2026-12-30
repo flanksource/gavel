@@ -16,21 +16,8 @@ export interface VerificationAttemptEntry {
   outcome: AttemptOutcome;
 }
 
-export interface MalformedAttempt {
-  promptRunId: string;
-  ordinal: number;
-  reason: string;
-}
-
-// VerificationAttemptSet.malformed is never populated now that
-// readAttemptReport reads the server-typed attempt.verification instead of
-// the untyped legacy resultJson.definitionOfDone shape (the only source that
-// could produce an unreadable payload) — see readAttemptReport. It stays on
-// the type because TodoVerificationAttempts.tsx still renders it; dropping it
-// end-to-end is a follow-up outside this fix.
 export interface VerificationAttemptSet {
   attempts: VerificationAttemptEntry[];
-  malformed: MalformedAttempt[];
 }
 
 const TERMINAL_ATTEMPT_STATES = new Set(['succeeded', 'failed', 'cancelled', 'errored', 'error']);
@@ -74,7 +61,7 @@ function attemptTime(attempt: TodoSessionAttempt): number {
  * kind, so it only breaks ties within one timestamp).
  */
 export function verificationAttempts(detail: TodoSessionDetailResponse | null): VerificationAttemptSet {
-  const set: VerificationAttemptSet = { attempts: [], malformed: [] };
+  const set: VerificationAttemptSet = { attempts: [] };
   if (!detail) return set;
 
   for (const attempt of detail.attempts) {
@@ -92,7 +79,6 @@ export function verificationAttempts(detail: TodoSessionDetailResponse | null): 
     const byTime = attemptTime(b.attempt) - attemptTime(a.attempt);
     return byTime !== 0 ? byTime : b.attempt.ordinal - a.attempt.ordinal;
   });
-  set.malformed.sort((a, b) => b.ordinal - a.ordinal);
   return set;
 }
 
@@ -103,9 +89,6 @@ export function verificationAttempts(detail: TodoSessionDetailResponse | null): 
  */
 export function verificationBadge(set: VerificationAttemptSet): { count: number; failing: boolean; title: string } {
   const count = set.attempts.length;
-  if (set.malformed.length > 0) {
-    return { count, failing: true, title: `${set.malformed.length} verification attempt(s) could not be read` };
-  }
   if (count === 0) return { count: 0, failing: false, title: 'No verification attempts yet' };
 
   const latest = set.attempts[0];

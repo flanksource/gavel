@@ -8,10 +8,11 @@ import type { TodoDetailProps } from './TodoDetail';
 import { queryTestWrapper } from './queryTestWrapper';
 import type { TodoDetailView } from '../../routes';
 import type { ComponentProps } from 'react';
+import type { TodoVerification } from './TodoVerification';
 import type { TodoRunAdvancedDialog } from './TodoRunAdvancedDialog';
 import { readRunChoiceState } from './runChoiceStorage';
 
-const execution = vi.hoisted(() => ({ run: vi.fn(), verify: vi.fn(), reset: vi.fn(), step: 'verify', spec: undefined as Record<string, unknown> | undefined }));
+const execution = vi.hoisted(() => ({ save: vi.fn(), run: vi.fn(), verify: vi.fn(), reset: vi.fn(), step: 'verify', spec: undefined as Record<string, unknown> | undefined }));
 const session = vi.hoisted(() => ({ stop: vi.fn(), detail: undefined as TodoSessionDetailResponse | undefined }));
 const advanced = vi.hoisted(() => ({ props: undefined as ComponentProps<typeof TodoRunAdvancedDialog> | undefined }));
 const spec = { mode: 'agent', model: 'example-model', effort: 'medium' as const };
@@ -57,7 +58,7 @@ vi.mock('./TodoSession', () => ({
   ),
 }));
 vi.mock('./TodoPlan', () => ({ TodoPlan: () => null }));
-vi.mock('./TodoVerification', () => ({ TodoVerification: () => null }));
+vi.mock('./TodoVerification', () => ({ TodoVerification: ({ runAction }: ComponentProps<typeof TodoVerification>) => runAction?.(execution.save) ?? null }));
 vi.mock('./TodoCompose', () => ({ TodoTitleEditor: () => null, TodoBodyEditor: () => null, TodoCommentBox: () => null }));
 vi.mock('./planActions', () => ({ TodoReviewBanner: () => null }));
 vi.mock('./TodoPhaseButton', () => ({
@@ -84,6 +85,7 @@ const todo: TodoItem = {
 beforeEach(() => {
   execution.run.mockReset();
   execution.verify.mockReset();
+  execution.save.mockReset().mockResolvedValue(true);
   execution.step = 'verify';
   execution.spec = undefined;
   session.stop.mockReset();
@@ -144,6 +146,22 @@ describe('TodoDetail routed view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start plan' }));
 
     await waitFor(() => expect(onViewChange).toHaveBeenCalledWith({ tab: 'session', sessionTab: 'raw' }, undefined));
+  });
+
+  it('leaves the run control to the Definition of done tab, which saves its edits before a verification only', async () => {
+    execution.verify.mockResolvedValue({});
+    await openDetail({ tab: 'verification' });
+    fireEvent.click(screen.getByRole('button', { name: 'Start verify' }));
+    await waitFor(() => expect(execution.verify).toHaveBeenCalledTimes(1));
+    expect(execution.save).toHaveBeenCalledTimes(1);
+
+    execution.save.mockResolvedValue(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Start verify' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Advanced verify' })); });
+    expect([execution.save.mock.calls.length, execution.verify.mock.calls.length, screen.queryByTestId('advanced-step')]).toEqual([3, 1, null]);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Advanced run' })); });
+    expect([execution.save.mock.calls.length, !!screen.getByTestId('advanced-step')]).toEqual([3, true]);
   });
 
   it('lands on the Verification tab after dispatching a verification', async () => {

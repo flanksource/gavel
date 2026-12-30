@@ -479,7 +479,7 @@ export function TodoPlanIndicator() {
 
 export function TodoVerificationIndicator() {
   return (
-    <span className="inline-flex shrink-0 items-center" title="Verification fixture defined">
+    <span className="inline-flex shrink-0 items-center" title="Definition of done set">
       <UiBeaker className="text-[11px]" />
     </span>
   );
