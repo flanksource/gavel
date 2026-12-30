@@ -3,10 +3,39 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PRLifecycleActions } from './PRLifecycleActions';
+import { setAuthMode } from '../query';
 import type { PRItem } from '../types';
 
 vi.mock('@flanksource/clicky-ui/components', () => ({ Button: ({ children, ...props }: { children: ReactNode }) => <button {...props}>{children}</button> }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setAuthMode('none');
+});
+
+it('refreshes once and retires the preview when hosted history reports a completed run', async () => {
+  setAuthMode('clerk');
+  const snapshot = vi.fn(() => Response.json({
+    actions: [{ step: { name: 'review' }, event: { id: 'update', type: 'pr.update' } }],
+    runs: [],
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return Response.json({ model: 'reviewer', readOnly: true, spec: { user: 'Review' }, specHash: 'preview' });
+    if (url.includes('history=1')) return Response.json({ runs: [{ id: 'external', state: 'completed', specProfile: 'review' }] });
+    return snapshot();
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><PRLifecycleActions pr={{ repo: 'acme/cli', number: 7 } as PRItem} projects={[]} /></QueryClientProvider>);
+  const toggle = screen.getByText('Lifecycle actions');
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview: Review current changes' }));
+  expect(await screen.findByRole('button', { name: 'Start review' })).toBeTruthy();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(screen.queryByText('Start review')).toBeNull());
+  fireEvent.click(toggle);
+  await waitFor(() => expect(snapshot).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByText('Preview').closest('button')?.disabled).toBe(false));
+  expect(screen.queryByText('Start review')).toBeNull();
+});
 
 it('loads only when opened and carries the preview identity into manual kickoff', async () => {
   const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];
