@@ -68,12 +68,12 @@ func ConnectionOptions(ctx context.Context, q ConnectionQuery) (schemaform.Looku
 		if needle != "" && !strings.Contains(strings.ToLower(named.Name), needle) {
 			continue
 		}
-		option := dbconn.PickerOption(named.Connection, all)
+		option := dbconn.PickerOption(ctx, named.Connection, all)
 		option.Value, option.Label = named.Ref, named.Name+" ("+named.Connection.Type+")"
 		options, seen[option.Value] = append(options, option), true
 	}
 	for _, connection := range catalog {
-		if option := dbconn.PickerOption(connection, all); !seen[option.Value] {
+		if option := dbconn.PickerOption(ctx, connection, all); !seen[option.Value] {
 			options = append(options, option)
 		}
 	}

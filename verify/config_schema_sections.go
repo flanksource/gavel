@@ -657,6 +657,8 @@ func envVarSchema(desc string) map[string]any {
 				"helmRef":         keyRef("A JSONPath key of a deployed Helm release's values."),
 				"serviceAccount":  stringProp("A Kubernetes service account whose token is the value."),
 				"onePassword":     stringProp("A 1Password reference, op://<vault>/<item>/<field>."),
+				"oidc":            oidcSchema(),
+				"connection":      stringProp("The credential of another connection, connection://[<namespace or plugin type>/]<name>."),
 			}),
 		},
 	)
