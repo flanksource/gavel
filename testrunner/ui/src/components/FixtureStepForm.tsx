@@ -5,6 +5,8 @@ import type { DocumentSchemaFormProps } from '@flanksource/clicky-ui/monaco';
 import { connectionLookupFetcher, connectionsBase } from '../prompts';
 import { DocumentContext } from './fixtureContext';
 import { FixtureForm, FixtureStepFields } from './FixtureForm';
+import { RecentRunsProvider } from './StepResults';
+import type { UseRecentRuns } from '../stepHistory';
 
 export interface StepFocus {
   /** The step of the document's `steps:` the form shows on its own; -1 shows the whole file. */
@@ -14,17 +16,18 @@ export interface StepFocus {
 
 export const StepFocusContext = createContext<StepFocus>({ index: -1, onChange: () => {} });
 
-/** The document's form, or one step's when StepFocusContext names one the document has. */
-export function fixtureForm(scope: { baseUrl?: string; runId?: string }): ComponentType<DocumentSchemaFormProps> {
+/** The document's form, or one step's when StepFocusContext names one the document has. Its steps show the runs useRecentRuns returns. */
+export function fixtureForm(scope: { baseUrl?: string; runId?: string }, useRecentRuns?: UseRecentRuns): ComponentType<DocumentSchemaFormProps> {
   // The run server's connection catalog is behind the `format: connection` pickers.
   const lookups = { lookupFetcher: connectionLookupFetcher(scope), connectionApiBase: connectionsBase(scope) };
   return function EditorForm(props: DocumentSchemaFormProps) {
     const focus = useContext(StepFocusContext);
     const steps = Array.isArray(props.value.steps) ? (props.value.steps as unknown[]) : [];
     const step = steps[focus.index];
-    if (step === null || typeof step !== 'object') return <FixtureForm {...props} {...lookups} />;
+    if (step === null || typeof step !== 'object') return <FixtureForm {...props} {...lookups} useRecentRuns={useRecentRuns} />;
     return (
       <DocumentContext.Provider value={props.value}>
+        <RecentRunsProvider useRecentRuns={useRecentRuns}>
         <section aria-label="Step">
           <FixtureStepFields
             key={focus.index}
@@ -54,6 +57,7 @@ export function fixtureForm(scope: { baseUrl?: string; runId?: string }): Compon
             {...lookups}
           />
         </section>
+        </RecentRunsProvider>
       </DocumentContext.Provider>
     );
   };

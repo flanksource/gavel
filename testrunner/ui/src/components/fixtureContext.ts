@@ -1,3 +1,4 @@
+import type { TestOutcome } from '@flanksource/clicky-ui/data';
 import { createContext, useEffect, useState } from 'react';
 import type { JsonSchemaObject } from '@flanksource/clicky-ui/components';
 import type { StepResult } from '../fixtureEditors';
@@ -41,13 +42,26 @@ export const DocumentContext = createContext<Values>({});
 export const StepContext = createContext<{ step: Values; kind: string }>({ step: {}, kind: '' });
 
 /** One of a form's tabs, with how many of its fields are set. */
-export interface HostedTab { id: string; label: string; count?: number }
+export interface HostedTab {
+  id: string;
+  label: string;
+  count?: number;
+  /** What the tab's result came to, drawn as its icon. */
+  outcome?: TestOutcome;
+  /** The tab to show until one is picked, where that is not the first. */
+  initial?: boolean;
+}
+
+/** The tab shown: the one picked, else the one to start on. */
+export const shownTab = <T extends { id: string; initial?: boolean }>(tabs: readonly T[], picked: string): T | undefined =>
+  tabs.find(tab => tab.id === picked) ?? tabs.find(tab => tab.initial) ?? tabs[0];
 
 /** A page that shows the outermost form's tabs in a bar of its own, beside others, and a step's breadcrumbs above it. */
 export interface TabHost {
   /** The tabs the form has now, or null when there is no form to show. */
   report: (tabs: HostedTab[] | null) => void;
   picked: string;
+  pick: (id: string) => void;
   crumbs: HTMLElement | null;
 }
 export const TabHostContext = createContext<TabHost | null>(null);

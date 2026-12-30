@@ -2,7 +2,7 @@ import { Suspense, lazy, useContext, useEffect, useId, useMemo, useRef, useState
 import { createPortal } from 'react-dom';
 import {
   JsonSchemaForm, Tabs, defineFormExtension,
-  type FieldTypeProps, type FormExtension, type JsonSchemaFormProps, type JsonSchemaObject, type JsonSchemaProperty,
+  type FieldTypeProps, type FormExtension, type JsonSchemaFormProps, type JsonSchemaObject, type JsonSchemaProperty, type PreExtension,
 } from '@flanksource/clicky-ui/components';
 import {
   DOCUMENT_TABS, FRONTMATTER_TABS, PREPARE_TAB, changeStepKind, fieldTabViews, hiddenFields, liftRuntimeEnv, readRuntimeEnv, stepKind, stepKinds, stepTabs, writeRuntimeEnv, type FieldTab,
@@ -15,22 +15,30 @@ import { ruledOut } from '../fixturePullRequest';
 import { FixtureReport } from './FixtureReport';
 import { FixtureCheckout } from './FixtureSetup';
 import { FixtureTraces } from './FixtureTraces';
-import { DocumentContext, FixtureEditorContext, type HostedTab, StepContext, TabHostContext, useLoaded } from './fixtureContext';
+import { DocumentContext, FixtureEditorContext, type HostedTab, StepContext, TabHostContext, shownTab, useLoaded } from './fixtureContext';
 import { fixtureExtension } from './fixtureExtension';
 import { StepCrumbs } from './FixtureStepIdentity';
+import { RecentRunsProvider, StepHistory, StepResult, tabItem, useStepResult } from './StepResults';
+import type { StepOutcome, UseRecentRuns } from '../stepHistory';
 
+const FixtureStepYaml = lazy(() => import('./FixtureStepYaml'));
 const FixtureRuntime = lazy(() => import('./FixtureRuntime'));
 
 type Values = Record<string, unknown>;
 export type FixtureFormProps = Pick<JsonSchemaFormProps, 'schema' | 'value' | 'onChange' | 'layout' | 'lookupFetcher' | 'connectionApiBase'>;
 
 const STEP_FORMAT = 'fixture-step';
+const NO_FIELDS: JsonSchemaObject = { type: 'object', properties: {} };
 // What every step has. The form draws an array's items as rows only when their schema names properties.
 const STEP_PROPERTIES = { name: { type: 'string' }, id: { type: 'string' } } as const;
-const STEP_ROWS = [fixtureStepRows];
+const stepHistoryRows: PreExtension = field => (field.key === 'steps' && field.kind === 'array' ? { ...field, itemHeader: step => <StepHistory step={step} /> } : field);
+const STEP_ROWS = [fixtureStepRows, stepHistoryRows];
 
-/** A fixture document or a Markdown fixture's frontmatter, a tab per concern; each step row opens onto the step's own tabs. */
-export function FixtureForm({ schema, ...props }: FixtureFormProps) {
+/**
+ * A fixture document or a Markdown fixture's frontmatter, a tab per concern; each step row opens onto the step's own tabs.
+ * With useRecentRuns, a hook that must stay the same one, each step shows how it did in the runs it returns.
+ */
+export function FixtureForm({ schema, useRecentRuns, ...props }: FixtureFormProps & { useRecentRuns?: UseRecentRuns | undefined }) {
   const items = schema.properties?.steps?.items;
   const stepped = useMemo(() => withStepFormat(withFixtureEditors(withoutDefaults(schema))), [schema]);
   const { layout, lookupFetcher, connectionApiBase } = props;
@@ -45,7 +53,9 @@ export function FixtureForm({ schema, ...props }: FixtureFormProps) {
   })], [items, schema.$defs, layout, lookupFetcher, connectionApiBase]);
   return (
     <DocumentContext.Provider value={props.value}>
-      <TabbedFields {...props} label="Fixture" schema={stepped} tabs={items ? DOCUMENT_TABS : FRONTMATTER_TABS} extensions={extensions} />
+      <RecentRunsProvider useRecentRuns={useRecentRuns}>
+        <TabbedFields {...props} label="Fixture" schema={stepped} tabs={items ? DOCUMENT_TABS : FRONTMATTER_TABS} extensions={extensions} />
+      </RecentRunsProvider>
     </DocumentContext.Provider>
   );
 }
@@ -92,6 +102,7 @@ export function FixtureStepFields({ items, defs, step, onChange, lead, trail, ..
     onChange(Object.fromEntries(Object.entries(all).filter(([key]) => !gone.includes(key))));
   };
 
+  const result = useStepResult(step);
   const crumbs = useContext(TabHostContext)?.crumbs;
   const bar = (
     <div className={`flex min-w-0 flex-wrap items-center gap-1 ${!crumbs && (lead || trail) ? 'border-b border-border pb-2' : ''}`}>
@@ -105,9 +116,8 @@ export function FixtureStepFields({ items, defs, step, onChange, lead, trail, ..
     <StepContext.Provider value={context}>
       <div className="flex min-w-0 flex-col gap-3" data-fixture-step="">
         {crumbs ? createPortal(bar, crumbs) : bar}
-        {schema
-          ? <TabbedFields key={kind} {...form} label="Step" schema={schema} value={lifted ? readRuntimeEnv(step) : step} onChange={change} tabs={tabs} hidden={[...hiddenFields(kind), ...out]} />
-          : <p role="alert" className="text-sm text-destructive">Unknown step kind {kind}. Choose another, or edit it in Source.</p>}
+        {!schema && <p role="alert" className="text-sm text-destructive">Unknown step kind {kind}. Choose another, or correct it in YAML.</p>}
+        <TabbedFields {...form} label="Step" schema={schema ?? NO_FIELDS} value={lifted ? readRuntimeEnv(step) : step} onChange={change} tabs={tabs} hidden={[...hiddenFields(kind), ...out]} step={{ kind, value: step, onChange, result }} />
       </div>
     </StepContext.Provider>
   );
@@ -123,29 +133,41 @@ const EDITORS = ['traces', 'setup'];
 const RUNTIME = ['model', 'spec'];
 const REPORT = ['format', 'formats', 'options'];
 
-function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, extensions, ...form }: FixtureFormProps & {
+function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, extensions, step, ...form }: FixtureFormProps & {
   label: string;
   hidden?: readonly string[];
   tabs: readonly FieldTab[];
   extensions?: FormExtension[];
+  /** The step whose fields these are, as it is in the file: its YAML and its result get tabs after its settings. */
+  step?: { kind: string; value: Values; onChange: (step: Values) => void; result: { latest: StepOutcome; opens: boolean } | undefined };
 }) {
   const id = useId();
   const registered = useMemo(() => [...(extensions ?? []), fixtureExtension(form.lookupFetcher)], [extensions, form.lookupFetcher]);
   const host = useContext(TabHostContext);
-  const [own, setPicked] = useState('');
+  const [own, setOwn] = useState('');
   const picked = host ? host.picked : own;
+  const setPicked = host ? host.pick : setOwn;
   const views = fieldTabViews({ tabs, schema, value, ...(hidden ? { hidden } : {}) });
-  const tabItems = views.map((tab, i): HostedTab => ({ id: tab.id, label: tab.label, ...(i === 0 ? {} : { count: tab.set }) }));
+  const result = step?.result;
+  const tabItems: HostedTab[] = [
+    ...views.map((tab, i): HostedTab => ({ id: tab.id, label: tab.label, ...(i === 0 ? {} : { count: tab.set }) })),
+    ...(step ? [{ id: 'yaml', label: 'YAML' }] : []),
+    ...(result ? [{ id: 'result', label: 'Result', outcome: result.latest.outcome, initial: result.opens }] : []),
+  ];
   const report = host?.report;
   const reported = JSON.stringify(tabItems);
   useEffect(() => {
     report?.(JSON.parse(reported) as HostedTab[]);
     return () => report?.(null);
   }, [report, reported]);
+  // Typing a kind changes which tabs there are; the one typed in stays.
+  const editYaml = (next: Values) => { setPicked('yaml'); step?.onChange(next); };
   const { loadRuntimes } = useContext(FixtureEditorContext);
   const catalog = useLoaded(schema.properties?.spec ? loadRuntimes : undefined);
-  const view = views.find(tab => tab.id === picked) ?? views[0];
-  if (!view) return null;
+  const shown = shownTab(tabItems, picked);
+  if (!shown) return null;
+  // The YAML and Result tabs have no fields.
+  const view = views.find(tab => tab.id === shown.id) ?? { ...shown, fields: [] as string[] };
   const properties = schema.properties ?? {};
   // Only an ai or todo_prompt step has a `spec`; its runtime is edited as one where the page knows the models.
   const runtime = loadRuntimes !== undefined && view.fields.includes('spec') && !catalog.error;
@@ -154,8 +176,10 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
   return (
     <TabHostContext.Provider value={null}>
     <div className="flex min-w-0 flex-col gap-3">
-      {!host && views.length > 1 && <Tabs aria-label={`${label} settings`} value={view.id} onChange={setPicked} tabs={tabItems} />}
-      <div {...(views.length > 1 ? { role: 'tabpanel', 'aria-label': view.label } : {})} className="flex min-w-0 flex-col gap-3">
+      {!host && tabItems.length > 1 && <Tabs aria-label={`${label} settings`} value={view.id} onChange={setPicked} tabs={tabItems.map(tabItem)} />}
+      <div {...(tabItems.length > 1 ? { role: 'tabpanel', 'aria-label': view.label } : {})} className="flex min-w-0 flex-col gap-3">
+        {step && shown.id === 'yaml' && <Suspense fallback={<p className="text-sm text-muted-foreground">Loading the editor…</p>}><FixtureStepYaml step={step.value} onChange={editYaml} /></Suspense>}
+        {result && shown.id === 'result' && <StepResult latest={result.latest} />}
         {runtime && (catalog.data ? (
           <Suspense fallback={null}><FixtureRuntime catalog={catalog.data} step={value} hasModel={properties.model !== undefined} onChange={onChange} /></Suspense>
         ) : <p className="text-sm text-muted-foreground">Loading models…</p>)}
@@ -167,7 +191,7 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
           <Setup {...form} layout={layout} schema={properties.setup!} value={asValues(value.setup)} onChange={next => onChange(withKey(value, 'setup', next))} />
         )}
         {inForm.length > 0 && <JsonSchemaForm
-          key={view.id}
+          key={`${step?.kind ?? ''}-${view.id}`}
           {...form}
           idPrefix={`${id}-${view.id}`}
           schema={{ ...schema, 'x-order': inForm }}
