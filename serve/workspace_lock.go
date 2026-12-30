@@ -18,25 +18,35 @@ import (
 //
 //	<WorkRoot>/locks/workspaces/<repo-dir>/<name>.{use,sync,exec}.lock
 //	<WorkRoot>/locks/jobs/<repo-dir>/<job-id>.{use,exec}.lock
+//	<WorkRoot>/locks/jobs/<repo-dir>/pool-<n>.{lease,use,exec}.lock
 //	<WorkRoot>/locks/probe.lock
 //
-// The use lock is shared by every gavel-exec child, for its lifetime, and by
-// sync; it is exclusive only to rm, release and GC, which remove the
-// directory. The sync lock is exclusive among the syncs of one workspace. The
-// exec lock is shared, blocking, by every gavel-exec child for its lifetime;
-// list and status probe it exclusively without waiting for its busy flag, so a
-// probe only delays a starting child and never makes it fail. The one probe
-// lock is exclusive among those probes, which would otherwise take each other
-// for a child.
+// The use lock is shared by every gavel-exec child and lease, for its
+// lifetime, and by sync; it is exclusive to rm, release and GC, which remove
+// the directory, and for an instant to a lease, which finds out with it
+// whether a child of an earlier client still runs. The sync lock is exclusive
+// among the syncs of one workspace. The exec lock is shared, blocking, by
+// every gavel-exec child and lease for its lifetime; list and status probe it
+// exclusively without waiting for its busy flag, so a probe only delays a
+// starting child and never makes it fail. The one probe lock is exclusive
+// among those probes, which would otherwise take each other for a child.
 //
-// A stable workspace's locks stay when it is removed: a child still waiting
-// on the old file would otherwise hold a lock a recreated workspace's
-// rm or GC cannot see. A job's go with it, as its id never recurs.
+// The lease lock is exclusive to the `gavel __workspace lease` process a pool
+// worktree is leased to. That process ends with its stdin or on a signal, and
+// the kernel drops its locks however it dies, so a client that goes away
+// frees the worktree. Its job then stops on its own time, holding the use
+// lock until it has. Where no server runs the children (a container runner),
+// `gavel __workspace hold` takes the use and exec locks for them.
+//
+// A stable workspace's and a pool worktree's locks stay when it is removed: a
+// child still waiting on the old file would otherwise hold a lock a recreated
+// one's rm, lease or GC cannot see. A job's go with it, as its id never recurs.
 const (
-	locksDir = "locks"
-	useLock  = "use"
-	syncLock = "sync"
-	execLock = "exec"
+	locksDir  = "locks"
+	useLock   = "use"
+	syncLock  = "sync"
+	execLock  = "exec"
+	leaseLock = "lease"
 	// execHoldWait bounds how long a gavel-exec child waits for rm, release
 	// or GC to let go of its workspace.
 	execHoldWait = 10 * time.Second
@@ -52,9 +62,10 @@ type lockMode struct {
 }
 
 var (
-	useShared     = lockMode{kind: useLock, shared: true}
-	useExclusive  = lockMode{kind: useLock}
-	syncExclusive = lockMode{kind: syncLock}
+	useShared      = lockMode{kind: useLock, shared: true}
+	useExclusive   = lockMode{kind: useLock}
+	syncExclusive  = lockMode{kind: syncLock}
+	leaseExclusive = lockMode{kind: leaseLock}
 )
 
 // workspaceLockPath is the kind lock of dir, a workspace or job directory
@@ -90,8 +101,8 @@ func lockWorkspace(dir string, mode lockMode, wait time.Duration) (lock *flock.F
 	return lock, held, err
 }
 
-// holdWorkspace holds dir for a gavel-exec child's lifetime and marks it
-// used at now, waiting up to wait for rm, release or GC to let go of it.
+// holdWorkspace holds dir for a gavel-exec child's or a lease's lifetime and
+// marks it used at now, waiting up to wait for rm, release or GC to let go of it.
 func holdWorkspace(dir string, now time.Time, wait time.Duration) (release func(), err error) {
 	use, held, err := lockWorkspace(dir, useShared, wait)
 	switch {
@@ -116,7 +127,7 @@ func holdWorkspace(dir string, now time.Time, wait time.Duration) (release func(
 	return release, nil
 }
 
-// workspaceBusy reports whether a gavel-exec child holds dir, probing its exec
+// workspaceBusy reports whether a gavel-exec child or a lease holds dir, probing its exec
 // lock without waiting for the child and without creating the lock: one that
 // is missing was never held, or went with its job.
 func workspaceBusy(dir string) (bool, error) {

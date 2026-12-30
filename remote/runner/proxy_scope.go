@@ -56,7 +56,7 @@ func (s *executionResolver) ResolveAt(ctx context.Context, name string, input ru
 		}
 		delete(s.active, key)
 	}
-	p, err := (proxyTarget{name: name, cfg: cfg, defaults: s.parent.config()}).open(ctx, input.Root)
+	p, err := (proxyTarget{name: name, cfg: cfg, defaults: s.parent.config()}).open(ctx, JobSource{Root: input.Root})
 	if err != nil {
 		return nil, err
 	}

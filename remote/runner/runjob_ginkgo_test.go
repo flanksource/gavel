@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
+	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
@@ -64,11 +65,17 @@ func (r *jobRunner) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, e
 		Events: req.Stdout, Stderr: req.Stderr, RunCommand: fakeJobChild(r.result)}), nil
 }
 
-// Job syncs local into the runner's one workspace, counting releases.
-func (r *jobRunner) Job(_ context.Context, local string) (runnerapi.Runner, func(context.Context) error, error) {
-	r.synced = local
+// Job syncs source into the runner's one workspace, counting releases.
+func (r *jobRunner) Job(_ context.Context, source JobSource) (runnerapi.Runner, func(context.Context) error, error) {
+	r.synced = source.Root
 	return r, func(context.Context) error { r.released++; return r.releaseErr }, nil
 }
+
+func (r *jobRunner) Load(context.Context) (serve.RunnerStatus, error) {
+	return serve.RunnerStatus{}, errors.New("RunJob asks for no load")
+}
+
+func (r *jobRunner) Close() error { return nil }
 
 // jobResolver resolves its one runner, or refuses to when there is none.
 type jobResolver struct {

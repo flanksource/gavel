@@ -51,13 +51,15 @@ var _ = Describe("Slot timeout budgets", func() {
 		parent, err := Acquire(context.Background(), request)
 		Expect(err).NotTo(HaveOccurred())
 		defer parent.Close()
-		Expect(parent.Env()).To(Equal(map[string]string{HeldEnv: "1"}))
-		GinkgoT().Setenv(HeldEnv, parent.Env()[HeldEnv])
+		Expect(parent.Env()).To(Equal(map[string]string{HeldEnv: "1", CountEnv: "1"}))
+		for name, value := range parent.Env() {
+			GinkgoT().Setenv(name, value)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		child, err := Acquire(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(child.Env()).To(Equal(map[string]string{HeldEnv: "1"}))
+		Expect(child.Env()).To(Equal(parent.Env()))
 		Expect(child.Close()).To(Succeed())
 	})
 	It("marks no environment when slots are disabled", func() {

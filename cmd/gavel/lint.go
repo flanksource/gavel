@@ -155,10 +155,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	opts.Selection = opts.ChangeSelection()
 
 	if opts.DryRun {
-		if err := lint.DryRun(opts); err != nil {
-			return nil, err
-		}
-		return nil, nil
+		return nil, dryRunLint(opts)
 	}
 	// Resolve --failed to explicit linters and files before planning the offload.
 	if opts.Failed != "" {
@@ -179,6 +176,24 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	return executeLintCommand(lintResultOptions{Check: check, Options: opts, Started: runStarted, ResultPipe: resultPipe, Stop: stop}, cancelRun)
 }
 
+// dryRunLint prints what would run and, with a router, where. --failed is not
+// narrowed in a dry run, so it has no placement to show.
+func dryRunLint(opts LintOptions) error {
+	cfg, err := verify.LoadGavelConfig(opts.WorkDir)
+	if err != nil {
+		return fmt.Errorf("load .gavel.yaml: %w", err)
+	}
+	if cfg.Remote.Router != nil && opts.Failed == "" {
+		offload, err := planLintOffload(opts)
+		if err != nil {
+			return err
+		}
+		defer offload.close()
+		opts.Dispatcher = offload.preview(opts.Context)
+	}
+	return lint.DryRun(opts)
+}
+
 func executeLintCommand(finished lintResultOptions, cancelRun context.CancelFunc) (value any, runErr error) {
 	opts := finished.Options
 	runCtx, runStarted := opts.Context, finished.Started
@@ -191,6 +206,7 @@ func executeLintCommand(finished lintResultOptions, cancelRun context.CancelFunc
 		return nil, err
 	}
 	defer func() { runErr = errors.Join(runErr, reporter.Stop()) }()
+	offload.publishRoutes(reporter)
 
 	// trace captures the linters' processes for the UI's Processes tab; nil without --ui.
 	var trace *runTrace
@@ -246,6 +262,7 @@ func runLintSelection(runOpts LintOptions, finished lintResultOptions) (any, err
 	if err := offload.start(runCtx, uiServer); err != nil {
 		return nil, recordLintError(finished, err)
 	}
+	defer offload.close()
 	allResults, err := offload.runLocalLint(runCtx, runOpts)
 	err = errors.Join(err, offload.mergeFinal(offloadMerge{Lint: &allResults, Baseline: opts.Baseline}))
 	if err != nil {

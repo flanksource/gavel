@@ -15,22 +15,35 @@ import (
 type RemoteConfig struct {
 	Runners map[string]RemoteRunner `yaml:"runners,omitempty" json:"runners,omitempty"`
 	Rules   []RemoteRule            `yaml:"rules,omitempty" json:"rules,omitempty" merge:"append"`
+	// Router places what no rule claims; nil leaves it on this machine.
+	Router *RemoteRouter `yaml:"router,omitempty" json:"router,omitempty"`
 	// Env is the environment every runner's jobs get, on top of the runner's own.
 	Env RemoteEnv `yaml:"env,omitempty" json:"env,omitempty"`
 }
 
 // Validate refuses a runner whose name cannot name a container or pod, or
-// whose config gavel cannot reach, start or sync.
+// whose config gavel cannot reach, start or sync, and a malformed rule or router.
 func (c RemoteConfig) Validate() error {
 	for _, name := range slices.Sorted(maps.Keys(c.Runners)) {
 		if err := ValidateRunnerName(name); err != nil {
 			return err
 		}
+		if name == LocalRunner {
+			return fmt.Errorf("remote runner %s: the name means this machine; choose another", name)
+		}
 		if err := c.Runners[name].Validate(); err != nil {
 			return fmt.Errorf("remote runner %s: %w", name, err)
 		}
 	}
-	return nil
+	for i, rule := range c.Rules {
+		if err := rule.validate(); err != nil {
+			return fmt.Errorf("remote rule %q: %w", rule.Label(i), err)
+		}
+	}
+	if c.Router == nil {
+		return nil
+	}
+	return c.Router.Validate()
 }
 
 // Sync modes for RemoteRunnerSync.Mode.
@@ -196,7 +209,7 @@ var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // reservedRemoteEnv are the variables a runner keeps its own values for: its
 // toolchain lookup, identity, git plumbing and the remote UI token. A name
 // ending in '*' reserves the prefix.
-var reservedRemoteEnv = []string{"PATH", "HOME", "XDG_CACHE_HOME", "USER", "SHELL", "CI", "GAVEL_SLOT_HELD", "GAVEL_UI_TOKEN", "GAVEL_PUSH_*", "GAVEL_HTTP_PUSH_*", "GAVEL_RESULT_FILE", "LD_*", "DYLD_*", "GIT_*", "SSH_*"}
+var reservedRemoteEnv = []string{"PATH", "HOME", "XDG_CACHE_HOME", "USER", "SHELL", "CI", "GAVEL_SLOT_HELD", "GAVEL_SLOT_COUNT", "GAVEL_UI_TOKEN", "GAVEL_PUSH_*", "GAVEL_HTTP_PUSH_*", "GAVEL_RESULT_FILE", "LD_*", "DYLD_*", "GIT_*", "SSH_*"}
 
 // ValidateRemoteEnvName refuses a name that is not a plain variable name or
 // that a runner reserves.
@@ -212,11 +225,13 @@ func ValidateRemoteEnvName(name string) error {
 	return nil
 }
 
-// RemoteRule assigns the frameworks and linters it lists to Runner when its
-// paths and when conditions pass. The first matching rule wins.
+// RemoteRule assigns the frameworks and linters it lists to Runner, or to
+// whichever of Runners the router chooses, when its paths and when conditions
+// pass. Either may name LocalRunner. The first matching rule wins.
 type RemoteRule struct {
 	Name       string   `yaml:"name,omitempty" json:"name,omitempty"`
-	Runner     string   `yaml:"runner" json:"runner"`
+	Runner     string   `yaml:"runner,omitempty" json:"runner,omitempty"`
+	Runners    []string `yaml:"runners,omitempty" json:"runners,omitempty"`
 	Frameworks []string `yaml:"frameworks,omitempty" json:"frameworks,omitempty"`
 	Linters    []string `yaml:"linters,omitempty" json:"linters,omitempty"`
 	Paths      []string `yaml:"paths,omitempty" json:"paths,omitempty"`

@@ -23,10 +23,12 @@ import (
 )
 
 // The environment a gavel-exec child gets from the server, which no request
-// can override: where the server keeps its bare repositories and workspaces.
+// can override: where the server keeps its bare repositories and workspaces,
+// and the fingerprint of the client's verified key, empty for a keyless one.
 const (
 	RepoDirEnv  = "GAVEL_SERVE_REPO_DIR"
 	WorkRootEnv = "GAVEL_SERVE_WORK_ROOT"
+	ClientEnv   = "GAVEL_SERVE_CLIENT"
 )
 
 // execPathOperand is the argv index of a subcommand's directory operand,
@@ -63,10 +65,11 @@ func (s *Server) handleExec(sess ssh.Session) int {
 // execCommand is the child a valid request runs: this server's gavel, in a
 // workspace or job src (the work root for __workspace, which makes them),
 // with the server's environment, then the request's, then the server's own
-// paths, and the workspace held (holdWorkspace) until release. A child in a
-// workspace or job prepares in a cache scoped to its repository and the
-// client's key. A cancelled ctx (the client went away) sends the child
-// SIGTERM, so it stops its own children; WaitDelay is the hard stop.
+// paths and the client's identity, and the workspace held (holdWorkspace)
+// until release. A child in a workspace or job prepares in a cache scoped to
+// its repository and the client's key. A cancelled ctx (the client went away)
+// sends the child SIGTERM, so it stops its own children; WaitDelay is the hard
+// stop.
 func (s *Server) execCommand(ctx context.Context, req remote.ExecRequest, key ssh.PublicKey) (cmd *exec.Cmd, release func(), err error) {
 	if err := req.Validate(); err != nil {
 		return nil, nil, err
@@ -90,7 +93,11 @@ func (s *Server) execCommand(ctx context.Context, req remote.ExecRequest, key ss
 	for name, value := range req.Env {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
-	cmd.Env = append(cmd.Env, RepoDirEnv+"="+s.opts.RepoDir, WorkRootEnv+"="+s.opts.WorkRoot)
+	client := ""
+	if key != nil {
+		client = gossh.FingerprintSHA256(key)
+	}
+	cmd.Env = append(cmd.Env, RepoDirEnv+"="+s.opts.RepoDir, WorkRootEnv+"="+s.opts.WorkRoot, ClientEnv+"="+client)
 	if scope, ok := s.cacheScope(workspace, key); ok {
 		cmd.Env = append(cmd.Env, prepare.CacheScopeEnv+"="+scope)
 	}
@@ -109,6 +116,10 @@ func (s *Server) execPlace(req remote.ExecRequest) (dir, workspace string, argv 
 	if sub == WorkspaceCommand {
 		if req.Dir != "" {
 			return "", "", nil, fmt.Errorf("gavel %s runs in the work root: send no dir (got %s)", sub, req.Dir)
+		}
+		// It runs any argv, which would sidestep the allowlist and the path checks below.
+		if len(argv) > 1 && argv[1] == holdVerb {
+			return "", "", nil, fmt.Errorf("gavel %s %s is not available through %s, which holds a child's workspace itself", sub, holdVerb, remote.ExecCommand)
 		}
 		return s.opts.WorkRoot, "", argv, nil
 	}

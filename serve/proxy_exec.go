@@ -26,6 +26,8 @@ func (p *runnerProxy) handleExec(sess ssh.Session, fingerprint string) {
 	}
 	wire.Fingerprint = fingerprint
 	switch wire.Op {
+	case "lease":
+		_ = sess.Exit(p.handleLease(sess, wire, in))
 	case "release":
 		wire.Success = p.releasedJobSucceeded(proxyJobKey{fingerprint: fingerprint, repo: wire.Repo, id: wire.ID})
 		_ = sess.Exit(p.sessionCall(sess, wire, nil))
@@ -112,7 +114,7 @@ func proxyWorkspaceRequest(args []string) (proxyRequest, error) {
 		req.Name = pos[1]
 	case verb == "sync" && n == 3:
 		req.Name, req.Ref = pos[1], pos[2]
-	case verb == "job" && n == 2:
+	case (verb == "job" || verb == "lease") && n == 2:
 		req.Ref = pos[1]
 	case verb == "release" && n == 2 && base == nil:
 		req.ID = pos[1]
@@ -127,7 +129,7 @@ func proxyWorkspaceRequest(args []string) (proxyRequest, error) {
 			return proxyRequest{}, fmt.Errorf("workspace name %q must match %s", req.Name, WorkspaceNamePattern)
 		}
 	}
-	if verb == "sync" || verb == "job" {
+	if verb == "sync" || verb == "job" || verb == "lease" {
 		if err := checkedOffloadRef(req.Ref); err != nil {
 			return proxyRequest{}, err
 		}

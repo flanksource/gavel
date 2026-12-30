@@ -32,6 +32,7 @@ import (
 	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -121,9 +122,15 @@ type TestOrchestrator struct {
 	streamer            *TestStreamer
 	selector            *selectorContext
 	remoteFrameworks    []Framework // RemoteFrameworks, parsed by Run
-	prepared            map[preparedPackage]prepare.Environment
+	prepared            *preparedPackages
 	goCache             *goCacheReport // nil outside a gavel-proxy job
 	outsideWorkspace    bool           // the active go.work does not use the module of WorkDir
+	dispatched          bool           // Dispatcher places this root's packages
+	// wholeSuites are Ginkgo packages a dispatched run would, undispatched, have batched with go test
+	// packages: every test in them runs, not only the RunSpecs bootstrap, whatever shares their shard.
+	wholeSuites map[string]bool
+	// untested are Go packages without tests that go test only compiles: one that compiles has no result.
+	untested []string
 }
 
 // RunOptions configures test execution behavior.
@@ -223,8 +230,17 @@ type RunOptions struct {
 	OptionFields map[string]bool      `json:"-" yaml:"-" flag:"-"`
 	// RemoteFrameworks run on a remote runner for this run; the local run drops them.
 	RemoteFrameworks []string `flag:"-" json:"-" yaml:"-"`
+	// Dispatcher places the packages on this machine and others; the run's results are only those of
+	// the packages that ran here. It needs Dirs.GitRoot. A test cell's packages, and those of an
+	// execution root in another repository, all run here without it.
+	Dispatcher router.Dispatcher `flag:"-" json:"-" yaml:"-"`
 	// An assignment limits this runner without turning off configured partitions.
 	AssignedFrameworks []string `flag:"assigned-framework" hidden:"true" json:"-" yaml:"-"`
+	// ExactPackages makes StartingPaths the packages themselves (job.Job.Packages): none is discovered
+	// below them, and a Go package without tests is still compiled.
+	ExactPackages bool `flag:"exact-packages" hidden:"true" json:"-" yaml:"-"`
+	// WholeSuites runs every test of a Ginkgo package, as a run that also has Go packages does.
+	WholeSuites bool `flag:"whole-suites" hidden:"true" json:"-" yaml:"-"`
 }
 
 type fixtureOptions = fixtures.RunnerOptions
@@ -361,6 +377,8 @@ Examples:
   gavel test --ui                                  # live browser UI (HTTP + SSE)`)
 }
 
+const packageGroupName = "Running tests across packages"
+
 // packageResult contains results from running tests in a single package
 type packageResult struct {
 	packagePath string
@@ -368,6 +386,8 @@ type packageResult struct {
 	testResults parsers.TestSuiteResults
 	err         error
 	timedOut    bool
+	outcomes    map[string]packageOutcome // of a dispatched shard, by package
+	busy        bool                      // a dispatched shard found no free slot: nothing ran
 }
 
 // testGroup holds a set of starting paths that share the same execution root.
@@ -379,9 +399,10 @@ type testGroup struct {
 // groupPathsByGitRoot partitions starting paths by execution root. Git roots
 // still split runs, and nested Go modules get their own WorkDir rooted at the
 // nearest containing go.mod. When a group discovers from its root (paths
-// empty), nested descendant modules become additional groups.
-func groupPathsByGitRoot(workDir string, startingPaths []string) ([]testGroup, error) {
-	workDir, _ = filepath.Abs(workDir)
+// empty), nested descendant modules become additional groups. With ExactPackages
+// a root is only its own package.
+func groupPathsByGitRoot(opts RunOptions, startingPaths []string) ([]testGroup, error) {
+	workDir, _ := filepath.Abs(opts.WorkDir)
 
 	if len(startingPaths) == 0 {
 		return expandNestedModuleGroups([]testGroup{{workDir: workDir}})
@@ -412,17 +433,20 @@ func groupPathsByGitRoot(workDir string, startingPaths []string) ([]testGroup, e
 			groups[groupRoot] = append(groups[groupRoot], p)
 			continue
 		}
-		if rel == "." {
-			// Path IS the execution root — leave paths empty so the runner
-			// discovers from the root without a path filter.
-			continue
+		if rel != "." {
+			rel = "./" + filepath.ToSlash(rel)
 		}
-		groups[groupRoot] = append(groups[groupRoot], "./"+filepath.ToSlash(rel))
+		groups[groupRoot] = append(groups[groupRoot], rel)
 	}
 
 	result := make([]testGroup, 0, len(order))
 	for _, root := range order {
-		result = append(result, testGroup{workDir: root, paths: groups[root]})
+		paths := groups[root]
+		if !opts.ExactPackages && slices.Contains(paths, ".") && (opts.Recursive || len(paths) == 1) {
+			// The root covers the rest: no paths has the runner discover from it.
+			paths = nil
+		}
+		result = append(result, testGroup{workDir: root, paths: paths})
 	}
 	return expandNestedModuleGroups(result)
 }
@@ -560,7 +584,7 @@ func runPaths(opts RunOptions) (any, error) {
 			}
 		}
 	}
-	groups, err := groupPathsByGitRoot(opts.WorkDir, paths)
+	groups, err := groupPathsByGitRoot(opts, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -654,6 +678,12 @@ func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
 			logger.Infof("Skipping %s: %v", g.workDir, err)
 			skipErr = err
 			continue
+		}
+		if err != nil && base.Dispatcher != nil {
+			if tests, _ := result.([]parsers.Test); len(tests) > 0 {
+				allTree = append(allTree, wrapExecutionRootTree(baseWorkDir, g.workDir, tests))
+			}
+			return allTree, err
 		}
 		if err != nil {
 			return nil, err
@@ -806,6 +836,9 @@ func runSingleRoot(opts RunOptions) (any, error) {
 			}
 		}
 	}
+	if err != nil && len(results) > 0 {
+		return annotateTestsWorkDir(attachFailedPackageStderr(results.Tree(), results), opts.WorkDir), err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -874,6 +907,10 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 	detected, err := o.registry.DetectAll(cwd, o.testArgv())
 	if err != nil {
 		return nil, fmt.Errorf("failed to detect frameworks: %w", err)
+	}
+	if o.ExactPackages && detected[parsers.GoTest] == nil {
+		// go test is detected by its test files, which packages to compile only have none of.
+		detected[parsers.GoTest] = &runners.TestOptions{Cwd: cwd, Paths: slices.Clone(o.StartingPaths)}
 	}
 
 	if len(o.Frameworks) > 0 {
@@ -1135,6 +1172,10 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	if o.Nodes != 0 && o.Nodes != 1 {
 		return nil, fmt.Errorf("--nodes=%d is unsupported by the unified go test runner", o.Nodes)
 	}
+	var err error
+	if o.dispatched, err = o.dispatches(); err != nil {
+		return nil, err
+	}
 	packagesByFramework, err := o.discoverPackages(detected)
 	if err != nil {
 		return nil, err
@@ -1236,10 +1277,16 @@ func (o *TestOrchestrator) runSelectedPackages(frameworks []Framework, packagesB
 
 	// If dry-run mode, display what would be executed and return early
 	if o.DryRun {
-		return o.displayDryRun(packagesByFramework, optsByFramework, o.unfocusedGoRun())
+		results, err := o.displayDryRun(packagesByFramework, optsByFramework, o.unfocusedGoRun())
+		if err != nil || !o.dispatched {
+			return results, err
+		}
+		return results, o.previewPackages(packagesByFramework, optsByFramework)
 	}
-	if err := o.preparePackages(frameworks, packagesByFramework); err != nil {
-		return nil, err
+	if !o.dispatched {
+		if err := o.preparePackages(o.Context, frameworks, packagesByFramework); err != nil {
+			return nil, err
+		}
 	}
 
 	// Send pending package outline to UI before execution
@@ -1259,7 +1306,7 @@ func (o *TestOrchestrator) runSelectedPackages(frameworks []Framework, packagesB
 	}
 
 	allResults, err := o.executePackages(frameworks, packagesByFramework, optsByFramework)
-	if err != nil {
+	if err != nil && len(allResults) == 0 {
 		return nil, err
 	}
 	// Fold cached hits into the final results and stream them to the UI so
@@ -1277,14 +1324,17 @@ func (o *TestOrchestrator) runSelectedPackages(frameworks []Framework, packagesB
 	dedupeGinkgoBootstraps(allResults)
 	allResults.Sort()
 
-	return allResults, nil
+	return allResults, err
 }
 
 func (o *TestOrchestrator) executePackages(frameworks []Framework, packagesByFramework map[Framework][]string, optsByFramework map[Framework]runners.TestOptions) (parsers.TestSuiteResults, error) {
+	if o.dispatched {
+		return o.dispatchPackages(packagesByFramework, optsByFramework)
+	}
 	// Create task group to orchestrate parallel package test execution.
 	// Keep package fanout bounded; CI runners can OOM when every package starts
 	// a Go/Ginkgo subprocess at once.
-	group := task.StartGroup[packageResult]("Running tests across packages", task.WithConcurrency(o.packageConcurrency()))
+	group := task.StartGroup[packageResult](packageGroupName, task.WithConcurrency(o.packageConcurrency()))
 	goBatches, err := o.planGoBatches(packagesByFramework, optsByFramework, o.unfocusedGoRun())
 	if err != nil {
 		return nil, err
@@ -1316,7 +1366,7 @@ func (o *TestOrchestrator) executePackages(frameworks []Framework, packagesByFra
 
 			taskName := fmt.Sprintf("%s %s", fw, pkgPath)
 			group.Add(taskName, func(ctx commonsCtx.Context, t *task.Task) (packageResult, error) {
-				result, err := o.runPackageTest(ctx, pkgPath, fw, runner, t, opts)
+				result, err := o.runPackageTest(ctx, pkgPath, fw, runner, t, opts, admission{})
 				if o.streamer != nil {
 					o.streamer.CompletePackage(pkgPath, fw, result.testResults)
 				}
@@ -1365,6 +1415,7 @@ func (o *TestOrchestrator) runPackageTest(
 	runner runners.Runner, // runners.Runner interface
 	t *task.Task,
 	opts runners.TestOptions,
+	admit admission,
 ) (packageResult, error) {
 	testRun, err := o.buildCommand(runner, pkgPath, opts)
 	if err != nil {
@@ -1393,7 +1444,7 @@ func (o *TestOrchestrator) runPackageTest(
 	// task group dumps dirty tasks before the package finishes.
 	t.SetName(formatRunningCommand(testRun.Process.Cmd, testRun.Process.Args))
 
-	lease, err := o.acquireSlots(ctx, slots.Request{Limits: testRun.Slots, WorkDir: process.Cwd, Command: formatRunningCommand(process.Cmd, process.Args)})
+	lease, err := o.acquireSlots(ctx, slots.Request{Limits: testRun.Slots, WorkDir: process.Cwd, Command: formatRunningCommand(process.Cmd, process.Args), Count: admit.slots}, admit)
 	if err != nil {
 		return packageResult{}, err
 	}
@@ -1451,6 +1502,7 @@ func (o *TestOrchestrator) runPackageTest(
 	} else {
 		o.finishPackage(t, pkg, result, stamp)
 	}
+	pkg.outcomes = map[string]packageOutcome{pkgPath: {elapsed: runDuration, failed: pkg.testResults.All().Sum().Failed > 0}}
 	return pkg, nil
 }
 

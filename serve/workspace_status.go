@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/flanksource/gavel/slots"
+	"github.com/flanksource/gavel/verify"
 	"github.com/shirou/gopsutil/v4/disk"
 )
 
@@ -25,6 +28,15 @@ type RunnerStatus struct {
 	Disk       Capacity        `json:"disk"`
 	Workspaces []WorkspaceInfo `json:"workspaces"`
 	Jobs       []RunnerJob     `json:"jobs"`
+	OS         string          `json:"os"`
+	Arch       string          `json:"arch"`
+	// Slots is the room for one more job: of the repository asked about, else of any without a project limit.
+	Slots *slots.Availability `json:"slots,omitempty"`
+	// SlotsError says why Slots is missing.
+	SlotsError string `json:"slotsError,omitempty"`
+	// Bases are the commits of the repository asked about whose objects the runner retains, so a push on top of
+	// one is small.
+	Bases []string `json:"bases,omitempty"`
 }
 
 // Capacity is how much of a runner's memory or disk is in use.
@@ -34,17 +46,65 @@ type Capacity struct {
 	Available uint64 `json:"availableBytes"`
 }
 
-// RunnerJob is one job on a runner, as seen when asked: it is no evidence that the job ran or how it ended.
+// RunnerJob is one job or pool worktree (its ID is pool-<n>) on a runner, as seen when asked: it is no evidence
+// that the job ran or how it ended.
 type RunnerJob struct {
 	ID   string `json:"id"`
 	Repo string `json:"repo"`
 	// Started is when its latest command did, or when its worktree was added while none has.
 	Started time.Time `json:"started"`
-	// Running is whether a command runs in it now. One without has yet to start or awaits its release or GC.
+	// Running is whether a command runs in it or it is leased now. A job without has yet to start or awaits its
+	// release or GC; a pool worktree without is free for the next lease.
 	Running bool `json:"running"`
 }
 
-func (w workspaces) status(ctx context.Context) (RunnerStatus, error) {
+// statusRequest asks for a runner's status, with what it holds of Repo when
+// that is set. SlotsOnly leaves out the disk, the workspaces, the jobs and the
+// CPU and memory use, whose sample takes slots.SampleInterval.
+type statusRequest struct {
+	Repo      string
+	SlotsOnly bool
+}
+
+func (w workspaces) status(ctx context.Context, req statusRequest) (status RunnerStatus, err error) {
+	repo := req.Repo
+	if repo != "" {
+		if repo, err = checkedRepo(repo); err != nil {
+			return RunnerStatus{}, err
+		}
+	}
+	if req.SlotsOnly {
+		status.CPUs, err = slots.EffectiveCPUs()
+	} else {
+		status, err = w.usage(ctx)
+	}
+	if err != nil {
+		return RunnerStatus{}, err
+	}
+	status.OS, status.Arch = runtime.GOOS, runtime.GOARCH
+	bare := ""
+	if repo != "" {
+		// A repository never pushed here has no bases, and no project pool yet.
+		if _, err = os.Stat(filepath.Join(w.bareRepo(repo), "HEAD")); err == nil {
+			bare = w.bareRepo(repo)
+			status.Bases, err = offloadBases(ctx, bare)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return RunnerStatus{}, err
+		}
+	}
+	free, err := freeSlots(ctx, bare)
+	if err != nil {
+		status.SlotsError = err.Error()
+		return status, nil
+	}
+	status.Slots = &free
+	return status, nil
+}
+
+// usage is a status with only what is in use: CPU, memory, disk, workspaces
+// and jobs.
+func (w workspaces) usage(ctx context.Context) (RunnerStatus, error) {
 	status := usageStatus(slots.SampleUsage(ctx, slots.SampleInterval))
 	space, err := disk.UsageWithContext(ctx, w.workRoot)
 	if err != nil {
@@ -56,6 +116,24 @@ func (w workspaces) status(ctx context.Context) (RunnerStatus, error) {
 	}
 	status.Jobs, err = w.jobs()
 	return status, err
+}
+
+// freeSlots are what a job could take under this user's ~/.gavel.yaml, in the
+// project pool of the bare repository too, which all its worktrees share,
+// when bare is set.
+func freeSlots(ctx context.Context, bare string) (slots.Availability, error) {
+	config, err := verify.LoadGlobalGavelConfig()
+	if err != nil {
+		return slots.Availability{}, err
+	}
+	limits, err := config.SlotLimits()
+	if err != nil {
+		return slots.Availability{}, err
+	}
+	if bare == "" {
+		limits.Project = 0
+	}
+	return slots.Available(ctx, slots.Request{Limits: limits, WorkDir: bare})
 }
 
 // usageStatus is a status with only CPU and memory, or why they could not be measured: a sandboxed runner may

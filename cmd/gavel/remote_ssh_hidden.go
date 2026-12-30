@@ -14,8 +14,8 @@ func init() {
 	rootCmd.AddCommand(newRemoteWorkspaceCommand(), newRemoteTarCommand())
 }
 
-// newRemoteWorkspaceCommand opens, syncs, lists and removes the server's
-// workspaces and job worktrees.
+// newRemoteWorkspaceCommand manages a runner's stable workspaces and the
+// worktrees it leases to jobs, which stay for the next job (serve.WorkspaceCommand).
 func newRemoteWorkspaceCommand() *cobra.Command {
 	return &cobra.Command{
 		Use: serve.WorkspaceCommand + " open|sync|job|release|list|rm ...", Hidden: true, DisableFlagParsing: true, SilenceUsage: true, Args: cobra.MinimumNArgs(1),

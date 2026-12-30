@@ -124,7 +124,8 @@ func (w workspaces) lockForSync(dir string) (release func(), err error) {
 }
 
 // job adds a new job worktree of repo at ref's commit and returns its id and
-// src directory.
+// src directory. Clients lease a pool worktree instead; one of the same
+// protocol version from before leases still asks for this.
 func (w workspaces) job(ctx context.Context, repo, ref string, base *job.SourceBase) (id, src string, err error) {
 	if repo, err = checkedRepo(repo); err != nil {
 		return "", "", err
@@ -156,14 +157,15 @@ func newJobID() string {
 }
 
 // release removes repo's job id once its run has ended, waiting up to w.wait
-// for running gavel-exec children; anything but a job of repo is refused.
+// for running gavel-exec children; anything but a job of repo is refused, a
+// pool worktree included, which its lease frees.
 func (w workspaces) release(ctx context.Context, repo, id string) error {
 	repo, err := checkedRepo(repo)
 	if err != nil {
 		return err
 	}
 	dir := w.jobDir(repo, id)
-	if !jobIDPattern.MatchString(id) || !markedDir(filepath.Join(w.workRoot, jobsDir), dir, jobIDPattern) {
+	if !w.oneShotJob(dir) || !jobIDPattern.MatchString(id) || !markedDir(filepath.Join(w.workRoot, jobsDir), dir, jobIDPattern) {
 		return fmt.Errorf("%s is not a job of %s", id, repo)
 	}
 	lock, held, err := lockWorkspace(dir, useExclusive, w.wait)

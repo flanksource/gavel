@@ -7,6 +7,7 @@ import (
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/testrunner/bench"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/traces"
@@ -36,7 +37,9 @@ type SnapshotMetadata struct {
 	// when the run was not watched.
 	ProcessTrace *traces.ProcessRefs `json:"process_trace,omitempty"`
 	RemoteRuns   []RemoteRunRef      `json:"remote_runs,omitempty"`
-	Runner       string              `json:"runner,omitempty"`
+	// Routes are the shards remote.router placed, on this machine and on runners.
+	Routes []status.Route `json:"routes,omitempty"`
+	Runner string         `json:"runner,omitempty"`
 	// SavedRun is the id the run was saved under (snapshots.SavePerRun), which
 	// --from-run reads; empty until it is.
 	SavedRun string `json:"saved_run,omitempty"`

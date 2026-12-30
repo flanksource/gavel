@@ -16,6 +16,10 @@ import (
 	"github.com/gofrs/flock"
 )
 
+// WorktreeLock is the file in a bare repository whose flock serializes changes
+// to its worktrees. A container runner's git sync takes it too.
+const WorktreeLock = "gavel-worktree.lock"
+
 // lockWorktrees takes the bare repository's offload lease, so ref
 // maintenance waits, and its exclusive worktree lock, which serializes
 // adding, removing and pruning its worktrees.
@@ -27,7 +31,7 @@ func lockWorktrees(ctx context.Context, bare string) (unlock func(), err error) 
 	if err != nil {
 		return nil, err
 	}
-	lock := flock.New(filepath.Join(bare, "gavel-worktree.lock"))
+	lock := flock.New(filepath.Join(bare, WorktreeLock))
 	if _, err := lock.TryLockContext(ctx, 50*time.Millisecond); err != nil {
 		releaseOffloadRepo(lease)
 		return nil, fmt.Errorf("lock the worktrees of %s: %w", bare, err)
@@ -41,8 +45,8 @@ func lockWorktrees(ctx context.Context, bare string) (unlock func(), err error) 
 }
 
 // withOffloadRef resolves repo's offload ref, retains base, runs checkout
-// with the bare repository and the ref's commit, then deletes the ref, all
-// under the repository's worktree lock.
+// with the bare repository and the ref's commit, then deletes the ref whatever
+// the outcome, all under the repository's worktree lock.
 func (w workspaces) withOffloadRef(ctx context.Context, repo, ref string, base *job.SourceBase, checkout func(bare, sha string) error) error {
 	bare := w.bareRepo(repo)
 	unlock, err := lockWorktrees(ctx, bare)
@@ -54,15 +58,15 @@ func (w workspaces) withOffloadRef(ctx context.Context, repo, ref string, base *
 	if err != nil {
 		return fmt.Errorf("ref %s not found in %s: push it first: %w", ref, repo, err)
 	}
-	if err := retainOffloadBase(ctx, bare, sha, base, time.Now()); err != nil {
-		return err
+	if err = retainOffloadBase(ctx, bare, sha, base, time.Now()); err == nil {
+		err = checkout(bare, sha)
 	}
-	if err := checkout(bare, sha); err != nil {
-		return err
-	}
-	_, err = offloadRepoGit(ctx, bare, "update-ref", "-d", ref)
-	return err
+	_, deleteErr := offloadRepoGit(context.WithoutCancel(ctx), bare, "update-ref", "-d", ref)
+	return errors.Join(err, deleteErr)
 }
+
+// errGitRunning is a worktree's index lock too young to be a dead process's.
+var errGitRunning = errors.New("another git process is running")
 
 // syncWorktree detaches the worktree src of bare at sha, removing untracked
 // files but keeping ignored ones, as rsync's .gitignore filter does. A
@@ -112,8 +116,8 @@ func removeStaleIndexLock(ctx context.Context, src string, now time.Time) error 
 	}
 	name := filepath.Base(filepath.Dir(src))
 	if age := now.Sub(info.ModTime()); age < job.ChildStopGrace {
-		return fmt.Errorf("another git process is running in workspace %s: its index lock %s is %s old; remove it once that process is gone",
-			name, path, age.Round(time.Second))
+		return fmt.Errorf("%w in workspace %s: its index lock %s is %s old; remove it once that process is gone",
+			errGitRunning, name, path, age.Round(time.Second))
 	}
 	logger.Warnf("workspace %s: removing the stale git index lock %s, last modified %s", name, path, info.ModTime().Format(time.RFC3339))
 	return os.Remove(path)

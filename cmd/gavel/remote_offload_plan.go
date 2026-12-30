@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/runconfig"
 	"github.com/flanksource/gavel/testrunner"
@@ -41,6 +44,7 @@ func planTestOffload(opts testrunner.RunOptions, cfg verify.RemoteConfig) (*remo
 		return nil, err
 	}
 	testJob, lintJob, err := testOffloadJobs(opts)
+	outside, err := outsideRepository(err)
 	if err != nil {
 		return nil, err
 	}
@@ -51,14 +55,88 @@ func planTestOffload(opts testrunner.RunOptions, cfg verify.RemoteConfig) (*remo
 		}
 	}
 	o, err := planOffload(offloadRequest{Config: cfg, Force: opts.Remote, GitRoot: opts.Dirs.GitRoot, StateRoot: opts.Dirs.StateRoot,
-		Frameworks: frameworkNames(detected), Linters: linterNames, Changed: changed, TestJob: testJob, LintJob: lintJob, Failed: failed})
+		Frameworks: frameworkNames(detected), Linters: linterNames, Changed: changed, TestJob: testJob, LintJob: lintJob, Failed: failed,
+		WorkDir: opts.WorkDir, Cache: opts.Dirs.User.Cache, LocalTests: cmp.Or(outside.reason(), unroutedTests(opts)), LocalLint: outside.reason()})
 	if err != nil || o == nil {
 		return nil, err
 	}
-	if o.runners, err = newRunnerResolver(opts.WorkDir); err != nil {
+	return o.prepare(opts.WorkDir, outside, unsupportedTestSelectors(opts))
+}
+
+// outsideError is a path no runner's checkout has.
+type outsideError struct{ path, root string }
+
+func (e *outsideError) Error() string {
+	return fmt.Sprintf("remote offload: path %s is outside %s; pass --no-remote to run it locally", e.path, e.root)
+}
+
+func (e *outsideError) reason() string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("path %s is outside %s", e.path, e.root)
+}
+
+// outsideRepository sets an *outsideError apart from the errors that fail a run
+// wherever its work goes.
+func outsideRepository(err error) (*outsideError, error) {
+	var outside *outsideError
+	if errors.As(err, &outside) {
+		return outside, nil
+	}
+	return nil, err
+}
+
+// prepare finds o's runners. Paths and options a runner cannot take refuse only
+// work assigned to one: the router keeps such work here.
+func (o *remoteOffload) prepare(workDir string, outside *outsideError, unsupported []string) (*remoteOffload, error) {
+	var err error
+	if o.runners, err = newRunnerResolver(workDir); err != nil {
 		return nil, fmt.Errorf("remote offload: %w", err)
 	}
-	return o, rejectUnsupported(unsupportedTestSelectors(opts))
+	if len(o.frameworks)+len(o.linters) == 0 {
+		return o, nil
+	}
+	if outside != nil {
+		return nil, outside
+	}
+	return o, rejectUnsupported(unsupported)
+}
+
+// unroutedTests is why the router must keep a run's tests on this machine, ""
+// when it need not: a shard carries whole packages and only their results.
+func unroutedTests(opts testrunner.RunOptions) string {
+	switch {
+	case opts.UIRExport != "":
+		return "--uir-export needs their coverage"
+	case opts.CoverDir != "":
+		return "their coverage is collected here"
+	case opts.Failed != "":
+		return "--failed runs single tests"
+	case opts.TestTimeout > 0:
+		return "a runner does not get --test-timeout"
+	}
+	for _, path := range opts.StartingPaths {
+		path = strings.TrimSuffix(filepath.ToSlash(path), "/...")
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(opts.WorkDir, path)
+		}
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			return "the run is limited to test files"
+		}
+	}
+	return ""
+}
+
+// preview readies the router to show where a dry run's work would go.
+func (o *remoteOffload) preview(ctx context.Context) router.Dispatcher {
+	if o == nil {
+		return nil
+	}
+	if o.ctx = ctx; ctx == nil {
+		o.ctx = context.Background()
+	}
+	return o.dispatcher()
 }
 
 // testOffloadJobs are the selectors a `gavel test` run's remote jobs carry:
@@ -107,19 +185,34 @@ func planLintOffload(opts LintOptions) (*remoteOffload, error) {
 		return nil, err
 	}
 	paths, err := offloadRelPaths(opts.Dirs.GitRoot, opts.WorkDir, opts.Files)
+	outside, err := outsideRepository(err)
 	if err != nil {
 		return nil, err
 	}
 	o, err := planOffload(offloadRequest{Config: cfg.Remote, Force: opts.Remote, GitRoot: opts.Dirs.GitRoot, StateRoot: opts.Dirs.StateRoot,
 		Linters: detected, Changed: changed,
-		LintJob: job.Job{Tags: opts.Tags, Timeout: opts.Timeout, Paths: paths, PassThrough: opts.PassThroughArgs}})
+		LintJob: job.Job{Tags: opts.Tags, Timeout: opts.Timeout, Paths: paths, PassThrough: opts.PassThroughArgs},
+		WorkDir: opts.WorkDir, Cache: opts.Dirs.User.Cache, LocalLint: cmp.Or(outside.reason(), unroutedLint(opts))})
 	if err != nil || o == nil {
 		return nil, err
 	}
-	if o.runners, err = newRunnerResolver(opts.WorkDir); err != nil {
-		return nil, fmt.Errorf("remote offload: %w", err)
+	return o.prepare(opts.WorkDir, outside, unsupportedLintSelectors(opts))
+}
+
+// unroutedLint is why the router must keep a run's linters on this machine, ""
+// when it need not. A runner reads what .gavel.yaml sets from its own checkout,
+// but is not told of these flags.
+func unroutedLint(opts LintOptions) string {
+	kept := unsupportedLintSelectors(opts)
+	for _, flag := range []string{"exclude", "ignore", "generated", "schema", "remote-schemas", "no-lint-cache"} {
+		if opts.OptionFields[flag] {
+			kept = append(kept, "--"+flag)
+		}
 	}
-	return o, rejectUnsupported(unsupportedLintSelectors(opts))
+	if len(kept) == 0 {
+		return ""
+	}
+	return "a runner does not get " + strings.Join(kept, ", ")
 }
 
 // offloadRelPaths turns paths, relative to dir unless absolute, into the
@@ -134,7 +227,7 @@ func offloadRelPaths(gitRoot, dir string, paths []string) ([]string, error) {
 		}
 		r, err := filepath.Rel(gitRoot, abs)
 		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-			return nil, fmt.Errorf("remote offload: path %s is outside %s; pass --no-remote to run it locally", p, gitRoot)
+			return nil, &outsideError{path: p, root: gitRoot}
 		}
 		rel = append(rel, filepath.ToSlash(r))
 	}
@@ -190,7 +283,7 @@ func testLintOptions(opts testrunner.RunOptions, dir string) LintOptions {
 	lintOpts := LintOptions{
 		WorkDir: dir, Selection: opts.Selection, Tags: opts.Tags,
 		Timeout: timeout, Runtime: opts.Runtime, ConfigDir: opts.WorkDir,
-		Context: opts.Context, Prepare: opts.Prepare, Preparation: opts.Preparation,
+		Context: opts.Context, Prepare: opts.Prepare, Preparation: opts.Preparation, Dirs: opts.Dirs,
 	}
 	if opts.Ref != "" {
 		lintOpts.OptionFields = withoutRefConflicts(runconfig.Present(lintOpts))
@@ -298,7 +391,7 @@ func checkRemoteResult(j job.Job, result remoteJobResult) error {
 		return errors.New(snapshot.Error)
 	}
 	failed := parsers.Tests(snapshot.Tests).Sum().Failed > 0 || linters.HasFailures(snapshot.Lint)
-	if j.Kind == job.KindTest && len(j.ChangedFiles) == 0 && len(remoteTestTree("", snapshot.Tests).Children) == 0 {
+	if j.Kind == job.KindTest && len(j.ChangedFiles) == 0 && !j.Packages && len(remoteTestTree("", snapshot.Tests).Children) == 0 {
 		return errors.New("ran no tests")
 	}
 	if result.exitCode > 0 && !failed {

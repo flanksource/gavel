@@ -16,7 +16,7 @@ func DetectFrameworks(opts RunOptions) ([]Framework, error) {
 	if opts.WorkDir == "" {
 		return nil, errors.New("detect frameworks: WorkDir is required")
 	}
-	groups, err := groupPathsByGitRoot(opts.WorkDir, opts.StartingPaths)
+	groups, err := groupPathsByGitRoot(opts, opts.StartingPaths)
 	if err != nil {
 		return nil, err
 	}

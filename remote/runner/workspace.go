@@ -163,8 +163,8 @@ func BranchWorkspaceName(branch string) string {
 // WorkspaceRequest selects a workspace on a runner (Remote.Workspace).
 type WorkspaceRequest struct {
 	Key WorkspaceKey
-	// Job asks for a workspace of the job's own, checked out at Ref and
-	// removed on release; false is Key's stable workspace.
+	// Job asks for a worktree leased to the caller alone, checked out at Ref;
+	// release frees it for the next lease. False is Key's stable workspace.
 	Job bool
 	// Ref is the offload ref a job workspace checks out, already pushed.
 	Ref string

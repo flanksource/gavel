@@ -125,15 +125,43 @@ func (r *Resolver) Resolve(ctx context.Context, name string) (runnerapi.Runner, 
 }
 
 // JobRunner returns the named runner, provisioned, to run jobs on (Remote.Job).
+// An ssh runner is on a connection of the caller's own, dialed now; any other is
+// shared by all callers.
 func (r *Resolver) JobRunner(ctx context.Context, name string) (JobRunner, error) {
-	if cfg := r.config().Runners[name]; cfg.Proxy != nil {
+	if err := r.reload(); err != nil {
+		return nil, err
+	}
+	switch cfg := r.config().Runners[name]; {
+	case cfg.Proxy != nil:
 		return proxyTarget{name: name, cfg: cfg}, cfg.Validate()
+	case cfg.SSH != nil:
+		return r.connect(ctx, name)
 	}
 	res, err := r.provisioned(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	return res.remote, nil
+}
+
+// connect attaches to the named ssh runner on one connection that Remote.Close
+// ends.
+func (r *Resolver) connect(ctx context.Context, name string) (JobRunner, error) {
+	driver, err := r.Open(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	connected, err := driver.(*sshDriver).connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeAfter(ctx, connected.conn, 0)()
+	remote, err := r.Attach(ctx, connected)
+	if err != nil {
+		_ = connected.conn.Close()
+		return nil, err
+	}
+	return remote, nil
 }
 
 // provisioned resolves the named runner once per process, and again when its
@@ -318,6 +346,8 @@ type Remote struct {
 	// src, "" until it is.
 	key       WorkspaceKey
 	sourceDir string
+	// lease holds the bound job worktree; nil for any other workspace.
+	lease *workspaceLease
 	// jobs holds an rsync runner, whose jobs run in its stable workspace,
 	// for one job at a time (Job); nil on the git syncers.
 	jobs chan struct{}

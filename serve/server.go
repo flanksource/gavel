@@ -158,7 +158,17 @@ func (s *Server) setupSSH() error {
 		return err
 	}
 	s.srv.AddHostKey(hostKey)
+	s.srv.ServerConfigCallback = verifiedKeyConfig
 	return nil
+}
+
+// verifiedKeyConfig makes ssh.Session.PublicKey the key the client proved to
+// own, not merely the last one it offered.
+func verifiedKeyConfig(ctx ssh.Context) *gossh.ServerConfig {
+	return &gossh.ServerConfig{VerifiedPublicKeyCallback: func(_ gossh.ConnMetadata, key gossh.PublicKey, permissions *gossh.Permissions, _ string) (*gossh.Permissions, error) {
+		ctx.SetValue(ssh.ContextKeyPublicKey, key)
+		return permissions, nil
+	}}
 }
 
 // hookOptions writes a pushed repository's hooks for this server.

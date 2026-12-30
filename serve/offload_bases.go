@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,17 @@ func retainOffloadBase(ctx context.Context, repo, source string, base *job.Sourc
 		return fmt.Errorf("retain offload base: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// offloadBases are the full SHAs repo retains as offload bases, sorted.
+func offloadBases(ctx context.Context, repo string) ([]string, error) {
+	out, err := offloadRepoGit(ctx, repo, "for-each-ref", "--format=%(objectname)", remote.BaseRefPrefix)
+	if err != nil {
+		return nil, err
+	}
+	bases := strings.Fields(out)
+	slices.Sort(bases)
+	return slices.Compact(bases), nil
 }
 
 func offloadRepoCommand(ctx context.Context, repo string, args ...string) *exec.Cmd {

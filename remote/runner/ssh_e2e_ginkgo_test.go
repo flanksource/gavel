@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -22,8 +24,11 @@ import (
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/provision"
+	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/serve"
+	"github.com/flanksource/gavel/slots"
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -34,6 +39,22 @@ const sshTestVersion = "v0.0.0-test"
 type sshServe struct {
 	runner            verify.RemoteRunner
 	workRoot, repoDir string
+	server            *serve.Server
+	accepted          *atomic.Int32 // connections so far
+}
+
+// countingListener counts the connections it accepts.
+type countingListener struct {
+	net.Listener
+	accepted *atomic.Int32
+}
+
+func (l countingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		l.accepted.Add(1)
+	}
+	return conn, err
 }
 
 func newSSHServe() sshServe {
@@ -57,11 +78,12 @@ func newSSHServe() sshServe {
 	Expect(err).NotTo(HaveOccurred())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	Expect(err).NotTo(HaveOccurred())
-	go func() { _ = server.Serve(ln) }()
-	DeferCleanup(server.Close)
+	accepted := &atomic.Int32{}
+	go func() { _ = server.Serve(countingListener{Listener: ln, accepted: accepted}) }()
+	DeferCleanup(func() { _ = server.Close() }) // some specs close it themselves
 	line := knownhosts.Line([]string{knownhosts.Normalize(ln.Addr().String())}, hostKey.PublicKey())
 	Expect(os.WriteFile(known, []byte(line+"\n"), 0o600)).To(Succeed())
-	return sshServe{workRoot: workRoot, repoDir: repoDir, runner: verify.RemoteRunner{SSH: &verify.SSHRunner{
+	return sshServe{workRoot: workRoot, repoDir: repoDir, server: server, accepted: accepted, runner: verify.RemoteRunner{SSH: &verify.SSHRunner{
 		URL: "ssh://" + ln.Addr().String() + "/acme", Identity: identity, KnownHosts: known}}}
 }
 
@@ -192,7 +214,7 @@ var _ = Describe("an ssh runner through gavel ssh serve", func() {
 		Expect(push(strings.TrimSuffix(s.runner.SSH.URL, "/acme")+"/another")).To(ContainSubstring("Writing objects:"), "another repository has no retained base")
 	})
 
-	It("gives concurrent jobs worktrees of their own and removes each on release", func() {
+	It("leases concurrent jobs worktrees of their own, and a released one to the next job", func() {
 		s, local := newSSHServe(), localRepo()
 		jobRunner, err := s.resolver(local, sshTestVersion).JobRunner(ctx, "builder")
 		Expect(err).NotTo(HaveOccurred())
@@ -202,7 +224,7 @@ var _ = Describe("an ssh runner through gavel ssh serve", func() {
 		for i := range srcs {
 			jobs.Go(func() {
 				defer GinkgoRecover()
-				r, release, err := jobRunner.Job(ctx, local)
+				r, release, err := jobRunner.Job(ctx, JobSource{Root: local})
 				Expect(err).NotTo(HaveOccurred())
 				srcs[i], releases[i] = r.SourceDir(), release
 			})
@@ -213,11 +235,15 @@ var _ = Describe("an ssh runner through gavel ssh serve", func() {
 		for i, src := range srcs {
 			Expect(filepath.Join(src, "notes.txt")).To(BeAnExistingFile())
 			Expect(releases[i](ctx)).To(Succeed())
-			Expect(filepath.Dir(src)).NotTo(BeADirectory(), "release removes the job workspace")
 		}
+		next, release, err := jobRunner.Job(ctx, JobSource{Root: local})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(release(ctx)).To(Succeed())
+		Expect(next.SourceDir()).To(Equal(s.workRoot + "/jobs/_/acme/pool-1/src"))
+		Expect(jobSrcs(s.workRoot)).To(ConsistOf(srcs[0], srcs[1]), "release keeps the worktrees")
 	})
 
-	It("runs a job through gavel-exec and __run-job in its own worktree, relays its UI and releases the worktree", func() {
+	It("runs a job through gavel-exec and __run-job in its own worktree, relays its UI and frees the worktree for the next job", func() {
 		s, local := newSSHServe(), localRepo()
 		var uiBody string
 		var running []string
@@ -238,7 +264,106 @@ var _ = Describe("an ssh runner through gavel ssh serve", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect([]any{snapshot.Tests, code, uiBody}).To(Equal([]any{runnerResult.Tests, 2, "live UI"}))
 		Expect(running).To(HaveLen(1), "the job ran in a job worktree")
-		Expect(jobSrcs(s.workRoot)).To(BeEmpty(), "the job's worktree is released")
+		jobRunner, err := s.resolver(local, sshTestVersion).JobRunner(ctx, "builder")
+		Expect(err).NotTo(HaveOccurred())
+		next, release, err := jobRunner.Job(ctx, JobSource{Root: local})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(release(ctx)).To(Succeed())
+		Expect(running).To(Equal([]string{next.SourceDir()}))
+	})
+
+	Describe("in a session", func() {
+		test := job.Job{Kind: job.KindTest, Frameworks: []string{"go"}}
+		openSession := func(s sshServe, local string) *Session {
+			GinkgoHelper()
+			snapshot, err := remote.SnapshotCommit(ctx, local)
+			Expect(err).NotTo(HaveOccurred())
+			session, err := OpenSession(ctx, s.resolver(local, sshTestVersion), "builder", SessionOptions{Source: JobSource{Root: local, Snapshot: &snapshot}})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { _ = session.Close(ctx) })
+			return session
+		}
+
+		BeforeEach(func() {
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			GinkgoT().Setenv("XDG_CACHE_HOME", home)
+			GinkgoT().Setenv(slots.HeldEnv, "")
+		})
+
+		It("runs concurrent jobs over one push, one lease and one connection, and leaves the worktree to the next session", func() {
+			s, local := newSSHServe(), localRepo()
+			session := openSession(s, local)
+			load, err := session.Load(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(load.Slots.Free).To(BeNumerically(">", 0))
+			const jobs = 3
+			var together, ended sync.WaitGroup
+			together.Add(jobs)
+			for range jobs {
+				ended.Go(func() {
+					defer GinkgoRecover()
+					snapshot, code, err := session.Run(ctx, test, RunJobOptions{Stderr: GinkgoWriter,
+						OnUI: func(ui UI) {
+							res, err := ui.Client.Get(ui.URL)
+							Expect(err).NotTo(HaveOccurred())
+							Expect(res.Body.Close()).To(Succeed())
+						},
+						OnResult: func(*testui.Snapshot) error { together.Done(); together.Wait(); return nil }})
+					Expect(err).NotTo(HaveOccurred())
+					Expect([]any{snapshot.Tests, code}).To(Equal([]any{runnerResult.Tests, 2}))
+				})
+			}
+			ended.Wait()
+			Expect(s.accepted.Load()).To(BeEquivalentTo(2), "the session's own, and git's for its one push")
+			Expect(jobSrcs(s.workRoot)).To(Equal([]string{session.workspace.SourceDir()}))
+			Expect(session.Close(ctx)).To(Succeed())
+
+			next := openSession(s, local)
+			Expect(next.workspace.SourceDir()).To(Equal(session.workspace.SourceDir()))
+		})
+
+		It("loses the runner when it goes away with a job on it, and dials no other", func() {
+			s, local := newSSHServe(), localRepo()
+			session := openSession(s, local)
+			_, _, err := session.Run(ctx, test, RunJobOptions{Stderr: GinkgoWriter, OnUI: func(UI) { Expect(s.server.Close()).To(Succeed()) }})
+			var loss *router.LostError
+			Expect(errors.As(err, &loss)).To(BeTrue(), "%v", err)
+			Expect([]string{loss.Target, loss.Stage}).To(Equal([]string{"builder", StageRun}))
+			dialed := s.accepted.Load()
+			_, _, err = session.Run(ctx, test, RunJobOptions{Stderr: GinkgoWriter})
+			Expect(errors.As(err, &loss)).To(BeTrue(), "%v", err)
+			_, err = session.Load(ctx)
+			Expect(errors.As(err, &loss)).To(BeTrue(), "%v", err)
+			Expect(s.accepted.Load()).To(Equal(dialed))
+		})
+
+		It("stops only the cancelled job, which leaves the connection to the others", func() {
+			s, local := newSSHServe(), localRepo()
+			session := openSession(s, local)
+			cancelled, cancel := context.WithCancel(ctx)
+			_, _, err := session.Run(cancelled, test, RunJobOptions{Stderr: GinkgoWriter, OnUI: func(UI) { cancel() }})
+			Expect(err).To(MatchError(context.Canceled))
+			_, code, err := session.Run(ctx, test, RunJobOptions{Stderr: GinkgoWriter})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(2))
+			Expect(s.accepted.Load()).To(BeEquivalentTo(2))
+		})
+
+		It("is turned away while the runner's slots are taken", func() {
+			s, local := newSSHServe(), localRepo()
+			session := openSession(s, local)
+			routed := test
+			routed.Slots = 1
+			held, err := slots.Acquire(ctx, slots.Request{Limits: runnerSlots, WorkDir: local, Command: "blocker"})
+			Expect(err).NotTo(HaveOccurred())
+			_, _, err = session.Run(ctx, routed, RunJobOptions{Stderr: GinkgoWriter})
+			Expect(err).To(MatchError(job.ErrBusy))
+			Expect(held.Close()).To(Succeed())
+			_, code, err := session.Run(ctx, routed, RunJobOptions{Stderr: GinkgoWriter})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(2))
+		})
 	})
 
 	It("refuses anything but an allowlisted gavel subcommand, on the client and on the server", func() {
@@ -255,7 +380,7 @@ var _ = Describe("an ssh runner through gavel ssh serve", func() {
 		defer client.Close()
 		var stderr bytes.Buffer
 		shell.Stderr = &stderr
-		code, err := driver.runSession(client, remote.ExecRequest{Argv: shell.Argv}, shell)
+		code, err := driver.runSession(ctx, client, remote.ExecRequest{Argv: shell.Argv}, shell)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(code).To(Equal(remote.ExecRefusedExitCode))
 		Expect(stderr.String()).To(ContainSubstring("gavel-exec runs gavel subcommands only"))

@@ -33,12 +33,6 @@ func newProxyServer(opts Options) (*Server, error) {
 		return nil, err
 	}
 	s.srv.PtyCallback = func(_ ssh.Context, _ ssh.Pty) bool { return false }
-	s.srv.ServerConfigCallback = func(ctx ssh.Context) *gossh.ServerConfig {
-		return &gossh.ServerConfig{VerifiedPublicKeyCallback: func(_ gossh.ConnMetadata, key gossh.PublicKey, permissions *gossh.Permissions, _ string) (*gossh.Permissions, error) {
-			ctx.SetValue(ssh.ContextKeyPublicKey, key)
-			return permissions, nil
-		}}
-	}
 	return s, nil
 }
 

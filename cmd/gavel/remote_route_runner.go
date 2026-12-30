@@ -1,0 +1,165 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/router"
+	"github.com/flanksource/gavel/remote/runner"
+	"github.com/flanksource/gavel/serve"
+	testui "github.com/flanksource/gavel/testrunner/ui"
+	"github.com/flanksource/gavel/verify"
+)
+
+// runnerSession is a *runner.Session.
+type runnerSession interface {
+	Load(ctx context.Context) (serve.RunnerStatus, error)
+	Sync(ctx context.Context, source runner.JobSource) error
+	Run(ctx context.Context, j job.Job, opts runner.RunJobOptions) (*testui.Snapshot, int, error)
+	Close(ctx context.Context) error
+}
+
+// sharedCall does something once for several callers, each of whom may stop
+// waiting for it without stopping it.
+type sharedCall[T any] struct {
+	start             sync.Once
+	done              chan struct{}
+	started, finished atomic.Bool
+	value             T
+	err               error
+}
+
+func (s *sharedCall[T]) get(ctx context.Context, do func() (T, error)) (T, error) {
+	s.start.Do(func() {
+		s.done = make(chan struct{})
+		s.started.Store(true)
+		go func() {
+			s.value, s.err = do()
+			s.finished.Store(true)
+			close(s.done)
+		}()
+	})
+	select {
+	case <-s.done:
+		return s.value, s.err
+	case <-ctx.Done():
+		var none T
+		return none, context.Cause(ctx)
+	}
+}
+
+// routedRunner is one runner to the router. The run's tests and linters, each
+// scheduled by a router.Run of their own, share its session.
+type routedRunner struct {
+	router *offloadRouter
+	name   string
+	cfg    verify.RemoteRunner
+	env    map[string]string
+
+	connected sharedCall[runnerSession]
+	synced    sharedCall[struct{}]
+	closed    atomic.Bool
+
+	mu   sync.Mutex
+	loss *router.LostError
+}
+
+func (t *routedRunner) Name() string { return t.name }
+
+func (t *routedRunner) lost() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.loss != nil
+}
+
+// noted remembers a loss, so that later units of the run do not try the runner.
+func (t *routedRunner) noted(err error) error {
+	var loss *router.LostError
+	if errors.As(err, &loss) {
+		t.mu.Lock()
+		t.loss = loss
+		t.mu.Unlock()
+	}
+	return err
+}
+
+func (t *routedRunner) session(ctx context.Context) (runnerSession, error) {
+	return t.connected.get(ctx, func() (runnerSession, error) { return t.router.offload.connect(t.router.offload.ctx, t.name) })
+}
+
+// Load reads the runner's free slots. A container is started and provisioned
+// to connect to it, which its deadline does not allow for: until Open has, it
+// counts as one free slot.
+func (t *routedRunner) Load(ctx context.Context) (router.Load, error) {
+	if t.cfg.SSH == nil && !t.synced.finished.Load() {
+		return router.Load{Slots: 1, Free: 1, OS: "linux", Arch: runtime.GOARCH}, nil
+	}
+	session, err := t.session(ctx)
+	if err != nil {
+		return router.Load{}, t.noted(err)
+	}
+	status, err := session.Load(ctx)
+	if err != nil {
+		return router.Load{}, t.noted(err)
+	}
+	return router.Load{Slots: status.Slots.Limit, Free: status.Slots.Free, OS: status.OS, Arch: status.Arch}, nil
+}
+
+// Open connects to the runner and syncs the working tree to it.
+func (t *routedRunner) Open(ctx context.Context) error {
+	_, err := t.synced.get(ctx, func() (struct{}, error) {
+		started, runCtx := time.Now(), t.router.offload.ctx
+		session, err := t.session(runCtx)
+		if err != nil {
+			return struct{}{}, err
+		}
+		snapshot, err := t.router.offload.snapshot(runCtx)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if err := session.Sync(runCtx, runner.JobSource{Root: t.router.offload.gitRoot, Snapshot: &snapshot}); err != nil {
+			return struct{}{}, err
+		}
+		unit := t.openUnit()
+		t.router.history.Record(t.name, []router.Unit{unit}, router.Report{Durations: map[string]time.Duration{unit.Key(): time.Since(started)}})
+		return struct{}{}, nil
+	})
+	return t.noted(err)
+}
+
+// openUnit is what the history keeps the time Open takes under.
+func (t *routedRunner) openUnit() router.Unit { return router.Unit{Kind: "open", Name: t.name} }
+
+func (t *routedRunner) OpenCost() time.Duration {
+	return t.router.history.Estimate(t.name, t.openUnit()).Duration
+}
+
+func (t *routedRunner) Run(ctx context.Context, shard router.Shard) (router.Report, error) {
+	session, err := t.session(ctx)
+	if err != nil {
+		return router.Report{}, t.noted(err)
+	}
+	report, err := t.router.runShard(ctx, t, session, shard)
+	return report, t.noted(err)
+}
+
+// close ends the runner's session, the first time. What a lost runner cannot
+// release was reported with its loss.
+func (t *routedRunner) close(ctx context.Context) error {
+	if !t.connected.started.Load() || !t.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	session, err := t.session(ctx)
+	if err != nil {
+		return nil // it never connected, which was reported then
+	}
+	if err := session.Close(ctx); err != nil && !t.lost() {
+		return err
+	}
+	return nil
+}

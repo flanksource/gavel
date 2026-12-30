@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/utils"
 )
 
@@ -50,31 +51,27 @@ const repoLockWaitSeconds = 300
 
 // repoLockFunctions are the POSIX sh functions every script that changes a
 // bare repository's worktrees runs under. lock_repo serializes them per bare
-// repository across processes in the runner: flock on <bare>.gavel-lock
-// when the runner has it, else the lock directory <bare>.gavel-lock.d.
-// clear_stale_index_locks removes the index.lock files a killed git left in
-// the bare repository or its worktrees' records, once older than 30s. The
-// signal traps turn a hang-up or kill into an exit, so the EXIT trap runs.
-var repoLockFunctions = fmt.Sprintf(`gavel_lockdir=
-lock_repo() {
-  if command -v flock >/dev/null 2>&1; then
-    exec 9>"$1.gavel-lock"
-    flock -w %[1]d 9 || { echo "gavel: timed out after %[1]ds waiting for $1.gavel-lock" >&2; exit 1; }
-    return 0
-  fi
+// repository with each other and with the leases of the runner's gavel, by the
+// lock file those take (serve.WorktreeLock); it needs flock, and polls because
+// busybox's has no -w. clear_stale_index_locks removes the index.lock files a
+// killed git left in the bare repository or its worktrees' records, once older
+// than 30s. The signal traps turn a hang-up or kill into an exit, so the EXIT
+// trap runs.
+var repoLockFunctions = fmt.Sprintf(`lock_repo() {
+  command -v flock >/dev/null 2>&1 || {
+    echo "gavel: git sync needs flock on the runner, to stay clear of running jobs: install util-linux in the image or set sync.mode to rsync" >&2
+    exit 1
+  }
+  exec 9>"$1/%[2]s"
   gavel_waited=0
-  until mkdir "$1.gavel-lock.d" 2>/dev/null; do
+  until flock -n 9; do
     if [ "$gavel_waited" -ge %[1]d ]; then
-      echo "gavel: timed out after %[1]ds waiting for $1.gavel-lock.d; remove it if no gavel sync or job is running" >&2
+      echo "gavel: timed out after %[1]ds waiting for $1/%[2]s" >&2
       exit 1
     fi
     sleep 1
     gavel_waited=$((gavel_waited + 1))
   done
-  gavel_lockdir="$1.gavel-lock.d"
-}
-unlock_repo() {
-  if [ -n "$gavel_lockdir" ]; then rmdir "$gavel_lockdir"; gavel_lockdir=; else exec 9>&-; fi
 }
 clear_stale_index_locks() {
   gavel_now=$(date +%%s)
@@ -88,30 +85,24 @@ clear_stale_index_locks() {
 }
 trap 'exit 129' HUP
 trap 'exit 130' INT
-trap 'exit 143' TERM`, repoLockWaitSeconds)
+trap 'exit 143' TERM`, repoLockWaitSeconds, serve.WorktreeLock)
 
 // lockedRepoScript runs body holding the bare repo's lock, once its stale
-// index locks are cleared; a repo that does not exist yet, or "", is not
-// locked (body locks itself with lock_repo). onExit runs in the EXIT trap
-// whatever body's outcome, and its failure fails a script body did not; the
-// lock is released after it.
+// index locks are cleared; a repo that does not exist yet is not locked.
+// onExit runs in the EXIT trap whatever body's outcome, and its failure fails
+// a script body did not; the lock goes with the process, after it.
 func lockedRepoScript(repo, onExit string, body ...string) string {
 	r := utils.ShellQuote(repo)
-	lock := "if [ -d " + r + " ]; then lock_repo " + r + "; clear_stale_index_locks " + r + "; fi"
-	if repo == "" {
-		lock = ":"
-	}
 	return strings.Join(append([]string{
 		"set -e",
 		repoLockFunctions,
 		"gavel_exit() {",
 		"  gavel_status=$?",
 		"  " + onExit + " || [ \"$gavel_status\" -ne 0 ] || gavel_status=1",
-		"  if [ -n \"$gavel_lockdir\" ]; then rmdir \"$gavel_lockdir\" || gavel_status=1; fi",
 		"  exit \"$gavel_status\"",
 		"}",
 		"trap gavel_exit EXIT",
-		lock,
+		"if [ -d " + r + " ]; then lock_repo " + r + "; clear_stale_index_locks " + r + "; fi",
 	}, body...), "\n")
 }
 
@@ -135,17 +126,7 @@ func gitWorktreeSyncScript(repo, src, sha, ref string) string {
 	)
 }
 
-// gitJobScript adds the job worktree src of the bare repo at ref; ref is
-// dropped on any outcome.
-func gitJobScript(repo, src, ref string) string {
-	r, q := utils.ShellQuote(repo), utils.ShellQuote(ref)
-	return lockedRepoScript(repo, "git -C "+r+" update-ref -d "+q,
-		"mkdir -p "+utils.ShellQuote(path.Dir(src)),
-		"git -C "+r+" worktree add -q --detach "+utils.ShellQuote(src)+" "+q,
-	)
-}
-
-// gitRemoveWorktreeScript removes the workspace or job directory dir whose
+// gitRemoveWorktreeScript removes the workspace directory dir whose
 // src may be a worktree of the bare repo, then prunes the repo's worktrees.
 func gitRemoveWorktreeScript(repo, dir string) string {
 	r, d, s := utils.ShellQuote(repo), utils.ShellQuote(dir), utils.ShellQuote(path.Join(dir, "src"))

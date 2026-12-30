@@ -170,7 +170,7 @@ func (d *dockerDriver) Exec(ctx context.Context, req runnerapi.ExecRequest) (int
 		return exitErr.ExitCode(), nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("remote runner %s: %s exec: %w", d.name, d.binary, err)
+		return 0, d.unreachable(fmt.Errorf("remote runner %s: %s exec: %w", d.name, d.binary, err))
 	}
 	return 0, nil
 }
@@ -182,9 +182,18 @@ func (d *dockerDriver) cli(ctx context.Context, args ...string) (string, error) 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("remote runner %s: %s %s: %w: %s", d.name, d.binary, args[0], err, strings.TrimSpace(stderr.String()))
+		return "", d.unreachable(fmt.Errorf("remote runner %s: %s %s: %w: %s", d.name, d.binary, args[0], err, strings.TrimSpace(stderr.String())))
 	}
 	return stdout.String(), nil
+}
+
+// unreachable marks a failure of the container binary gone, unless this
+// machine has no such binary.
+func (d *dockerDriver) unreachable(err error) error {
+	if errors.Is(err, exec.ErrNotFound) {
+		return err
+	}
+	return gone(err)
 }
 
 // sortedEnv renders env as sorted NAME=value pairs.

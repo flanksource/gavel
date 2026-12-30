@@ -30,6 +30,17 @@ var _ = Describe("Job", func() {
 		Expect(string(data)).NotTo(ContainSubstring(`"sha"`), "a job run in a synced source names no commit")
 	})
 
+	It("tells the child when its paths are the packages themselves", func() {
+		paths := []string{"pkg", "pkg/sub"}
+		trees := valid(func(j *Job) { j.Paths = paths })
+		Expect(ChildArgs("gavel", trees, "/src", "")).NotTo(ContainElements("--exact-packages", "--whole-suites"))
+		packages := valid(func(j *Job) { j.Paths, j.Packages, j.WholeSuites = paths, true, true })
+		Expect(packages.Validate()).To(Succeed())
+		args := ChildArgs("gavel", packages, "/src", "")
+		Expect(args).To(ContainElements("--exact-packages", "--whole-suites"))
+		Expect(args[len(args)-2:]).To(Equal(paths))
+	})
+
 	DescribeTable("accepts well-formed jobs",
 		func(job Job) { Expect(job.Validate()).To(Succeed()) },
 		Entry("test job", valid(func(*Job) {})),
@@ -46,6 +57,8 @@ var _ = Describe("Job", func() {
 		Entry("unknown kind", valid(func(j *Job) { j.Kind = "exec" }), "job kind"),
 		Entry("cell and shard", valid(func(j *Job) { j.Cell, j.Shard = "DB=a", "1/2" }), "conflicts"),
 		Entry("matrix selector on lint", valid(func(j *Job) { j.Kind, j.Frameworks, j.NoMatrix = KindLint, nil, true }), "test selector"),
+		Entry("packages on a lint job", valid(func(j *Job) { j.Kind, j.Frameworks, j.Paths, j.Packages = KindLint, nil, []string{"pkg"}, true }), "test selector"),
+		Entry("packages without paths", valid(func(j *Job) { j.Packages = true }), "lists none in paths"),
 		Entry("linters on a test job", valid(func(j *Job) { j.Linters = []string{"ruff"} }), "send them as a lint job"),
 		Entry("frameworks on a lint job", valid(func(j *Job) { j.Kind = KindLint }), "send them as a test job"),
 		Entry("flag-like framework", valid(func(j *Job) { j.Frameworks = []string{"--exec=rm"} }), "frameworks value"),

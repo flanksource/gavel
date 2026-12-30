@@ -5,15 +5,21 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/verify"
 )
@@ -69,7 +75,9 @@ var _ = Describe("docker runners", Label("docker"), Ordered, func() {
 
 		key := WorkspaceKey{Repo: "acme/app", Name: "main-0d6e40"}
 		src := path.Join(workspaceDir(cfg.Root(), key), "src")
-		Expect(syncer.Up(ctx, SyncUp{LocalRoot: repo, RemoteRoot: src, Key: key})).To(Succeed())
+		snapshot, err := remote.SnapshotCommit(ctx, repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(syncer.Up(ctx, SyncUp{LocalRoot: repo, RemoteRoot: src, Key: key, Snapshot: &snapshot})).To(Succeed())
 		var stdout bytes.Buffer
 		code, err := driver.Exec(ctx, runnerapi.ExecRequest{Dir: src, Stdout: &stdout, Stderr: GinkgoWriter,
 			Argv: []string{"sh", "-c", `test ! -e ignored.txt && cat input.txt dirty.txt && mkdir -p out && echo built > out/x.txt`}})
@@ -93,6 +101,57 @@ var _ = Describe("docker runners", Label("docker"), Ordered, func() {
 		Entry("rsync on both ends", "rsync", "rsync"),
 		Entry("git and tar only", "git", "git"),
 	)
+
+	// container is a started git runner with the test binary as its gavel.
+	container := func(ctx context.Context) (string, *Remote) {
+		GinkgoHelper()
+		name := "gtest-session-" + randomSuffix()
+		cfg := verify.RemoteRunner{Docker: &verify.DockerRunner{Image: "gavel-runner-test:git"}}
+		driver, err := Open(ctx, name, cfg, Options{})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = exec.Command("docker", "rm", "-f", ResourceName(name)).Run() })
+		Expect(driver.Ensure(ctx)).Error().NotTo(HaveOccurred())
+		transport := Transport{Runner: name, Exec: driver, RSH: testRSH("docker"), Root: cfg.Root()}
+		gavel := GavelPath(cfg.Root())
+		Expect(streamCopy(ctx, transport, linuxTestBinary, gavel, 0o755)).To(Succeed())
+		return name, &Remote{cfg: cfg, driver: driver, transport: transport, syncer: gitSyncer{transport}, gavel: gavel,
+			keys: knownKeys(WorkspaceKey{Repo: "acme/app", Name: "main-0d6e40"}), up: &sync.Mutex{}}
+	}
+	session := func(ctx context.Context, name string, r *Remote, local string) *Session {
+		GinkgoHelper()
+		s, err := OpenSession(ctx, loadResolver{r}, name, SessionOptions{Source: JobSource{Root: local}})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = s.Close(ctx) })
+		return s
+	}
+	test := job.Job{Kind: job.KindTest}
+
+	It("stops the job of a client that is killed, and leases its worktree to the next", func() {
+		ctx, local := context.Background(), localRepo()
+		name, r := container(ctx)
+		Expect(r.Load(ctx)).Error().NotTo(HaveOccurred())
+		first := session(ctx, name, r, local)
+		killed, kill := context.WithCancel(ctx)
+		_, _, err := first.Run(killed, test, RunJobOptions{Stderr: GinkgoWriter, OnUI: func(UI) {
+			first.lease.stop()
+			kill()
+		}})
+		Expect(err).To(HaveOccurred())
+		Eventually(func() (string, error) { return runScript(ctx, r.driver, "ps -o args", nil) }).WithTimeout(30 * time.Second).
+			ShouldNot(Or(ContainSubstring(RunJobCommand), ContainSubstring(" lease ")))
+		Expect(session(ctx, name, r, local).workspace.SourceDir()).To(Equal(first.workspace.SourceDir()))
+	})
+
+	It("is lost when its container dies with a job on it", func() {
+		ctx := context.Background()
+		name, r := container(ctx)
+		_, _, err := session(ctx, name, r, localRepo()).Run(ctx, test, RunJobOptions{Stderr: GinkgoWriter, OnUI: func(UI) {
+			Expect(exec.Command("docker", "kill", ResourceName(name)).Run()).To(Succeed())
+		}})
+		var loss *router.LostError
+		Expect(errors.As(err, &loss)).To(BeTrue(), "%v", err)
+		Expect([]string{loss.Target, loss.Stage}).To(Equal([]string{name, StageRun}))
+	})
 })
 
 func randomSuffix() string {

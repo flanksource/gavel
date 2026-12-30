@@ -1,12 +1,14 @@
 package lint
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/flanksource/clicky"
@@ -20,6 +22,7 @@ import (
 	"github.com/flanksource/gavel/testrunner"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/utils"
+	"github.com/flanksource/gavel/verify"
 )
 
 // Run is the headless lint pipeline: it normalizes the root argument, applies
@@ -55,10 +58,10 @@ func Run(ctx context.Context, opts Options) ([]*linters.LinterResult, error) {
 		groupOpts.WorkDir = g.GitRoot
 		groupOpts.Files = g.Files
 		results, err := Execute(groupOpts)
-		if err != nil {
-			return nil, err
-		}
 		allResults = append(allResults, results...)
+		if err != nil {
+			return allResults, err
+		}
 	}
 
 	if opts.Baseline != "" {
@@ -158,15 +161,33 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 			group.Cancel()
 		}
 	}()
-	plan := lintPlan{progress: &lintProgress{report: opts.Progress}, root: lintGitRoot(opts.WorkDir), explicit: explicit, single: len(requestedLinters) == 1}
-	ctx := opts.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := opts.runContext()
 	if opts.Prepare && opts.Preparation == nil {
 		opts.Preparation = prepare.NewSession(nil)
 	}
-	for _, name := range requestedLinters {
+	plan, err := opts.plan(ctx, registry, requestedLinters, explicit)
+	if err != nil {
+		return nil, err
+	}
+	return plan.run(ctx, group, opts)
+}
+
+func (o Options) runContext() context.Context {
+	if o.Context != nil {
+		return o.Context
+	}
+	return context.Background()
+}
+
+// plan is the invocations of the requested linters, those of a dispatched run
+// not yet prepared.
+func (o Options) plan(ctx context.Context, registry *linters.Registry, requested []string, explicit bool) (*lintPlan, error) {
+	plan := &lintPlan{options: o, progress: &lintProgress{report: o.Progress}, root: lintGitRoot(o.WorkDir), explicit: explicit, single: len(requested) == 1}
+	var err error
+	if plan.dispatched, err = o.dispatches(plan.root); err != nil {
+		return nil, err
+	}
+	for _, name := range requested {
 		linter, ok := registry.Get(name)
 		if !ok {
 			// resolveRequestedLinters already validated every name; hitting
@@ -174,8 +195,7 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 			return nil, fmt.Errorf("internal: linter %q missing from registry", name)
 		}
 
-		invocations := resolveLinterInvocations(linter, opts)
-		invocations, err = partitionInvocations(invocations, opts)
+		invocations, err := partitionInvocations(resolveLinterInvocations(linter, o), o)
 		if err != nil {
 			return nil, err
 		}
@@ -184,33 +204,68 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 			continue
 		}
 
-		if err := plan.schedule(ctx, opts, linter, invocations); err != nil {
+		if err := plan.schedule(ctx, o, linter, invocations); err != nil {
 			return nil, err
 		}
 	}
-	return plan.run(group, opts)
+	return plan, nil
 }
 
 type lintPlan struct {
+	options          Options
 	progress         *lintProgress
 	root             string
 	explicit, single bool
+	dispatched       bool // Options.Dispatcher places the jobs
 	results          []*linters.LinterResult
-	jobs             []lintJob
+	jobs             []*lintJob
+	elsewhere        []string // linters with a unit that ran on another machine
+
+	mu    sync.Mutex
+	tasks []clickytask.TypedTask[*linters.LinterResult]
 }
 
 type lintJob struct {
 	inv    linterInvocation
 	opts   linters.RunOptions
-	parent context.Context
+	source Options // the invocation's options, for ready
+	config verify.GavelConfig
+	// covers are the projects below this one it lints too, if it can run.
+	covers []linterInvocation
+}
+
+// ready prepares the job's project and finds its executable. The result is nil
+// unless the linter cannot run: then it has the error, or is Skipped with the
+// reason.
+func (j *lintJob) ready(ctx context.Context, gitRoot string) (*linters.LinterResult, error) {
+	name := j.inv.linter.Name()
+	if j.source.Prepare {
+		environment, err := j.source.Preparation.Ensure(ctx, prepare.Target{Category: "lint", Name: name, WorkDir: j.inv.projectRoot, Root: gitRoot, Config: j.config})
+		if err != nil {
+			return nil, err
+		}
+		j.inv.environment = environment
+	}
+	executable, reason, err := j.inv.resolveExecutable(ctx, gitRoot, j.config, false)
+	switch {
+	case err != nil:
+		return &linters.LinterResult{Linter: name, WorkDir: j.inv.projectRoot, Error: err.Error()}, nil
+	case reason != "":
+		logger.V(2).Infof("Skipping %s at %s: %s", name, j.inv.projectRoot, reason)
+		return &linters.LinterResult{Linter: name, Skipped: true, Error: reason}, nil
+	}
+	j.opts.Executable = executable
+	j.opts.Runtime = (processruntime.Options{Env: j.inv.environment.Variables()}).Merge(j.source.Runtime)
+	return nil, nil
 }
 
 func (p *lintPlan) schedule(ctx context.Context, opts Options, linter linters.Linter, invocations []linterInvocation) error {
 	anyScheduled := false
-	skipReason := ""
+	var skipped *linters.LinterResult
 	var scheduledRoots []string
 	for _, inv := range invocations {
 		if len(opts.Files) == 0 && isInvocationCovered(inv, scheduledRoots) {
+			p.cover(inv)
 			logger.V(2).Infof("Skipping %s at %s: covered by scheduled ancestor", linter.Name(), inv.projectRoot)
 			continue
 		}
@@ -237,73 +292,86 @@ func (p *lintPlan) schedule(ctx context.Context, opts Options, linter linters.Li
 			logger.V(2).Infof("Skipping %s at %s: no requested file matches its includes", linter.Name(), inv.projectRoot)
 			continue
 		}
-		if opts.Prepare {
-			inv.environment, err = opts.Preparation.Ensure(ctx, prepare.Target{Category: "lint", Name: linter.Name(), WorkDir: inv.projectRoot, Root: p.root, Config: projectCfg})
-			if err != nil {
-				return err
-			}
-		}
-		executable, reason, err := inv.resolveExecutable(ctx, p.root, projectCfg, false)
-		if err != nil {
-			p.results = append(p.results, &linters.LinterResult{Linter: linter.Name(), WorkDir: inv.projectRoot, Error: err.Error()})
-			anyScheduled = true
-			continue
-		}
-		if reason != "" {
-			logger.V(2).Infof("Skipping %s at %s: %s", linter.Name(), inv.projectRoot, reason)
-			if skipReason == "" {
-				skipReason = reason
-			}
-			continue
-		}
-
-		runOpts := linters.RunOptions{Schema: opts.Schema, RemoteSchemas: opts.RemoteSchemas, SchemaExplicit: opts.OptionFields["schema"],
+		job := &lintJob{inv: inv, source: opts, config: projectCfg, opts: linters.RunOptions{
+			Schema: opts.Schema, RemoteSchemas: opts.RemoteSchemas, SchemaExplicit: opts.OptionFields["schema"],
 			Scopes:               scopes,
 			RuleExclusions:       exclusions,
 			NativeRuleExclusions: exclusions.NativeFor(linter.Name(), p.single),
 			WorkDir:              inv.projectRoot, ConfigDir: opts.ConfigDir,
-			Executable: executable,
-			Files:      inv.files,
-			Ignores:    opts.Ignore, Generated: opts.Generated, Tags: opts.Tags,
-			Fix:     opts.Fix,
-			NoCache: opts.NoCache,
-			Timeout: timeout, Runtime: (processruntime.Options{Env: inv.environment.Variables()}).Merge(opts.Runtime),
+			Files:   inv.files,
+			Ignores: opts.Ignore, Generated: opts.Generated, Tags: opts.Tags,
+			Fix:       opts.Fix,
+			NoCache:   opts.NoCache,
+			Timeout:   timeout,
 			ForceJSON: true,
 			ExtraArgs: opts.PassThroughArgs,
 			OutputTee: opts.OutputTee,
+		}}
+		if !p.dispatched {
+			unrunnable, err := job.ready(ctx, p.root)
+			if err != nil {
+				return err
+			}
+			if unrunnable != nil && unrunnable.Skipped {
+				skipped = cmp.Or(skipped, unrunnable)
+				continue
+			}
+			if unrunnable != nil {
+				p.results = append(p.results, unrunnable)
+				anyScheduled = true
+				continue
+			}
 		}
 
 		p.progress.scheduled()
-		p.jobs = append(p.jobs, lintJob{inv: inv, opts: runOpts, parent: opts.Context})
+		p.jobs = append(p.jobs, job)
 		scheduledRoots = append(scheduledRoots, inv.projectRoot)
 		anyScheduled = true
 	}
-	if !anyScheduled && skipReason != "" {
-		p.results = append(p.results, &linters.LinterResult{
-			Linter:  linter.Name(),
-			Skipped: true,
-			Error:   skipReason,
-		})
+	if !anyScheduled && skipped != nil {
+		p.results = append(p.results, skipped)
 	}
 	return nil
 }
 
-func (p *lintPlan) run(group clickytask.TypedGroup[*linters.LinterResult], opts Options) ([]*linters.LinterResult, error) {
-	var lintTasks []clickytask.TypedTask[*linters.LinterResult]
-	for _, job := range p.jobs {
-		lintTasks = append(lintTasks, group.Add(job.inv.linter.Name(), func(ctx commonsContext.Context, t *clickytask.Task) (*linters.LinterResult, error) {
-			runCtx := mergeContexts(ctx, job.parent)
-			result := linters.RunLinterWithTask(runCtx, t, job.inv.linter, job.opts)
-			result.WorkDir = job.inv.projectRoot
-			if job.inv.configDir != "" {
-				linters.FilterViolationsByUserScope([]*linters.LinterResult{result}, job.inv.projectRoot, configScopes(job.inv, nil))
-			}
-			p.progress.finished()
-			return result, nil
-		}))
+// start adds a job to the group; parent also cancels it.
+func (p *lintPlan) start(parent context.Context, group clickytask.TypedGroup[*linters.LinterResult], job *lintJob) clickytask.TypedTask[*linters.LinterResult] {
+	task := group.Add(job.inv.linter.Name(), func(ctx commonsContext.Context, t *clickytask.Task) (*linters.LinterResult, error) {
+		runCtx := mergeContexts(ctx, parent)
+		if p.dispatched {
+			return p.runReady(runCtx, t, job)
+		}
+		return p.lint(runCtx, t, job), nil
+	})
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tasks = append(p.tasks, task)
+	return task
+}
+
+func (p *lintPlan) lint(ctx context.Context, t *clickytask.Task, job *lintJob) *linters.LinterResult {
+	result := linters.RunLinterWithTask(ctx, t, job.inv.linter, job.opts)
+	result.WorkDir = job.inv.projectRoot
+	if job.inv.configDir != "" {
+		linters.FilterViolationsByUserScope([]*linters.LinterResult{result}, job.inv.projectRoot, configScopes(job.inv, nil))
+	}
+	p.progress.finished()
+	return result
+}
+
+// run returns the results of the jobs that ran here, even when dispatching the
+// others failed.
+func (p *lintPlan) run(ctx context.Context, group clickytask.TypedGroup[*linters.LinterResult], opts Options) ([]*linters.LinterResult, error) {
+	var dispatchErr error
+	if p.dispatched {
+		dispatchErr = p.dispatch(ctx, group, opts.Dispatcher)
+	} else {
+		for _, job := range p.jobs {
+			p.start(ctx, group, job)
+		}
 	}
 	allResults := p.results
-	if len(lintTasks) == 0 && len(allResults) == 0 && opts.Selection.Active() {
+	if len(p.jobs) == 0 && len(allResults) == 0 && opts.Selection.Active() {
 		logger.Infof("Change selection: no applicable lint work")
 	}
 	// Wait for the entire group (handles dynamically queued tasks and the
@@ -312,14 +380,17 @@ func (p *lintPlan) run(group clickytask.TypedGroup[*linters.LinterResult], opts 
 	if err := p.progress.done(); err != nil {
 		return nil, err
 	}
-	for _, task := range lintTasks {
+	for _, task := range p.tasks {
 		result, err := task.GetResult()
-		if err != nil {
+		if err != nil && dispatchErr == nil {
 			return nil, err
 		}
 		if result != nil {
 			allResults = append(allResults, result)
 		}
+	}
+	if p.dispatched {
+		allResults = p.withoutRepeatedSkips(allResults)
 	}
 
 	scopeFiles := opts.Files
@@ -329,7 +400,7 @@ func (p *lintPlan) run(group clickytask.TypedGroup[*linters.LinterResult], opts 
 	if err := applyPostLintFilters(allResults, opts.WorkDir, scopeFiles); err != nil {
 		return nil, err
 	}
-	return allResults, nil
+	return allResults, dispatchErr
 }
 
 // applyPostLintFilters runs the three post-filters every caller of Execute
@@ -574,7 +645,7 @@ func dryRunGroup(opts Options) error {
 			scheduledRoots = append(scheduledRoots, inv.projectRoot)
 		}
 	}
-	return nil
+	return opts.preview(registry, requestedLinters, explicit)
 }
 
 // mergeContexts derives a child context that is cancelled when either parent

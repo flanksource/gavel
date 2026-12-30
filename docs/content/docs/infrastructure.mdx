@@ -121,14 +121,14 @@ remote: gavel-result {"kind":"deploy","ref":"refs/heads/x","sha":"…","status":
 
 A runner is a named place where work runs instead of on your machine. It is declared under `remote.runners` and serves two uses:
 
-- **Test and lint offload.** Rules in the [`remote` section of `.gavel.yaml`](/docs/configuration-reference#remote) pick frameworks and linters, optionally only when changed files match `paths` or a CEL `when` holds, and send them to a named runner. Everything no rule claims still runs locally, at the same time.
+- **Test and lint offload.** Rules in the [`remote` section of `.gavel.yaml`](/docs/configuration-reference#remote) pick frameworks and linters, optionally only when changed files match `paths` or a CEL `when` holds, and send them to a named runner. Everything no rule claims still runs locally, at the same time, unless [`remote.router` spreads it over several machines](#spread-a-run-over-several-machines).
 - **Fixture steps.** A step, or a whole fixture, sets `runsOn: <runner>` to run on it. See [fixture runsOn](/docs/fixture-step-reference#run-steps-on-a-remote-runner).
 
 Each runner sets exactly one kind:
 
 | Kind | What it is | Test and lint offload | Fixture steps (`runsOn`) | Transport | Workspace sync | Lifecycle |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ssh` | A host running `gavel ssh serve`, installed by `gavel remote add` | Yes | Yes | gavel ssh sessions to the server | git, through the gavel server, into a worktree per origin and branch, and one per offload job | A service you manage with `add`, `update`, `rm` and `gavel ssh install` |
+| `ssh` | A host running `gavel ssh serve`, installed by `gavel remote add` | Yes | Yes | gavel ssh sessions to the server | git, through the gavel server, into a worktree per origin and branch, and reused worktrees for offload jobs | A service you manage with `add`, `update`, `rm` and `gavel ssh install` |
 | `https` | A gavel push endpoint | Yes | No: the push itself is the run | git push over https | None | None |
 | `docker` | A container gavel starts | Yes | Yes | `docker exec` | rsync when both sides have it, else git, into a workspace per origin and branch under `<workdir>` | `start`, `stop`, `update` |
 | `podman` | A container gavel starts, with `binary: podman` | Yes | Yes | `podman exec` | rsync when both sides have it, else git, into a workspace per origin and branch under `<workdir>` | `start`, `stop`, `update` |
@@ -200,7 +200,7 @@ remote:
 - `kubernetes` takes `connection` (a `connection://` reference) or `context` (a context of the local kubeconfig; both empty use its current context), `namespace`, `image`, `serviceAccount`, `resources`, `nodeSelector` and `tools`.
 - `kubernetes.tools` ships prebuilt binaries from other images into the pod, so fixture steps that `runsOn` the runner call them by name without uploading a local build. Each tool has a `name` (the file name on `PATH`: lowercase letters, digits and `-`, at most 58 characters, unique), an `image` and the absolute `path` of the file inside that image. The pod gets one init container per tool, `tool-<name>`, which runs `cp <path> /opt/gavel/tools/<name>` into an `emptyDir` the runner container mounts, so the tool image needs `cp` and the binary must run in the runner image (a static build does). Every command gavel runs in the pod — `remote exec`/`shell`, offload jobs and fixture workers with their steps — starts with `/opt/gavel/tools` leading `PATH`. Tools are part of the runner's spec hash: changing them makes `gavel remote update` (or `start --recreate`) recreate the pod. On the command line, pass `--tool name=image#/path/in/image` (repeatable; `#` separates the path because image references contain `:`) to `gavel remote add` or `edit`; it replaces the runner's tools.
 - `workdir` and `sync` (docker, podman and kubernetes only) are shared by those kinds. `workdir` is an absolute path and defaults to `/workspace`, and holds the runner's [workspaces](#workspaces). ssh workspaces are managed by the server, so `workdir` is rejected on ssh, and so are `sync.mode: rsync` and `sync.exclude`: an ssh runner receives a git snapshot, which already honours `.gitignore`. https runners reject both.
-- `gavel remote sync`, `exec` and `shell` and `gavel fixtures` steps share the stable workspace of the checkout's origin and branch, so an `exec` sees what the `sync` before it left. Each `gavel test`/`gavel lint` offload job gets a worktree of its own, removed when it ends, so concurrent jobs never share a checkout; on the rsync syncer, which has no worktrees, a runner runs one offload job at a time in the stable workspace. See [Workspaces](#workspaces).
+- `gavel remote sync`, `exec` and `shell` and `gavel fixtures` steps share the stable workspace of the checkout's origin and branch, so an `exec` sees what the `sync` before it left. Each `gavel test`/`gavel lint` offload job leases a worktree that is its alone until it ends and is then reused, so concurrent jobs never share a checkout; on the rsync syncer, which has no worktrees, a runner runs one offload job at a time in the stable workspace. See [Workspaces](#workspaces).
 - A job's live UI is served on a local `http://127.0.0.1:<port>` URL that relays to the runner, so the runner's UI port is never exposed.
 - Exactly one of `ssh`, `https`, `docker` or `kubernetes` is set per runner.
 
@@ -352,10 +352,10 @@ Each offloaded framework or linter becomes one job. The job carries only structu
 On an ssh, docker, podman or kubernetes runner, a job runs like this:
 
 1. Gavel resolves the runner. An ssh runner answers the version handshake; its gavel is the service's own. A docker, podman or kubernetes runner is probed for its tools and gets a gavel binary matching the client.
-2. It gives the job a workspace of its own. Gavel snapshots the working tree as a commit on top of `HEAD` (staged and unstaged edits, untracked files that are not ignored, and deletions; your index and working tree are not touched) and pushes it to `refs/gavel/offload/<id>-<sha>` in the shared bare repository of the checkout's origin on the runner: over git-receive-pack on an ssh runner, over `gavel __remote-rsh` into `<workdir>/repos/<owner>/<repo>.git` on the git syncer. It then adds a job worktree at that commit (`gavel __workspace job` on an ssh runner, `git worktree add` under `<workdir>/jobs/` otherwise) and deletes the ref. Offload refs never trigger the push pipeline. On the rsync syncer the job instead runs in the stable workspace, synced first, one job at a time. See [Workspaces](#workspaces).
+2. It gives the job a workspace of its own. Gavel snapshots the working tree as a commit on top of `HEAD` (staged and unstaged edits, untracked files that are not ignored, and deletions; your index and working tree are not touched) and pushes it to `refs/gavel/offload/<id>-<sha>` in the shared bare repository of the checkout's origin on the runner: over git-receive-pack on an ssh runner, over `gavel __remote-rsh` into `<workdir>/repos/<owner>/<repo>.git` on the git syncer. It then leases a pooled worktree and checks that commit out into it (`gavel __workspace lease`, under the server's work root on an ssh runner and under `<workdir>/jobs/` otherwise) and deletes the ref. Offload refs never trigger the push pipeline. On the rsync syncer the job instead runs in the stable workspace, synced first, one job at a time. See [Workspaces](#workspaces).
 3. It runs `gavel __run-job --stdio` in the synced directory over the runner's exec: for an ssh runner that is the `gavel-exec` session, which runs only allowlisted gavel subcommands. The job, including its environment, goes to the command's stdin, so no value lands in a commit or on a command line. The runner runs `gavel test` (or `gavel lint`) with `--no-remote`, so it never offloads again.
-4. The command answers with newline-delimited JSON events on stdout: `ui` once the runner's test UI is up, then `result` or `error`. Each job carries the client's protocol (currently 3), and a runner refuses a job from a different one. The runner's log streams into the `remote:<runner> (go test)` task, or to stderr prefixed `[<runner>]` with `--no-progress`. Gavel logs the runner's UI as `Remote UI (<runner>): <url>?token=<token>` and follows it for live progress until the result arrives, reaching its port through `gavel __dial`, relayed over the same exec.
-5. The `result` event carries the result as a zstd-compressed snapshot. Gavel saves it as a local run labelled `remote-<runner>` (listed by `gavel ui serve` and run history), then sends a shutdown command on stdin: the runner stops its `gavel test`/`gavel lint`, which closes the remote UI. The client removes the job's worktree (`gavel __workspace release <repo> <id>` on an ssh runner) when the job ends, whatever its outcome.
+4. The command answers with newline-delimited JSON events on stdout: `ui` once the runner's test UI is up, then `result` or `error`. Each job carries the client's protocol (currently 4), and a runner refuses a job from a different one. The runner's log streams into the `remote:<runner> (go test)` task, or to stderr prefixed `[<runner>]` with `--no-progress`. Gavel logs the runner's UI as `Remote UI (<runner>): <url>?token=<token>` and follows it for live progress until the result arrives, reaching its port through `gavel __dial`, relayed over the same exec.
+5. The `result` event carries the result as a zstd-compressed snapshot. Gavel saves it as a local run labelled `remote-<runner>` (listed by `gavel ui serve` and run history), then sends a shutdown command on stdin: the runner stops its `gavel test`/`gavel lint`, which closes the remote UI. The client ends its lease when the job ends, whatever its outcome, which frees the worktree for the next job.
 6. The runner's tests appear under a `remote:<runner>` node, and its lint results beside the local ones. They count toward the exit code, the summary, `--format` outputs, `.gavel/last.json` and the local `--ui` as if they had run locally.
 
 On an https runner the push is the run. Gavel pushes the snapshot with a job commit on top that holds the job, listing only the names of its environment variables. The values travel as one push option, `gavel.env=<compact one-line JSON>`, never inside the commit. The push announces the run with a `gavel-run` line, and Gavel reads the result from the run API it names. The results merge under `remote:<runner>` the same way.
@@ -371,9 +371,9 @@ Flags on `gavel test` and `gavel lint`:
 | Flag | Description |
 |------|-------------|
 | `--no-remote` | Run everything locally and ignore `remote` rules. |
-| `--remote <runner>` | Send every selected framework and linter to this runner, whatever the rules say. |
+| `--remote=<runner>` | Send every selected framework and linter to this runner, whatever the rules say. A bare `--remote` uses the only configured runner. |
 
-A runner that cannot be reached, rejects its host key, reports an error, or exits non-zero without a failing result fails the run with the runner's name; nothing falls back to running locally. Options that write local files or outputs cannot be offloaded and fail fast: `--uir-export` for tests, and `--fix`, `--ai-fix` and `--yes` for lint. Pass `--no-remote` for those runs. A path outside the git root fails the same way. A push server started with an authorizer (hosted mode) refuses `gavel-exec`, so it cannot be an ssh runner, since it never runs pushed code.
+For work that a rule or `--remote` sends to one runner, a runner that cannot be reached, rejects its host key, reports an error, or exits non-zero without a failing result fails the run with the runner's name; nothing falls back to running locally. Work that [`remote.router` places](#spread-a-run-over-several-machines) moves elsewhere when a runner is lost. Options that write local files or outputs cannot be offloaded and fail fast: `--uir-export` for tests, and `--fix`, `--ai-fix` and `--yes` for lint. Pass `--no-remote` for those runs. A path outside the git root fails the same way. A push server started with an authorizer (hosted mode) refuses `gavel-exec`, so it cannot be an ssh runner, since it never runs pushed code.
 
 ### Workspaces
 
@@ -382,7 +382,7 @@ A runner keeps the code it runs in workspaces, keyed by the client's git origin 
 ```
 <repos>/<owner>/<repo>.git                       one shared bare repository per origin
 <work>/workspaces/<owner>/<repo>/<name>/src      stable workspace, one per origin and branch
-<work>/jobs/<owner>/<repo>/<job-id>/src          one per offload job, removed when the job ends
+<work>/jobs/<owner>/<repo>/pool-<n>/src          leased to one offload job at a time, reused by the next
 ```
 
 On an ssh runner `<repos>` is the server's `--repo-dir` and `<work>` its work root, `~/.gavel/work`; on a docker, podman or kubernetes runner both are its `workdir` (the repositories under `<workdir>/repos`). A repository without an owner sits under `_` in `workspaces` and `jobs` (`workspaces/_/<repo>/<name>`), so it never collides with an `<owner>/<repo>`.
@@ -390,8 +390,8 @@ On an ssh runner `<repos>` is the server's `--repo-dir` and `<work>` its work ro
 - **The origin names the repository.** `<owner>/<repo>` comes from the checkout's `origin` remote (https, `ssh://` or `user@host:` form). Without an `origin` it is the runner url's path, else the checkout's directory name. Every client of the same repository pushes into one bare repository, so later pushes send only the objects it lacks. The repository path is lowercased (`Acme/App` and `acme/app` are one repository, as on GitHub); a runner refuses an uppercase one.
 - **The branch names the workspace.** The name is the branch, lowercased with other characters turned into `-`, then `-` and 6 hex of the branch's sha256: `feat/x` becomes `feat-x-79b4cc`. On a detached `HEAD` it is `detached`, one per origin: a sync and the `exec` after it meet across commits, and every detached checkout shares one workspace instead of leaving one per commit. `--workspace <name>` on `gavel remote sync`, `exec` and `shell` uses another one; a name is lowercase letters, digits, `.`, `_` and `-`, up to 100 characters. Two clones on the same branch share their workspace.
 - **Stable workspaces last.** `gavel remote sync`, `exec` and `shell` and fixture `runsOn` steps all use the stable workspace, a git worktree of the shared repository. A sync checks the snapshot out with `checkout -f` and `clean -fdq`, so untracked files go and ignored build caches and outputs stay. `gavel remote sync builder` followed by `gavel remote exec builder -- gavel __remote-glob . go.mod` therefore sees the synced tree. A sync does not wait for a running `exec` or `shell`; it checks out under it. Concurrent syncs into one repository run one after another, and removing a workspace (`workspaces rm`, garbage collection) waits until no command runs in it. When a sync's snapshot has the same tree as the last one the same process synced into the workspace, the push and checkout are skipped; `sync.up` extra paths are still uploaded.
-- **Offload jobs get worktrees of their own.** Each `gavel test`/`gavel lint` job pushes its snapshot and runs in a `git worktree add --detach` of it under `jobs/`, so jobs run side by side on shared objects; the worktree is removed when the job ends. A failure to remove it is a warning on the job's output, not a failed run: the result is kept and garbage collection removes the worktree later. On the rsync syncer there are no worktrees: the stable workspace is a plain directory, and a runner runs one offload job at a time in it, synced first.
-- **Garbage collection.** An ssh runner's server removes job worktrees left behind after 48 hours and stable workspaces unused for 14 days, never one a running `gavel-exec` command holds. A docker, podman or kubernetes runner removes job worktrees not modified for 48 hours at the start of each offload job and runs `git worktree prune`; a failed sweep is logged as a warning. Its git syncer changes a bare repository's worktrees one process at a time (`flock` on `<repo>.git.gavel-lock`, or a `<repo>.git.gavel-lock.d` lock directory where `flock` is missing, waiting up to 5 minutes), removes an `index.lock` older than 30 seconds that a killed git left behind, and deletes the offload ref even when the checkout fails.
+- **Offload jobs lease pooled worktrees.** Each job takes the lowest-numbered free worktree under `jobs/`, adding one when all are taken, so jobs run side by side on shared objects. The worktree stays on disk afterwards. The next lease checks its own snapshot out with `checkout -f` and `clean -fdq`, so git-ignored files such as `node_modules` and build outputs stay between runs, across branches and between everyone who uses the runner for that repository. A run can therefore pass on the runner because of a file an earlier run left there, which can hide a missing build step. On the rsync syncer there are no worktrees: the stable workspace is a plain directory, and a runner runs one offload job at a time in it, synced first.
+- **Garbage collection.** An ssh runner's server removes stable workspaces and pooled worktrees unused for 14 days, never one that a lease or a running `gavel-exec` command holds. A docker, podman or kubernetes runner on the git syncer does the same before an offload job takes its worktree; a failed sweep is logged as a warning. Its git syncer changes a bare repository's worktrees one process at a time with `flock`, which the image must provide, waiting up to 5 minutes for the lock. It also removes an `index.lock` older than 30 seconds that a killed git left behind, and deletes the offload ref even when the checkout fails.
 
 ```bash
 gavel remote sync builder
@@ -501,6 +501,106 @@ For Docker and Podman runners, Gavel obtains a binary for the runner's platform,
 - A docker or podman runner cannot carry an environment value that holds a newline.
 
 See [fixture runsOn](/docs/fixture-step-reference#run-steps-on-a-remote-runner) for how steps choose a runner.
+
+## Spread a run over several machines
+
+With `remote.router`, `gavel test` and `gavel lint` split a run into shards of test packages and linters, and send each shard to the machine expected to finish it first. This machine is always one of the candidates. Results from runners appear under `remote:<runner>` and count toward the same exit code and report as local ones.
+
+Set up each runner with `gavel remote add`, then name them in the repository's `.gavel.yaml`:
+
+```bash
+gavel remote add builder me@builder.lan
+gavel remote add mac-builder me@mac-builder.lan
+```
+
+```yaml
+# <repo>/.gavel.yaml
+remote:
+  router:
+    runners: [builder, mac-builder]
+```
+
+Only runners listed in `remote.router.runners`, named by a rule or named with `--remote` are used. The pool takes ssh runners and docker, podman and kubernetes runners that sync with git. It refuses the others:
+
+- An `https` runner reports no load, and each push to it is a whole run.
+- A `proxy` runner queues work on its own service and reports no load.
+- A container or pod needs `sync.mode: git`. With `rsync`, which `auto` picks when both ends have it, every run on the runner shares one directory.
+
+A rule that names one runner alone can still send work to any of them.
+
+### How a machine is chosen
+
+For each shard Gavel weighs:
+
+- the time it takes to connect to the runner and sync the working tree;
+- the slots free on each machine;
+- how long the same package or linter took on that machine before.
+
+A runner gets work only when it is expected to finish at least `minGain` (default `5s`) sooner than this machine. Gavel keeps the timings for each project under `route/` in its cache directory, shared by the project's worktrees. The first run has no timings and works from rough estimates.
+
+Load is measured in [slots](/docs/configuration-reference#machine-wide-slots), read on each machine from its own user's `~/.gavel.yaml`. Without a `slots` limit, the CPU count is the limit, and only Gavel processes that hold slots count against it. Enable [`slots.adaptive`](/docs/configuration-reference#adaptive-slots) to have admission follow the machine's real load.
+
+### Keep work on particular machines
+
+[`remote.rules`](/docs/configuration-reference#remote) are tried before the router, and the first matching rule wins for each framework and linter. `runner` names one machine and `runners` a set to choose from; a rule cannot have both. `local` means this machine.
+
+```yaml
+remote:
+  router:
+    runners: [builder, mac-builder]
+  rules:
+    - name: browser-tests-here
+      runner: local
+      frameworks: [playwright]
+    - name: go-lint
+      runners: [builder, mac-builder]
+      linters: [golangci-lint]
+```
+
+- Rules accumulate across config files, so rules in `~/.gavel.yaml` come before the repository's.
+- `paths` matches the files changed or selected for the run, not where a test lives.
+- A rule that gives work to one runner alone sends it there as one whole job, not as shards. If that runner fails, the run fails.
+- Spreading a rule's `runners` needs a router with a non-empty pool. Without one, or when `router.when` is false, the rule's first entry takes all of its work.
+- `--remote=<runner>` sends every selected framework and linter to that runner. `--no-remote` turns off both rules and the router.
+
+### When a runner is lost
+
+A runner that cannot be reached, cannot be synced or goes away during a run takes no more work. Gavel warns and places its unfinished work again, and the run still passes if that work passes. A package or linter lost twice runs on this machine when its rule allows it. This also covers a runner that rejects your key or runs an old protocol, so read the warnings. Work that a rule pins to runners which are all lost fails the run.
+
+Failing tests and lint violations are results and are never retried. A linter that a runner does not have runs on another candidate.
+
+### See the placement first
+
+```bash
+gavel test --dry-run
+gavel lint --dry-run
+```
+
+With `remote.router` set, a dry run also prints where each routed package and linter would go, its estimated time and the reason. Nothing is synced or run. An ssh runner is asked for its free slots, and one that cannot be reached is listed as left out. A container runner is not started, and counts as one free slot. Work that a rule gives one runner alone is not listed, and `gavel lint --failed --dry-run` prints no placement.
+
+### What stays on this machine
+
+The router never moves these:
+
+- fixtures, hooks and reruns started from the UI;
+- test runs with `--uir-export`, which needs their coverage, with `--test-timeout`, and `gavel test --failed`;
+- tests in a run limited to single test files;
+- [test matrix and partition cells](/docs/test-execution#test-matrixes-and-partitions);
+- lint with `--fix` or `--ai-fix`, and linters that run inside the Gavel process;
+- lint with `--exclude`, `--ignore`, `--generated`, `--schema`, `--remote-schemas` or `--no-lint-cache`, which a runner is not told of. The same settings in `.gavel.yaml` are fine, as the runner reads that file too;
+- a run given a path outside the repository, or changed files or arguments with a comma in them;
+- test directories and lint project roots that belong to another git repository, and every run outside a git repository;
+- a Go package whose own files, tests included, differ on the runner's operating system or architecture. Its dependencies are not compared. A rule that pins the package overrides this check.
+
+A rule that gives work to one runner alone, and `--remote`, still send it there. See the flags above for the options that such a run refuses.
+
+`gavel lint --failed` is narrowed to the failing linters and files first, and those can be routed.
+
+### Prepare the runners
+
+Update runners before clients, with `gavel remote update <runner>`. A new client refuses a runner too old to lease worktrees, also for work a rule sends there, and names that command. For routed work the message is a warning and the runner is left out. Older clients of the same protocol keep working with an updated runner.
+
+A container runner that syncs with git needs `flock` in its image. Runner worktrees are reused and keep git-ignored files between runs; see [Workspaces](#workspaces).
 
 ## Install the SSH command
 

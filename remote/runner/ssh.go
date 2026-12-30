@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/remote"
@@ -18,8 +19,12 @@ import (
 // nothing is provisioned (gavel remote add/update does that).
 const sshGavel = "gavel"
 
+// execStopGrace is how long a runner has to end a cancelled command on a
+// connection other commands share. One that does not is taken to be gone.
+const execStopGrace = 5 * time.Second
+
 // sshDriver drives a `gavel ssh serve` runner. Each call dials its own
-// connection: the driver holds none between calls.
+// connection, unless the driver holds one (connect).
 type sshDriver struct {
 	name          string
 	cfg           verify.SSHRunner
@@ -27,6 +32,9 @@ type sshDriver struct {
 	// host is the ssh host; repo the url's repository path, "" when it has
 	// none: the repository of a checkout without a git origin.
 	host, repo string
+	// conn, when set, carries every call. It is never dialed again: once it
+	// breaks, every call fails.
+	conn *ssh.Client
 }
 
 func newSSH(name string, cfg verify.SSHRunner, clientVersion string) (*sshDriver, error) {
@@ -77,13 +85,18 @@ func (d *sshDriver) Capabilities(ctx context.Context) (Capabilities, error) {
 // differs from this client's; another gavel version of the same protocol
 // only warns, as a dev build differs from the runner's on every rebuild.
 func (d *sshDriver) handshake(ctx context.Context) (remote.RunnerInfo, error) {
-	info, err := remote.Handshake(ctx, verify.RemoteRunner{SSH: &d.cfg})
+	client, hangUp, err := d.client(ctx)
 	if err != nil {
-		return remote.RunnerInfo{}, fmt.Errorf("remote runner %s: %w", d.name, err)
+		return remote.RunnerInfo{}, err
+	}
+	defer hangUp()
+	info, err := remote.ClientHandshake(client)
+	if err != nil {
+		return remote.RunnerInfo{}, gone(fmt.Errorf("remote runner %s: %w", d.name, err))
 	}
 	if info.Protocol != job.ProtocolVersion {
-		return remote.RunnerInfo{}, fmt.Errorf("remote runner %s runs gavel %s (protocol %d), this is %s (protocol %d): run gavel remote update %s",
-			d.name, info.Version, info.Protocol, d.clientVersion, job.ProtocolVersion, d.name)
+		return remote.RunnerInfo{}, gone(fmt.Errorf("remote runner %s runs gavel %s (protocol %d), this is %s (protocol %d): run gavel remote update %s",
+			d.name, info.Version, info.Protocol, d.clientVersion, job.ProtocolVersion, d.name))
 	}
 	if info.Version != d.clientVersion {
 		logger.Warnf("remote runner %s runs gavel %s, this is %s (both protocol %d); to match, run: gavel remote update %s",
@@ -94,10 +107,63 @@ func (d *sshDriver) handshake(ctx context.Context) (remote.RunnerInfo, error) {
 
 func (d *sshDriver) dial(ctx context.Context) (*ssh.Client, error) {
 	client, err := remote.DialRunner(ctx, d.cfg)
-	if err != nil {
-		return nil, fmt.Errorf("remote runner %s: %w", d.name, err)
+	if err == nil {
+		return client, nil
 	}
-	return client, nil
+	err = fmt.Errorf("remote runner %s: %w", d.name, err)
+	var unreachable *remote.ConnectError
+	if errors.As(err, &unreachable) {
+		return nil, gone(err)
+	}
+	return nil, err
+}
+
+// connect is this driver on one connection of its own, which the caller closes.
+func (d *sshDriver) connect(ctx context.Context) (*sshDriver, error) {
+	conn, err := d.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	connected := *d
+	connected.conn = conn
+	return &connected, nil
+}
+
+// client is the connection to make a call on, until release: the driver's own,
+// closed only if the call outlasts ctx by execStopGrace, else a fresh one,
+// closed as soon as ctx ends.
+func (d *sshDriver) client(ctx context.Context) (client *ssh.Client, release func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("remote runner %s: %w", d.name, context.Cause(ctx))
+	}
+	if d.conn != nil {
+		return d.conn, closeAfter(ctx, d.conn, execStopGrace), nil
+	}
+	if client, err = d.dial(ctx); err != nil {
+		return nil, nil, err
+	}
+	stop := closeAfter(ctx, client, 0)
+	return client, func() {
+		stop()
+		_ = client.Close()
+	}, nil
+}
+
+// closeAfter closes client once ctx has been over for grace, unless stop is
+// called first.
+func closeAfter(ctx context.Context, client *ssh.Client, grace time.Duration) (stop func()) {
+	stopped := make(chan struct{})
+	unwatch := context.AfterFunc(ctx, func() {
+		select {
+		case <-stopped:
+		case <-time.After(grace):
+			_ = client.Close()
+		}
+	})
+	return func() {
+		unwatch()
+		close(stopped)
+	}
 }
 
 // Exec runs one of the runner's allowlisted gavel subcommands through a
@@ -110,22 +176,28 @@ func (d *sshDriver) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, e
 	if err := header.Validate(); err != nil {
 		return 0, fmt.Errorf("ssh runner %s: %w", d.name, err)
 	}
-	client, err := d.dial(ctx)
+	client, release, err := d.client(ctx)
 	if err != nil {
 		return 0, err
 	}
-	defer client.Close()
-	stop := context.AfterFunc(ctx, func() { client.Close() })
-	defer stop()
-	return d.runSession(client, header, req)
+	defer release()
+	code, err := d.runSession(ctx, client, header, req)
+	if err != nil && ctx.Err() != nil {
+		return 0, fmt.Errorf("ssh runner %s: %s: %w", d.name, remote.ExecCommand, context.Cause(ctx))
+	}
+	return code, err
 }
 
-func (d *sshDriver) runSession(client *ssh.Client, header remote.ExecRequest, req runnerapi.ExecRequest) (int, error) {
+// runSession runs one session on client. A ctx that ends closes the session,
+// which ends its command's stdin: the server stops a command itself only once
+// the whole connection is gone.
+func (d *sshDriver) runSession(ctx context.Context, client *ssh.Client, header remote.ExecRequest, req runnerapi.ExecRequest) (int, error) {
 	session, err := client.NewSession()
 	if err != nil {
 		return 0, fmt.Errorf("ssh runner %s: open session: %w", d.name, err)
 	}
 	defer session.Close()
+	defer context.AfterFunc(ctx, func() { _ = session.Close() })()
 	stdin, err := session.StdinPipe()
 	if err != nil {
 		return 0, err

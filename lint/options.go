@@ -20,6 +20,7 @@ import (
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/workspace"
 )
 
@@ -89,6 +90,11 @@ type Options struct {
 	RemoteSchemas bool                 `flag:"remote-schemas" json:"remote-schemas,omitempty" yaml:"remote-schemas,omitempty" help:"Allow HTTP(S) schemas and references declared by input files"`
 	// RemoteLinters run on a remote runner for this run; the local run drops them.
 	RemoteLinters []string `flag:"-" json:"-" yaml:"-"`
+	// Dispatcher places the linters on this machine and others; the results are
+	// only those of the linters that ran here. It needs Dirs.GitRoot. In-process
+	// and fixing linters, and those of another repository, run here without it.
+	// Here linters run one at a time, so this machine has room for one shard.
+	Dispatcher router.Dispatcher `flag:"-" json:"-" yaml:"-"`
 }
 
 func (o Options) Pretty() api.Text {

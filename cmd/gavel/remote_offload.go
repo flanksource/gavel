@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/clicky"
@@ -15,7 +17,9 @@ import (
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/remote/runner"
+	"github.com/flanksource/gavel/runstatus"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
@@ -40,6 +44,12 @@ type remoteOffload struct {
 	runners  runner.JobResolver
 	pokes    chan struct{}
 	finished chan struct{}
+	// router places the work with more than one place to run; nil when there is none.
+	router *offloadRouter
+	// takeSnapshot is the working tree's snapshot commit, taken when first needed.
+	takeSnapshot sharedCall[remote.WorkingTreeSnapshot]
+	// connect opens a runner's session (runner.Connect).
+	connect func(ctx context.Context, name string) (runnerSession, error)
 }
 
 // remoteJob is one job a runner runs (runner.RunJob): its frameworks or its
@@ -49,6 +59,10 @@ type remoteJob struct {
 	job    job.Job
 	task   clickytask.TypedTask[remoteJobResult]
 	view   testui.RemoteRunRef
+	// session, name and part are set for a routed shard: the session it runs
+	// in, its task's name, and its key among the runner's live tests.
+	session    runnerSession
+	name, part string
 }
 
 type remoteJobResult struct {
@@ -71,6 +85,10 @@ type offloadRequest struct {
 	LintJob    job.Job
 	// Failed is the --failed tests by framework, nil without --failed.
 	Failed map[parsers.Framework][]parsers.Test
+	// The rest is for the router. LocalTests and LocalLint are why it must
+	// leave tests or linters on this machine, "" when it need not.
+	WorkDir, Cache        string
+	LocalTests, LocalLint string
 }
 
 // allowBareRemote lets --remote go without a value, which picks the only
@@ -83,22 +101,33 @@ func allowBareRemote(cmd *cobra.Command) {
 }
 
 func offloadConfigured(noRemote bool, force string, cfg verify.RemoteConfig) bool {
-	return !noRemote && (force != "" || len(cfg.Rules) > 0)
+	return !noRemote && (force != "" || len(cfg.Rules) > 0 || cfg.Router != nil)
 }
 
-// planOffload assigns the request's frameworks and linters to runners, one
-// test job and one lint job at most per runner. It returns nil when no rule
-// assigns anything. Under --failed a test job whose frameworks have no
-// failures is not started, though its frameworks still leave the local share.
+// planOffload assigns what a rule or --remote gives one runner alone to it, one
+// test job and one lint job at most per runner, and has the router place what
+// may run in several places. It returns nil when everything runs here. Under
+// --failed a test job whose frameworks have no failures is not started, though
+// its frameworks still leave the local share.
 func planOffload(req offloadRequest) (*remoteOffload, error) {
-	assignments, err := remote.Plan(req.Config, remote.PlanInput{
+	placements, err := remote.Place(req.Config, remote.PlanInput{
 		Frameworks: req.Frameworks, Linters: req.Linters, Changed: req.Changed,
 		Env: environment(), CI: os.Getenv("CI") != "", Force: req.Force,
 	})
-	if err != nil || len(assignments) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	o := &remoteOffload{gitRoot: req.GitRoot, stateRoot: req.StateRoot, pokes: make(chan struct{}, 1), finished: make(chan struct{})}
+	o.connect = func(ctx context.Context, name string) (runnerSession, error) {
+		return runner.Connect(ctx, o.runners, name)
+	}
+	assignments := remote.Assignments(req.Config, placements)
+	if o.router, err = newOffloadRouter(o, req, req.keptLocal(placements)); err != nil {
+		return nil, err
+	}
+	if len(assignments) == 0 && o.router == nil {
+		return nil, nil
+	}
 	for _, a := range assignments {
 		o.frameworks = append(o.frameworks, a.Frameworks...)
 		o.linters = append(o.linters, a.Linters...)
@@ -128,6 +157,67 @@ func planOffload(req offloadRequest) (*remoteOffload, error) {
 	o.localFrameworks = subtractNames(req.Frameworks, o.frameworks)
 	o.localLinters = subtractNames(req.Linters, o.linters)
 	return o, nil
+}
+
+// keptLocal leaves the router no choice for work it must keep on this machine.
+func (req offloadRequest) keptLocal(placements []remote.Placement) []remote.Placement {
+	kept := slices.Clone(placements)
+	lintJob := req.LintJob
+	lintJob.ChangedFiles = req.Changed
+	for kind, reason := range map[string]string{
+		job.KindTest: cmp.Or(req.LocalTests, req.unsendable(routedTestJob(req.TestJob))),
+		job.KindLint: cmp.Or(req.LocalLint, req.unsendable(lintJob)),
+	} {
+		ofKind := slices.DeleteFunc(slices.Clone(placements), func(p remote.Placement) bool { return p.Kind != kind })
+		if reason == "" || !routes(ofKind) {
+			continue
+		}
+		logger.Infof("remote.router keeps every %s on this machine: %s", kind, reason)
+		for i := range kept {
+			if kept[i].Kind == kind && len(kept[i].Candidates) > 1 {
+				kept[i].Candidates = []string{verify.LocalRunner}
+			}
+		}
+	}
+	return kept
+}
+
+// unsendable is why no shard of j could be sent, "" when one can.
+func (req offloadRequest) unsendable(j job.Job) string {
+	if req.GitRoot == "" {
+		return "there is no git work tree to snapshot"
+	}
+	if err := j.ValidateValues(); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// dispatcher is the local run's Dispatcher, nil without a router.
+func (o *remoteOffload) dispatcher() router.Dispatcher {
+	if o == nil || o.router == nil {
+		return nil
+	}
+	return o.router
+}
+
+// snapshot commits the working tree once, for every job and session.
+func (o *remoteOffload) snapshot(ctx context.Context) (remote.WorkingTreeSnapshot, error) {
+	return o.takeSnapshot.get(ctx, func() (remote.WorkingTreeSnapshot, error) { return remote.SnapshotCommit(ctx, o.gitRoot) })
+}
+
+// publishRoutes has the run's status show where the router places work.
+func (o *remoteOffload) publishRoutes(reporter *runstatus.Reporter) {
+	if o != nil && o.router != nil {
+		o.router.status = reporter
+	}
+}
+
+// close frees what the router holds on its runners, once nothing runs.
+func (o *remoteOffload) close() {
+	if o != nil && o.ctx != nil {
+		o.router.close()
+	}
 }
 
 func environment() map[string]string {
@@ -178,11 +268,17 @@ func (o *remoteOffload) start(ctx context.Context, ui *testui.Server) error {
 	if o.gitRoot == "" {
 		return errors.New("remote offload needs a git work tree to snapshot; run inside one or pass --no-remote")
 	}
-	snapshot, err := remote.SnapshotCommit(ctx, o.gitRoot)
-	if err != nil {
-		return fmt.Errorf("remote offload: %w", err)
-	}
 	o.ctx, o.ui = ctx, ui
+	// Taken before anything runs here, which could change files that shards sent
+	// later would then have. For the router alone a failure only matters if a
+	// runner is used: opening one reports it.
+	var snapshot remote.WorkingTreeSnapshot
+	if len(o.jobs) > 0 || o.router != nil {
+		var err error
+		if snapshot, err = o.snapshot(ctx); err != nil && len(o.jobs) > 0 {
+			return fmt.Errorf("remote offload: %w", err)
+		}
+	}
 	var groupOptions []clickytask.TaskGroupOption
 	if clicky.Flags.NoProgress {
 		groupOptions = append(groupOptions, clickytask.WithNoRender())
@@ -196,7 +292,7 @@ func (o *remoteOffload) start(ctx context.Context, ui *testui.Server) error {
 			groups[j.job.Kind] = group
 		}
 		j.task = group.Add(j.label(), func(_ commonsContext.Context, t *clickytask.Task) (remoteJobResult, error) {
-			return o.runJob(&jobProgress{job: j, task: t, group: group.Group})
+			return o.runJob(o.ctx, &jobProgress{job: j, task: t, group: group.Group})
 		}, clickytask.WithRetryConfig(clickytask.RetryConfig{Retryable: func(error) bool { return false }}))
 	}
 	go func() {
@@ -215,49 +311,57 @@ func remoteTaskGroupName(kind string) string {
 	return testui.TestTaskGroupName
 }
 
-// label names a job's task: remote:<runner> (go test).
+// label names a job's task: remote:<runner> (go test), or a shard's name.
 func (j *remoteJob) label() string {
+	if j.name != "" {
+		return j.name
+	}
 	return fmt.Sprintf("%s (%s)", remoteNodeName(j.runner), strings.Join(append(append([]string{}, j.job.Frameworks...), j.job.Linters...), ", "))
 }
 
 // mergeFinal waits for every job and folds its results into the local run's:
 // each test job's tree under a remote:<runner> node before the local tests,
 // lint results after the local ones. A runner that failed to run, reported
-// an error, or exited non-zero without a failing result fails the run.
+// an error, or exited non-zero without a failing result fails the run. Failing
+// results do so as local ones do, once the baseline has been applied to them.
 func (o *remoteOffload) mergeFinal(m offloadMerge) error {
 	if o == nil {
 		return nil
 	}
 	var errs []error
-	var tests []parsers.Test
+	var parts []remoteTests
+	var lint []*linters.LinterResult
 	for _, j := range o.jobs {
 		res, err := j.task.GetResult()
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if res.exitCode > 0 {
-			exitCode = 1
-		}
 		if j.job.Kind == job.KindTest {
-			tests = append(tests, remoteTestTree(j.runner, res.snapshot.Tests))
+			parts = append(parts, remoteTests{runner: j.runner, tests: res.snapshot.Tests})
 			continue
 		}
-		lint := res.snapshot.Lint
-		if m.Baseline != "" {
-			if err := filterRemoteBaseline(lint, m.Baseline); err != nil {
-				errs = append(errs, err)
-			}
-		}
+		lint = append(lint, res.snapshot.Lint...)
+	}
+	routed, routedLint, err := o.router.finish()
+	errs = append(errs, err)
+	parts, lint = append(parts, routed...), append(lint, routedLint...)
+	if m.Baseline != "" && len(lint) > 0 {
+		errs = append(errs, filterRemoteBaseline(lint, m.Baseline))
+	}
+	if len(lint) > 0 {
 		*m.Lint = append(*m.Lint, lint...)
 	}
-	if len(tests) > 0 {
+	if tests := remoteTestTrees(parts); len(tests) > 0 {
 		local, _ := (*m.Result).([]parsers.Test)
 		*m.Result = append(tests, local...)
 		// The runner's summary counts leaves, not the package and remote nodes.
 		*m.Summary = m.Summary.Add(parsers.Tests(collectLeaves(tests, func(parsers.Test) bool { return true })).Sum())
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return o.router.checkTests(m)
 }
 
 // offloadMerge is where mergeFinal folds remote results: Result and Summary
@@ -268,6 +372,8 @@ type offloadMerge struct {
 	Summary  *parsers.TestSummary
 	Lint     *[]*linters.LinterResult
 	Baseline string
+	// AllowEmpty accepts a test run in which nothing ran.
+	AllowEmpty bool
 }
 
 func filterRemoteBaseline(results []*linters.LinterResult, path string) error {

@@ -119,6 +119,8 @@ gavel test --diagnostics --test-timeout 5m ./pkg/integration
 
 `--diagnostics` (or `--ui`) records the run's process tree, CPU/RSS samples and stack dumps into its trace store, so a hang can be inspected after the run with `gavel ui serve`; `--process-facets` adds each process's open files, sockets, ports and environment. See [Traces, profiling and benchmarks](/docs/traces-profiling-benchmarks) before increasing a deadline.
 
+With `remote.router` configured, Gavel can also [spread test packages over several machines](/docs/infrastructure#spread-a-run-over-several-machines), sending each to where it is expected to finish first, this machine included. `gavel test --dry-run` prints the placement. Fixtures, `--uir-export`, `--failed`, test cells and some other work [stay on this machine](/docs/infrastructure#what-stays-on-this-machine).
+
 ## Test matrixes and partitions
 
 A repository can repeat its suite in several environments and split it into parts that run at the same time. Both go under `test` in `.gavel.yaml`:

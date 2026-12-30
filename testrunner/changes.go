@@ -89,14 +89,27 @@ func (o *TestOrchestrator) selectionToolchain(packages map[Framework][]string) (
 		}
 		goFrameworks = slices.DeleteFunc(goFrameworks, func(fw Framework) bool { return len(failed[fw]) == 0 })
 	}
-	if err := o.preparePackages(goFrameworks, packages); err != nil {
+	if o.dispatched {
+		// The rest are prepared by the shards that run them.
+		packages = firstPackage(goFrameworks, packages)
+	}
+	if err := o.preparePackages(o.Context, goFrameworks, packages); err != nil {
 		return toolchain, false, err
 	}
 	for _, framework := range goFrameworks {
 		if pkgs := packages[framework]; len(pkgs) > 0 {
-			env := o.prepared[preparedPackage{framework, pkgs[0]}]
+			env, _ := o.environment(framework, pkgs[0])
 			return changegraph.GoToolchain{Executable: env.Executable("go"), Env: env.Environ()}, true, nil
 		}
 	}
 	return toolchain, false, nil
+}
+
+func firstPackage(frameworks []Framework, packages map[Framework][]string) map[Framework][]string {
+	for _, framework := range frameworks {
+		if pkgs := packages[framework]; len(pkgs) > 0 {
+			return map[Framework][]string{framework: pkgs[:1]}
+		}
+	}
+	return nil
 }

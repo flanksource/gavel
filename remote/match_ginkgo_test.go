@@ -15,7 +15,12 @@ func remoteConfig(rules ...verify.RemoteRule) verify.RemoteConfig {
 	return verify.RemoteConfig{Runners: map[string]verify.RemoteRunner{"linux": linux, "mac": mac}, Rules: rules}
 }
 
-var _ = Describe("Plan", func() {
+func plan(cfg verify.RemoteConfig, in PlanInput) ([]Assignment, error) {
+	placements, err := Place(cfg, in)
+	return Assignments(cfg, placements), err
+}
+
+var _ = Describe("Assignments", func() {
 	input := PlanInput{
 		Frameworks: []string{"go", "vitest"},
 		Linters:    []string{"golangci-lint", "eslint"},
@@ -26,7 +31,7 @@ var _ = Describe("Plan", func() {
 
 	DescribeTable("assigns frameworks and linters to runners",
 		func(in PlanInput, rules []verify.RemoteRule, want []Assignment) {
-			got, err := Plan(remoteConfig(rules...), in)
+			got, err := plan(remoteConfig(rules...), in)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(want))
 		},
@@ -39,15 +44,24 @@ var _ = Describe("Plan", func() {
 		Entry("linter match", input,
 			[]verify.RemoteRule{{Runner: "mac", Linters: []string{"eslint", "ruff"}}},
 			[]Assignment{{Runner: "mac", Config: mac, Linters: []string{"eslint"}}}),
-		Entry("first matching rule wins, runners ordered by first rule", input,
+		Entry("first matching rule wins, runners ordered by their first work", input,
 			[]verify.RemoteRule{
 				{Runner: "mac", Frameworks: []string{"vitest"}},
 				{Runner: "linux", Frameworks: []string{"go", "vitest"}, Linters: []string{"golangci-lint"}},
 			},
 			[]Assignment{
-				{Runner: "mac", Config: mac, Frameworks: []string{"vitest"}},
 				{Runner: "linux", Config: linux, Frameworks: []string{"go"}, Linters: []string{"golangci-lint"}},
+				{Runner: "mac", Config: mac, Frameworks: []string{"vitest"}},
 			}),
+		Entry("a local rule keeps work here though a later rule lists it", input,
+			[]verify.RemoteRule{
+				{Runner: verify.LocalRunner, Frameworks: []string{"go"}},
+				{Runner: "linux", Frameworks: []string{"go", "vitest"}},
+			},
+			[]Assignment{{Runner: "linux", Config: linux, Frameworks: []string{"vitest"}}}),
+		Entry("without routing the first of several runners takes the work", input,
+			[]verify.RemoteRule{{Runners: []string{"mac", "linux"}, Linters: []string{"eslint"}}},
+			[]Assignment{{Runner: "mac", Config: mac, Linters: []string{"eslint"}}}),
 		Entry("paths match a changed file", input,
 			[]verify.RemoteRule{{Runner: "linux", Frameworks: []string{"go"}, Paths: []string{"pkg/**/*.go"}}},
 			[]Assignment{{Runner: "linux", Config: linux, Frameworks: []string{"go"}}}),
@@ -76,14 +90,14 @@ var _ = Describe("Plan", func() {
 	It("assigns everything to the only configured runner for a bare --remote", func() {
 		cfg := verify.RemoteConfig{Runners: map[string]verify.RemoteRunner{"mac": mac},
 			Rules: []verify.RemoteRule{{Runner: "mac", Frameworks: []string{"vitest"}}}}
-		got, err := Plan(cfg, PlanInput{Frameworks: []string{"go"}, Linters: []string{"eslint"}, Force: AnyRunner})
+		got, err := plan(cfg, PlanInput{Frameworks: []string{"go"}, Linters: []string{"eslint"}, Force: AnyRunner})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(Equal([]Assignment{{Runner: "mac", Config: mac, Frameworks: []string{"go"}, Linters: []string{"eslint"}}}))
 	})
 
 	DescribeTable("rejects plans that cannot be honoured",
 		func(cfg verify.RemoteConfig, in PlanInput, wantErr string) {
-			_, err := Plan(cfg, in)
+			_, err := plan(cfg, in)
 			Expect(err).To(MatchError(ContainSubstring(wantErr)))
 		},
 		Entry("unknown runner in a rule",
