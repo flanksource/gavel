@@ -116,6 +116,13 @@ func testNames(tests []parsers.Test) map[string][]string {
 var _ = Describe("Dispatched tests", func() {
 	var root, svc, ran string
 	BeforeEach(func() {
+		// Go's caches default to the home and cache directories replaced below, and
+		// the read-only files of a module cache would keep them from being removed.
+		for _, name := range []string{"GOMODCACHE", "GOCACHE"} {
+			dir, err := exec.Command("go", "env", name).Output()
+			Expect(err).NotTo(HaveOccurred())
+			GinkgoT().Setenv(name, strings.TrimSpace(string(dir)))
+		}
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
 		GinkgoT().Setenv("XDG_CACHE_HOME", GinkgoT().TempDir())
 		GinkgoT().Setenv("GOWORK", "off")

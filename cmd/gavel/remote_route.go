@@ -92,7 +92,7 @@ func newOffloadRouter(o *remoteOffload, req offloadRequest, placements []remote.
 			if err != nil {
 				return nil, err
 			}
-			r.runners[name] = &routedRunner{router: r, name: name, cfg: cfg, env: env}
+			r.runners[name] = &routedRunner{router: r, name: name, cfg: cfg, env: env, giveUp: make(chan struct{})}
 		}
 	}
 	return r, nil

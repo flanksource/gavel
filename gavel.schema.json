@@ -5717,7 +5717,7 @@
       "properties": {
         "env": {
           "additionalProperties": false,
-          "description": "Environment for every runner's offloaded jobs and fixture steps. Sent to the runner as one compact JSON git push option on the offload push. PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_SLOT_COUNT, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.",
+          "description": "Environment for every runner's offloaded jobs and fixture steps. Sent to the runner as one compact JSON git push option on the offload push. PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_SLOT_COUNT, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE, GAVEL_PREPARE_*, GAVEL_SERVE_* and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.",
           "properties": {
             "forward": {
               "description": "Client environment variables forwarded by name. A trailing '*' forwards every variable with that prefix; an exact name must be set on the client. Appended and deduped across layers.",
@@ -5890,7 +5890,7 @@
               },
               "env": {
                 "additionalProperties": false,
-                "description": "Environment for this runner's jobs and steps, added to remote.env; its set values win. Sent to the runner as one compact JSON git push option on the offload push. PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_SLOT_COUNT, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.",
+                "description": "Environment for this runner's jobs and steps, added to remote.env; its set values win. Sent to the runner as one compact JSON git push option on the offload push. PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_SLOT_COUNT, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE, GAVEL_PREPARE_*, GAVEL_SERVE_* and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.",
                 "properties": {
                   "forward": {
                     "description": "Client environment variables forwarded by name. A trailing '*' forwards every variable with that prefix; an exact name must be set on the client. Appended and deduped across layers.",

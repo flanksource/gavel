@@ -45,6 +45,14 @@ var _ = Describe("Remote router", func() {
 		Entry("a container left to pick rsync", "unset", "unset: set sync.mode: git"),
 	)
 
+	DescribeTable("lets no client name the runner's cache scope, lease or client", func(name string) {
+		Expect(ValidateRemoteEnvName(name)).To(MatchError(ContainSubstring("reserved by the runner")))
+	},
+		Entry(nil, "GAVEL_PREPARE_SCOPE"),
+		Entry(nil, "GAVEL_PREPARE_LEASE"),
+		Entry(nil, "GAVEL_SERVE_CLIENT"),
+	)
+
 	DescribeTable("refuses an invalid config layer", func(source, reason string) {
 		_, err := ParseGavelConfig("config.yaml", []byte(source))
 		Expect(err).To(MatchError(ContainSubstring(reason)))

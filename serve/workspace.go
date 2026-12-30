@@ -24,7 +24,9 @@ import (
 // where <repo-dir> is WorkspaceRepoDir(repo), always two segments.
 //
 // Its marker records the repository and its mtime the last use; its locks
-// (workspace_lock.go) live under <WorkRoot>/locks/.
+// (workspace_lock.go) live under <WorkRoot>/locks/. A pool worktree's directory
+// also holds the client it is leased to (clientMarker) and what the jobs of its
+// lease have prepared (prepare.LeaseDirName).
 const (
 	workspacesDir   = "workspaces"
 	jobsDir         = "jobs"
