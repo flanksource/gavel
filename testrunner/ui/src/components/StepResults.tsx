@@ -4,6 +4,9 @@ import {
   OutcomeIcon, TEST_OUTCOMES, TestDetailPanel, TestRunnerProvider, emptyTestFilters, formatRelativeTime, formatTestDuration, verificationAdapters,
   type TestOutcome, type TestRunnerContext,
 } from '@flanksource/clicky-ui/data';
+import { useDeferredDetail } from '../hooks/use-deferred-detail';
+import { stepFileUrl } from '../stepFiles';
+import type { Test } from '../types';
 import { recentStepOutcomes, shownOutcome, type RecentRuns, type StepOutcome, type UseRecentRuns } from '../stepHistory';
 import type { HostedTab } from './fixtureContext';
 
@@ -61,7 +64,6 @@ export function StepHistory({ step }: { step: unknown }) {
   );
 }
 
-const ADAPTERS = verificationAdapters();
 const WENT_WELL = new Set<TestOutcome>(['passed', 'skipped']);
 const ignore = () => {};
 
@@ -77,11 +79,15 @@ export function useStepResult(step: unknown): { latest: StepOutcome; opens: bool
 }
 
 export function StepResult({ latest }: { latest: StepOutcome }) {
-  const { node, run, outcome } = latest;
+  const { run, outcome } = latest;
+  const { base } = useContext(RecentRunsContext);
+  const detail = useDeferredDetail(base ?? '', base === undefined ? null : latest.node as Test);
+  const node = (detail.node ?? latest.node) as StepOutcome['node'];
+  const adapters = useMemo(() => verificationAdapters(base === undefined ? {} : { fileUrl: stepFileUrl(base) }), [base]);
   const runner = useMemo((): TestRunnerContext => ({
-    tests: [node], selected: node, done: !node.running, filters: emptyTestFilters(), expandAll: null, busy: {}, adapters: ADAPTERS,
+    tests: [node], selected: node, done: !node.running, filters: emptyTestFilters(), expandAll: null, busy: {}, adapters,
     onSelect: ignore, onFiltersChange: ignore, onExpandAllChange: ignore,
-  }), [node]);
+  }), [node, adapters]);
   return (
     <>
       <p className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
@@ -89,6 +95,7 @@ export function StepResult({ latest }: { latest: StepOutcome }) {
         <span className="font-medium text-foreground">{TEST_OUTCOMES[outcome].label}</span>
         <span className="min-w-0 truncate">{[run.label, age(run.startedAt), formatTestDuration(node.duration ?? 0)].filter(Boolean).join(' · ')}</span>
       </p>
+      {detail.error && <p role="alert" className="text-xs text-destructive">The rest of this result could not be read: {detail.error}</p>}
       <div className="h-96 min-w-0 overflow-hidden rounded-md border border-border">
         <TestRunnerProvider value={runner}><TestDetailPanel header="actions" /></TestRunnerProvider>
       </div>
