@@ -17,7 +17,7 @@ catalogs:
       version: 0.3.142
     '@flanksource/page-runtime':
       specifier: ^0.1.8
-      version: 0.1.8
+      version: 0.1.22
     '@iconify-icons/vscode-icons':
       specifier: ^1.2.29
       version: 1.2.29
@@ -84,6 +84,9 @@ catalogs:
     vitest:
       specifier: ^5.1.2
       version: 5.1.2
+    yaml:
+      specifier: ^2.8.3
+      version: 2.9.0
 
 overrides:
   '@types/react': ^19.2.17
@@ -303,10 +306,13 @@ importers:
     dependencies:
       '@flanksource/page-runtime':
         specifier: 'catalog:'
-        version: 0.1.8(9a3eb08c958619e0201ea2f970901a0d)
+        version: 0.1.22(9a3eb08c958619e0201ea2f970901a0d)
       '@tanstack/react-query':
         specifier: ^5.66.8
         version: 5.101.1(react@19.2.7)
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.0
     devDependencies:
       '@flanksource/clicky-ui':
         specifier: 'catalog:'
@@ -881,17 +887,6 @@ packages:
 
   '@flanksource/page-runtime@0.1.22':
     resolution: {integrity: sha512-KKtpbqTC+acUtkdkesCQuxIUZklNW7KhKAPm95OdtHAp21Kh3gISihtYgbhTwjRyPxF+UJmJqYw97rz2wwujLQ==}
-    peerDependencies:
-      '@flanksource/clicky-ui': ^0.3.66
-      '@types/react': ^19.2.17
-      react: ^18.3.1 || ^19.0.0
-      react-dom: ^18.3.1 || ^19.0.0
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-
-  '@flanksource/page-runtime@0.1.8':
-    resolution: {integrity: sha512-kb270+5mVm36EcZVHRNbT4w0mROA8Rdeuz0bsnQ6u4aFeO3O9g8YYPMS5V8TtJbXW+3YVoAx2diTY28+hDBHIg==}
     peerDependencies:
       '@flanksource/clicky-ui': ^0.3.66
       '@types/react': ^19.2.17
@@ -5456,13 +5451,17 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@flanksource/page-runtime@0.1.8(9a3eb08c958619e0201ea2f970901a0d)':
+  '@flanksource/page-runtime@0.1.22(9a3eb08c958619e0201ea2f970901a0d)':
     dependencies:
       '@flanksource/clicky-ui': 0.3.142(@ai-sdk/react@3.0.208(react@19.2.7)(zod@4.4.3))(@babel/core@7.29.7(supports-color@8.1.1))(@babel/template@7.29.7)(@mdxeditor/editor@4.0.4(@codemirror/language@6.12.4)(@lezer/highlight@1.2.3)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(supports-color@8.1.1)(yjs@13.6.31))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@shikijs/transformers@1.29.2)(@tanstack/react-query@5.101.1(react@19.2.7))(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(ai@6.0.206(zod@4.4.3))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.2.7(react@19.2.7))(react-rnd@10.5.3(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react@19.2.7)(recharts@3.8.1(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react-is@17.0.2)(react@19.2.7)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.5.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(supports-color@8.1.1))(tailwindcss@4.3.3)(yjs@13.6.31)
+      '@jridgewell/gen-mapping': 0.3.13
+      '@jridgewell/remapping': 2.3.5
+      '@jridgewell/trace-mapping': 0.3.31
       '@mdx-js/mdx': 3.1.1(supports-color@8.1.1)
       autoprefixer: 10.7.0(postcss@8.5.31)
       bippy: 0.6.1(react@19.2.7)
       es-module-lexer: 3.0.5
+      magic-string: 1.4.5
       postcss: 8.5.31
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)

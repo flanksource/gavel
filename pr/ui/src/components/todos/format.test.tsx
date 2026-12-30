@@ -137,21 +137,21 @@ describe('TodoRow', () => {
     render(<TodoRow todo={{ ...baseTodo, hasPlan: true, hasVerification: false }} active={false} onSelect={() => {}} />);
 
     expect(screen.getByTitle('Plan available')).toBeTruthy();
-    expect(screen.queryByTitle('Verification fixture defined')).toBeNull();
+    expect(screen.queryByTitle('Definition of done set')).toBeNull();
   });
 
   it('shows a verification indicator when hasVerification is true', () => {
     render(<TodoRow todo={{ ...baseTodo, hasPlan: false, hasVerification: true }} active={false} onSelect={() => {}} />);
 
     expect(screen.queryByTitle('Plan available')).toBeNull();
-    expect(screen.getByTitle('Verification fixture defined')).toBeTruthy();
+    expect(screen.getByTitle('Definition of done set')).toBeTruthy();
   });
 
   it('shows neither indicator when the todo has no plan or verification fixture', () => {
     render(<TodoRow todo={{ ...baseTodo, hasPlan: false, hasVerification: false }} active={false} onSelect={() => {}} />);
 
     expect(screen.queryByTitle('Plan available')).toBeNull();
-    expect(screen.queryByTitle('Verification fixture defined')).toBeNull();
+    expect(screen.queryByTitle('Definition of done set')).toBeNull();
   });
 
   it('shows the plan indicator, verification indicator, and diff badge together', () => {
@@ -164,7 +164,7 @@ describe('TodoRow', () => {
     );
 
     expect(screen.getByTitle('Plan available')).toBeTruthy();
-    expect(screen.getByTitle('Verification fixture defined')).toBeTruthy();
+    expect(screen.getByTitle('Definition of done set')).toBeTruthy();
     expect(screen.getByTitle('1 commit, 2 files changed')).toBeTruthy();
   });
 });
