@@ -86,6 +86,9 @@ export function TodoVerification({
   const format: TodoVerificationFormat = view === 'markdown' ? 'markdown' : 'yaml';
   const [fixture, setFixture] = useState(() => savedVerification(todo, initialFormat));
   const [attemptId, setAttemptId] = useState<string | null>(null);
+  // A step's YAML that is not a step is on screen but not in the fixture.
+  const [invalidStep, setInvalidStep] = useState(false);
+  const [refused, setRefused] = useState(false);
   const { attempts: recorded } = useMemo(() => verificationAttempts(attempts), [attempts]);
   const newestId = recorded[0]?.attempt.promptRunId;
   // The one picked, unless it is gone (a different todo, a pruned run).
@@ -135,6 +138,7 @@ export function TodoVerification({
   const dirty = fixture !== savedVerification(todo, format);
 
   function switchView(next: View) {
+    if (invalidStep && !window.confirm('Discard the step YAML that is not valid yet?')) return;
     const nextFormat = next === 'markdown' ? 'markdown' : 'yaml';
     if (nextFormat === format) {
       setView(next);
@@ -148,6 +152,8 @@ export function TodoVerification({
   // save says whether the todo now holds what is on screen.
   async function save(): Promise<boolean> {
     if (busy) return false;
+    setRefused(invalidStep);
+    if (invalidStep) return false;
     if (!dirty) return true;
     fixtureMutation.reset();
     try {
@@ -194,8 +200,8 @@ export function TodoVerification({
             size="sm"
             onClick={() => void save()}
             loading={busy}
-            disabled={busy || !dirty}
-            title="Save the definition of done"
+            disabled={busy || !dirty || invalidStep}
+            title={invalidStep ? 'Correct the step YAML first' : 'Save the definition of done'}
             className="h-8 gap-1 px-2 text-xs"
           >
             Save
@@ -206,6 +212,7 @@ export function TodoVerification({
       {[...new Set([attemptsError, shown?.attempt.error, shown?.report?.reason])].filter(Boolean).map(message => (
         <p key={message} role="alert" className="text-xs text-red-600">{message}</p>
       ))}
+      {refused && invalidStep && <p role="alert" className="text-xs text-red-600">Not saved or run: a step’s YAML is not valid yet.</p>}
       {view !== 'markdown' ? (
         <Suspense fallback={<p className="text-xs text-muted-foreground">Loading the fixture editor…</p>}>
           <VerificationYamlEditor
@@ -219,6 +226,7 @@ export function TodoVerification({
             attempts={attempts}
             selectedAttempt={picked?.attempt.promptRunId ?? null}
             onSelectAttempt={selectAttempt}
+            onInvalidStep={setInvalidStep}
           />
         </Suspense>
       ) : (

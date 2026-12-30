@@ -297,6 +297,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
   async function runPhase(name: string, options = phaseOptions[name] ?? loadLastTodoRunOptions(name, runContext)) {
     if (!todo) return;
     if (name === 'verify') {
+      if (verificationRun.isPending) return;
       setError('');
       try {
         await verificationRun.mutateAsync(runRequestRuntime({

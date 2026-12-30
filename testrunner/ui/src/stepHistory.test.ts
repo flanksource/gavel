@@ -21,6 +21,11 @@ describe('recentStepOutcomes', () => {
     expect(seen([run('1', { name: 'Build it', framework: 'section', children: [] })], { name: 'Build it' })).toEqual([]);
   });
 
+  it('takes the step with the id over an earlier one that only shares its name', () => {
+    const tests = [node(undefined, { name: 'Check', passed: true }), node('check-2', { name: 'Check', failed: true })];
+    expect(seen([run('1', ...tests)], { id: 'check-2', name: 'Check' })).toEqual([['1', 'failed']]);
+  });
+
   it('counts a foreach step once, by its own outcome', () => {
     const item = (iteration: number, over: Partial<Test>): Test => ({ name: `item ${iteration}`, detail: { step: { id: 'each' }, iteration }, ...over });
     expect(seen([run('1', node('each', { children: [item(0, { passed: true }), item(1, { failed: true })] }))], { id: 'each' })).toEqual([['1', 'failed']]);

@@ -34,6 +34,8 @@ export interface FixtureEditorHost {
   loadPrompts?: () => Promise<LibraryPrompt[]>;
   loadRuntimes?: () => Promise<RuntimeCatalog>;
   loadOptions?: (request: OptionsRequest) => Promise<PickerOption[]>;
+  /** Told whether the text on screen is not a step, and so is not in the document. */
+  onInvalidStep?: (invalid: boolean) => void;
 }
 export const FixtureEditorContext = createContext<FixtureEditorHost>({ results: [] });
 

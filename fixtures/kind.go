@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -116,6 +118,12 @@ type RawConfigKeys interface {
 // step whose runsOn names a remote runner.
 type HostKind interface {
 	RunsOnHost()
+}
+
+// HostOnlyKind is implemented by kinds that exist on this host alone, so a
+// step whose runsOn names a remote runner is refused.
+type HostOnlyKind interface {
+	HostOnly()
 }
 
 // ExecutableKind prepares one executable before the step's attempts or foreach
@@ -414,6 +422,16 @@ type Backoff struct {
 type KindRegistry struct {
 	mu    sync.RWMutex
 	kinds map[string]Kind
+	// Plugins are the kinds looked for after the registered ones; nil has none.
+	// It is set before anything runs.
+	Plugins func() KindSource
+}
+
+// KindSource is kinds from outside this program.
+type KindSource interface {
+	// Names lists the kinds without starting what serves them.
+	Names() []string
+	Lookup(name string) (Kind, error)
 }
 
 // DefaultKinds is the registry every frontend dispatches through.
@@ -454,26 +472,37 @@ func (r *KindRegistry) Replace(kind Kind) (restore func()) {
 // Lookup returns the kind registered under name.
 func (r *KindRegistry) Lookup(name string) (Kind, error) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	kind, ok := r.kinds[name]
-	if !ok {
-		return nil, fmt.Errorf("unknown fixture step kind %q (registered: %v); import the package that registers it", name, r.namesLocked())
+	r.mu.RUnlock()
+	if ok {
+		return kind, nil
 	}
-	return kind, nil
+	if r.Plugins != nil {
+		if source := r.Plugins(); slices.Contains(source.Names(), name) {
+			return source.Lookup(name)
+		}
+	}
+	return nil, fmt.Errorf("unknown fixture step kind %q (registered: %v); import the package that registers it, or install its fixture-%s plugin", name, r.Names(), name)
 }
 
-// Names lists the registered kind names, sorted.
-func (r *KindRegistry) Names() []string {
+// Taken is why a plugin may not add a kind called name; "" when it may.
+func (r *KindRegistry) Taken(name string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.namesLocked()
+	if _, ok := r.kinds[name]; ok {
+		return "fixture step " + name + " is built in, and a plugin cannot replace it"
+	}
+	return ""
 }
 
-func (r *KindRegistry) namesLocked() []string {
-	names := make([]string, 0, len(r.kinds))
-	for name := range r.kinds {
-		names = append(names, name)
+// Names lists the registered kinds and those of plugins, sorted.
+func (r *KindRegistry) Names() []string {
+	r.mu.RLock()
+	names := slices.Collect(maps.Keys(r.kinds))
+	r.mu.RUnlock()
+	if r.Plugins != nil {
+		names = append(names, r.Plugins().Names()...)
 	}
 	sort.Strings(names)
-	return names
+	return slices.Compact(names)
 }

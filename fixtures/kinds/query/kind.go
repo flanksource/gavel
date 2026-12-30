@@ -27,6 +27,7 @@ import (
 	dbcontext "github.com/flanksource/commons-db/context"
 	cdbmodels "github.com/flanksource/commons-db/models"
 	cdbquery "github.com/flanksource/commons-db/query"
+	"github.com/flanksource/commons-db/query/datasources"
 	_ "github.com/flanksource/commons-db/query/providers"
 	cdbexec "github.com/flanksource/commons-db/query/providers/exec"
 
@@ -217,7 +218,16 @@ func (Kind) Observe(ctx context.Context, step *fixtures.StepContext, handle any)
 	return outputs, err
 }
 
+// DataSources makes the data source plugins on this host providers, the first
+// time a query step runs; nil when there are none to use.
+var DataSources func() error
+
 func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
+	if DataSources != nil {
+		if err := DataSources(); err != nil {
+			return nil, err
+		}
+	}
 	cfg, err := loadConfig(step)
 	if err != nil {
 		return nil, err
@@ -285,7 +295,13 @@ func resolveConnection(ctx context.Context, step *fixtures.StepContext, cfg Conf
 	case profile.Provider.Connection != "":
 		return conns.Resolve(profile.Provider.Connection)
 	}
-	types := connectionTypes(profile)
+	types, plugged, err := datasources.ConnectionTypes(ctx, profile.Provider.Type)
+	if err != nil {
+		return nil, err
+	}
+	if !plugged {
+		types = connectionTypes(profile)
+	}
 	if len(types) == 0 {
 		return conns.Unbound(), nil
 	}
@@ -406,7 +422,7 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 			return nil, nil, result, err
 		}
 	}
-	violations, err := r.addFindings(step, outputs)
+	violations, err := r.addFindings(step, outputs, result.Warnings)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -467,11 +483,16 @@ func (r *run) outputs(result *cdbquery.Result) (map[string]any, error) {
 }
 
 // addFindings evaluates the step's findings over its outputs and records them
-// there.
-func (r *run) addFindings(step *fixtures.StepContext, outputs map[string]any) ([]models.Violation, error) {
+// there. What the provider warned of is a warning finding too, or rows it left
+// out would go unseen.
+func (r *run) addFindings(step *fixtures.StepContext, outputs map[string]any, warnings []cdbquery.Warning) ([]models.Violation, error) {
 	violations, err := r.findings.evaluate(step, outputs)
 	if err != nil {
 		return nil, err
+	}
+	for _, warning := range warnings {
+		violations = append(violations, models.Violation{Message: &warning.Message, Source: warning.Source,
+			Rule: &models.Rule{Method: r.profile.Provider.Type}, Severity: models.SeverityWarning})
 	}
 	return violations, findings.Record(outputs, violations)
 }

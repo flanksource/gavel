@@ -823,6 +823,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
                     hasResults={hasResults}
                     stepResults={resultsOf}
                     recentRuns={recentRuns}
+                    runsBase={base}
                     onDirtyChange={onEditorDirty}
                     mode={editMode}
                     onModeChange={setEditMode}

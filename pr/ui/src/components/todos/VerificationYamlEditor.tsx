@@ -23,7 +23,7 @@ const TodoFixtureForm = (props: DocumentSchemaFormProps) => <FixtureForm {...pro
 // as a form whose steps are an accordion of kind-aware rows that show how each
 // did in the recent attempts, or as the whole file's YAML. TodoVerification
 // loads it lazily so Monaco stays out of the dashboard's entry bundle.
-export default function VerificationYamlEditor({ dir, view, todoRef, value, onChange, schema, schemaError, attempts, selectedAttempt, onSelectAttempt }: {
+export default function VerificationYamlEditor({ dir, view, todoRef, value, onChange, schema, schemaError, attempts, selectedAttempt, onSelectAttempt, onInvalidStep }: {
   dir: string;
   view: 'form' | 'yaml';
   todoRef: string;
@@ -35,6 +35,8 @@ export default function VerificationYamlEditor({ dir, view, todoRef, value, onCh
   /** The attempt whose results the steps show; without one, each shows its newest. */
   selectedAttempt: string | null;
   onSelectAttempt: (promptRunId: string) => void;
+  /** Told whether a step's YAML on screen is not a step, and so is not in the value. */
+  onInvalidStep?: (invalid: boolean) => void;
 }) {
   const path = `todo-verification/${encodeURIComponent(todoRef)}.fixture.yaml`;
   const runs = useMemo(() => attemptRuns(attempts), [attempts]);
@@ -43,6 +45,7 @@ export default function VerificationYamlEditor({ dir, view, todoRef, value, onCh
   const runtimeChoice = runtimeChoiceVisible(currentAuthMode());
   const host = useMemo<FixtureEditorHost>(() => ({
     results: [],
+    ...(onInvalidStep ? { onInvalidStep } : {}),
     ...(runtimeChoice ? {
       loadRuntimes: async () => {
         const context = await queryClient.ensureQueryData(settingsRunContextQuery(dir));
@@ -51,7 +54,7 @@ export default function VerificationYamlEditor({ dir, view, todoRef, value, onCh
         return { models: context.models, families: context.runtimes };
       },
     } : {}),
-  }), [queryClient, dir, runtimeChoice]);
+  }), [queryClient, dir, runtimeChoice, onInvalidStep]);
   return (
     <MonacoProvider getWorker={getWorker}>
       {schemaError && <p role="alert" className="text-sm text-destructive">The form is unavailable: {schemaError}</p>}
