@@ -1,8 +1,7 @@
-import { useContext, useState } from 'react';
-import { SegmentedControl, type FieldTypeProps } from '@flanksource/clicky-ui/components';
-import { paramUrls, stepUrls, urlSource, type UrlSource } from '../fixturePullRequest';
+import { useContext, useRef, useState } from 'react';
+import { Combobox, ExpressionInput, InputField, SegmentedControl, ValueSourceButton, type FieldTypeProps, type ValueSourceOption } from '@flanksource/clicky-ui/components';
+import { paramUrls, stepUrls, urlSource } from '../fixturePullRequest';
 import { CelTest } from './FixtureCel';
-import { INPUT } from './FixtureEnv';
 import { DocumentContext, StepContext } from './fixtureContext';
 
 const ACTIONS: Record<string, { label: string; help: string }> = {
@@ -31,33 +30,44 @@ export function PullRequestUrlField({ field, value, onChange, fieldId, readOnly 
   const params = paramUrls(document);
   const steps = stepUrls(document, step);
   const [expression, setExpression] = useState(false);
+  const [switched, setSwitched] = useState(false);
+  const link = useRef('');
   const source = urlSource(value, params, steps);
   const shown = expression && source !== 'link' ? 'cel' : source;
   const cel = String((value as { $cel?: string } | undefined)?.$cel ?? '');
   const choices = shown === 'param' ? params : steps;
-  const pick = (next: UrlSource) => {
-    setExpression(next === 'cel');
-    if (next === shown) return;
-    if (next === 'link') onChange('');
-    else onChange({ $cel: next === 'cel' ? cel : (next === 'param' ? params : steps)[0]!.cel });
+  // A parameter's or a step's choice is known by its expression.
+  const pick = (id: string) => {
+    if (source === 'link') link.current = String(value ?? '');
+    setSwitched(true);
+    setExpression(id === 'cel');
+    if (id === 'plain') onChange(link.current);
+    else onChange({ $cel: id === 'cel' ? cel : id });
   };
-  const options = ([['link', 'Link'], ['param', 'Parameter'], ['step', 'Earlier step'], ['cel', 'CEL']] as const)
-    .filter(([id]) => (id === 'param' ? params.length > 0 : id !== 'step' || steps.length > 0)).map(([id, label]) => ({ id, label, disabled: readOnly }));
+  const group = (id: string, label: string, held: typeof params): ValueSourceOption[] =>
+    (held.length > 0 ? [{ id, label, options: held.map(choice => ({ id: choice.cel, label: choice.label })) }] : []);
+  const prefix = (
+    <ValueSourceButton label={field.label} value={shown === 'link' ? 'plain' : shown === 'cel' ? 'cel' : cel} disabled={readOnly} onPick={pick}
+      takeFocus={() => { if (switched) setSwitched(false); return switched; }}
+      options={[
+        { id: 'plain', label: 'Link' },
+        ...group('param', 'Parameter', params),
+        ...group('step', 'Earlier step', steps),
+        { id: 'cel', label: 'CEL' },
+      ]} />
+  );
+  if (shown === 'cel') {
+    const write = (next: string) => { setExpression(true); onChange({ $cel: next }); };
+    return (
+      <ExpressionInput id={fieldId} value={cel} placeholder="params.pr.url" readOnly={readOnly} onChange={write} prefix={prefix}
+        suffix={<CelTest value={cel} onChange={write} title={field.label} before disabled={readOnly} />} />
+    );
+  }
+  if (shown === 'link') {
+    return <InputField id={fieldId} prefix={prefix} value={String(value ?? '')} placeholder="https://github.com/acme/example/pull/7" spellCheck={false} disabled={readOnly} onChange={(next: string) => onChange(next)} />;
+  }
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <SegmentedControl aria-label={`${field.label} source`} size="sm" value={shown} onChange={pick} options={options} />
-      {shown === 'link' && <input id={fieldId} className={`${INPUT} min-w-64 flex-1`} value={String(value ?? '')} placeholder="https://github.com/acme/example/pull/7" spellCheck={false} disabled={readOnly} onChange={event => onChange(event.target.value)} />}
-      {(shown === 'param' || shown === 'step') && (
-        <select id={fieldId} aria-label={shown === 'param' ? 'Parameter' : 'Earlier step'} className={`${INPUT} min-w-48`} value={cel} disabled={readOnly} onChange={event => onChange({ $cel: event.target.value })}>
-          {choices.map(choice => <option key={choice.cel} value={choice.cel}>{choice.label}</option>)}
-        </select>
-      )}
-      {shown === 'cel' && (
-        <>
-          <input id={fieldId} aria-label={`${field.label} expression`} className={`${INPUT} min-w-64 flex-1`} value={cel} placeholder="params.pr.url" spellCheck={false} disabled={readOnly} onChange={event => { setExpression(true); onChange({ $cel: event.target.value }); }} />
-          <CelTest value={cel} onChange={next => onChange({ $cel: next })} title={field.label} before disabled={readOnly} />
-        </>
-      )}
-    </div>
+    <Combobox id={fieldId} ariaLabel={shown === 'param' ? 'Parameter' : 'Earlier step'} prefix={prefix} value={cel} required allowCustomValue={false} disabled={readOnly}
+      options={choices.map(choice => ({ value: choice.cel, label: choice.label }))} onChange={next => next && onChange({ $cel: next })} />
   );
 }

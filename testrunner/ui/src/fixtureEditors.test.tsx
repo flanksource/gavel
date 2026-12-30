@@ -180,6 +180,11 @@ describe('connections', () => {
     expect(written().steps[0]!.connections).toEqual([{ connection: 'search', mode: 'proxied' }]);
     fireEvent.click(screen.getByRole('radio', { name: 'Given to the command' }));
     expect(written().steps[0]!.connections).toEqual(['search']);
+    fireEvent.click(screen.getByRole('button', { name: 'Use CEL for Connection' }));
+    fireEvent.change(screen.getByLabelText('Connection expression'), { target: { value: 'params.db' } });
+    expect(written().steps[0]!.connections).toEqual([{ $cel: 'params.db' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Use a plain value for Connection' }));
+    expect(written().steps[0]!.connections).toEqual(['search']);
   });
 });
 

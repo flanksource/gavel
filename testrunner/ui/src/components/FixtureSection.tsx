@@ -24,7 +24,6 @@ const PLACEHOLDERS: Record<string, string> = { page: 'pages/approve.tsx', runtim
 export function SectionField({ field, value, onChange, fieldId, readOnly, extensions }: FieldTypeProps & { extensions: FormExtension[] }) {
   const [on, setOn] = useState(false);
   const shown = on || value !== undefined;
-  const cel = (value as { $cel?: string } | undefined)?.$cel;
   const schema = useMemo<JsonSchemaObject>(() => ({ ...field.schema, type: 'object', title: '', description: '', format: '' }), [field.schema]);
   const set = (next: Record<string, unknown>) => {
     const held = Object.fromEntries(Object.entries(next).filter(([, item]) => item !== undefined));
@@ -34,8 +33,7 @@ export function SectionField({ field, value, onChange, fieldId, readOnly, extens
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <Hinted id={fieldId} label={field.label} hint={HINTS[field.key]} checked={shown} disabled={readOnly} onChange={next => { setOn(next); if (!next) onChange(undefined); }} />
-      {shown && cel !== undefined && <input aria-label={`${field.label} expression`} className={INPUT} value={cel} spellCheck={false} disabled={readOnly} onChange={event => onChange({ $cel: event.target.value })} />}
-      {shown && cel === undefined && (
+      {shown && (
         <div className="min-w-0 border-l-2 border-border pl-3">
           <JsonSchemaForm idPrefix={`${fieldId}-section`} schema={schema} value={(value ?? {}) as Record<string, unknown>} onChange={set} readOnly={readOnly} layout={{ mode: 'inline', help: 'hover' }} extensions={extensions} />
         </div>
