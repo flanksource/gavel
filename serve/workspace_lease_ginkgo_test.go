@@ -231,14 +231,17 @@ var _ = Describe("gavel __workspace lease", func() {
 		Eventually(func() (bool, error) { return workspaceBusy(dir) }).WithTimeout(10 * time.Second).Should(BeFalse())
 	})
 
-	It("knows a gavel-exec client by the key the server verified, whatever the client says", func() {
+	It("knows a gavel-exec client by the key the server verified, and refuses one that names itself", func() {
 		f := newRunFixture()
 		other := newRunFixture()
 		s := f.newServer(Options{RepoDir: w.repoDir, WorkRoot: w.workRoot, GavelPath: os.Args[0]})
+		_, _, err := s.execCommand(ctx, remote.ExecRequest{Argv: []string{"gavel", WorkspaceCommand, "lease", repo, push()},
+			Env: map[string]string{ClientEnv: gossh.FingerprintSHA256(f.signer.PublicKey())}}, other.signer.PublicKey())
+		Expect(err).To(MatchError(ContainSubstring("reserved by the runner")))
+		GinkgoT().Setenv(ClientEnv, "inherited")
 		leaseWith := func(key gossh.PublicKey) string {
 			GinkgoHelper()
-			cmd, release, err := s.execCommand(ctx, remote.ExecRequest{Argv: []string{"gavel", WorkspaceCommand, "lease", repo, push()},
-				Env: map[string]string{ClientEnv: gossh.FingerprintSHA256(f.signer.PublicKey())}}, key)
+			cmd, release, err := s.execCommand(ctx, remote.ExecRequest{Argv: []string{"gavel", WorkspaceCommand, "lease", repo, push()}}, key)
 			Expect(err).NotTo(HaveOccurred())
 			defer release()
 			cmd.Stderr = GinkgoWriter

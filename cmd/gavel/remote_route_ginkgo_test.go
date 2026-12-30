@@ -301,6 +301,8 @@ var _ = Describe("remote.router", func() {
 	It("runs a selection with paths of another repository here, unless a runner alone was asked for", func() {
 		opts := testrunner.RunOptions{WorkDir: root, StartingPaths: []string{GinkgoT().TempDir()}, Frameworks: []string{"go"}, Context: context.Background()}
 		opts.Dirs.GitRoot = root
+		out, err := exec.Command("git", "init", "-q", opts.StartingPaths[0]).CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
 		Expect(os.WriteFile(filepath.Join(opts.StartingPaths[0], "a_test.go"), []byte("package a\n"), 0o600)).To(Succeed())
 		o, err := planTestOffload(opts, config())
 		Expect(err).NotTo(HaveOccurred())
@@ -319,6 +321,22 @@ var _ = Describe("remote.router", func() {
 
 	It("keeps tests here under --test-timeout", func() {
 		Expect(unroutedTests(testrunner.RunOptions{WorkDir: root, TestTimeout: time.Minute})).To(ContainSubstring("--test-timeout"))
+	})
+
+	It("does not wait at the end for a runner it is still connecting to", func() {
+		o := planned(nil)
+		connecting := make(chan struct{})
+		o.connect = func(ctx context.Context, _ string) (runnerSession, error) {
+			close(connecting)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		Expect(o.start(context.Background(), nil)).To(Succeed())
+		go func() { _, _ = o.router.runners["builder"].Load(context.Background()) }()
+		Eventually(connecting).Should(BeClosed())
+		started := time.Now()
+		o.close()
+		Expect(time.Since(started)).To(BeNumerically("<", 5*time.Second))
 	})
 
 	It("sends --no-matrix along, as the runner reads the same matrix", func() {

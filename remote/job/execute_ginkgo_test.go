@@ -146,7 +146,7 @@ var _ = Describe("Serve", func() {
 		Expect(child.stopped).To(BeClosed())
 	})
 
-	DescribeTable("tells the child which lease it prepares for, whatever the client says",
+	DescribeTable("tells the child which lease it prepares for, whatever the runner itself inherited",
 		func(leased bool) {
 			dir := GinkgoT().TempDir()
 			src, want := filepath.Join(dir, "src"), ""
@@ -156,7 +156,8 @@ var _ = Describe("Serve", func() {
 				Expect(os.Mkdir(want, 0o755)).To(Succeed())
 			}
 			child := newFakeChild(nil, 0)
-			s := serveJob(child, Job{Protocol: ProtocolVersion, Kind: KindTest, Env: map[string]string{prepare.LeaseEnv: "/elsewhere"}}, src)
+			GinkgoT().Setenv(prepare.LeaseEnv, "/elsewhere")
+			s := serveJob(child, Job{Protocol: ProtocolVersion, Kind: KindTest}, src)
 			Expect(s.next().Event).To(Equal(EventUI))
 			Expect(s.next().Event).To(Equal(EventError))
 			spec, _ := child.recorded()

@@ -207,9 +207,9 @@ func forwardEnv(env map[string]string, pattern string, lookup func(string) (stri
 var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // reservedRemoteEnv are the variables a runner keeps its own values for: its
-// toolchain lookup, identity, git plumbing and the remote UI token. A name
+// toolchain lookup, identity, git plumbing, workspaces and the remote UI token. A name
 // ending in '*' reserves the prefix.
-var reservedRemoteEnv = []string{"PATH", "HOME", "XDG_CACHE_HOME", "USER", "SHELL", "CI", "GAVEL_SLOT_HELD", "GAVEL_SLOT_COUNT", "GAVEL_UI_TOKEN", "GAVEL_PUSH_*", "GAVEL_HTTP_PUSH_*", "GAVEL_RESULT_FILE", "LD_*", "DYLD_*", "GIT_*", "SSH_*"}
+var reservedRemoteEnv = []string{"PATH", "HOME", "XDG_CACHE_HOME", "USER", "SHELL", "CI", "GAVEL_SLOT_HELD", "GAVEL_SLOT_COUNT", "GAVEL_UI_TOKEN", "GAVEL_PUSH_*", "GAVEL_HTTP_PUSH_*", "GAVEL_RESULT_FILE", "GAVEL_PREPARE_*", "GAVEL_SERVE_*", "LD_*", "DYLD_*", "GIT_*", "SSH_*"}
 
 // ValidateRemoteEnvName refuses a name that is not a plain variable name or
 // that a runner reserves.

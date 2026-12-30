@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/verify"
@@ -133,9 +134,9 @@ var _ = Describe("a container runner's git workspaces", func() {
 		Expect(gitOut(filepath.Join(root, "repos", "acme", "app.git"), "worktree", "list")).NotTo(ContainSubstring(src))
 	})
 
-	It("leases concurrent jobs worktrees of their own, and a released one to the next job with its ignored files", func() {
+	It("leases concurrent jobs worktrees of their own, and a released one to the next job with its node_modules alone", func() {
 		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
-		writeFiles(local, map[string]string{".gitignore": "cache/\n"})
+		writeFiles(local, map[string]string{".gitignore": "cache/\nnode_modules/\n"})
 		r := containerGitRemote(root)
 		lease := func() (string, func(context.Context) error) {
 			GinkgoHelper()
@@ -148,12 +149,13 @@ var _ = Describe("a container runner's git workspaces", func() {
 		second, releaseSecond := lease()
 		pool := filepath.Join(root, "jobs", "acme", "app")
 		Expect([]string{first, second}).To(Equal([]string{filepath.Join(pool, "pool-1", "src"), filepath.Join(pool, "pool-2", "src")}))
-		writeFiles(first, map[string]string{"cache/build.bin": "kept", "stray.txt": "removed"})
+		Expect(filepath.Join(pool, "pool-1", prepare.LeaseDirName)).To(BeADirectory(), "the jobs of a container's lease share their preparation too")
+		writeFiles(first, map[string]string{"node_modules/a.js": "kept", "cache/build.bin": "removed", "stray.txt": "removed"})
 		Expect(releaseFirst(ctx)).To(Succeed())
 
 		again, releaseAgain := lease()
 		Expect(again).To(Equal(first))
-		Expect(readFiles(again, "cache/build.bin", "stray.txt")).To(Equal(map[string]string{"cache/build.bin": "kept"}))
+		Expect(readFiles(again, "node_modules/a.js", "cache/build.bin", "stray.txt")).To(Equal(map[string]string{"node_modules/a.js": "kept"}))
 		Expect(releaseAgain(ctx)).To(Succeed())
 		Expect(releaseSecond(ctx)).To(Succeed())
 	})

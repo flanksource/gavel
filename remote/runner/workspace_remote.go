@@ -50,7 +50,7 @@ func validateWorkspaceRepo(repo string) error {
 // one per origin and branch and outlives every call, so release does
 // nothing; on an ssh runner its src exists once a sync checked a snapshot
 // out into it. A job workspace is a worktree leased to the job alone, holding
-// req.Ref's snapshot and the ignored files earlier jobs left; release, which
+// req.Ref's snapshot and the node_modules earlier jobs left; release, which
 // the caller must call once the job ends, frees it for the next one. Only the
 // git syncers have job workspaces (Job runs an rsync runner's jobs in turn).
 func (t *Remote) Workspace(ctx context.Context, req WorkspaceRequest) (*Remote, func(context.Context) error, error) {

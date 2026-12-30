@@ -108,10 +108,12 @@ under ~/.gavel/work, managed by the gavel __workspace subcommand:
   workspaces/<owner>/<repo>/<name>/src   one per origin and branch; gavel remote
                                          sync, exec and fixture steps use it
   jobs/<owner>/<repo>/pool-<n>/src       one worktree per offload run at a time,
-                                         kept with its ignored files for the next
+                                         kept for the same key's next run with
+                                         only its node_modules
 
-A daily sweep removes job worktrees left behind for 48 hours and workspaces
-unused for 14 days, never one a running gavel-exec command holds.
+A daily sweep removes workspaces and pool worktrees unused for 14 days, and
+one-shot job worktrees left behind for 48 hours, never one a running
+gavel-exec command holds.
 
 Because pushed code runs here, the server only accepts the keys listed in
 --authorized-keys (add one with gavel ssh authorize <pubkey-file>), and

@@ -64,6 +64,7 @@ type routedRunner struct {
 	connected sharedCall[runnerSession]
 	synced    sharedCall[struct{}]
 	closed    atomic.Bool
+	giveUp    chan struct{} // closed to stop connecting
 
 	mu   sync.Mutex
 	loss *router.LostError
@@ -89,7 +90,17 @@ func (t *routedRunner) noted(err error) error {
 }
 
 func (t *routedRunner) session(ctx context.Context) (runnerSession, error) {
-	return t.connected.get(ctx, func() (runnerSession, error) { return t.router.offload.connect(t.router.offload.ctx, t.name) })
+	return t.connected.get(ctx, func() (runnerSession, error) {
+		ctx, cancel := context.WithCancel(t.router.offload.ctx)
+		go func() {
+			select {
+			case <-t.giveUp:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		return t.router.offload.connect(ctx, t.name)
+	})
 }
 
 // Load reads the runner's free slots. A container is started and provisioned
@@ -148,15 +159,18 @@ func (t *routedRunner) Run(ctx context.Context, shard router.Shard) (router.Repo
 	return report, t.noted(err)
 }
 
-// close ends the runner's session, the first time. What a lost runner cannot
-// release was reported with its loss.
+// close ends the runner's session, the first time, or the attempt to open one.
+// What a lost runner cannot release was reported with its loss.
 func (t *routedRunner) close(ctx context.Context) error {
 	if !t.connected.started.Load() || !t.closed.CompareAndSwap(false, true) {
 		return nil
 	}
+	if !t.connected.finished.Load() {
+		close(t.giveUp)
+	}
 	session, err := t.session(ctx)
 	if err != nil {
-		return nil // it never connected, which was reported then
+		return nil // no work went to it, and a failure to connect was reported then
 	}
 	if err := session.Close(ctx); err != nil && !t.lost() {
 		return err
