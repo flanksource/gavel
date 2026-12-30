@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { JsonSchemaObject, JsonSchemaProperty } from '@flanksource/clicky-ui/components';
 import type { Test } from '@flanksource/clicky-ui/data';
 import { FixtureForm } from './components/FixtureForm';
+import { FixtureEditorContext } from './components/fixtureContext';
 import type { UseRecentRuns } from './stepHistory';
 
 vi.mock('@flanksource/clicky-ui/monaco', () => ({
@@ -53,9 +54,10 @@ const schema: JsonSchemaObject = {
   },
 };
 
-function Form({ initial, useRecentRuns }: { initial: Record<string, unknown>; useRecentRuns?: UseRecentRuns }) {
+function Form({ initial, useRecentRuns, onInvalidStep }: { initial: Record<string, unknown>; useRecentRuns?: UseRecentRuns; onInvalidStep?: (invalid: boolean) => void }) {
   const [value, setValue] = useState(initial);
-  return <><FixtureForm schema={schema} value={value} onChange={setValue} useRecentRuns={useRecentRuns} /><output>{JSON.stringify(value)}</output></>;
+  const [host] = useState(() => ({ results: [], ...(onInvalidStep ? { onInvalidStep } : {}) }));
+  return <FixtureEditorContext.Provider value={host}><FixtureForm schema={schema} value={value} onChange={setValue} useRecentRuns={useRecentRuns} /><output>{JSON.stringify(value)}</output></FixtureEditorContext.Provider>;
 }
 
 const row = (title: string) => {
@@ -132,6 +134,19 @@ describe('recent results of the steps', () => {
     expect(screen.queryByRole('tab', { name: /Result/ })).toBeNull();
   });
 
+  it('reads the rest of a long result, and links its files, from where the runs are kept', async () => {
+    const files = [{ name: 'report.pdf', path: '/w/report.pdf', size: 9, content_type: 'application/pdf' }];
+    const fetched = vi.fn(async (url: string) => (url === '/run/api/tests/detail/abc' ? Response.json({ step: { id: 'tidy', kind: 'exec' }, outputs: { note: 'the whole note' }, files }) : new Response('', { status: 404 })));
+    vi.stubGlobal('fetch', fetched);
+    const long = { ...result('tidy', { failed: true }), detail_deferred: { id: 'abc', bytes: 90_000 } } as Test;
+    render(<Form initial={initial} useRecentRuns={() => ({ runs: [{ id: 'r', label: '#1', tests: [long] }], base: '/run' })} />);
+    fireEvent.click(row('Tidy'));
+    await vi.waitFor(() => expect(fetched).toHaveBeenCalled());
+    await vi.waitFor(() => expect(screen.getByRole('tabpanel', { name: 'Result' }).textContent).toMatch(/the whole note|report\.pdf/));
+    expect(screen.queryByText(/passed no fileUrl/)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it('shows nothing without a hook', () => {
     render(<Form initial={initial} />);
     fireEvent.click(row('Unit tests'));
@@ -160,6 +175,34 @@ describe('a step as YAML', () => {
 
     fireEvent.change(editor, { target: { value: 'name: unit\nexec: go vet # kept\n' } });
     expect([steps(), screen.queryByRole('alert'), editor.value]).toEqual([[{ name: 'unit', exec: 'go vet' }], null, 'name: unit\nexec: go vet # kept\n']);
+  });
+
+  it('keeps the text when the document gives the fields back in another order', async () => {
+    const step = { name: 'unit', exec: 'go test' };
+    function Ordered() {
+      const [value, setValue] = useState<Record<string, unknown>>({ kind: 'Fixture', steps: [step] });
+      return <FixtureForm schema={schema} value={value} onChange={next => setValue({ ...next, steps: (next.steps as typeof step[]).map(({ name, exec }) => ({ name, exec })) })} />;
+    }
+    render(<Ordered />);
+    fireEvent.click(row('unit'));
+    fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
+    const editor = await screen.findByLabelText<HTMLTextAreaElement>('YAML text');
+    fireEvent.change(editor, { target: { value: 'exec: go vet # kept\nname: unit\n' } });
+    expect(editor.value).toBe('exec: go vet # kept\nname: unit\n');
+  });
+
+  it('keeps text that is not a step while another tab is open, and tells the page only while it shows', async () => {
+    const onInvalidStep = vi.fn();
+    render(<Form initial={{ kind: 'Fixture', steps: [{ name: 'unit', exec: 'go test' }] }} onInvalidStep={onInvalidStep} />);
+    fireEvent.click(row('unit'));
+    fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
+    fireEvent.change(await screen.findByLabelText('YAML text'), { target: { value: 'exec: [' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Step' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
+    expect((await screen.findByLabelText<HTMLTextAreaElement>('YAML text')).value).toBe('exec: [');
+    expect(screen.getByRole('alert').textContent).toContain('Not saved to the step');
+    fireEvent.change(screen.getByLabelText('YAML text'), { target: { value: 'exec: go vet' } });
+    expect(onInvalidStep.mock.calls).toEqual([[true], [false], [true], [false]]);
   });
 
   it('stays open while the kind is typed, and is where a step of an unknown kind opens', async () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import { Markdown } from '@flanksource/clicky-ui/data';
 import { UiArrowLeft, UiCheck, UiCopy, UiError, UiMarkdown } from '@flanksource/clicky-ui/icons';
@@ -91,6 +91,8 @@ export function TodoDetail(props: TodoDetailProps) {
   const mobile = useIsMobile();
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const actionsSlot = mobile ? null : headerSlot;
+  const shownRef = useRef(todo?.ref);
+  useEffect(() => { shownRef.current = todo?.ref; }, [todo?.ref]);
 
   if (!todo) {
     return (
@@ -147,7 +149,7 @@ export function TodoDetail(props: TodoDetailProps) {
       tabStep={tab === 'verification' ? 'verify' : tab === 'plan' ? 'plan' : undefined}
       context={runContext}
       options={phaseOptions}
-      disabled={busy || !runContext}
+      disabled={busy || !runContext || verificationRun.isPending}
       busy={runBusy || verificationRun.isPending}
       onRunStep={async (name, extras) => {
         if (name === 'verify' && save && !await save()) return;
@@ -158,7 +160,8 @@ export function TodoDetail(props: TodoDetailProps) {
       onOptionsChange={changePhaseOptions}
       onAdvanced={async name => {
         if (name === 'verify' && save && !await save()) return;
-        setAdvancedMode(name);
+        // Another todo may have been opened while this one saved.
+        if (shownRef.current === todo.ref) setAdvancedMode(name);
       }}
     />
   );

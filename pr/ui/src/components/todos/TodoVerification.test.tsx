@@ -64,7 +64,7 @@ vi.mock('@flanksource/clicky-ui/components', () => ({
   ),
 }));
 
-type YamlEditorProps = { view: string; selectedAttempt: string | null; todoRef: string; value: string; onChange: (value: string) => void; schema: unknown; schemaError?: string; attempts: TodoSessionDetailResponse | null; onSelectAttempt: (promptRunId: string) => void };
+type YamlEditorProps = { view: string; selectedAttempt: string | null; todoRef: string; value: string; onChange: (value: string) => void; schema: unknown; schemaError?: string; attempts: TodoSessionDetailResponse | null; onSelectAttempt: (promptRunId: string) => void; onInvalidStep?: (invalid: boolean) => void };
 
 const yamlEditorCalls = vi.hoisted(() => ({
   props: [] as YamlEditorProps[],
@@ -337,6 +337,24 @@ describe('TodoVerification', () => {
     expect(container.textContent).not.toContain('Verify');
     rerender(show(null));
     expect([slot.childElementCount, screen.getAllByRole('button', { name: 'Verify' }).length]).toEqual([0, 1]);
+  });
+
+  it('neither saves nor runs while a step is not valid YAML, and asks before leaving it', async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ fences: {} }), text: async () => '' })));
+    let save: () => Promise<boolean> = async () => true;
+    render(<TodoVerification dir="/workspace" todo={{ ...todo, verificationFormat: 'yaml', verificationYaml: 'kind: Fixture' }} onChanged={() => {}} attempts={null} runAction={given => { save = given; return null; }} />, { wrapper: queryTestWrapper() });
+    await screen.findByTestId('yaml-editor');
+    act(() => yamlEditorCalls.props.at(-1)?.onInvalidStep?.(true));
+    let saved;
+    await act(async () => { saved = await save(); });
+    expect([saved, screen.getByRole('alert').textContent]).toEqual([false, 'Not saved or run: a step’s YAML is not valid yet.']);
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown' }));
+    expect([confirm.mock.calls.length, screen.queryByTestId('yaml-editor') !== null]).toEqual([1, true]);
+    act(() => yamlEditorCalls.props.at(-1)?.onInvalidStep?.(false));
+    await act(async () => { saved = await save(); });
+    expect([saved, screen.queryByRole('alert')]).toEqual([true, null]);
   });
 
   it('saves unsaved edits before a run, and says when it could not', async () => {

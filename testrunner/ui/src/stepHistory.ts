@@ -15,6 +15,8 @@ export interface RecentRuns {
   /** The run whose results the steps show; without one, each shows its newest. */
   selectedRun?: string | undefined;
   onSelectRun?: (id: string) => void;
+  /** Where the runs' files and long details are read from, for a page whose server keeps them. */
+  base?: string;
 }
 
 /** A hook a page gives FixtureForm so its steps show how they did in recent runs. */
@@ -59,14 +61,18 @@ export function shownOutcome({ runs, selectedRun }: RecentRuns, step: unknown): 
     : recentStepOutcomes(runs.filter(run => run.id === selectedRun), step)[0];
 }
 
-// A step is its id. Only where the step or the result has none does the name decide.
-function findStep(tests: readonly Test[], wanted: { id: string; name: string }): Test | undefined {
+const stepId = (test: Test) => text(record(record(test.detail).step).id);
+
+// A step is its id. Only where the step or every result lacks it does the name decide.
+function findStep(tests: readonly Test[], { id, name }: { id: string; name: string }): Test | undefined {
+  return (id ? findTest(tests, test => stepId(test) === id) : undefined)
+    ?? findTest(tests, test => test.name === name && test.framework !== 'section' && !(id && stepId(test)));
+}
+
+function findTest(tests: readonly Test[], matches: (test: Test) => boolean): Test | undefined {
   for (const test of tests) {
-    const detail = record(test.detail);
-    const id = text(record(detail.step).id);
-    const named = test.name === wanted.name && test.framework !== 'section';
-    if (detail.iteration === undefined && (wanted.id && id ? id === wanted.id : named)) return test;
-    const nested = findStep(test.children ?? [], wanted);
+    if (record(test.detail).iteration === undefined && matches(test)) return test;
+    const nested = findTest(test.children ?? [], matches);
     if (nested) return nested;
   }
   return undefined;
