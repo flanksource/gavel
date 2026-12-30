@@ -17,7 +17,7 @@ vi.mock('@flanksource/clicky-ui/components', () => ({
       {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
     </select>
   ),
-  Modal: ({ title, children }: { title: string; children: React.ReactNode }) => <div role="dialog" aria-label={title}>{children}</div>,
+  Modal: ({ title, children }: { title: string; children: React.ReactNode }) => <section aria-label={title}>{children}</section>,
 }));
 vi.mock('./VerificationAttemptSession', () => ({ VerificationAttemptSession: ({ sessionId }: { sessionId: string }) => <p>{sessionId}</p> }));
 
@@ -48,7 +48,7 @@ describe('VerificationAttemptPicker', () => {
     const { attempts } = verificationAttempts({ attempts: [attempt(1, { verification: report(0), executionSessionId: 'session-abc' })] });
     render(<VerificationAttemptPicker attempts={attempts} shown={attempts[0]!} loading={false} onSelect={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Session' }));
-    expect(screen.getByRole('dialog', { name: 'Session of attempt #1' }).textContent).toBe('session-abc');
+    expect(screen.getByRole('region', { name: 'Session of attempt #1' }).textContent).toBe('session-abc');
   });
 
   it('says when nothing has run', () => {
