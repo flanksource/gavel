@@ -61,7 +61,7 @@ func (a acme) Execute(_ context.Context, request fixturestep.ExecuteRequest, run
 	}
 	outcome := fixturestep.Outcome{Status: fixturestep.StatusPassed, Message: "done", Handle: json.RawMessage(`{"n":1}`),
 		View:    json.RawMessage(`{"node":{"kind":"text"}}`),
-		Outputs: map[string]any{"say": config.Say, "raw": config.Raw, "count": 3, "dir": request.FixtureDir, "connections": request.Connections, "config": string(request.Config)}}
+		Outputs: map[string]any{"say": config.Say, "raw": config.Raw, "count": 3, "id": int64(9007199254740993), "dir": request.FixtureDir, "connections": request.Connections, "config": string(request.Config)}}
 	if config.Error != "" {
 		outcome.Findings = append(outcome.Findings, fixturestep.Finding{Severity: fixturestep.SeverityError, Rule: "acme-rule", Message: config.Error})
 	}
@@ -75,7 +75,7 @@ func (a acme) Execute(_ context.Context, request fixturestep.ExecuteRequest, run
 }
 
 func (acme) Observe(_ context.Context, request fixturestep.ObserveRequest) (fixturestep.Observation, error) {
-	return fixturestep.Observation{Outputs: map[string]any{"ready": string(request.Handle) == `{"n":1}`}}, nil
+	return fixturestep.Observation{Outputs: map[string]any{"id": int64(9007199254740993), "ready": string(request.Handle) == `{"n":1}`}}, nil
 }
 
 var _ = Describe("a kind of step a plugin adds", func() {
@@ -147,6 +147,18 @@ var _ = Describe("a kind of step a plugin adds", func() {
 		Expect(results[0].Status).To(Equal(task.StatusFAIL), results[0].Error)
 		Expect(results[0].Children).To(HaveLen(2))
 		Expect(results[1].Status).To(Equal(task.StatusSKIP), results[1].Error)
+	})
+
+	It("keeps a whole number past 2^53, run or waited on", func(ctx SpecContext) {
+		results := run(ctx, `
+  - {id: first, kind: acme, cel: id == 9007199254740993}
+  - {id: waits, kind: acme, wait: {until: ready && id == 9007199254740993, attempts: 2, interval: 10ms}}
+  - {id: second, kind: acme, say: "{{.steps.first.id}}"}
+`)
+		for _, result := range results {
+			Expect(result.Status).To(Equal(task.StatusPASS), result.Error)
+		}
+		Expect(outputs(results[2])).To(HaveKeyWithValue("say", "9007199254740993"))
 	})
 
 	It("can be waited on", func(ctx SpecContext) {
