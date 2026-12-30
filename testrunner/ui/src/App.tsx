@@ -59,8 +59,9 @@ import { fetchProcessMetricsFromSamples } from './processMetrics';
 import { useProcessTrace } from './hooks/use-process-trace';
 import { useRunHistory } from './hooks/use-run-history';
 import { useFixtureEdit } from './hooks/use-fixture-edit';
-import { discardMessage, editableFixture, hasFixtureResults, resultFile, type FixtureEditFile } from './fixture-edit';
+import { discardMessage, editableFixture, fixtureResults, hasFixtureResults, resultFile, type FixtureEditFile } from './fixture-edit';
 import { stepResults } from './fixtureEditors';
+import type { RecentRun } from './stepHistory';
 import type { EditMode } from './EditTab';
 import { useTestRun } from './hooks/use-test-run';
 import { buildLintRerunBody } from './lintRerun';
@@ -487,6 +488,11 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   }, [route, commitRoute, startRerun]);
   const hasResults = useCallback((file: FixtureEditFile) => hasFixtureResults(tests, file.path), [tests]);
   const resultsOf = useCallback((file: FixtureEditFile) => stepResults(tests, test => resultFile(test) === file.path), [tests]);
+  const { sequence: runSequence, started: runStarted } = runMeta ?? {};
+  const recentRuns = useCallback((file: FixtureEditFile): RecentRun[] => {
+    const results = fixtureResults(tests, file.path);
+    return results.length > 0 ? [{ id: String(runSequence ?? 0), label: 'This run', ...(runStarted ? { startedAt: runStarted } : {}), tests: results as ClickyTest[] }] : [];
+  }, [tests, runSequence, runStarted]);
   const editStep = useCallback((node: Test, stepId: string) => {
     const file = editableFixture(fixtureEdit.listing, node);
     return file && (() => onSelectFixture(file, stepId));
@@ -816,6 +822,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
                     onRun={onRunFixture}
                     hasResults={hasResults}
                     stepResults={resultsOf}
+                    recentRuns={recentRuns}
                     onDirtyChange={onEditorDirty}
                     mode={editMode}
                     onModeChange={setEditMode}

@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, createContext, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, ConfirmDialog, DropdownMenu, SplitButton, SplitPane, Tabs } from '@flanksource/clicky-ui/components';
 import { CodeDiff } from '@flanksource/clicky-ui/data';
 import { UiCopy, UiEdit, UiFolder, UiPlay, UiRefresh, UiSkipForward, UiTrash } from '@flanksource/clicky-ui/icons';
@@ -32,12 +32,14 @@ import { FixtureFileDialog, type FixtureFileRequest } from './components/Fixture
 import { FixtureSource, type Reveal } from './components/FixtureSource';
 import { StepFocusContext, fixtureForm } from './components/FixtureStepForm';
 import { FixtureTree } from './components/FixtureTree';
-import { FixtureEditorContext, TabHostContext, type HostedTab } from './components/fixtureContext';
+import { FixtureEditorContext, TabHostContext, shownTab, type HostedTab } from './components/fixtureContext';
+import { tabItem } from './components/StepResults';
 import type { StepResult } from './fixtureEditors';
 import type { OptionsRequest } from './fixturePickers';
 import { readStep, stepSpan, withinStep, writeStep, type StepSpan } from './stepSource';
 import { useFixtureDocument, type FixtureDocumentState } from './hooks/use-fixture-document';
 import { installMonacoStyles } from './monacoStyles';
+import type { RecentRun, RecentRuns } from './stepHistory';
 
 type Scope = { baseUrl?: string; runId?: string };
 
@@ -55,6 +57,8 @@ export interface EditTabProps {
   hasResults: (file: FixtureEditFile) => boolean;
   /** What the steps of this file gave in the run on screen, to try CEL on. */
   stepResults: (file: FixtureEditFile) => StepResult[];
+  /** The runs of this file its steps show their results in, newest first. */
+  recentRuns: (file: FixtureEditFile) => RecentRun[];
   onReloadListing: () => void;
   /** Reports unsaved edits, so the page asks before it leaves the editor. */
   onDirtyChange: (file: string | null) => void;
@@ -67,6 +71,8 @@ export interface EditTabProps {
 
 const getWorker = (label: string) => (label === 'json' ? new JSONWorker() : new EditorWorker());
 const FORM_OPTIONS = { layout: { mode: 'inline', valueMaxWidth: '1200px' } } as const;
+const EditorRunsContext = createContext<RecentRuns>({ runs: [] });
+const useEditorRuns = () => useContext(EditorRunsContext);
 
 // EditTab is the fixture editor (`gavel fixtures --ui --edit`). App loads it with
 // React.lazy so Monaco and its workers stay out of the entry bundle.
@@ -257,11 +263,11 @@ function useFormTabs() {
     setShowing(tabs !== null);
     if (tabs) setFormTabs(tabs);
   }, []);
-  const host = useMemo(() => ({ report, picked, crumbs }), [report, picked, crumbs]);
+  const host = useMemo(() => ({ report, picked, pick: setPicked, crumbs }), [report, picked, crumbs]);
   return { host, formTabs, showing, setPicked, setCrumbs };
 }
 
-function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, onReload, onSelect, hasResults, stepResults, mode: wantedMode, onModeChange, runBusy, scope }: EditTabProps & {
+function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, onReload, onSelect, hasResults, stepResults, recentRuns, mode: wantedMode, onModeChange, runBusy, scope }: EditTabProps & {
   file: FixtureEditFile;
   state: FixtureDocumentState;
   focus: FocusedStep;
@@ -272,7 +278,8 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
 }) {
   const { doc, draft, setDraft, dirty, saving, steps, diagnostics } = state;
   const { bundle, error: schemaError } = useFixtureSchema(scope);
-  const Form = useMemo(() => fixtureForm(scope ?? {}), [scope]);
+  const Form = useMemo(() => fixtureForm(scope ?? {}, useEditorRuns), [scope]);
+  const runs = useMemo(() => ({ runs: recentRuns(file) }), [recentRuns, file]);
   const [problem, setProblem] = useState<Reveal | null>(null);
   const stepSource = useStepSource({ state, line: steps[focus.index]?.line, id: `${file.path}.step${focus.index}` });
   useEffect(() => setProblem(null), [focus.reveal]);
@@ -286,11 +293,11 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
   const mode = (wanted === 'form' && !schema && bundle) || (wanted === 'form' && schemaError) || (wanted === 'rich' && !markdown) ? 'source' : wanted;
   const first = diagnostics.find(d => d.line);
   const tabs = [
-    ...(schema ? formTabs.map(tab => ({ ...tab, disabled: !showing })) : []),
+    ...(schema ? formTabs.map(tab => ({ ...tabItem(tab), disabled: !showing })) : []),
     ...(markdown ? [{ id: 'rich', label: 'Rich text' }] : []),
     { id: 'source', label: 'Source', count: diagnostics.length, countColor: 'bg-destructive' },
   ];
-  const active = mode === 'form' ? formTabs.find(tab => tab.id === tabHost.picked)?.id ?? formTabs[0]?.id ?? '' : mode;
+  const active = mode === 'form' ? shownTab(formTabs, tabHost.picked)?.id ?? '' : mode;
   const pick = (id: string) => {
     if (id === 'source' || id === 'rich') onModeChange(id);
     else { setPicked(id); onModeChange('form'); }
@@ -392,7 +399,9 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
             <TabHostContext.Provider value={tabHost}>
               <StepFocusContext.Provider value={stepFocus}>
                 <FixtureEditorContext.Provider value={host}>
-                  <DocumentForm path={doc.path} value={mode === 'form' ? draft : settled} onChange={setDraft} schema={schema} formOptions={FORM_OPTIONS} Form={Form} />
+                  <EditorRunsContext.Provider value={runs}>
+                    <DocumentForm path={doc.path} value={mode === 'form' ? draft : settled} onChange={setDraft} schema={schema} formOptions={FORM_OPTIONS} Form={Form} />
+                  </EditorRunsContext.Provider>
                 </FixtureEditorContext.Provider>
               </StepFocusContext.Provider>
             </TabHostContext.Provider>

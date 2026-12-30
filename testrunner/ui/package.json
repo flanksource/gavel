@@ -52,7 +52,8 @@
   },
   "dependencies": {
     "@flanksource/page-runtime": "catalog:",
-    "@tanstack/react-query": "^5.66.8"
+    "@tanstack/react-query": "^5.66.8",
+    "yaml": "catalog:"
   },
   "peerDependencies": {
     "@flanksource/clicky-ui": "catalog:",

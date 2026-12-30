@@ -51,6 +51,11 @@ export { CopyAIPromptButton, DownloadMenu } from './components/ExportControls';
 
 // How a fixture's steps read as form rows, shared with a todo's verification editor.
 export { FixtureForm } from './components/FixtureForm';
+// What a page gives the form beside the document, such as the models behind an ai step's runtime bar.
+export { FixtureEditorContext } from './components/fixtureContext';
+export type { FixtureEditorHost, RuntimeCatalog } from './components/fixtureContext';
+// What its useRecentRuns hook returns, for its steps to show their recent results.
+export type { RecentRun, RecentRuns, UseRecentRuns } from './stepHistory';
 
 // Run helpers.
 export { apiBase, apiUrl, basePath } from './config';
