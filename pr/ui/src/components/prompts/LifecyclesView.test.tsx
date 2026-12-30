@@ -50,10 +50,11 @@ it("picks a step's prompt id from the catalog while still accepting a file: refe
   ] as PromptCatalogEntry[];
   const field = (key: string, type: string): FieldControl => ({ key, kind: 'string', label: key, required: true, schema: { type }, value: 'todos.run', onChange: vi.fn() } as FieldControl);
   const picker = stepPromptPicker(entries);
+  const resolve = (): FieldControl => { throw new Error('the picker keeps the field it is given'); };
 
-  const stepPrompt = picker(field('prompt', 'string'), { key: 'prompt', prop: { type: 'string' }, value: 'todos.run', resolve: () => field('prompt', 'string') }) as FieldControl & { options?: unknown; allowCustomValue?: boolean };
-  const inlinePrompt = picker(field('prompt', 'object'), { key: 'prompt', prop: { type: 'object' }, value: {}, resolve: () => field('prompt', 'object') });
-  const name = picker(field('name', 'string'), { key: 'name', prop: { type: 'string' }, value: 'run', resolve: () => field('name', 'string') });
+  const stepPrompt = picker(field('prompt', 'string'), { key: 'prompt', prop: { type: 'string' }, value: 'todos.run', resolve }) as FieldControl & { options?: unknown; allowCustomValue?: boolean };
+  const inlinePrompt = picker(field('prompt', 'object'), { key: 'prompt', prop: { type: 'object' }, value: {}, resolve });
+  const name = picker(field('name', 'string'), { key: 'name', prop: { type: 'string' }, value: 'run', resolve });
 
   expect([stepPrompt.kind, stepPrompt.options, stepPrompt.allowCustomValue, inlinePrompt?.kind, name?.kind]).toEqual([
     'enum',
