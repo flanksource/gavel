@@ -33,7 +33,7 @@ function CreateTodoFromPRDialog({ open, onClose, onCreated, ...props }: Omit<Rea
     initialDraft: {},
     modalProps: { open, onClose, title: 'New todo from PR', error },
     submit: async ({ request, onSuccess }) => {
-      const result = await request();
+      const result = await request(() => undefined);
       if (result.status === 'success') await onSuccess?.(result.value);
       else setError(result.error);
     },
