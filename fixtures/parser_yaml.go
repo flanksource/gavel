@@ -227,6 +227,9 @@ func lowerDocument(doc fixtureDocument, docName, path, sourceDir string, parent 
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", label, err)
 		}
+		if spec.ID == "" && spec.Name == "" {
+			spec.position = i + 1
+		}
 		addDocumentStep(doc, parent, &spec, sourceDir, &FixtureOrigin{File: path, Kind: "step", SectionPath: docName, RowIndex: i + 1,
 			Line: spans[i].start, EndLine: spans[i].end})
 		steps = append(steps, parsedStep{label: label, spec: &spec, path: path, span: spans[i]})

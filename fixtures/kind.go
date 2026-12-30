@@ -141,6 +141,7 @@ type BackgroundHandle interface {
 // StepSpec is the kind-agnostic envelope of a fixture step. Config holds the
 // kind-specific keys, decoded by the kind itself (KindConfig).
 type StepSpec struct {
+	position        int
 	Monitors        []MonitorSpec     `yaml:"monitors,omitempty" json:"monitors,omitempty"`
 	FixtureMonitors []MonitorSpec     `json:"fixtureMonitors,omitempty" yaml:"-"`
 	ID              string            `yaml:"id,omitempty" json:"id,omitempty"`

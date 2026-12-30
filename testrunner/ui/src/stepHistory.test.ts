@@ -26,6 +26,13 @@ describe('recentStepOutcomes', () => {
     expect(seen([run('1', ...tests)], { id: 'check-2', name: 'Check' })).toEqual([['1', 'failed']]);
   });
 
+  it('finds the step inside a fixture container with the same name', () => {
+    const name = 'check.fixture.yaml';
+    const child = { name, framework: 'fixture', passed: true, detail: { step: { kind: 'exec' } } };
+    const container = { name, framework: 'fixture', failed: true, children: [child] };
+    expect(seen([run('1', container)], { name })).toEqual([['1', 'passed']]);
+  });
+
   it('counts a foreach step once, by its own outcome', () => {
     const item = (iteration: number, over: Partial<Test>): Test => ({ name: `item ${iteration}`, detail: { step: { id: 'each' }, iteration }, ...over });
     expect(seen([run('1', node('each', { children: [item(0, { passed: true }), item(1, { failed: true })] }))], { id: 'each' })).toEqual([['1', 'failed']]);

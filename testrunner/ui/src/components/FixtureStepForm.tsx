@@ -3,7 +3,7 @@ import { Button } from '@flanksource/clicky-ui/components';
 import { UiArrowLeft, UiChevronDown, UiChevronUp } from '@flanksource/clicky-ui/icons';
 import type { DocumentSchemaFormProps } from '@flanksource/clicky-ui/monaco';
 import { connectionLookupFetcher, connectionsBase } from '../prompts';
-import { DocumentContext } from './fixtureContext';
+import { FixtureDocument } from './stepDrafts';
 import { FixtureForm, FixtureStepFields } from './FixtureForm';
 import { RecentRunsProvider } from './StepResults';
 import type { UseRecentRuns } from '../stepHistory';
@@ -26,7 +26,7 @@ export function fixtureForm(scope: { baseUrl?: string; runId?: string }, useRece
     const step = steps[focus.index];
     if (step === null || typeof step !== 'object') return <FixtureForm {...props} {...lookups} useRecentRuns={useRecentRuns} />;
     return (
-      <DocumentContext.Provider value={props.value}>
+      <FixtureDocument value={props.value}>
         <RecentRunsProvider useRecentRuns={useRecentRuns}>
         <section aria-label="Step">
           <FixtureStepFields
@@ -58,7 +58,7 @@ export function fixtureForm(scope: { baseUrl?: string; runId?: string }, useRece
           />
         </section>
         </RecentRunsProvider>
-      </DocumentContext.Provider>
+      </FixtureDocument>
     );
   };
 }

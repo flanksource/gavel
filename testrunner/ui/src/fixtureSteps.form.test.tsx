@@ -75,6 +75,18 @@ describe('recent results of the steps', () => {
   ];
   const strips = () => screen.getAllByRole('group', { name: 'Recent runs' });
 
+  it('matches unnamed steps of the same kind by source position in rows and result tabs', () => {
+    const tests = [
+      { name: 'exec', detail: { step: { kind: 'exec', position: 2 } }, failed: true },
+      { name: 'exec', detail: { step: { kind: 'exec', position: 1 } }, passed: true },
+    ];
+    render(<Form initial={{ kind: 'Fixture', steps: [{ exec: 'true' }, { exec: 'false' }] }}
+      useRecentRuns={() => ({ runs: [{ id: 'only', label: '#1', tests }] })} />);
+    expect(strips().map(strip => within(strip).getByRole('img').getAttribute('aria-label'))).toEqual(['#1 · Passed', '#1 · Failed']);
+    fireEvent.click(row('false'));
+    expect(screen.getByRole('tab', { name: /Result/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('shows each run on the step’s row, newest last, and opens the one clicked without opening the step', () => {
     const onSelectRun = vi.fn();
     render(<Form initial={initial} useRecentRuns={() => ({ runs, onSelectRun })} />);
@@ -110,8 +122,16 @@ describe('recent results of the steps', () => {
     expect(screen.queryByRole('tab', { name: /Result/ })).toBeNull();
   });
 
-  it('keeps the tab in use when a later run fails', () => {
-    let current = runs.slice(1);
+  it('opens an unknown kind on YAML even with a failed result', async () => {
+    render(<Form initial={{ kind: 'Fixture', steps: [{ id: 'unit', kind: 'unknown' }] }} useRecentRuns={() => ({ runs })} />);
+    fireEvent.click(row('unit'));
+    expect(await screen.findByLabelText('YAML text')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: /Result/ }));
+    expect(screen.getByRole('tabpanel', { name: 'Result' })).toBeTruthy();
+  });
+
+  it.each([1, 2])('keeps the tab in use when a later run fails after hiding %i runs', hidden => {
+    let current = runs.slice(hidden);
     const useRecentRuns = () => ({ runs: current });
     const { rerender } = render(<Form initial={initial} useRecentRuns={useRecentRuns} />);
     fireEvent.click(row('Unit tests'));
@@ -191,18 +211,21 @@ describe('a step as YAML', () => {
     expect(editor.value).toBe('exec: go vet # kept\nname: unit\n');
   });
 
-  it('keeps text that is not a step while another tab is open, and tells the page only while it shows', async () => {
+  it('keeps invalid YAML and blocks saving across tab changes and collapsing the row', async () => {
     const onInvalidStep = vi.fn();
     render(<Form initial={{ kind: 'Fixture', steps: [{ name: 'unit', exec: 'go test' }] }} onInvalidStep={onInvalidStep} />);
     fireEvent.click(row('unit'));
     fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
     fireEvent.change(await screen.findByLabelText('YAML text'), { target: { value: 'exec: [' } });
     fireEvent.click(screen.getByRole('tab', { name: 'Step' }));
+    fireEvent.click(row('unit'));
+    expect(onInvalidStep.mock.calls).toEqual([[true]]);
+    fireEvent.click(row('unit'));
     fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
     expect((await screen.findByLabelText<HTMLTextAreaElement>('YAML text')).value).toBe('exec: [');
     expect(screen.getByRole('alert').textContent).toContain('Not saved to the step');
     fireEvent.change(screen.getByLabelText('YAML text'), { target: { value: 'exec: go vet' } });
-    expect(onInvalidStep.mock.calls).toEqual([[true], [false], [true], [false]]);
+    expect(onInvalidStep.mock.calls).toEqual([[true], [false]]);
   });
 
   it('stays open while the kind is typed, and is where a step of an unknown kind opens', async () => {

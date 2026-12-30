@@ -15,12 +15,12 @@ import { ruledOut } from '../fixturePullRequest';
 import { FixtureReport } from './FixtureReport';
 import { FixtureCheckout } from './FixtureSetup';
 import { FixtureTraces } from './FixtureTraces';
-import { DocumentContext, FixtureEditorContext, type HostedTab, StepContext, TabHostContext, shownTab, useLoaded } from './fixtureContext';
+import { FixtureEditorContext, type HostedTab, StepContext, TabHostContext, shownTab, useLoaded } from './fixtureContext';
 import { fixtureExtensions } from './fixtureExtension';
 import { StepCrumbs } from './FixtureStepIdentity';
 import { RecentRunsProvider, StepHistory, StepResult, tabItem, useStepResult } from './StepResults';
 import type { StepOutcome, UseRecentRuns } from '../stepHistory';
-import type { StepDraft } from './FixtureStepYaml';
+import { FixtureDocument } from './stepDrafts';
 
 const FixtureStepYaml = lazy(() => import('./FixtureStepYaml'));
 const FixtureRuntime = lazy(() => import('./FixtureRuntime'));
@@ -53,11 +53,11 @@ export function FixtureForm({ schema, useRecentRuns, ...props }: FixtureFormProp
     },
   })], [items, schema.$defs, layout, lookupFetcher, connectionApiBase]);
   return (
-    <DocumentContext.Provider value={props.value}>
+    <FixtureDocument value={props.value}>
       <RecentRunsProvider useRecentRuns={useRecentRuns}>
         <TabbedFields {...props} label="Fixture" schema={stepped} tabs={items ? DOCUMENT_TABS : FRONTMATTER_TABS} extensions={extensions} />
       </RecentRunsProvider>
-    </DocumentContext.Provider>
+    </FixtureDocument>
   );
 }
 
@@ -146,15 +146,14 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
   const registered = useMemo(() => [...(extensions ?? []), ...fixtureExtensions(form.lookupFetcher)], [extensions, form.lookupFetcher]);
   const host = useContext(TabHostContext);
   const [own, setOwn] = useState('');
-  const [yamlDraft, setYamlDraft] = useState<StepDraft>();
   const picked = host ? host.picked : own;
   const setPicked = host ? host.pick : setOwn;
   const views = fieldTabViews({ tabs, schema, value, ...(hidden ? { hidden } : {}) });
   const result = step?.result;
   const tabItems: HostedTab[] = [
     ...views.map((tab, i): HostedTab => ({ id: tab.id, label: tab.label, ...(i === 0 ? {} : { count: tab.set }) })),
-    ...(step ? [{ id: 'yaml', label: 'YAML' }] : []),
-    ...(result ? [{ id: 'result', label: 'Result', outcome: result.latest.outcome, initial: result.opens }] : []),
+    ...(step ? [{ id: 'yaml', label: 'YAML', initial: schema === NO_FIELDS }] : []),
+    ...(result ? [{ id: 'result', label: 'Result', outcome: result.latest.outcome, initial: result.opens && schema !== NO_FIELDS }] : []),
   ];
   const report = host?.report;
   const reported = JSON.stringify(tabItems);
@@ -180,7 +179,7 @@ function TabbedFields({ label, schema, value, onChange, tabs, layout, hidden, ex
     <div className="flex min-w-0 flex-col gap-3">
       {!host && tabItems.length > 1 && <Tabs aria-label={`${label} settings`} value={view.id} onChange={setPicked} tabs={tabItems.map(tabItem)} />}
       <div {...(tabItems.length > 1 ? { role: 'tabpanel', 'aria-label': view.label } : {})} className="flex min-w-0 flex-col gap-3">
-        {step && shown.id === 'yaml' && <Suspense fallback={<p className="text-sm text-muted-foreground">Loading the editor…</p>}><FixtureStepYaml step={step.value} onChange={editYaml} draft={yamlDraft} onDraft={setYamlDraft} /></Suspense>}
+        {step && shown.id === 'yaml' && <Suspense fallback={<p className="text-sm text-muted-foreground">Loading the editor…</p>}><FixtureStepYaml step={step.value} onChange={editYaml} /></Suspense>}
         {result && shown.id === 'result' && <StepResult latest={result.latest} />}
         {runtime && (catalog.data ? (
           <Suspense fallback={null}><FixtureRuntime catalog={catalog.data} step={value} hasModel={properties.model !== undefined} onChange={onChange} /></Suspense>
