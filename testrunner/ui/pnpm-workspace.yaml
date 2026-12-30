@@ -83,7 +83,7 @@ catalog:
   tailwindcss: ^4.3.3
   tsrs: 7.1.0
   typescript: ^5.7.2
-  vite: ^8.3.5
+  vite: ^8.3.7
   vite-plugin-dts: ^4.5.4
   vitest: ^5.0.5
   yaml: ^2.8.3
