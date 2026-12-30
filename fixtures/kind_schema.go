@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/flanksource/commons/logger"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/flanksource/gavel/connectionuse"
@@ -183,7 +184,9 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 	for _, name := range DefaultKinds.Names() {
 		kind, err := DefaultKinds.Lookup(name)
 		if err != nil {
-			return nil, err
+			// Only a plugin's kind can fail: it is left out, and a step of it says why.
+			logger.Warnf("fixture step %s is not in the schema: %v", name, err)
+			continue
 		}
 		raw := kind.Schema()
 		if override, ok := overrides[name]; ok {
