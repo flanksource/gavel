@@ -1,0 +1,20 @@
+kind: Fixture
+id: build
+outputs:
+  version: "{{ .steps.compile.stdout | strings.TrimSpace }}"
+steps:
+  - { id: compile, kind: exec, script: ./version.sh }
+---
+kind: Fixture
+id: test
+needs: [build]
+group: { name: test, failFast: true, maxParallel: 2 }
+steps:
+  - { id: unit, kind: exec, script: "go test ./... # {{ .needs.build.outputs.version }}" }
+---
+kind: Fixture
+id: notify
+needs: [test]
+if: always()
+steps:
+  - { id: post, kind: exec, script: "echo test finished: {{ .needs.test.result }}" }

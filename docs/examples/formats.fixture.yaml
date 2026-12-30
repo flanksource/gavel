@@ -1,0 +1,6 @@
+kind: Fixture
+steps:
+  - kind: exec
+    script: exit 1
+    exitCode: 1
+    timeout: 30s

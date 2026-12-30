@@ -1,0 +1,12 @@
+kind: Fixture
+name: API trace
+traces:
+  - kind: http_proxy
+    params: {mode: mitm, hosts: ["api.example.com"]}
+    scope: test
+    require: count > 0
+  - kind: terminal
+steps:
+  - exec: curl
+    args: [-sS, -o, /dev/null, https://api.example.com/health]
+    cel: http_proxy.entries == 1 && terminal.exit_code == 0

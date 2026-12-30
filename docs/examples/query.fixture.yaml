@@ -1,0 +1,24 @@
+kind: Fixture
+name: Oversized activities
+params:
+  type: object
+  properties:
+    minSize: {type: integer, minimum: 1, default: 20, title: Smallest size to report}
+steps:
+  - id: inspect
+    kind: query
+    connection: {type: sqlite, url: "file::memory:"}
+    query: >-
+      SELECT 'a1' AS guid, 10 AS size UNION ALL SELECT 'a2', 20 UNION ALL SELECT 'a3', 30
+    findings:
+      when: row.size >= params.minSize
+      severity: "row.size >= 30 ? 'warning' : 'info'"
+      message: "{{.row.guid}} holds {{.row.size}} KB"
+      locations: ["entity://Activity/{{.row.guid}}"]
+  - id: report
+    kind: query
+    if: inspect.rowCount == 3
+    connection: {type: sqlite, url: "file::memory:"}
+    query: SELECT count(*) AS n FROM (SELECT 1 UNION ALL SELECT 2) WHERE 1 <= {{.params.min}}
+    params: {min: 1}
+    cel: row.n == 2 && inspect.findings.size() == 2

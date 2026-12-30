@@ -1,0 +1,12 @@
+kind: Fixture
+name: Precommit checks
+steps:
+  - kind: lint
+    linters: [golangci-lint]
+    files: [./examples/sample-app]
+  - kind: test
+    paths: [./examples/sample-app]
+    framework: [go]
+    test-timeout: 2m
+  - kind: exec
+    script: test -z "$(gofmt -l "$GIT_ROOT_DIR/examples/sample-app")"

@@ -1,0 +1,6 @@
+kind: Fixture
+steps:
+  - id: status
+    kind: pull_request
+    url: https://github.com/acme/example/pull/7
+    cel: pr.ready

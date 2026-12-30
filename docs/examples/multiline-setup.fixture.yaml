@@ -1,0 +1,10 @@
+kind: Fixture
+name: Multiline setup
+steps:
+  - kind: exec
+    env:
+      KEY: value
+    script: |
+      printf '%s\n' "hello"
+      printf '%s\n' "$KEY"
+    cel: stdout.contains("hello") && !stdout.contains("error") && exitCode == 0

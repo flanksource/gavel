@@ -1,0 +1,9 @@
+kind: Fixture
+name: Browser example
+steps:
+  - id: chrome
+    kind: browser
+    engine: chrome
+    headless: true
+    session: fixture_browser
+    cel: cdp.ready

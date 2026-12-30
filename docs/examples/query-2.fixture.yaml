@@ -1,0 +1,21 @@
+kind: Fixture
+records: {name: reconcile, threshold: 0}
+steps:
+  - {id: sent, kind: query, query: {profile: sent-messages}, cel: "!truncated"}
+  - {id: callbacks, kind: query, query: {profile: callbacks}, cel: "!truncated"}
+  - id: missing
+    kind: query
+    connection: records
+    params: {sent: "{{.sent.records.stream}}", callbacks: "{{.callbacks.records.stream}}"}
+    query: >-
+      SELECT s.id FROM records_sent s
+      WHERE s.stream_id = {{.params.sent}}
+        AND NOT EXISTS (SELECT 1 FROM records_callbacks c
+                        WHERE c.stream_id = {{.params.callbacks}} AND c.id = s.id)
+  - id: summary
+    kind: query
+    connection: records
+    records: {threshold: -1}
+    params: {missing: "{{.missing.records.stream}}"}
+    query: SELECT count(*) AS missing FROM records_missing WHERE stream_id = {{.params.missing}}
+    cel: row.missing == missing.records.rowCount

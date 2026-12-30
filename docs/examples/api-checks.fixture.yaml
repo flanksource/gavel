@@ -1,0 +1,11 @@
+kind: Fixture
+name: API checks
+steps:
+  - name: Get users
+    exec: curl
+    args: [-s, https://api.example.com/users]
+    cel: json.size() > 0
+  - name: Get health
+    exec: curl
+    args: [-s, https://api.example.com/health]
+    cel: json.status == "ok"

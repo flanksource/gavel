@@ -1,0 +1,15 @@
+kind: Fixture
+name: Nightly report
+steps:
+  - id: counts
+    kind: query
+    connection: {type: sqlite, url: "file::memory:"}
+    query: SELECT 'pending' AS status, 3 AS n UNION ALL SELECT 'done', 12
+  - id: report
+    kind: facet
+    template: reports/Nightly.tsx
+    formats: [html, pdf]
+    data:
+      title: Nightly activity
+      rows: {$cel: "counts.rows"}
+    cel: files.pdf.endsWith("Nightly.pdf")

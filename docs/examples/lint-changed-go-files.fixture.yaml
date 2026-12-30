@@ -1,0 +1,7 @@
+kind: Fixture
+name: Lint changed Go files
+steps:
+  - kind: lint
+    linters: [golangci-lint]
+    changed: true
+    timeout: 5m

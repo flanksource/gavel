@@ -1,0 +1,17 @@
+kind: Fixture
+name: Mixed local and remote
+steps:
+  - id: prepare
+    exec: echo
+    args: ["prepare on the host"]
+  - id: run
+    kind: go
+    runsOn: linux
+    run: ./cmd/foo
+    args: [--version]
+    cel: exitCode == 0
+  - id: verify
+    runsOn: local
+    exec: echo
+    args: ["checked on the host"]
+    cel: steps.run.exitCode == 0 && exitCode == 0

@@ -1,0 +1,6 @@
+kind: Fixture
+name: Version output
+steps:
+  - exec: gavel
+    args: [version]
+    cel: stdout.matches("^gavel v") && exitCode == 0

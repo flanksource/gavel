@@ -1,0 +1,8 @@
+kind: Fixture
+name: Lint example
+steps:
+  - id: source_checks
+    kind: lint
+    files: [./pkg/parser]
+    linters: [golangci-lint]
+    timeout: 2m

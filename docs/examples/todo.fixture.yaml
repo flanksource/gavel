@@ -1,0 +1,8 @@
+kind: Fixture
+name: TODO example
+steps:
+  - id: todo
+    kind: todo
+    server: http://localhost:8080
+    ref: $TODO_ID
+    get: true

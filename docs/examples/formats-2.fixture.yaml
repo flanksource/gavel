@@ -1,0 +1,15 @@
+kind: Fixture
+steps:
+  - id: db
+    kind: services
+    services:
+      pg:
+        exec: ./start-postgres.sh {{.port}}
+        ready: {tcp: "127.0.0.1:{{.port}}"}
+  - id: migrate
+    kind: exec
+    traces:
+      - kind: pg_proxy
+        params: {dsn: "postgres://postgres@127.0.0.1:{{.steps.db.pg.port}}/postgres"}
+        require: errors == 0
+    script: psql "$DATABASE_URL" -f schema.sql

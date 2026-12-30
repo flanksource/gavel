@@ -1,0 +1,12 @@
+kind: Fixture
+hooks:
+  - name: files
+    kind: github-file-commands
+    on: { kinds: [exec], steps: [build, test] }
+steps:
+  - { id: build, kind: exec, script: 'echo "version=1.2" >> "$GITHUB_OUTPUT"' }
+  - id: lint
+    kind: exec
+    script: make lint
+    hooks:
+      - { name: files, enabled: false }

@@ -1,0 +1,8 @@
+kind: Fixture
+name: Playwright example
+steps:
+  - id: browser_checks
+    kind: playwright
+    file: e2e/login.spec.ts
+    cwd: .
+    url: http://localhost:8080

@@ -1,0 +1,16 @@
+kind: Fixture
+params:
+  type: object
+  properties:
+    scale: {type: boolean, default: true}
+  allOf:
+    - if: {properties: {scale: {const: true}}, required: [scale]}
+      then:
+        required: [k8s]
+        properties:
+          k8s: {type: string, format: connection, x-connection-types: [kubernetes]}
+setup:
+  connections:
+    kubernetes: {$cel: "params.k8s"}   # null when scale is off: no cluster is configured
+steps:
+  - {id: nodes, kind: exec, if: params.scale, script: kubectl get nodes}   # the picked cluster's KUBECONFIG

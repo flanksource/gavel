@@ -1,0 +1,8 @@
+# build.fixture.yaml
+kind: Fixture
+include: [./ci.partial.yaml]
+env: { CI: "false" }
+hooks:
+  - { name: audit, on: { kinds: [exec] } }
+steps:
+  - { kind: exec, exec: make build }

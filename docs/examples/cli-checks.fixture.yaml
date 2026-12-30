@@ -1,0 +1,13 @@
+kind: Fixture
+name: CLI checks
+steps:
+  - name: Default message
+    exec: printf
+    args: ["%s\n", "ready"]
+    timeout: 30s
+    cel: stdout.trim() == "ready"
+  - name: Row override
+    exec: printf
+    args: ["%s\n", "done"]
+    timeout: 30s
+    cel: stdout.trim() == "done"

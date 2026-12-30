@@ -1,0 +1,8 @@
+kind: Fixture
+name: Review contract
+steps:
+  - kind: ai
+    prompt: Review the working-tree diff and cite evidence for each criterion.
+    criteria:
+      - The change is covered by a test that fails without it
+      - User-facing behavior changes are reflected in README or docs

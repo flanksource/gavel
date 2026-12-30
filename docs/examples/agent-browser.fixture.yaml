@@ -1,0 +1,11 @@
+kind: Fixture
+name: Agent-browser example
+steps:
+  - kind: browser
+    id: chrome
+  - id: inspect
+    kind: agent-browser
+    commands:
+      - open http://localhost:8080
+      - snapshot
+    cel: stdout != ""

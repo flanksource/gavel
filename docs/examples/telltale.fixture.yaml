@@ -1,0 +1,31 @@
+kind: Fixture
+env:
+  TELLTALE_URL: http://127.0.0.1:8080
+params:
+  type: object
+  required: [agent]
+  properties:
+    agent: {type: string, title: Connected Java agent ID}
+steps:
+  - id: script
+    kind: telltale
+    agent: '{{.params.agent}}'
+    operation: jvm.groovy.eval
+    allowMutation: true
+    params:
+      source: 'println "hello"; return 3 + 4'
+    cel: json.value == 7 && json.stdout.contains("hello")
+  - id: redefine
+    kind: telltale
+    agent: '{{.params.agent}}'
+    capture: jvm_redefine
+    duration: 2s
+    allowMutation: true
+    params:
+      class: example.Worker
+      method: compute
+      source: 'public static double compute(long value) { return 7.0; }'
+    wait:
+      until: status == "succeeded"
+      failWhen: status == "failed"
+      timeout: 15s

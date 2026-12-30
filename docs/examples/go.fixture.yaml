@@ -1,0 +1,10 @@
+kind: Fixture
+name: Check the Go CLI
+steps:
+  - id: version
+    kind: go
+    runsOn: linux
+    run: ./cmd/foo
+    args: [--version]
+    tags: [integration]
+    ldflags: -s -w

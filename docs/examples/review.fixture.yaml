@@ -1,0 +1,9 @@
+kind: Fixture
+name: AI example
+steps:
+  - id: review
+    kind: ai
+    prompt: Inspect parser changes and cite evidence for each criterion.
+    criteria:
+      - Invalid input identifies its source position.
+      - Valid input preserves its parsed result.

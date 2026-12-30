@@ -1,0 +1,11 @@
+kind: Fixture
+name: Services example
+steps:
+  - id: resources
+    kind: services
+    services:
+      repository:
+        git:
+          files:
+            README.md: Fixture repository
+          commit: true

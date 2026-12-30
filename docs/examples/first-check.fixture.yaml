@@ -1,0 +1,6 @@
+kind: Fixture
+name: First check
+steps:
+  - exec: printf
+    args: ["%s", "ready"]
+    cel: stdout == "ready" && exitCode == 0

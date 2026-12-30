@@ -1,0 +1,9 @@
+kind: Fixture
+steps:
+  - id: process
+    runsOn: linux
+    sync:
+      up: [.tmp/input/]
+      down: [.tmp/output/]
+    exec: ./bin/process
+    args: [.tmp/input/, .tmp/output/]

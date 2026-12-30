@@ -1,0 +1,7 @@
+kind: Fixture
+name: Golden output
+steps:
+  - name: Help contract
+    exec: gavel
+    args: [version]
+    stdout: "@golden/version.txt"

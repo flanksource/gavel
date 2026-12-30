@@ -1,0 +1,11 @@
+kind: Fixture
+steps:
+  - id: database
+    kind: services
+    services:
+      sqlserver:
+        connection: {ref: connection://lab, app: sqlglot-go}
+        deps: mssql
+        version: '2022'
+        runtime: docker
+        export: {FIXTURE_DSN: '{{.outputs.url}}'}

@@ -1,0 +1,9 @@
+kind: Fixture
+env:
+  API_TOKEN: {valueFrom: {secretKeyRef: {name: api, key: token}}}
+steps:
+  - id: publish
+    exec: ./publish.sh
+    env:
+      REGION: eu-west-1
+      SIGNING_KEY: {valueFrom: {onePassword: "op://ci/signing/key"}}

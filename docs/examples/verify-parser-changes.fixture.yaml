@@ -1,0 +1,10 @@
+kind: Fixture
+name: Verify parser changes
+steps:
+  - kind: ai
+    model: claude-code-sonnet
+    prompt: Focus on parser behavior, actionable errors, and regression coverage.
+    criteria:
+      - Parser errors are actionable
+      - Existing fixture formats still pass
+      - User-facing behavior is documented

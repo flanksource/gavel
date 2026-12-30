@@ -1,0 +1,28 @@
+kind: Fixture
+name: Reviewed purge
+params:
+  type: object
+  required: [minSize]
+  properties:
+    minSize: {type: integer, minimum: 1, title: Smallest size to purge}
+steps:
+  - id: inspect
+    kind: query
+    connection: {type: sqlite, url: "file::memory:"}
+    query: SELECT 'a2' AS guid, 20 AS size UNION ALL SELECT 'a3', 30
+  - id: approval
+    kind: form
+    if: inspect.rowCount > 0
+    title: Purge {{.inspect.rowCount}} activities above {{.params.minSize}} KB?
+    description: Review the rows of step `inspect` first.
+    schema:
+      type: object
+      required: [expected]
+      properties:
+        expected: {type: integer, minimum: 1, title: Reviewed count}
+  - id: purge
+    kind: query
+    if: approval.approved && approval.expected == inspect.rowCount
+    connection: {type: sqlite, url: "file::memory:"}
+    query: SELECT 1 AS purged
+    cel: row.purged == 1

@@ -1,0 +1,8 @@
+kind: Fixture
+name: Run package tests
+steps:
+  - kind: test
+    paths: [./examples/sample-app]
+    framework: [go]
+    test-timeout: 2m
+    show-passed: true

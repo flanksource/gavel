@@ -1,0 +1,14 @@
+kind: Fixture
+params:
+  type: object
+  required: [cluster, db]
+  properties:
+    cluster: {type: string, format: connection, x-connection-types: [kubernetes]}
+    db: {type: string, format: connection, x-connection-types: [postgres]}
+steps:
+  - {id: pods, kind: exec, connections: [params.cluster], exec: kubectl, args: [get, pods]}
+  - {id: size, kind: exec, connections: [params.db], script: 'psql -c "select pg_database_size(current_database())"'}
+  - id: publish
+    kind: exec
+    connections: [{connection: "connection://hub", env: {HUB_USER: username, HUB_TOKEN: password}}]
+    script: ./publish.sh

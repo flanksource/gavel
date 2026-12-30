@@ -1,0 +1,10 @@
+kind: Fixture
+name: Eval example
+steps:
+  - id: total
+    eval: "[1, 2, 3].sum()"
+  - id: orders
+    kind: eval
+    value:
+      - {region: north, total: {$cel: steps.total.value}}
+    cel: rows.size() == 1 && rows[0].total == 6

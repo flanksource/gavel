@@ -1,0 +1,7 @@
+kind: Fixture
+name: Exec example
+steps:
+  - id: greeting
+    exec: printf
+    args: ["%s", "ready"]
+    cel: stdout == "ready" && exitCode == 0

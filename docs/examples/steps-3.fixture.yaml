@@ -1,0 +1,7 @@
+kind: Fixture
+include: [gavel:github-actions]
+steps:
+  - id: build
+    kind: exec
+    script: echo "version=1.2.3" >> "$GITHUB_OUTPUT"
+    cel: outputs.outputs.version == '1.2.3'

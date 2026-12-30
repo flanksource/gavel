@@ -1,0 +1,7 @@
+kind: Fixture
+name: Smoke checks
+steps:
+  - id: greeting
+    exec: printf
+    args: ["%s", "ok"]
+    cel: stdout == "ok" && exitCode == 0
