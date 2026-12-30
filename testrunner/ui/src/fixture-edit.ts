@@ -288,6 +288,11 @@ export function hasFixtureResults(tests: readonly Test[], path: string): boolean
   return tests.some(test => (test.framework === 'fixture' && test.detail != null && resultFile(test) === path) || hasFixtureResults(test.children ?? [], path));
 }
 
+/** The results of this file's steps, from the run on screen. */
+export function fixtureResults(tests: readonly Test[], path: string): Test[] {
+  return tests.flatMap(test => (test.framework === 'fixture' && resultFile(test) === path ? [test] : fixtureResults(test.children ?? [], path)));
+}
+
 /** What a new fixture starts from: one step that runs and passes. */
 export function newFixtureContent(rel: string): string {
   if (/\.md$/i.test(rel)) return '# New fixture\n\n### command: say hello\n\n```bash\necho hello\n```\n';

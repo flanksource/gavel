@@ -273,6 +273,16 @@ describe('fixture editor', () => {
     await waitFor(() => expect(calls.find(c => c.key === 'POST /api/rerun')?.body).toEqual({ fixture: `/w/${A}`, from_step: 'two' }));
   });
 
+  it("shows what the run on screen made of the open file's step, and of no other file's", async () => {
+    const result = (file: string, message: string): Test => ({ name: 'one', framework: 'fixture', file, work_dir: '/w', failed: true, message, detail: { step: { id: 'one', kind: 'exec' } } });
+    serve({}, [result(B, 'b failed'), result(A, 'a failed')]);
+    await open(`/edit/${A}?dir=%2Fw&step=one`);
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Result/ }).getAttribute('aria-selected')).toBe('true'));
+    expect([!!screen.getByText('a failed'), screen.queryByText('b failed')]).toEqual([true, null]);
+    await view('Step');
+    expect(screen.queryByText('a failed')).toBeNull();
+  });
+
   it("opens a result's step in the editor", async () => {
     serve({}, [
       { name: 'a one', framework: 'fixture', file: A, work_dir: '/w', passed: true, detail: { step: { id: 'one', kind: 'exec' } } },
