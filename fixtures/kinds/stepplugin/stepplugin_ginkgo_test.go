@@ -43,15 +43,15 @@ func (a acme) Info() fixturestep.Info {
 	return fixturestep.Info{
 		Kind: string(a), Label: "Acme", Icon: "rocket", RawKeys: []string{"raw"},
 		Schema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{
-			"say":{"type":"string"},"raw":{"type":"string"},"fail":{"type":"boolean"},"warn":{"type":"string"},"db":{},"secret":{}}}`),
+			"say":{"type":"string"},"raw":{"type":"string"},"fail":{"type":"boolean"},"warn":{"type":"string"},"error":{"type":"string"},"db":{},"secret":{}}}`),
 		Connections: []fixturestep.ConnectionKey{{Key: "db"}, {Key: "secret", Credentials: true}},
 	}
 }
 
 func (a acme) Execute(_ context.Context, request fixturestep.ExecuteRequest, run fixturestep.Run) (fixturestep.Outcome, error) {
 	var config struct {
-		Say, Raw, Warn string
-		Fail           bool
+		Say, Raw, Warn, Error string
+		Fail                  bool
 	}
 	if err := json.Unmarshal(request.Config, &config); err != nil {
 		return fixturestep.Outcome{}, err
@@ -61,9 +61,12 @@ func (a acme) Execute(_ context.Context, request fixturestep.ExecuteRequest, run
 	}
 	outcome := fixturestep.Outcome{Status: fixturestep.StatusPassed, Message: "done", Handle: json.RawMessage(`{"n":1}`),
 		View:    json.RawMessage(`{"node":{"kind":"text"}}`),
-		Outputs: map[string]any{"say": config.Say, "raw": config.Raw, "count": 3, "dir": request.FixtureDir, "connections": request.Connections}}
+		Outputs: map[string]any{"say": config.Say, "raw": config.Raw, "count": 3, "dir": request.FixtureDir, "connections": request.Connections, "config": string(request.Config)}}
+	if config.Error != "" {
+		outcome.Findings = append(outcome.Findings, fixturestep.Finding{Severity: fixturestep.SeverityError, Rule: "acme-rule", Message: config.Error})
+	}
 	if config.Warn != "" {
-		outcome.Findings = []fixturestep.Finding{{Severity: fixturestep.SeverityWarning, Rule: "acme-rule", Message: config.Warn, File: "a.yaml", Line: 3}}
+		outcome.Findings = append(outcome.Findings, fixturestep.Finding{Severity: fixturestep.SeverityWarning, Rule: "acme-rule", Message: config.Warn, File: "a.yaml", Line: 3})
 	}
 	if config.Fail {
 		outcome.Status, outcome.Message = fixturestep.StatusFailed, "it went wrong"
@@ -139,6 +142,13 @@ var _ = Describe("a kind of step a plugin adds", func() {
 		Expect(warned.Children[0].Name).To(Equal("acme-rule: careful"))
 	})
 
+	It("fails for an error it found, whatever else it found, and stops the steps after it", func(ctx SpecContext) {
+		results := run(ctx, "  - {id: bad, kind: acme, error: broken, warn: careful}\n  - {id: after, kind: acme}\n")
+		Expect(results[0].Status).To(Equal(task.StatusFAIL), results[0].Error)
+		Expect(results[0].Children).To(HaveLen(2))
+		Expect(results[1].Status).To(Equal(task.StatusSKIP), results[1].Error)
+	})
+
 	It("can be waited on", func(ctx SpecContext) {
 		result := run(ctx, "  - {id: waits, kind: acme, wait: {until: ready, attempts: 2, interval: 10ms}}\n")[0]
 		Expect(result.Status).To(Equal(task.StatusPASS), result.Error)
@@ -155,6 +165,11 @@ var _ = Describe("a kind of step a plugin adds", func() {
 		connections := outputs(result)["connections"].(map[string]any)
 		Expect(connections["db"]).To(Equal(map[string]any{"name": "inline", "type": "postgres"}))
 		Expect(connections["secret"]).To(And(HaveKeyWithValue("username", "ada"), HaveKey("url")))
+
+		var config map[string]any
+		Expect(json.Unmarshal([]byte(outputs(result)["config"].(string)), &config)).To(Succeed())
+		Expect(config["db"]).To(Equal(map[string]any{"name": "inline", "type": "postgres"}))
+		Expect(config["secret"]).To(HaveKeyWithValue("password", "hunter2"))
 	})
 
 	It("refuses config its schema does not have, the background, and a remote runner", func(ctx SpecContext) {
