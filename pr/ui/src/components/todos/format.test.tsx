@@ -112,6 +112,15 @@ describe('TodoRow', () => {
     expect(screen.getByTitle('Done · total of 4 runs').textContent).toBe('40m 00s$9.754 runs');
   });
 
+  it.each([false, true])('shows what earlier runs came to when the active one reported no session (mobile: %s)', mobile => {
+    render(<TodoRow
+      todo={{ ...baseTodo, status: 'failed', runTotals: { runs: 2, costUsd: 3.5, durationMs: 10 * 60_000 } }}
+      dir="/repo" mobile={mobile} active={false} onSelect={() => {}}
+    />);
+    expect(screen.getByTitle(/total of 2 runs/i).textContent).toBe('10m 00s$3.502 runs');
+    expect(screen.getByRole('img', { name: /failed/i })).toBeTruthy();
+  });
+
   it('shows a plan indicator when hasPlan is true', () => {
     render(<TodoRow todo={{ ...baseTodo, hasPlan: true, hasVerification: false }} active={false} onSelect={() => {}} />);
 

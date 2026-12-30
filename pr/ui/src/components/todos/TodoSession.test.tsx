@@ -472,6 +472,25 @@ describe('TodoSession', () => {
     expect(screen.getByTestId('run-detail').textContent).toContain('Starting the run');
   });
 
+  it('keeps a launching run closed once it is admitted', async () => {
+    const admitted = attempt(3, { promptRunId: 'run-new', status: 'running', state: 'running' });
+    let attempts = [older];
+    stubServer(url => url.startsWith('/api/todos/session/detail') ? Response.json({ attempts }) : statsRoute({})(url));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const launchKey = todoQueryKeys.launch('/repo', 'todo-1');
+    client.setQueryData(launchKey, { status: 'preparing', step: 'run' });
+    renderSession({}, client);
+    await screen.findByRole('button', { name: /^Run #2 / });
+    toggle(2);
+    expect(screen.queryByTestId('run-detail')).toBeNull();
+
+    attempts = [admitted, older];
+    act(() => { client.setQueryData(launchKey, { status: 'admitted', step: 'run', promptRunId: 'run-new' }); });
+    await act(() => client.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail('/repo', 'todo-1') }));
+    await screen.findByRole('button', { name: /^Run #3 / });
+    expect(screen.queryByTestId('run-detail')).toBeNull();
+  });
+
   // An API-mode attempt that failed before the provider reported a session
   // leaves the todo without a session id; its admission session still holds
   // the spec, prompt and error, so the attempt is inspected rather than the

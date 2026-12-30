@@ -299,7 +299,7 @@ export function SessionBadge({ stats, totals, status, live, variant = 'badge' }:
   const cost = spent ? formatCost(spent.costUsd) : '';
   const runs = totals && totals.runs > 1 ? `${totals.runs} runs` : '';
   if (variant === 'meta') {
-    if (!stats?.found) return null;
+    if (!stats?.found && !elapsedMs) return null;
     const duration = formatDuration(elapsedMs);
     return (
       <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title={`${runs ? `Total of ${runs}` : 'Agent run'}: ${duration}${cost ? `, ${cost}` : ''}`}>
@@ -309,7 +309,21 @@ export function SessionBadge({ stats, totals, status, live, variant = 'badge' }:
       </span>
     );
   }
-  if (!stats?.found && !live) return <StatusIcon status={status} />;
+  if (!stats?.found && !live) {
+    // The active run reported no session, but the runs before it can have spent.
+    if (!totals || (!elapsedMs && !cost)) return <StatusIcon status={status} />;
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
+        title={`${statusLabel(status)} · ${runs ? `total of ${runs}` : 'agent run'}`}
+      >
+        <StatusIcon status={status} />
+        {formatDuration(elapsedMs)}
+        {cost && <span className="opacity-80">{cost}</span>}
+        {runs && <span className="opacity-80">{runs}</span>}
+      </span>
+    );
+  }
   const view = sessionBadgeView(stats ?? null);
   const ViewIcon = view.icon;
   return (
@@ -609,9 +623,9 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
   // here re-renders ListMenuItem (and commits DOM) on every parent render.
   const style = useMemo(() => ({ borderLeftColor: severityColor(todo.priority) }), [todo.priority]);
   // Session summaries arrive with the workspace batch; rows never fetch them.
-  const sessionId = dir ? todo.sessionId : undefined;
+  const hasRun = !!dir && (!!todo.sessionId || !!todo.runTotals);
   const ages = mobile || inbox ? <TodoAges todo={todo} short anchor="updated" /> : <TodoAges todo={todo} short={compact} />;
-  const run = (mobile || inbox) && sessionId
+  const run = (mobile || inbox) && hasRun
     ? <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} variant="meta" />
     : null;
   return (
@@ -648,7 +662,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
         <div className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden">
           {inbox && todo.status === 'draft' ? (
             <span className="inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground" role="img" aria-label="Draft"><UiEdit /></span>
-          ) : sessionId && !mobile && !inbox ? (
+          ) : hasRun && !mobile && !inbox ? (
             <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} />
           ) : (
             <StatusIcon status={todo.status} />
