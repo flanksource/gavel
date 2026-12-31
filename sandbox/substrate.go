@@ -106,6 +106,18 @@ func (e *substrateExecutor) Name() string { return "substrate" }
 // answered by the executor's run API, as the run, over the run's channel. The environment holds
 // neither the run's token nor a route to serve.
 func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error) {
+	return e.start(ctx, job, nil, 0)
+}
+
+// TakeOver takes over job, which a serve before this one started and detached from, in its
+// environment, where attachment says it runs: its messages are handed over from its start, the
+// first seen of them as replayed, and it ends as a job Submit started does.
+func (e *substrateExecutor) TakeOver(ctx context.Context, job Job, attachment json.RawMessage, seen int) (Handle, error) {
+	return e.start(ctx, job, attachment, seen)
+}
+
+// start runs job in its environment, or, given an attachment, takes it over there.
+func (e *substrateExecutor) start(ctx context.Context, job Job, attachment json.RawMessage, seen int) (Handle, error) {
 	if job.Source == nil {
 		return nil, fmt.Errorf("sandbox run %s names no source: a substrate job runs in a checkout of its commit, which its dispatcher's Sources finds", job.RunID)
 	}
@@ -131,7 +143,9 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 	if job.Template != "" {
 		options["template"] = job.Template
 	}
-	logger.Infof("sandbox run %s in substrate environment %s/%s: the egress gateway injects %s", job.RunID, e.options.Atespace, environment, injections(job.Credentials))
+	if attachment == nil {
+		logger.Infof("sandbox run %s in substrate environment %s/%s: the egress gateway injects %s", job.RunID, e.options.Atespace, environment, injections(job.Credentials))
+	}
 
 	handle := newSubstrateHandle(environment)
 	spec := api.Spec{Model: api.Model{Name: "bash"}, Prompt: api.Prompt{User: shellCommand(job.Command)}, Sandbox: &api.SandboxRef{Mode: api.SandboxSubstrate}}
@@ -154,11 +168,17 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 		HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 			runclient.HostCallName: runclient.AnswerHostCall(e.options.RunAPI, job.RunID.String(), token, runclient.JobReach),
 		},
-		Timeout: timeout,
+		Timeout:  timeout,
+		TakeOver: attachment,
+		Seen:     seen,
 	}
 	WatchStart(&in, handle.markStarted)
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	handle.cancel = cancel
+	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	runCtx, stopTimer := context.WithTimeout(runCtx, timeout)
+	handle.cancel = func(cause error) {
+		cancel(cause)
+		stopTimer()
+	}
 	go handle.run(runCtx, in)
 	return handle, nil
 }
@@ -320,7 +340,7 @@ type substrateHandle struct {
 	logs   *io.PipeReader
 	taken  sync.Once
 	done   chan struct{}
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	result Result
 	err    error
 	// started is closed once the job runs in its environment.
@@ -340,7 +360,7 @@ func (h *substrateHandle) markStarted() { close(h.started) }
 // run runs in, then ends the log and records how the job ended.
 func (h *substrateHandle) run(ctx context.Context, in promptrun.Input) {
 	defer close(h.done)
-	defer h.cancel()
+	defer h.cancel(nil)
 	result, err := promptrun.Run(ctx, in)
 	_ = h.log.to.Close()
 	h.result, h.err = jobResult(h.ref, result, err)
@@ -400,7 +420,20 @@ func (h *substrateHandle) Wait(ctx context.Context) (Result, error) {
 // to end.
 func (h *substrateHandle) Cancel(ctx context.Context) error {
 	h.discardUnfollowedLog()
-	h.cancel()
+	h.cancel(nil)
+	select {
+	case <-h.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Detach lets go of the job, which runs on in its environment for a serve to take over, and waits
+// until it has: the job's Wait then returns promptrun.ErrDetached.
+func (h *substrateHandle) Detach(ctx context.Context) error {
+	h.discardUnfollowedLog()
+	h.cancel(promptrun.ErrDetached)
 	select {
 	case <-h.done:
 		return nil

@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"sort"
@@ -100,6 +101,19 @@ type Handle interface {
 // ran. A Handle that isn't one runs its job once it is submitted.
 type Provisioned interface {
 	Started() <-chan struct{}
+}
+
+// Detachable is a Handle whose job runs on in its environment when let go: Detach leaves it running
+// for a serve to take over, and its Wait then returns promptrun.ErrDetached.
+type Detachable interface {
+	Detach(ctx context.Context) error
+}
+
+// TakesOver is an executor that takes over a job a serve before this one detached from, in the
+// environment its attachment names, handing over the job's messages from its start, the first seen
+// of them as replayed.
+type TakesOver interface {
+	TakeOver(ctx context.Context, job Job, attachment json.RawMessage, seen int) (Handle, error)
 }
 
 // Executor submits jobs to a backend.
