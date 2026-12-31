@@ -1,5 +1,6 @@
 import {
   AnsiHtml,
+  Badge,
   JsonView,
   TestAttemptDetail,
   TestFailureDetail,
@@ -52,7 +53,7 @@ function GinkgoContextFields({ ctx, failureLocation, suiteAbove }: { ctx: Ginkgo
       {!!ctx.labels?.length && (
         <Field title="Labels">
           <div className="flex flex-wrap gap-1">
-            {ctx.labels.map(label => <span key={label} className="rounded bg-muted px-2 py-0.5 text-xs">{label}</span>)}
+            {ctx.labels.map(label => <Badge key={label} size="xs">{label}</Badge>)}
           </div>
         </Field>
       )}
@@ -94,7 +95,7 @@ export function GavelDetailBody({ node: clickyNode }: { node: ClickyTest }) {
 
   return (
     <div className="space-y-4 p-density-4">
-      {node.cached && <span className="inline-block rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">cached</span>}
+      {node.cached && <Badge size="xs">cached</Badge>}
 
       {suite && <Field title="Suite"><span className="text-sm">{suite}</span></Field>}
       {node.package_path && <Field title="Package"><span className="font-mono text-sm">{node.package_path}</span></Field>}

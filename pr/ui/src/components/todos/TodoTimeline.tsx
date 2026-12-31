@@ -70,7 +70,7 @@ function sortEvents(events: TodoEvent[], desc: boolean) {
 }
 
 const labelChip = (text: string, extra = '') => (
-  <span className={`rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground ${extra}`}>{text}</span>
+  <Badge size="xs" className={`font-mono ${extra}`}>{text}</Badge>
 );
 
 // A run_landed event's detail lives in its payload (via, target branch, landed
@@ -94,8 +94,8 @@ function eventBody(event: TodoEvent): Pick<TimelineItem, 'bodyHeader' | 'body'> 
 }
 
 const anchorChip = (comment: LineComment) => (
-  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground" title={comment.anchor.lineText}>
-    {comment.anchor.path}:{comment.anchor.line}
+  <span title={comment.anchor.lineText}>
+    <Badge size="xs" className="font-mono">{comment.anchor.path}:{comment.anchor.line}</Badge>
   </span>
 );
 
@@ -119,7 +119,7 @@ function toTimelineItem(event: TodoEvent, index: number, anchored: Map<string, L
     ? (
       <span className="inline-flex items-center gap-1.5">
         {anchorChip(lineComment)}
-        {lineComment.resolved && <Badge variant="outline" size="sm">Resolved</Badge>}
+        {lineComment.resolved && <Badge size="xs" tone="success">Resolved</Badge>}
       </span>
     )
     : eventHeader;
@@ -200,7 +200,7 @@ export function TodoTimeline({ events, compact }: { events: TodoEvent[]; compact
           <UiHistory className="text-xs" />
         </span>
         <span className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wide text-muted-foreground">History</span>
-        <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">{events.length}</span>
+        <Badge size="xs" count={events.length} className="tabular-nums" />
         <Button
           variant="ghost"
           type="button"

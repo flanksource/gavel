@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { GitCommitList } from '@flanksource/clicky-ui/data';
+import { Badge, GitCommitList } from '@flanksource/clicky-ui/data';
 import type { PRCommitInfo } from '../types';
 import { prCommitDiffQuery } from './oneShotQueries';
 import { RelativeTime } from './RelativeTime';
@@ -43,7 +43,7 @@ export function PRCommitList({ commits, repo, commitURL, className, diffMaxHeigh
       commits={items}
       loadDiff={loadDiff}
       renderBadges={({ fileCount }) => fileCount > 0 && (
-        <span className="text-xs text-muted-foreground">{fileCount} {fileCount === 1 ? 'file' : 'files'}</span>
+        <Badge size="xs">{fileCount} {fileCount === 1 ? 'file' : 'files'}</Badge>
       )}
       renderTime={iso => <RelativeTime iso={iso} />}
       className={className}

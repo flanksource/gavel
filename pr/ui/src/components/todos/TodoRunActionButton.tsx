@@ -2,6 +2,7 @@
 // local dashboard, the presets menu for a hosted organization, whose runs use its presets only.
 import { useEffect, useState, type ComponentType } from "react";
 import { Button, Select } from "@flanksource/clicky-ui/components";
+import { Badge } from "@flanksource/clicky-ui/data";
 import { RuntimeBar, runtimeSpecFields, workspacesFromSandboxCatalog, type AISpecRuntimeValue } from "@flanksource/clicky-ui/ai";
 import { UiCog, type IconProps } from "@flanksource/clicky-ui/icons";
 import type { TodoRunOptions } from "../../types";
@@ -44,7 +45,7 @@ export function TodoRunRuntimeBar({
   const spec = runSpec(options);
   const inherited = effectiveTodoRuntime(options, context);
   const preset = unresolvedTodoRuntimePreset(options, context);
-  if (preset) return <span className="inline-flex items-center rounded-md border border-border px-2 text-xs text-muted-foreground">Preset: {preset}</span>;
+  if (preset) return <Badge size="xs">Preset: {preset}</Badge>;
   const families = buildRunFamilies(context);
   const models = context.models ?? [];
   const change = (runtime: AISpecRuntimeValue) => onChange(todoRunOptionsForRuntimeChange({ action, context, options, runtime }));

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
-import { VerificationResults } from '@flanksource/clicky-ui/data';
+import { Badge, VerificationResults } from '@flanksource/clicky-ui/data';
 import { UiBeaker, UiError, UiPass, UiStop, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import type { TodoSessionDetailResponse } from '../../types';
 import { Spinner } from '../../icons/Spinner';
@@ -50,7 +50,7 @@ export function TodoVerificationAttempts({
           Verification Attempts
         </span>
         {set.attempts.length > 0 && <OutcomePill outcome={set.attempts[0].outcome} />}
-        <span className="text-[11px] tabular-nums text-muted-foreground">{set.attempts.length}</span>
+        <Badge size="xs" count={set.attempts.length} className="tabular-nums" />
       </header>
 
       {error && (
@@ -114,7 +114,7 @@ function AttemptRow({ entry, selected, onSelect }: { entry: VerificationAttemptE
     >
       <OutcomeIcon outcome={entry.outcome} />
       <span className={`${selected ? 'font-semibold' : 'font-medium'} tabular-nums`}>#{attempt.ordinal}</span>
-      <span className="rounded border border-border px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">{attempt.step}</span>
+      <Badge size="xs" className="uppercase">{attempt.step}</Badge>
       {started && <span className="text-[11px] text-muted-foreground">{ageShort(started)}</span>}
       {typeof attempt.durationMs === 'number' && attempt.durationMs > 0 && (
         <span className="text-[11px] tabular-nums text-muted-foreground">{formatDuration(attempt.durationMs)}</span>
@@ -122,7 +122,7 @@ function AttemptRow({ entry, selected, onSelect }: { entry: VerificationAttemptE
       <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
         {[attempt.provider, attempt.model].filter(Boolean).join(' · ')}
       </span>
-      {failing > 0 && <span className="shrink-0 text-[11px] tabular-nums text-red-600">{failing} failing</span>}
+      {failing > 0 && <Badge size="xs" tone="danger" className="shrink-0 tabular-nums">{failing} failing</Badge>}
       {attempt.error && (
         <span className="max-w-40 shrink-0 truncate text-[11px] text-red-600" title={attempt.error}>
           {attempt.error}
@@ -192,11 +192,11 @@ function OutcomeIcon({ outcome }: { outcome: AttemptOutcome }) {
 function OutcomePill({ outcome }: { outcome: AttemptOutcome }) {
   const tone =
     outcome === 'passed'
-      ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+      ? 'success'
       : outcome === 'failed' || outcome === 'timed_out'
-        ? 'border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-400'
+        ? 'danger'
         : outcome === 'running' || outcome === 'queued' || outcome === 'cancelled'
-          ? 'border-border bg-background text-muted-foreground'
-          : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-400';
-  return <span className={`rounded border px-1.5 py-0.5 text-[10px] uppercase ${tone}`}>{outcome}</span>;
+          ? 'neutral'
+          : 'warning';
+  return <Badge size="xs" tone={tone} className="uppercase">{outcome}</Badge>;
 }

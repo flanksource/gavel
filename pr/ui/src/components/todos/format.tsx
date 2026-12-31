@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import { memo, useCallback, useMemo, useEffect, useState } from 'react';
 import { Button, ListMenuItem } from '@flanksource/clicky-ui/components';
+import { Badge, type BadgeTone } from '@flanksource/clicky-ui/data';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import { UiBeaker, UiCancel, UiCheck, UiCheckFilled, UiChevronDown, UiChevronUp, UiCircleOutline, UiCircleXFilled, UiClock, UiComment, UiEdit, UiError, UiEye, UiFolder, UiGitGraph, UiHistory, UiLightbulb, UiListDashes, UiListTree, UiPass, UiPlay, UiQuestion, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import type { TodoCounts, TodoDensity, TodoDiffStat, TodoItem, TodoLayout, TodoPriority, TodoStatus } from '../../types';
@@ -97,6 +98,25 @@ export function countsFromItems(items: TodoItem[]): TodoCounts {
 
 export function statusLabel(status: TodoStatus | string) {
   return status.replace('_', ' ');
+}
+
+export function statusTone(status: TodoStatus | string): BadgeTone {
+  switch (status) {
+    case 'completed':
+    case 'verified':
+      return 'success';
+    case 'failed':
+      return 'danger';
+    case 'ask':
+    case 'review':
+    case 'unverified':
+    case 'skipped':
+      return 'warning';
+    case 'in_progress':
+      return 'info';
+    default:
+      return 'neutral';
+  }
 }
 
 export function statusClass(status: TodoStatus | string) {
@@ -229,7 +249,7 @@ function severityColor(priority: TodoPriority | string): string {
 }
 
 interface SessionBadgeView {
-  className: string;
+  tone: BadgeTone;
   icon: ComponentType<IconProps>;
   label: string;
 }
@@ -242,23 +262,23 @@ interface SessionBadgeView {
 // log appears (found=false) the session is still starting, so it stays live.
 function sessionBadgeView(stats: TodoItem['sessionSummary'] | null): SessionBadgeView {
   if (stats?.state === 'ask') {
-    return { className: statusClass('skipped'), icon: UiComment, label: 'Awaiting input' };
+    return { tone: 'warning', icon: UiComment, label: 'Awaiting input' };
   }
   if (stats && stats.found && !stats.inProgress) {
     if (stats.state === 'completed') {
-      return { className: statusClass('completed'), icon: UiPass, label: 'Done' };
+      return { tone: 'success', icon: UiPass, label: 'Done' };
     }
-    return { className: statusClass('draft'), icon: UiClock, label: 'Ended' };
+    return { tone: 'neutral', icon: UiClock, label: 'Ended' };
   }
   switch (stats?.state) {
     case 'thinking':
-      return { className: statusClass('in_progress'), icon: UiLightbulb, label: 'Thinking' };
+      return { tone: 'info', icon: UiLightbulb, label: 'Thinking' };
     case 'working':
-      return { className: statusClass('in_progress'), icon: Spinner, label: 'Working' };
+      return { tone: 'info', icon: Spinner, label: 'Working' };
     case 'completed':
-      return { className: statusClass('completed'), icon: UiPass, label: 'Done' };
+      return { tone: 'success', icon: UiPass, label: 'Done' };
     default:
-      return { className: statusClass('in_progress'), icon: Spinner, label: 'In progress' };
+      return { tone: 'info', icon: Spinner, label: 'In progress' };
   }
 }
 
@@ -315,24 +335,19 @@ export function SessionBadge({ stats, totals, status, live, waiting = false, var
     // The active run reported no session, but the runs before it can have spent.
     if (!totals || !elapsedMs) return <StatusIcon status={status} />;
     return (
-      <span
-        className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
-        title={`${statusLabel(status)} · ${runs ? `total of ${runs}` : 'agent run'}`}
-      >
-        <StatusIcon status={status} />
-        {formatDuration(elapsedMs)}
+      <span className="inline-flex shrink-0" title={`${statusLabel(status)} · ${runs ? `total of ${runs}` : 'agent run'}`}>
+        <Badge size="xs" className="tabular-nums">
+          <span className="flex items-center gap-1"><StatusIcon status={status} />{formatDuration(elapsedMs)}</span>
+        </Badge>
       </span>
     );
   }
   const view = sessionBadgeView(stats ?? null);
-  const ViewIcon = view.icon;
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${view.className}`}
-      title={`${view.label} · ${runs ? `total of ${runs}` : 'agent session'}`}
-    >
-      <ViewIcon className="text-[11px]" />
-      {stats?.found ? formatDuration(elapsedMs) : view.label}
+    <span className="inline-flex shrink-0" title={`${view.label} · ${runs ? `total of ${runs}` : 'agent session'}`}>
+      <Badge size="xs" tone={view.tone} icon={view.icon} className="tabular-nums">
+        {stats?.found ? formatDuration(elapsedMs) : view.label}
+      </Badge>
     </span>
   );
 }
@@ -350,12 +365,6 @@ function CountBadge({ icon: Icon, value, label, className = 'text-muted-foregrou
   // The visible content is a glyph and a number; the label is what says which
   // status the number counts.
   const name = `${value} ${label.toLowerCase()}`;
-  const content = (
-    <>
-      <Icon className="text-[12px]" />
-      {value}
-    </>
-  );
   // A status-mapped badge in a wired counts bar doubles as a filter pill: clicking
   // it excludes that status from the shared status facet (or clears the
   // exclusion), dimming while it is filtered out. Aggregate badges (open/total)
@@ -372,13 +381,14 @@ function CountBadge({ icon: Icon, value, label, className = 'text-muted-foregrou
         title={active ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
         className={`-mx-0.5 inline-flex h-auto items-center gap-1 rounded px-0.5 text-xs tabular-nums transition-colors hover:bg-muted ${active ? className : 'text-muted-foreground opacity-40 hover:opacity-100'}`}
       >
-        {content}
+        <Icon className="text-[12px]" />
+        {value}
       </Button>
     );
   }
   return (
-    <span className={`inline-flex items-center gap-1 text-xs tabular-nums ${className}`} title={label} aria-label={name}>
-      {content}
+    <span title={label} aria-label={name}>
+      <Badge size="xs" tone={status ? statusTone(status) : 'info'} icon={Icon} count={value} />
     </span>
   );
 }
@@ -438,7 +448,7 @@ export function TodoCountsBar({ counts, statusFilter, onToggle }: {
 }) {
   return (
     <div className="flex shrink-0 items-center gap-1.5 text-xs font-normal tabular-nums">
-      <CountBadge icon={UiCheck} value={counts.open} label="Open todos" className="text-blue-600" />
+      <CountBadge icon={UiCheck} value={counts.open} label="Open todos" />
       <CountBadge icon={UiClock} value={counts.draft} label="Draft" status="draft" statusFilter={statusFilter} onToggle={onToggle} />
       <CountBadge icon={UiPlay} value={counts.inProgress} label="In progress" className="text-blue-600" status="in_progress" statusFilter={statusFilter} onToggle={onToggle} />
       <CountBadge icon={UiEye} value={counts.review} label="Review" className="text-amber-600" status="review" statusFilter={statusFilter} onToggle={onToggle} />
@@ -447,7 +457,7 @@ export function TodoCountsBar({ counts, statusFilter, onToggle }: {
       <CountBadge icon={UiWarningTriangle} value={counts.unverified} label="Unverified" className="text-orange-600" status="unverified" statusFilter={statusFilter} onToggle={onToggle} />
       <CountBadge icon={UiCheckFilled} value={counts.verified} label="Verified" className="text-emerald-600" status="verified" statusFilter={statusFilter} onToggle={onToggle} />
       <CountBadge icon={UiPass} value={counts.completed} label="Completed" className="text-green-600" status="completed" statusFilter={statusFilter} onToggle={onToggle} />
-      <span className="text-muted-foreground tabular-nums" title="Total todos">{counts.total}</span>
+      <span title="Total todos"><Badge size="xs" count={counts.total} /></span>
     </div>
   );
 }
@@ -462,9 +472,9 @@ export function TodoDiffBadge({ diff }: { diff: TodoDiffStat }) {
       title={`${diff.commits} commit${diff.commits === 1 ? '' : 's'}, ${diff.files} file${diff.files === 1 ? '' : 's'} changed`}
     >
       <UiGitGraph className="text-[11px]" />
-      {diff.adds > 0 && <span className="text-green-600">+{diff.adds}</span>}
-      {diff.dels > 0 && <span className="text-red-600">-{diff.dels}</span>}
-      {diff.adds === 0 && diff.dels === 0 && <span>{diff.commits}</span>}
+      {diff.adds > 0 && <Badge size="xs" tone="success">+{diff.adds}</Badge>}
+      {diff.dels > 0 && <Badge size="xs" tone="danger">-{diff.dels}</Badge>}
+      {diff.adds === 0 && diff.dels === 0 && <Badge size="xs" count={diff.commits} />}
     </span>
   );
 }
@@ -473,12 +483,8 @@ export function TodoDiffBadge({ diff }: { diff: TodoDiffStat }) {
 // out of how many it has. Rendered only on a todo that has children.
 export function TodoChildCountBadge({ done, total }: { done: number; total: number }) {
   return (
-    <span
-      className="inline-flex shrink-0 items-center gap-1 rounded border border-border px-1 text-[11px] tabular-nums text-muted-foreground"
-      title={`${total} child todo${total === 1 ? '' : 's'}, ${done} done`}
-    >
-      <UiListTree className="text-[11px]" />
-      {done}/{total}
+    <span className="inline-flex shrink-0" title={`${total} child todo${total === 1 ? '' : 's'}, ${done} done`}>
+      <Badge size="xs" icon={UiListTree} className="tabular-nums">{done}/{total}</Badge>
     </span>
   );
 }
@@ -656,7 +662,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
         </div>
         {!compact && (
           <div className={`mt-1 flex min-w-0 max-w-full items-center overflow-hidden text-xs text-muted-foreground ${inbox ? 'gap-2 whitespace-nowrap pl-7' : 'flex-wrap gap-x-2 gap-y-1'}`}>
-            {inbox && <span className="first-letter:uppercase">{statusLabel(todo.status)}</span>}
+            {inbox && <Badge size="xs" tone={statusTone(todo.status)}><span className="block first-letter:uppercase">{statusLabel(todo.status)}</span></Badge>}
             {workspace && (
               <span className="inline-flex min-w-0 max-w-[10rem] items-center gap-1" title={workspace}>
                 <UiFolder className="text-[11px]" />

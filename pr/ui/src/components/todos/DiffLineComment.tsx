@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
-import { Markdown } from '@flanksource/clicky-ui/data';
+import { Badge, Markdown } from '@flanksource/clicky-ui/data';
 import { UiCheck, UiChevronDown, UiChevronUp, UiComment, UiRefresh } from '@flanksource/clicky-ui/icons';
 import { RelativeTime } from '../RelativeTime';
 import { inputClass } from './format';
@@ -55,7 +55,7 @@ export function DiffLineComment({ comment, onResolve }: {
         <UiComment className="shrink-0 text-muted-foreground" aria-hidden="true" />
         <Author actor={event.actor} />
         {event.timestamp && <RelativeTime iso={event.timestamp} className="text-muted-foreground" />}
-        {resolved && <span className="rounded bg-emerald-500/10 px-1 text-[10px] font-medium text-emerald-700 [[data-theme=dark]_&]:text-emerald-300">Resolved</span>}
+        {resolved && <Badge size="xs" tone="success">Resolved</Badge>}
         {collapsed && <span className="min-w-0 flex-1 truncate text-muted-foreground">{body.split('\n', 1)[0]}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {resolved && (

@@ -1,3 +1,4 @@
+import { Badge } from '@flanksource/clicky-ui/data';
 import type { TodoRunWorktree } from '../../types';
 import { useProjectRows } from '../../projectRows';
 import { useProjectGit } from '../../projectGitQueries';
@@ -32,12 +33,12 @@ function LiveWorktreeStatus({ dir, path }: { dir: string; path: string }) {
   if (staged + unstaged + changes.untracked + changes.conflict === 0) return <span>Working tree clean</span>;
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
-      <span>{staged} staged</span>
-      <span>{unstaged} unstaged</span>
-      <span>{changes.untracked} untracked</span>
-      {changes.conflict > 0 && <span className="text-red-600">{changes.conflict} conflicts</span>}
-      <span className="text-green-600">+{changes.adds}</span>
-      <span className="text-red-600">−{changes.dels}</span>
+      <Badge size="xs">{staged} staged</Badge>
+      <Badge size="xs">{unstaged} unstaged</Badge>
+      <Badge size="xs">{changes.untracked} untracked</Badge>
+      {changes.conflict > 0 && <Badge size="xs" tone="danger">{changes.conflict} conflicts</Badge>}
+      <Badge size="xs" tone="success">+{changes.adds}</Badge>
+      <Badge size="xs" tone="danger">−{changes.dels}</Badge>
     </span>
   );
 }

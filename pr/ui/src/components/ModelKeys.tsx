@@ -3,6 +3,7 @@
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, Select } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiKey, UiLogoAnthropic, UiLogoDeepseek, UiLogoGemini, UiLogoOpenai } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { presetModelKeysQuery, presetsNaming } from './presetModelKeys';
@@ -253,7 +254,7 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onModels, onBudget, onL
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <h4 id={`model-key-${key.id}`} className="text-[15px] font-semibold">{key.name}</h4>
-            {key.inUse && <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700">Used by runs</span>}
+            {key.inUse && <Badge tone="success">Used by runs</Badge>}
           </div>
           <code className="font-mono text-[13px]">{`${kind?.keyPrefix ? `${kind.keyPrefix} ` : ''}•••• ${key.hint}`}</code>
           <span className="text-muted-foreground">{set}</span>

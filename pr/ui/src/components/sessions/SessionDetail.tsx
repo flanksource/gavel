@@ -1,7 +1,7 @@
 import { useId, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { formatCost } from '@flanksource/clicky-ui/ai';
-import { ExpandableMarkdown } from '@flanksource/clicky-ui/data';
+import { Badge, ExpandableMarkdown } from '@flanksource/clicky-ui/data';
 import { cn } from '@flanksource/clicky-ui/utils';
 import {
   UiChevronDown,
@@ -140,12 +140,9 @@ function SessionHeader({ session, onOpenTodo, workState }: {
             aria-controls={workState.controls}
             aria-label={`Work state: ${badge.label}`}
             onClick={workState.onToggle}
-            className={cn(
-              'inline-flex min-h-6 items-center gap-0.5 rounded border px-1.5 tabular-nums',
-              badge.tone === 'warning' ? 'border-amber-500/50 text-amber-700 dark:text-amber-400' : 'border-border',
-            )}
+            className="inline-flex min-h-6 items-center gap-0.5 tabular-nums"
           >
-            {badge.label}
+            <Badge size="xs" tone={badge.tone ?? 'neutral'}>{badge.label}</Badge>
             {workState.open ? <UiChevronDown className="size-3" /> : <UiChevronRight className="size-3" />}
           </button>
         </span>
@@ -194,7 +191,7 @@ function WorkStateLine({ session, onOpenProject }: { session: AgentSession; onOp
               </a>
             ) : <span className="font-medium text-foreground">{worktree.branch || 'detached'}</span>}
             <span>→ {base}</span>
-            {linked ? <span className="rounded border border-border px-1 text-[10px]">{linked}</span> : null}
+            {linked ? <Badge size="xs" variant="outline">{linked}</Badge> : null}
           </>
         ) : (
           <span className="font-mono">{session.cwd || 'unknown directory'}</span>

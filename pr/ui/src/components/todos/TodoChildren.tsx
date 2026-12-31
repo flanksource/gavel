@@ -1,5 +1,6 @@
 import { useMemo, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiAdd, UiCoins, UiListTree, UiTimer } from '@flanksource/clicky-ui/icons';
 import { TODO_PHASES, type TodoItem } from '../../types';
 import { buildRoute, emptyRouteState } from '../../routes';
@@ -101,7 +102,7 @@ function ChildrenCard({ canAdd, childTodos, familyStatus, onOpenTodo, onAdd, now
         <h2 className="min-w-0 flex-1 truncate text-xs font-semibold uppercase text-muted-foreground">Children</h2>
         {known && rollup.total > 0 && (
           <span className="inline-flex items-center gap-2 text-[11px] tabular-nums text-muted-foreground" title={ROLLUP_TITLE}>
-            <span title="Children done of total">{rollup.done}/{rollup.total}</span>
+            <span title="Children done of total"><Badge size="xs">{rollup.done}/{rollup.total}</Badge></span>
             {rollup.durationMs > 0 && (
               <span className="inline-flex items-center gap-1"><UiTimer className="text-[11px]" />{formatDuration(rollup.durationMs)}</span>
             )}

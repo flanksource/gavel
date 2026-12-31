@@ -4,6 +4,7 @@
 // Every member sees them and picks one for a run; only an admin creates and deletes them, since
 // each holds its size, and counts towards the budgets, for as long as it runs.
 import { useState } from 'react';
+import { Badge, type BadgeTone } from '@flanksource/clicky-ui/data';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal } from '@flanksource/clicky-ui/components';
 import { UiTrash } from '@flanksource/clicky-ui/icons';
@@ -89,16 +90,15 @@ function size(sandbox: StickySandbox): string {
     : 'size unknown';
 }
 
-// sandboxState says what a sandbox is doing, in the color of its pill.
-function sandboxState(sandbox: StickySandbox): { label: string; color: string } {
-  if (sandbox.status === 'deleting') return { label: 'Being deleted', color: '#4b5563' };
-  if (sandbox.status === 'creating') return { label: 'Creating', color: '#1d4ed8' };
-  if (sandbox.status === 'failed') return { label: 'Failed', color: '#b91c1c' };
-  if (sandbox.busy) return { label: `Running a run${sandbox.waiting > 0 ? `, ${sandbox.waiting} waiting` : ''}`, color: '#1d4ed8' };
-  if (sandbox.status === 'suspended') return { label: 'Suspended', color: '#4b5563' };
-  if (!sandbox.running) return { label: 'Not running', color: '#4b5563' };
-  if (sandbox.status === 'ready') return { label: 'Ready', color: '#15803d' };
-  return { label: sandbox.status, color: '#4b5563' };
+function sandboxState(sandbox: StickySandbox): { label: string; tone: BadgeTone } {
+  if (sandbox.status === 'deleting') return { label: 'Being deleted', tone: 'neutral' };
+  if (sandbox.status === 'creating') return { label: 'Creating', tone: 'info' };
+  if (sandbox.status === 'failed') return { label: 'Failed', tone: 'danger' };
+  if (sandbox.busy) return { label: `Running a run${sandbox.waiting > 0 ? `, ${sandbox.waiting} waiting` : ''}`, tone: 'info' };
+  if (sandbox.status === 'suspended') return { label: 'Suspended', tone: 'neutral' };
+  if (!sandbox.running) return { label: 'Not running', tone: 'neutral' };
+  if (sandbox.status === 'ready') return { label: 'Ready', tone: 'success' };
+  return { label: sandbox.status, tone: 'neutral' };
 }
 
 // inUse is the share of each window's running time runs used a sandbox, the windows in order.
@@ -210,8 +210,7 @@ export function StickySandboxesPanel() {
                       )}
                     </td>
                     <td className="px-3 py-3">
-                      {/* The status color at an eighth of its strength tints the pill in either theme. */}
-                      <span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ color: state.color, background: `${state.color}20` }}>{state.label}</span>
+                      <Badge tone={state.tone}>{state.label}</Badge>
                       {sandbox.statusMessage && <div className="mt-1 max-w-xs text-xs text-muted-foreground">{sandbox.statusMessage}</div>}
                     </td>
                     <td className="px-3 py-3">

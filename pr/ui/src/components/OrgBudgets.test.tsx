@@ -62,9 +62,8 @@ it("shows each budget's status as a pill tinted its color", async () => {
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
 
   const fine = await screen.findByText('Within budget');
-  expect(fine.style.color).toBe('rgb(21, 128, 61)');
-  expect(fine.style.backgroundColor).toMatch(/^rgba\(21, 128, 61, 0\.1\d*\)$/);
-  expect(screen.getByText('Used up').style.backgroundColor).toMatch(/^rgba\(185, 28, 28, 0\.1\d*\)$/);
+  expect(fine.closest('[data-markdown-tone="success"]')).toBeTruthy();
+  expect(screen.getByText('Used up').closest('[data-markdown-tone="danger"]')).toBeTruthy();
 });
 
 it('says when there are no budgets', async () => {

@@ -35,7 +35,8 @@ vi.mock('@flanksource/clicky-ui/icons', async (importOriginal) => ({
 // mocked here to a probe that records what this component hands it. That keeps
 // these tests focused on the adapter/wiring this component owns: which report
 // reaches which attempt, and whether the run is treated as live.
-vi.mock('@flanksource/clicky-ui/data', () => ({
+vi.mock('@flanksource/clicky-ui/data', async importOriginal => ({
+  ...(await importOriginal<object>()),
   VerificationResults: (props: VerificationResultsProps) => {
     verificationResultsCalls.props.push(props);
     if (!props.report) return <div data-testid="verification-results">{props.emptyText}</div>;

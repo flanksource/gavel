@@ -11,6 +11,7 @@ import {
   useListMenuSelection,
   type HostedModalProps,
 } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import type { AcceptanceCriterion, PRDetail, PRItem, Project, TodoPriority, TodoStatus } from '../../types';
 import { ansiToHtml } from '../../ansi';
 import { Markdown } from '../Markdown';
@@ -427,7 +428,7 @@ export function CreateTodoFromPRDialog({
                                 <Icon className="text-sm text-muted-foreground" />
                               )}
                               <span className={`flex-1 truncate text-xs font-semibold tracking-wide text-muted-foreground ${sec.isAuthor ? '' : 'uppercase'}`}>{sec.label}</span>
-                              <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">{sec.items.length}</span>
+                              <Badge size="xs" count={sec.items.length} className="tabular-nums" />
                               <Button
                                 type="button"
                                 size="sm"

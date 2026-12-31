@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Button, ListMenuHeader, ListMenuItems, ListMenuSection } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiChevronDown, UiChevronRight, UiFolder, UiFolderGit2 } from '@flanksource/clicky-ui/icons';
 import type { Project, TodoDensity, TodoListResponse, TodoStatus } from '../../types';
 import { RepoIcon } from '../RepoIcon';
@@ -111,7 +112,7 @@ export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, fil
             </>
           )}
         </Button>
-        {inbox ? <span className="text-xs tabular-nums text-muted-foreground">{items.length}</span> : onFocusStatus ? (
+        {inbox ? <Badge size="xs" count={items.length} className="tabular-nums" /> : onFocusStatus ? (
           <TodoActionCounts counts={counts} statusFilter={active.statuses} onFocus={onFocusStatus} />
         ) : (
           <TodoCountsBar counts={counts} statusFilter={active.statuses} onToggle={onToggleStatus} />

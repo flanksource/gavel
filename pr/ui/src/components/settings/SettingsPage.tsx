@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, Suspense } from "react";
+import { Badge } from "@flanksource/clicky-ui/data";
 import { useQuery } from "@tanstack/react-query";
 import {
   Button,
@@ -357,10 +358,7 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
                     {sectionTab.label}
                   </h2>
                   {path && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-density-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                      <UiGitBranch className="size-3.5" />
-                      {path}
-                    </span>
+                    <Badge size="xs" icon={UiGitBranch} className="font-mono">{path}</Badge>
                   )}
                 </div>
               </header>

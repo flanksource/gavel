@@ -1,4 +1,5 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { ListMenuItem } from '@flanksource/clicky-ui/components';
 import type { PromptCatalogEntry } from '@flanksource/clicky-ui/ai';
 import { promptCatalogQuery } from './promptCatalog';
@@ -60,7 +61,7 @@ export function LifecycleList({ scopeQuery, onOpen }: { scopeQuery: string; onOp
               <ListMenuItem className="px-3 py-2" onClick={() => onOpen(kind)} aria-label={title}>
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{title}</span>
-                  {query.data && lifecycleCustomized(query.data) && <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">Customized</span>}
+                  {query.data && lifecycleCustomized(query.data) && <Badge size="xs">Customized</Badge>}
                   {query.data && <span className="shrink-0 text-xs text-muted-foreground">{query.data.effective.steps?.length ?? 0} steps</span>}
                 </div>
                 <div className="mt-1 flex min-w-0 items-center gap-3 overflow-hidden text-xs text-muted-foreground">

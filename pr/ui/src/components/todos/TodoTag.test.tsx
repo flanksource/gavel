@@ -14,7 +14,7 @@ describe('TodoTag', () => {
   it('renders the label with its definition colour', () => {
     const { container } = render(<TodoTag tag={index.resolve('bug')} />);
     expect(screen.getByText('bug')).toBeTruthy();
-    expect(container.querySelector('[data-tag="bug"]')?.className).toContain('bg-red-100');
+    expect(container.querySelector('[data-tag="bug"] [data-markdown-kind="badge"]')?.className).toContain('bg-red-100');
   });
 
   it('shows only the value when the key is suppressed', () => {
@@ -30,7 +30,7 @@ describe('TodoTag', () => {
 
   it('colours an undefined tag rather than leaving it bare', () => {
     const { container } = render(<TodoTag tag={index.resolve('never-defined')} />);
-    const className = container.querySelector('[data-tag="never-defined"]')?.className ?? '';
+    const className = container.querySelector('[data-tag="never-defined"] [data-markdown-kind="badge"]')?.className ?? '';
     expect(className).toMatch(/bg-\w+-100/);
   });
 

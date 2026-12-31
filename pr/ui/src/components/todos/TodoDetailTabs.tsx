@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import { UiComment, UiListDashes, UiListFlat, UiServer } from '@flanksource/clicky-ui/icons';
 
@@ -93,15 +94,7 @@ export function DetailTab({
       <Icon className="text-sm" />
       {label}
       {typeof count === 'number' && count > 0 && (
-        <span
-          className={`ml-0.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full border px-1.5 py-0.5 text-[10px] tabular-nums ${
-            tone === 'danger'
-              ? 'border-red-500/25 bg-red-500/10 text-red-700 [[data-theme=dark]_&]:text-red-400'
-              : 'border-border bg-background text-muted-foreground'
-          }`}
-        >
-          {count}
-        </span>
+        <Badge size="xs" tone={tone === 'danger' ? 'danger' : 'neutral'} count={count} className="ml-0.5 min-w-5 justify-center tabular-nums" />
       )}
     </Button>
   );

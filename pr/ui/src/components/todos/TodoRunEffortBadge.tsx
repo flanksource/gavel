@@ -1,4 +1,4 @@
-import type { StaticIconComponent } from '@flanksource/clicky-ui/data';
+import { Badge, type StaticIconComponent } from '@flanksource/clicky-ui/data';
 import { UiBatteryChargingVertical, UiBatteryVerticalEmpty, UiBatteryVerticalFull, UiBatteryVerticalHigh, UiBatteryVerticalLow, UiBatteryVerticalMedium } from '@flanksource/clicky-ui/icons';
 import type { TodoRunEffort } from '../../types';
 
@@ -8,32 +8,30 @@ type EffortPresentation = {
   className: string;
 };
 
-export function todoRunEffortPresentation(effort: TodoRunEffort | undefined): EffortPresentation {
-  switch (effort) {
+export function todoRunEffortPresentation(effort: string | undefined): EffortPresentation {
+  switch (effort?.trim().toLowerCase()) {
     case 'low':
-      return { icon: UiBatteryVerticalLow, label: 'Low', className: 'border-sky-500/25 bg-sky-500/10 text-sky-600 [[data-theme=dark]_&]:text-sky-400' };
+      return { icon: UiBatteryVerticalLow, label: 'Low', className: 'bg-sky-500/10 text-sky-800 [[data-theme=dark]_&]:text-sky-300' };
     case 'medium':
-      return { icon: UiBatteryVerticalMedium, label: 'Medium', className: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-600 [[data-theme=dark]_&]:text-emerald-400' };
+      return { icon: UiBatteryVerticalMedium, label: 'Medium', className: 'bg-emerald-500/10 text-emerald-800 [[data-theme=dark]_&]:text-emerald-300' };
     case 'high':
-      return { icon: UiBatteryVerticalHigh, label: 'High', className: 'border-amber-500/30 bg-amber-500/10 text-amber-600 [[data-theme=dark]_&]:text-amber-400' };
+      return { icon: UiBatteryVerticalHigh, label: 'High', className: 'bg-amber-500/10 text-amber-800 [[data-theme=dark]_&]:text-amber-300' };
     case 'xhigh':
-      return { icon: UiBatteryVerticalFull, label: 'XHigh', className: 'border-orange-500/30 bg-orange-500/10 text-orange-600 [[data-theme=dark]_&]:text-orange-400' };
+      return { icon: UiBatteryVerticalFull, label: 'XHigh', className: 'bg-orange-500/10 text-orange-800 [[data-theme=dark]_&]:text-orange-300' };
     case 'max':
-      return { icon: UiBatteryChargingVertical, label: 'Max', className: 'border-rose-500/30 bg-rose-500/10 text-rose-600 [[data-theme=dark]_&]:text-rose-400' };
+      return { icon: UiBatteryChargingVertical, label: 'Max', className: 'bg-rose-500/10 text-rose-800 [[data-theme=dark]_&]:text-rose-300' };
     case 'ultra':
-      return { icon: UiBatteryChargingVertical, label: 'Ultra', className: 'border-transparent bg-gradient-to-r from-fuchsia-500 via-cyan-500 to-amber-400 text-white shadow-sm' };
+      return { icon: UiBatteryChargingVertical, label: 'Ultra', className: 'bg-gradient-to-r from-fuchsia-500/50 via-cyan-500/50 to-amber-400/50 text-foreground' };
     default:
-      return { icon: UiBatteryVerticalEmpty, label: 'Fixed', className: 'border-border bg-muted/60 text-muted-foreground' };
+      return { icon: UiBatteryVerticalEmpty, label: 'Fixed', className: '' };
   }
 }
 
 export function TodoRunEffortBadge({ effort, className = '' }: { effort: TodoRunEffort | undefined; className?: string }) {
-  const presentation = todoRunEffortPresentation(effort);
-  const EffortIcon = presentation.icon;
+  const { icon, label, className: colors } = todoRunEffortPresentation(effort);
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10px] font-semibold leading-none ${presentation.className} ${className}`} title={`Effort: ${presentation.label}`}>
-      <EffortIcon className="size-3" aria-hidden="true" />
-      {presentation.label}
+    <span className={`inline-flex shrink-0 ${className}`} title={`Effort: ${label}`}>
+      <Badge size="xs" className={colors} icon={icon}>{label}</Badge>
     </span>
   );
 }

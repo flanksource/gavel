@@ -44,7 +44,8 @@ vi.mock('./TodoRunActionButton', () => ({
   ),
 }));
 
-vi.mock('@flanksource/clicky-ui/data', () => ({
+vi.mock('@flanksource/clicky-ui/data', async importOriginal => ({
+  ...(await importOriginal<object>()),
   Markdown: ({ text }: { text: string }) => <div data-testid="markdown">{text}</div>,
 }));
 

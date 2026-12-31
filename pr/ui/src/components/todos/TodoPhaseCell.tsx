@@ -1,3 +1,4 @@
+import { Badge, type BadgeTone } from '@flanksource/clicky-ui/data';
 import { UiCancel, UiCheckFilled, UiCircleOutline, UiCircleXFilled, UiQuestion } from '@flanksource/clicky-ui/icons';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import type { ComponentType } from 'react';
@@ -28,13 +29,13 @@ export { phaseMeta as phase };
 // A phase's own outcome, styled like the todo statuses in format.tsx so a
 // failed phase reads red wherever it appears. `waiting` is amber rather than
 // red: the agent is blocked on a person, which is not a failure.
-const STATE_VIEWS: Record<TodoPhaseRun['state'], { icon: ComponentType<IconProps>; className: string }> = {
-  pending: { icon: UiCircleOutline, className: 'text-muted-foreground' },
-  running: { icon: Spinner, className: 'text-blue-600 dark:text-blue-400' },
-  waiting: { icon: UiQuestion, className: 'text-amber-600 dark:text-amber-400' },
-  succeeded: { icon: UiCheckFilled, className: 'text-emerald-600 dark:text-emerald-400' },
-  failed: { icon: UiCircleXFilled, className: 'text-red-600 dark:text-red-400' },
-  cancelled: { icon: UiCancel, className: 'text-muted-foreground' },
+const STATE_VIEWS: Record<TodoPhaseRun['state'], { icon: ComponentType<IconProps>; tone: BadgeTone; className: string }> = {
+  pending: { icon: UiCircleOutline, tone: 'neutral', className: 'text-muted-foreground' },
+  running: { icon: Spinner, tone: 'info', className: 'text-blue-600 dark:text-blue-400' },
+  waiting: { icon: UiQuestion, tone: 'warning', className: 'text-amber-600 dark:text-amber-400' },
+  succeeded: { icon: UiCheckFilled, tone: 'success', className: 'text-emerald-600 dark:text-emerald-400' },
+  failed: { icon: UiCircleXFilled, tone: 'danger', className: 'text-red-600 dark:text-red-400' },
+  cancelled: { icon: UiCancel, tone: 'neutral', className: 'text-muted-foreground' },
 };
 
 export function phaseRunning(run: TodoPhaseRun): boolean {
@@ -95,9 +96,7 @@ export function TodoPhaseCell({ todo, phase }: { todo: TodoItem; phase: TodoPhas
     return <span className="text-muted-foreground/50" title={`${phaseMeta(phase).label}: not started`}>—</span>;
   }
 
-  const view = STATE_VIEWS[run.state] ?? STATE_VIEWS.pending;
-  const Icon = phaseFailed(run) ? STATE_VIEWS.failed.icon : view.icon;
-  const className = phaseFailed(run) ? STATE_VIEWS.failed.className : view.className;
+  const { icon: Icon, tone, className } = phaseFailed(run) ? STATE_VIEWS.failed : (STATE_VIEWS[run.state] ?? STATE_VIEWS.pending);
   const progress = phaseProgressLabel(run);
   const live = phaseRunning(run);
   // A queued phase has no start time yet, so there is no elapsed time to show —
@@ -109,8 +108,7 @@ export function TodoPhaseCell({ todo, phase }: { todo: TodoItem; phase: TodoPhas
       className={`inline-flex items-center gap-1 whitespace-nowrap text-xs ${className}`}
       title={`${phaseMeta(phase).label}: ${run.state}${progress ? ` · ${progress}` : ''}`}
     >
-      <Icon className="shrink-0 text-[11px]" />
-      {progress && <span className="tabular-nums">{progress}</span>}
+      {progress ? <Badge size="xs" tone={tone} icon={Icon} className="tabular-nums">{progress}</Badge> : <Icon className="shrink-0 text-[11px]" />}
       {timed && (
         <span className="tabular-nums text-muted-foreground">
           {live ? <PhaseTimer run={run} /> : <StaticTimer run={run} />}

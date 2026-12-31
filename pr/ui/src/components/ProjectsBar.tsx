@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { Button } from '@flanksource/clicky-ui/components';
 import {
   UiAdd,
@@ -135,7 +136,7 @@ function ProjectBranch({ project, projectRuns, open, selected, selectedRunId, pr
         status={status?.hasProcfile ? <ProcStatusIcon status={status} compact /> : undefined}
         title={project.name}
         titleHint={project.dir}
-        titleBadges={historyEnabled && <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground" title={`${projectRuns.length} test and lint runs`}>{projectRuns.length}</span>}
+        titleBadges={historyEnabled && <span title={`${projectRuns.length} test and lint runs`}><Badge size="xs" className="tabular-nums">{projectRuns.length}</Badge></span>}
         meta={summary?.branch ? (
           <span className="inline-flex min-w-0 items-center gap-1" title={`Primary checkout on ${summary.branch}`}>
             <UiGitBranch className="size-3 shrink-0" aria-label="Branch" />

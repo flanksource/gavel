@@ -579,7 +579,7 @@ describe('TodoDetail verification badge', () => {
 
     await waitFor(() => expect(verificationTab().querySelector('span:last-of-type')?.textContent).toBe('2'));
     const tab = verificationTab();
-    expect(tab.querySelector('span:last-of-type')?.className).toContain('bg-red-500/10');
+    expect(tab.querySelector('[data-markdown-kind="badge"]')?.getAttribute('data-markdown-tone')).toBe('danger');
     expect(tab.getAttribute('title')).toBe('Latest verification failed — 1 of 2 attempts failed');
   });
 
@@ -590,7 +590,7 @@ describe('TodoDetail verification badge', () => {
 
     await waitFor(() => expect(verificationTab().querySelector('span:last-of-type')?.textContent).toBe('2'));
     const tab = verificationTab();
-    expect(tab.querySelector('span:last-of-type')?.className).not.toContain('bg-red-500/10');
+    expect(tab.querySelector('[data-markdown-kind="badge"]')?.getAttribute('data-markdown-tone')).toBe('neutral');
     expect(tab.getAttribute('title')).toBe('Latest verification passed — 1 of 2 attempts failed');
   });
 

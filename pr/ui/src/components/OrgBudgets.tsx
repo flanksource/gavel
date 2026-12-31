@@ -2,6 +2,7 @@
 // now, when it resets and how near its limit it is, which every member sees and only an admin edits or removes.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiChartBar, UiEdit, UiTrash } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { budgetURL } from './usage/BudgetDialog';
@@ -102,8 +103,7 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
                     </td>
                     <td className="px-3 py-3 text-muted-foreground">{resets(budget)}</td>
                     <td className="px-3 py-3">
-                      {/* The status color at an eighth of its strength tints the pill in either theme. */}
-                      <span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ color: state.color, background: `${state.color}20` }}>{state.label}</span>
+                      <Badge tone={state.tone}>{state.label}</Badge>
                     </td>
                     <td className="px-3 py-3 text-right">
                       {onChart && budget.model && (

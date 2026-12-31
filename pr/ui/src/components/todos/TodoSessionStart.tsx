@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { Markdown } from '@flanksource/clicky-ui/data';
+import { Badge, Markdown } from '@flanksource/clicky-ui/data';
 import { UiHubot, UiRobotAi, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoItem, TodoRunOptions, TodoRunPreviewResponse } from '../../types';
 import { Spinner } from '../../icons/Spinner';
@@ -86,11 +86,13 @@ function DetailChip({
   iconColor?: string;
 }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs text-foreground">
-      {Icon && <Icon className="text-sm" style={iconColor ? { color: iconColor } : undefined} aria-hidden="true" />}
-      <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
-      <span className="font-medium">{value}</span>
-    </span>
+    <Badge size="xs">
+      <span className="flex items-center gap-1.5">
+        {Icon && <Icon className="text-sm" style={iconColor ? { color: iconColor } : undefined} aria-hidden="true" />}
+        <span className="font-semibold uppercase tracking-wide">{label}</span>
+        <span>{value}</span>
+      </span>
+    </Badge>
   );
 }
 

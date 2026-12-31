@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Button, ListMenuHeader, ListMenuItems, ListMenuSection } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import type { TodoDensity, TodoStatus } from '../../types';
 import { UiChevronDown, UiChevronRight } from '@flanksource/clicky-ui/icons';
 import { MetaDueDate, SeverityHigh, SeverityLow, SeverityMedium } from '../../icons/issues';
@@ -86,7 +87,7 @@ export function TodoBucketGroup({ bucket, selected, onSelect, filters, onFocusSt
           <BucketIcon bucket={bucket} />
           <span className={`min-w-0 flex-1 truncate text-sm font-semibold ${bucket.tone}`}>{bucket.label}</span>
         </Button>
-        {inbox ? <span className="text-xs tabular-nums text-muted-foreground">{visible.length}</span> : onFocusStatus ? (
+        {inbox ? <Badge size="xs" count={visible.length} className="tabular-nums" /> : onFocusStatus ? (
           <TodoActionCounts counts={counts} statusFilter={active.statuses} onFocus={onFocusStatus} />
         ) : (
           <TodoCountsBar counts={counts} />

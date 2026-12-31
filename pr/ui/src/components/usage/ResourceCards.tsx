@@ -1,6 +1,7 @@
 // A card per resource the organization uses: its use against the budget that caps it, or this
 // month's use when none does, and how near its limit it is; picking one picks what the chart draws.
 import { Button } from '@flanksource/clicky-ui/components';
+import type { BadgeTone } from '@flanksource/clicky-ui/data';
 import type { Usage } from '../UsagePanel';
 import { budgetWindows, formatAmount, resourceNames, type BudgetStatus, type Kind } from './format';
 import type { Resource } from './series';
@@ -27,11 +28,11 @@ function monthUse(usage: Usage, resource: Resource): number {
 }
 
 // standing is how near its limit a budget is, with the color that says so.
-export function standing(budget: Pick<BudgetStatus, 'used' | 'amount'>): { label: string; color: string } {
+export function standing(budget: Pick<BudgetStatus, 'used' | 'amount'>): { label: string; color: string; tone: BadgeTone } {
   const share = budget.used / budget.amount;
-  if (share >= 1) return { label: 'Used up', color: '#b91c1c' };
-  if (share >= 0.8) return { label: 'Near its limit', color: '#b45309' };
-  return { label: 'Within budget', color: '#15803d' };
+  if (share >= 1) return { label: 'Used up', color: '#b91c1c', tone: 'danger' };
+  if (share >= 0.8) return { label: 'Near its limit', color: '#b45309', tone: 'warning' };
+  return { label: 'Within budget', color: '#15803d', tone: 'success' };
 }
 
 // period says over what a budget counts: its window, or at once.

@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { Badge, type BadgeTone } from '@flanksource/clicky-ui/data';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { CacheView } from '@flanksource/clicky-ui/devtools';
@@ -18,10 +19,10 @@ const KIND_LABELS: Record<string, string> = {
   search: 'Search',
 };
 
-const KIND_COLORS: Record<string, string> = {
-  rest: 'bg-blue-100 text-blue-700',
-  graphql: 'bg-purple-100 text-purple-700',
-  search: 'bg-amber-100 text-amber-700',
+const KIND_TONES: Record<string, BadgeTone> = {
+  rest: 'info',
+  graphql: 'success',
+  search: 'warning',
 };
 
 const emptyActivity: ActivitySnapshot = {
@@ -262,16 +263,15 @@ function KPI({ label, value, sub, subClass, icon: Icon }: { label: string; value
 function KindChip({ kind, label, active, onClick, count, stats }: {
   kind: string; label: string; active: boolean; onClick: () => void; count: number; stats?: ActivityKindStats;
 }) {
-  const colorClass = kind ? KIND_COLORS[kind] || 'bg-muted text-foreground' : 'bg-muted text-foreground';
   const avgMs = stats && stats.total > 0 ? stats.totalNs / stats.total / 1e6 : 0;
   const hitRate = stats && stats.total > 0 ? (stats.cacheHits / stats.total) * 100 : 0;
   return (
     <Button
       variant="ghost"
       onClick={onClick}
-      className={`text-xs px-2.5 py-1 rounded border h-auto justify-start ${active ? 'border-blue-500 ring-1 ring-blue-200' : 'border-border'} ${colorClass} hover:opacity-90`}
+      className={`text-xs px-2.5 py-1 rounded border h-auto justify-start ${active ? 'border-primary ring-1 ring-primary/20' : 'border-border'} hover:opacity-90`}
     >
-      <span className="font-semibold">{label}</span>
+      <Badge size="xs" tone={KIND_TONES[kind] ?? 'neutral'}>{label}</Badge>
       <span className="ml-1 opacity-70">{count}</span>
       {stats && (
         <span className="ml-1.5 opacity-60">
@@ -293,9 +293,9 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
     <tr className={`border-t border-border ${entry.error ? 'bg-red-50' : ''}`}>
       <td className="px-3 py-1.5 text-muted-foreground whitespace-nowrap"><RelativeTime iso={entry.timestamp} /></td>
       <td className="px-3 py-1.5">
-        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${KIND_COLORS[entry.kind] || 'bg-muted text-foreground'}`}>
+        <Badge size="xs" tone={KIND_TONES[entry.kind] ?? 'neutral'}>
           {KIND_LABELS[entry.kind] || entry.kind}
-        </span>
+        </Badge>
       </td>
       <td className="px-3 py-1.5 font-mono text-muted-foreground">{entry.method}</td>
       <td className="px-3 py-1.5 font-mono text-foreground truncate max-w-md" title={entry.url}>
@@ -326,9 +326,9 @@ function CachePanel({ cache }: { cache: CacheStatus }) {
         <div className="flex items-center gap-2">
           <UiDatabase className={cache.enabled ? 'text-green-600' : 'text-amber-600'} />
           <span className="text-xs font-semibold text-muted-foreground uppercase">Gavel database</span>
-          <span className={`text-xs px-2 py-0.5 rounded ${cache.enabled ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
+          <Badge tone={cache.enabled ? 'success' : 'warning'}>
             {cache.enabled ? 'ENABLED' : 'DISABLED'}
-          </span>
+          </Badge>
         </div>
         {cache.error && (
           <span className="text-xs text-amber-700" title={cache.error}>

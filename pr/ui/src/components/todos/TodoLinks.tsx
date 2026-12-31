@@ -1,14 +1,13 @@
 import type { ComponentType, ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiClose, UiCopy, UiGitPr, UiLink, UiLock, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoLink, TodoPRLinkItem } from '../../types';
 import { StatusIcon } from './format';
 import { TodoRouteLink } from './TodoChildren';
 import { todoLinksQueryOptions, todoPRLinksQueryOptions, useUnlinkTodo, useUnlinkTodoPR } from './todoLinkQueries';
-import { TodoPRBadge } from './TodoPRBadge';
-
-const chipClass = 'shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground';
+import { prStatusTone, TodoPRBadge } from './TodoPRBadge';
 
 function LinkGroup({ title, icon: Icon, children }: { title: string; icon: ComponentType<IconProps>; children: ReactNode }) {
   return (
@@ -44,12 +43,12 @@ function UnlinkButton({ label, disabled, pending, onClick }: { label: string; di
 function PRLinkRow({ link, disabled, pending, onUnlink }: { link: TodoPRLinkItem; disabled?: boolean; pending: boolean; onUnlink: () => void }) {
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs">
-      <span className={chipClass}>{link.relation}</span>
+      <Badge size="xs" className="shrink-0 uppercase tracking-wide">{link.relation}</Badge>
       <TodoPRBadge pr={{ number: link.number, url: link.url }} link />
       <span className="min-w-0 flex-1 basis-40 truncate text-sm text-foreground" title={link.title ?? link.url}>
         {link.title ?? <span className="text-muted-foreground">{link.repo}</span>}
       </span>
-      {link.state && <span className="text-[11px] text-muted-foreground">{link.state}</span>}
+      {link.state && <Badge size="xs" tone={prStatusTone(link.state)}>{link.state}</Badge>}
       <span className="text-[11px] text-muted-foreground" title={`Linked by ${link.source}`}>{link.source}</span>
       <UnlinkButton label={`Unlink PR #${link.number}`} disabled={disabled} pending={pending} onClick={onUnlink} />
     </li>

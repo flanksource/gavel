@@ -71,7 +71,7 @@ describe('TodoLinks', () => {
 
     const prs = within(group('Pull requests'));
     expect(prs.getByText('implements')).toBeTruthy();
-    expect(prs.getByText('PR #42').getAttribute('href')).toBe(PR_URL);
+    expect(prs.getByRole('link', { name: 'PR #42' }).getAttribute('href')).toBe(PR_URL);
     expect(prs.getByText('Rework ledger rounding')).toBeTruthy();
     expect(prs.getByText('OPEN')).toBeTruthy();
     expect(prs.getByText('triage')).toBeTruthy();

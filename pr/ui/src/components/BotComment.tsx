@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { Button } from '@flanksource/clicky-ui/components';
 import type { PRComment } from '../types';
 import { Markdown } from './Markdown';
@@ -205,21 +206,15 @@ function GavelComment({ comment }: Props) {
 
 // --- Bot badge ---
 
-const botLabels: Record<string, { icon: ComponentType<IconProps>; label: string; color: string }> = {
-  vercel: { icon: VercelIcon, label: 'Vercel', color: 'text-gray-700' },
-  copilot: { icon: UiRobotAi, label: 'Copilot', color: 'text-purple-600' },
-  coderabbit: { icon: UiHubot, label: 'CodeRabbit', color: 'text-orange-600' },
-  gavel: { icon: UiBeaker, label: 'Gavel', color: 'text-blue-600' },
+const botLabels: Record<string, { icon: ComponentType<IconProps>; label: string }> = {
+  vercel: { icon: VercelIcon, label: 'Vercel' },
+  copilot: { icon: UiRobotAi, label: 'Copilot' },
+  coderabbit: { icon: UiHubot, label: 'CodeRabbit' },
+  gavel: { icon: UiBeaker, label: 'Gavel' },
 };
 
 export function BotBadge({ botType }: { botType: string }) {
   const info = botLabels[botType];
   if (!info) return null;
-  const Icon = info.icon;
-  return (
-    <span className={`inline-flex items-center gap-0.5 text-[10px] ${info.color} opacity-70`}>
-      <Icon className="text-[10px]" />
-      {info.label}
-    </span>
-  );
+  return <Badge size="xs" icon={info.icon}>{info.label}</Badge>;
 }

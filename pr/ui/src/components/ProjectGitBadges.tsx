@@ -1,3 +1,4 @@
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiDiff, UiFolderGit, UiGitBranch, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import type { ProjectGitSummaryView } from '../projectGitQueries';
 import type { ProjectGitSummary } from '../types';
@@ -57,11 +58,10 @@ export function ProjectGitBadges({ state }: { state: ProjectGitBadgesState }) {
       )}
       {uncommittedBranches > 0 && (
         <span
-          className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 font-medium text-amber-600 dark:text-amber-400"
           aria-label={`${plural(uncommittedBranches, 'branch', 'branches')} with uncommitted changes`}
           title={`${plural(uncommittedBranches, 'branch', 'branches')} with uncommitted changes`}
         >
-          <UiDiff />{uncommittedBranches}
+          <Badge size="xs" tone="warning" icon={UiDiff}>{uncommittedBranches}</Badge>
         </span>
       )}
     </span>

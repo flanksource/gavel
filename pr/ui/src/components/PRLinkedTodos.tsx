@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { providerIcon, providerIconColor } from '@flanksource/clicky-ui/chat';
 import { cn } from '@flanksource/clicky-ui/utils';
 import { buildRoute, emptyRouteState } from '../routes';
@@ -52,7 +53,7 @@ export function PRLinkedTodos({ prUrl, linkedTodos, onOpenTodo }: { prUrl: strin
               )}
               {todo.runtime && <LinkedTodoRuntime runtime={todo.runtime} />}
               {todo.relation !== 'implements' && (
-                <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{todo.relation}</span>
+                <Badge size="xs" className="shrink-0 uppercase tracking-wide">{todo.relation}</Badge>
               )}
               <span className="text-[11px] text-muted-foreground" title={`Linked by ${todo.source}`}>{todo.source}</span>
             </li>

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ActionError } from '@flanksource/clicky-ui/data';
+import { ActionError, Badge, type BadgeTone } from '@flanksource/clicky-ui/data';
 import { UiGitCommit } from '@flanksource/clicky-ui/icons';
 import { fetchJSON } from '../query';
 import { ageShort } from '../utils';
@@ -25,13 +25,12 @@ export interface ProjectCommit {
   refs?: ProjectCommitRef[];
 }
 
-// git log's decoration colours: HEAD cyan, local branches green, remote branches red, tags yellow.
-const REF_CLASS: Record<ProjectCommitRef['kind'], string> = {
-  head: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-400',
-  branch: 'border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-400',
-  remote: 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-400',
-  tag: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400',
-  other: 'border-border bg-muted text-muted-foreground',
+const REF_TONE: Record<ProjectCommitRef['kind'], BadgeTone> = {
+  head: 'info',
+  branch: 'success',
+  remote: 'danger',
+  tag: 'warning',
+  other: 'neutral',
 };
 
 const REF_TITLE: Record<ProjectCommitRef['kind'], string> = {
@@ -50,12 +49,13 @@ export function CommitRefs({ refs }: { refs?: readonly ProjectCommitRef[] }) {
       {refs.map(ref => (
         <span
           key={`${ref.kind}:${ref.name}`}
-          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${REF_CLASS[ref.kind]}`}
           title={ref.current ? `HEAD is on local branch ${ref.name}` : `${REF_TITLE[ref.kind]} ${ref.name}`}
         >
-          {ref.current && <span className="text-cyan-700 dark:text-cyan-400">HEAD → </span>}
-          {ref.kind === 'tag' && 'tag: '}
-          {ref.name}
+          <Badge size="xs" tone={REF_TONE[ref.kind]} className="font-mono">
+            {ref.current && <span>HEAD → </span>}
+            {ref.kind === 'tag' && 'tag: '}
+            {ref.name}
+          </Badge>
         </span>
       ))}
     </span>

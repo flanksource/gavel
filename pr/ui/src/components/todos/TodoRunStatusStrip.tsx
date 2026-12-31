@@ -1,7 +1,9 @@
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiClock, UiCollapseAll, UiError, UiHubot, UiStop } from '@flanksource/clicky-ui/icons';
+import { Badge } from '@flanksource/clicky-ui/data';
+import { UiClock, UiCollapseAll, UiHubot, UiStop } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../../icons/Spinner';
-import { formatCost, formatDuration, formatTokens, useSessionStats } from './TodoSessionTimer';
+import { todoRunEffortPresentation } from './TodoRunEffortBadge';
+import { formatCost, formatDuration, formatTokens, SessionErrorBadge, useSessionStats } from './TodoSessionTimer';
 import { VerificationFailureStatus } from './VerificationFailureStatus';
 
 /**
@@ -38,17 +40,14 @@ export function TodoRunStatusStrip({
 
   return (
     <div className="inline-flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-muted/20 px-2 py-1 text-xs text-muted-foreground">
-      <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
-        <Spinner className="text-[12px]" />
-        {phaseLabel ?? 'Running'}
-      </span>
+      <Badge size="xs" tone="info" icon={Spinner} className="shrink-0">{phaseLabel ?? 'Running'}</Badge>
 
       {stats?.found && (
         <>
           <span className="inline-flex min-w-0 items-center gap-1" title={`${stats.agent || 'claude'} session`}>
             <UiHubot className="shrink-0 text-[12px]" />
             <span className="truncate font-medium text-foreground">{stats.model || stats.agent || 'claude'}</span>
-            {stats.effort && <span className="shrink-0 rounded bg-border/60 px-1 uppercase tracking-wide">{stats.effort}</span>}
+            {stats.effort && <Badge size="xs" className={`shrink-0 uppercase tracking-wide ${todoRunEffortPresentation(stats.effort).className}`}>{stats.effort}</Badge>}
           </span>
 
           <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title="Session time">
@@ -90,15 +89,7 @@ export function TodoRunStatusStrip({
           )}
 
           <VerificationFailureStatus stats={stats} compact />
-          {stats.state === 'error' && (
-            <span
-              className="inline-flex min-w-0 items-center gap-1 rounded border border-red-500/30 bg-red-500/15 px-1.5 py-0.5 font-medium text-red-600 [[data-theme=dark]_&]:text-red-300"
-              title={stats.error || 'Session ended on an API/network error'}
-            >
-              <UiError className="shrink-0 text-[12px]" />
-              <span className="truncate">{stats.error || 'API error'}</span>
-            </span>
-          )}
+          {stats.state === 'error' && <SessionErrorBadge error={stats.error} />}
         </>
       )}
 

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiCheck, UiChevronDown, UiChevronRight, UiEdit, UiLinkExternal, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoExternalIssue, TodoPriority, TodoStatus } from '../../types';
 import { RepoIcon } from '../RepoIcon';
@@ -217,9 +218,7 @@ export function TodoSection({
           </span>
           <span className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</span>
           {typeof count === 'number' && (
-            <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
-              {count}
-            </span>
+            <Badge size="xs" count={count} className="tabular-nums" />
           )}
         </Button>
         {action}
