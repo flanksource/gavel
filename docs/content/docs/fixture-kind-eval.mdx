@@ -27,6 +27,8 @@ steps:
 
 Save the document as `eval.fixture.yaml`. Inspect it with `gavel fixtures outline eval.fixture.yaml`, then run `gavel fixtures eval.fixture.yaml`.
 
+To try an expression before putting it in a fixture, run `gavel fixtures eval '[1, 2, 3].sum()'`. `--data` reads variables such as `rows` from a JSON or YAML file, and `--file` reads the expression from a file; either takes `-` for stdin.
+
 `eval` is a CEL expression. `value` is a literal in which `{$cel: …}` computes a value and `{$file: path, format: text|json|yaml}` reads one from a file. Give one of the two.
 
 ## Configuration and prerequisites
