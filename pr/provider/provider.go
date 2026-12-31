@@ -82,7 +82,7 @@ func Resolve(opts Options) (Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		return NewConnectionClient(remote, ""), nil
+		return connectionClient{remote: remote, workDir: connectionCheckout(ctx, opts, kind, remote)}, nil
 	}
 	if host, _, ok := repoLocation(repo); ok && !strings.EqualFold(host, "github.com") {
 		return nil, fmt.Errorf("repository %s is on %s, which is neither github.com, gitlab.com, Azure DevOps nor a host a gitlab connection names", git.Redact(repo), host)

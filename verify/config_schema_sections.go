@@ -193,6 +193,20 @@ func prSchema() map[string]any {
 			"base": stringProp(
 				"Base branch for the pull request (e.g. origin/main). Last-write-wins across layers."),
 			"draft": boolProp("Open the pull request as a draft."),
+			"verification": map[string]any{
+				"type": "array",
+				"description": "Fixtures a pull request must pass, at its head commit in a clean checkout, before gavel turns on its auto-merge. " +
+					"Setting any also runs the verification of the todos the pull request links, and fixtures its description and the issues it closes declare, " +
+					"which run only when their SHA256 is in GAVEL_TRUSTED_FIXTURES. Unset, auto-merge runs none.",
+				"items": map[string]any{
+					"type": "object", "additionalProperties": false,
+					"properties": map[string]any{
+						"inline": stringProp("The fixture itself: Markdown, or a `kind: Fixture` YAML document."),
+						"ref":    stringProp("A fixture file, relative to the project."),
+					},
+					"oneOf": []any{map[string]any{"required": []any{"inline"}}, map[string]any{"required": []any{"ref"}}},
+				},
+			},
 			"report": object("Render the pull request body from a structured change report (urn:gavel:change-report:v1).", map[string]any{
 				"command": stringProp("Command printing the change report JSON; runs through `sh -c` in the repository root with BASE and HEAD set to the PR's base branch and head revision."),
 				"mode": map[string]any{

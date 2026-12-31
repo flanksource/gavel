@@ -8,6 +8,7 @@ import (
 	"github.com/flanksource/gavel/cmd/gavel/fixtureargs"
 	"github.com/flanksource/gavel/fixtures"
 	_ "github.com/flanksource/gavel/fixtures/kinds/all"
+	_ "github.com/flanksource/gavel/pr/verification"
 	"github.com/spf13/cobra"
 )
 
