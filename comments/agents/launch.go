@@ -176,8 +176,8 @@ func (d delivery) prepare(ctx context.Context, s sessionStart, agent comments.Ac
 // fallbackModel is the model a session that cannot be resumed is replaced on:
 // the one its run options choose, else the one it reported running.
 func fallbackModel(session comments.ManagedSession, options RunOptions) string {
-	if options.Spec != nil && options.Spec.Model.Name != "" {
-		return options.Spec.Model.Name
+	if options.Spec != nil && options.Spec.Name != "" {
+		return options.Spec.Name
 	}
 	return session.Model
 }

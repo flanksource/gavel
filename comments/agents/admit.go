@@ -45,7 +45,8 @@ func (d delivery) busy(ctx context.Context, threads []comments.Comment, target c
 		if err != nil {
 			return nil, err
 		}
-		if run == nil || !run.unsettled() || (destination != "" && destination == run.SessionID) {
+		// A run still choosing a session yields to whoever hands the thread on.
+		if run == nil || !run.unsettled() || run.Target.Label == routeLabel || (destination != "" && destination == run.SessionID) {
 			continue
 		}
 		working, err := d.working(ctx, thread, *run)
