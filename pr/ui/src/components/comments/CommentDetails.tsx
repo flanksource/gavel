@@ -7,6 +7,7 @@ import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { buildRoute, emptyRouteState } from '../../routes';
 import { mutationJSON } from '../../query';
+import { deliveryStatus } from './deliveryStatus';
 import { capabilitiesQuery, commentClient, commentSessionsQuery } from './queries';
 import { SendCommentDialog, SendHostedCommentDialog, type SendCommentChoice } from './SendCommentDialog';
 import { CommentSession } from './CommentSession';
@@ -27,6 +28,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   };
   const transition = phase === 'active' ? 'resolve' : 'reopen';
   const run = content?.agentRun;
+  const delivery = deliveryStatus(item.thread);
   const canInspect = local || (!capabilities.isPlaceholderData && has('inspect-agent-run'));
   const stop = useMutation({
     mutationFn: (session: string) => mutationJSON<void>({ url: `/api/v1/sessions/${encodeURIComponent(session)}/stop-comment`, method: 'POST', context: 'Stop comment run' }),
@@ -77,7 +79,8 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
         ...(canInspect ? [{ id: 'session', label: 'Session', render: () => <CommentSession run={run} session={sessions.data?.find(entry => entry.id === run?.sessionId)} local={local} /> }] : []),
       ]}
       renderRootDetails={() => <div className="space-y-2">
-        {run && <p className="text-sm text-muted-foreground" role="status">Agent delivery {run.state}{run.target?.label ? ` · ${run.target.label}` : ''}</p>}
+        {run && <p className="text-sm text-muted-foreground" role="status">Agent delivery {run.state}{run.target?.label ? ` · ${run.target.label}` : ''}{delivery && run.state !== 'error' ? ` · ${delivery.label}` : ''}</p>}
+        {delivery?.tone === 'warning' && run?.state === 'error' && <p className="text-sm text-muted-foreground">{delivery.title}</p>}
         {run?.error && <ActionError error={run.error} />}
         {stop.error && stop.variables === run?.sessionId && <ActionError error={stop.error} />}
         {!maximized && sendToAgent}

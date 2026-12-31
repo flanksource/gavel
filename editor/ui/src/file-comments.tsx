@@ -6,7 +6,7 @@ import { Badge } from "@flanksource/clicky-ui/data";
 import type { FileReviewComments } from "@flanksource/clicky-ui/file-findings";
 import { randomUUID } from "@flanksource/clicky-ui/utils";
 import type { Autosave } from "./autosave";
-import { ApiError, request } from "./api";
+import { ApiError, apiErrorText, request } from "./api";
 import { sendToItems, useAgentSessions, type AgentSession, type PageAgentHandOff } from "./agent-sessions";
 import { threadCallbacks } from "./comment-actions";
 import { anchorOf, extrasOf, selectorOf, type Selector } from "./comment-anchors";
@@ -32,6 +32,20 @@ export type NativeComment = {
 export type NativeProposal = Omit<CommentProposal, "decidedBy"> & { decidedBy?: Author };
 /** GET /api/file/{id}/comments: the file's threads under its project scope, and the target new ones use. */
 type Listing = { comments: NativeComment[]; revision: string; scope: string; target: string };
+/** The HTTP status gavel answers when the agent a thread was handed to may still be working on it. */
+const AGENT_BUSY_STATUS = 423;
+
+/** Hands a thread over; when another agent may still be working on it, asks before taking it from that agent. */
+export async function deliverAsking(send: (takeover?: { takeover: true }) => Promise<unknown>, confirm: (question: string) => boolean): Promise<void> {
+  try {
+    await send();
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || cause.status !== AGENT_BUSY_STATUS) throw cause;
+    if (!confirm(`${apiErrorText(cause)}\n\nSend it to the new agent anyway? Gavel stops the first one only if it started it for this comment alone.`)) throw cause;
+    await send({ takeover: true });
+  }
+}
+
 const EMPTY_LISTING: Listing = { comments: [], revision: "", scope: "", target: "" };
 
 export type ProjectInput = { name: string; dir: string };
@@ -199,7 +213,10 @@ export function useFileComments({
   const deliver = async (commentId: string, target: { kind: "session"; sessionId: string } | RunTarget) => {
     const root = listing.comments.find((row) => row.id === commentId);
     if (!root) throw new Error("Comment no longer exists; refresh comments");
-    await request(`/api/v1/comments/${commentId}/deliver`, { expectedVersion: root.version, requestId: randomUUID(), target });
+    await deliverAsking(
+      (takeover) => request(`/api/v1/comments/${commentId}/deliver`, { expectedVersion: root.version, requestId: randomUUID(), target: { ...target, ...takeover } }),
+      (question) => window.confirm(question),
+    );
   };
   // A failed hand-off is recorded on the thread (agentRun.state "error") as well as reported.
   const send = async (commentId: string, sessionId: string) => {

@@ -3,11 +3,12 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { compactAISpecRuntime, SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
 import { Button, Combobox, Modal } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
-import { CommentAgentSessions, DEFAULT_RUN_PROMPT, type CommentEdits, type DeliverTarget, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
+import { CommentAgentSessions, DEFAULT_RUN_PROMPT, GavelError, type CommentEdits, type DeliverTarget, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
 import { randomUUID } from '@flanksource/clicky-ui/utils';
 import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
 import { chatModelsQuery, chatRuntimesQuery } from '../oneShotQueries';
 import { promptCatalogQuery, runnablePromptOptions, scopeQueryFor } from '../prompts/promptCatalog';
+import { AGENT_BUSY_STATUS } from './deliveryStatus';
 import { commentClient, commentSessionsQuery } from './queries';
 
 type Destination = 'session' | 'run';
@@ -85,7 +86,7 @@ export function SendCommentDialog({ item, choice, onClose, refresh }: { item: In
   const preview = useMutation({ mutationFn: ({ target }: { target: DeliverTarget; key: string }) => client.previewDelivery({ id, target }) });
   const request = useRef<{ key: string; id: string } | undefined>(undefined);
   const send = useMutation({
-    mutationFn: async ({ target, key }: { target: DeliverTarget; key: string }) => {
+    mutationFn: async ({ target, key }: { target: DeliverTarget & { takeover?: boolean }; key: string }) => {
       if (request.current?.key !== key) request.current = { key, id: randomUUID() };
       try { await client.deliver({ id, version, requestId: request.current.id, target }); }
       finally { await refresh(); }
@@ -101,6 +102,7 @@ export function SendCommentDialog({ item, choice, onClose, refresh }: { item: In
       ...(advanced && runtime.model ? { runOptions: { spec: { ...compactAISpecRuntime(runtime) } } } : {}) };
   }
   const key = JSON.stringify([version, target]);
+  const busy = send.variables?.key === key && send.error instanceof GavelError && send.error.status === AGENT_BUSY_STATUS ? send.error : undefined;
   const currentPreview = preview.variables?.key === key ? preview.data : undefined;
   const previewError = preview.variables?.key === key ? preview.error : null;
   // The preview is optional: a run sends without one, but a preview of this exact target that failed validation blocks it.
@@ -148,7 +150,11 @@ export function SendCommentDialog({ item, choice, onClose, refresh }: { item: In
           <ul className="list-inside list-disc">{currentPreview.tools.map(tool => <li key={`${tool.source}/${tool.name}`} title={tool.description}>{tool.name}</li>)}</ul>
         </section>}
       </div>}
-      {send.error && <ActionError error={send.error} />}
+      {busy && target ? <div role="alert" className="space-y-2">
+        <p>{busy.message}</p>
+        <p className="text-muted-foreground">Gavel stops that agent only if it started it for this comment alone; any other agent keeps working.</p>
+        <Button size="sm" variant="outline" disabled={!canSend || send.isPending} onClick={() => send.mutate({ target: { ...target, takeover: true }, key: `${key}:takeover` })}>Send to the new agent anyway</Button>
+      </div> : send.error && <ActionError error={send.error} />}
     </div>
   </Modal>;
 }

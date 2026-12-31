@@ -25,7 +25,10 @@ export type RunOptions = {
 /** How a comment agent changes the project (`verify.CommentAgent.Edits`). */
 export type CommentEdits = "direct" | "propose";
 
-export type DeliverTarget =
+export type DeliverTarget = {
+  /** Hands the thread over although the agent it was given to may still be working on it. */
+  takeover?: boolean;
+} & (
   | { kind: "session"; sessionId: string; edits?: CommentEdits }
   | {
       kind: "run";
@@ -43,7 +46,8 @@ export type DeliverTarget =
       prompt?: string;
       runOptions?: RunOptions;
       edits?: CommentEdits;
-    };
+    }
+);
 
 /**
  * A comment agent as gavel's settings layers hold it (`comments.agents` in

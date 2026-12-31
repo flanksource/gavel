@@ -26,7 +26,7 @@ import { commentPins } from "../comments/comment-pins";
 import { AgentRunActions } from "./AgentRunActions";
 import { CommentDeliveryMenu, type DraftTarget } from "./CommentDeliveryMenu";
 import { CommentQueue, useCommentQueue } from "./CommentQueue";
-import { freshTarget, retryTarget, withEdits } from "./agent-retry";
+import { deliverAsking, freshTarget, retryTarget, withEdits } from "./agent-retry";
 import { FloatingDraft } from "../host/FloatingDraft";
 import { externalUrl, type AnchorState, type HostState, type Presentation, type Selection } from "../host/model";
 import { requestPanelMode, saveHostSession, saveHostTarget, sendToHost, useHostBridge } from "../host/useHostBridge";
@@ -203,7 +203,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     setDeliveryError("");
     setHandingOff(true);
     try {
-      await send(choose());
+      await deliverAsking({ target: choose(), send, confirm: question => window.confirm(question) });
     } catch (cause) {
       setDeliveryError(describe(cause));
     } finally {
