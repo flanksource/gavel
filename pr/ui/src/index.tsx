@@ -11,6 +11,7 @@ import { type AuthConfig, loadAuthConfig } from "./authConfig";
 import { AuthGate } from "./components/AuthGate";
 import { PRDialogProvider } from "./components/PRDialogProvider";
 import { GitHubSetupPage } from "./components/GitHubConnect";
+import { ProviderSetupPage } from "./components/settings/ProviderSetupPage";
 import { setAuthMode } from "./query";
 import { clerkPush, clerkReplace } from "./clerkNavigation";
 import { ChatLayer, chatLayerEnabled } from "./components/ChatLayer";
@@ -62,6 +63,8 @@ function render(auth: AuthConfig) {
                   {/* GitHub returns here after the App is installed. */}
                   {window.location.pathname === "/github/setup" ? <GitHubSetupPage /> : <App />}
                 </AuthGate>
+              ) : window.location.pathname === "/settings/providers" ? (
+                <ProviderSetupPage />
               ) : (
                 <PRDialogProvider scope="local">
                   <App />

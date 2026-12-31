@@ -449,6 +449,8 @@ under that mode comes from configuration like every other operation — first
 loudly, telling you to run `gavel configure` or `captain configure`, rather than
 silently seeding a specific model.
 
+A dashboard on this computer can also set this up. Open `/settings/providers`, or choose **Set up provider** next to the AI defaults in Settings. It checks and stores the API key in Captain's local vault, and saves the default mode and model to `~/.captain.yaml`. Hosted dashboards don't have this page.
+
 ```yaml
 ai:
   model: claude-haiku-4-5   # every other AI operation

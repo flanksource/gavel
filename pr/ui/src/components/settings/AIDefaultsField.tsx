@@ -8,6 +8,8 @@ import {
 } from "@flanksource/clicky-ui/ai";
 import type { ChatModel } from "@flanksource/clicky-ui/chat";
 
+import { ProviderSetupLink } from "./ProviderSetupLink";
+
 export type AIDefaultsValue = Record<string, unknown>;
 
 interface Props {
@@ -79,16 +81,19 @@ export function AIDefaultsField({ value, onChange, models, families }: Props) {
   );
 
   return (
-    <PromptPickerField
-      value={value ? { inline: JSON.stringify(value) } : undefined}
-      onChange={syncPickerValue}
-      title="AI defaults"
-      description="Defaults inherited by every AI operation"
-      loadDetail={loadDetail}
-      saveDetail={saveDetail}
-      models={models}
-      families={families}
-      sources={INLINE_SOURCE}
-    />
+    <div className="space-y-density-2">
+      <PromptPickerField
+        value={value ? { inline: JSON.stringify(value) } : undefined}
+        onChange={syncPickerValue}
+        title="AI defaults"
+        description="Defaults inherited by every AI operation"
+        loadDetail={loadDetail}
+        saveDetail={saveDetail}
+        models={models}
+        families={families}
+        sources={INLINE_SOURCE}
+      />
+      <ProviderSetupLink />
+    </div>
   );
 }

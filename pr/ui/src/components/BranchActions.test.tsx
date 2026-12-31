@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DropdownMenu } from '@flanksource/clicky-ui/components';
 import type { GitWorktree, ProjectGit } from '../types';
 import type { BranchDeletePlan } from '../types/branchDelete';
 import { queryTestWrapper } from './todos/queryTestWrapper';
@@ -28,12 +29,8 @@ describe('selectedBranch', () => {
 });
 
 function Harness({ value, onDeleted }: { value: string; onDeleted: () => void }) {
-  const { items: [copy, remove], dialog } = useBranchActions({ projectName: 'acme', git, value, onDeleted });
-  return <>
-    {copy && <button type="button" disabled={copy.disabled} onClick={copy.onSelect}>{copy.label}</button>}
-    {remove && <button type="button" disabled={remove.disabled} onClick={remove.onSelect}>{remove.label}</button>}
-    {dialog}
-  </>;
+  const { items, dialog } = useBranchActions({ projectName: 'acme', git, value, onDeleted });
+  return <><DropdownMenu menuLabel="Branch actions" trigger={<button type="button">Actions</button>} items={items} />{dialog}</>;
 }
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
@@ -50,6 +47,7 @@ function setup(plan: BranchDeletePlan) {
   }));
   const onDeleted = vi.fn();
   render(<Harness value="wt:/work/acme-topic" onDeleted={onDeleted} />, { wrapper: queryTestWrapper() });
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
   return { posts, onDeleted };
 }
 
@@ -60,7 +58,7 @@ describe('branch delete', () => {
 
   it('confirms a clean, merged branch with a single Delete click', async () => {
     const { posts, onDeleted } = setup(plan);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete topic…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete topic…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete topic' });
     await within(dialog).findByText(/Removes the worktree/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete topic' }));
@@ -70,7 +68,7 @@ describe('branch delete', () => {
 
   it('keeps Delete disabled until every loss is acknowledged, then sends both acknowledgements', async () => {
     const { posts, onDeleted } = setup({ ...plan, uncommitted: ['notes.md'], unmerged: [{ sha: 'deadbeefcafe', subject: 'feat: wip' }] });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete topic…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete topic…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete topic' });
     expect(await within(dialog).findByText('notes.md')).toBeTruthy();
     expect(within(dialog).getByText('deadbeef feat: wip')).toBeTruthy();

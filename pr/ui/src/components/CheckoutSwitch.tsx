@@ -103,8 +103,9 @@ export function CheckoutSwitch({ projectName, git, items = [], branch: selected 
   const [notice, setNotice] = useState('');
   const branch = git.base;
   const url = `/api/projects/${encodeURIComponent(projectName)}/checkout/switch`;
+  const planKey = ['projects', projectName, 'checkout-switch'] as const;
   const plan = useQuery<CheckoutSwitchPlan>({
-    queryKey: ['projects', projectName, 'checkout-switch', branch, git.generation],
+    queryKey: [...planKey, branch, git.generation],
     queryFn: ({ signal }) => fetchJSON({ url: `${url}?branch=${encodeURIComponent(branch)}`, signal, context: `Plan switching to ${branch}` }),
     enabled: open, retry: false,
   });
@@ -137,7 +138,10 @@ export function CheckoutSwitch({ projectName, git, items = [], branch: selected 
   });
   const resolve = useMutation({
     mutationFn: (body: CheckoutSwitchResolveRequest) => mutationJSON<CheckoutSwitchResolveRun>({ url: `${url}/resolve`, method: 'POST', body, context: `Resolve the conflict switching to ${branch}` }),
-    onSuccess: ({ runId }) => run.follow(runId),
+    onSuccess: ({ runId }) => {
+      run.follow(runId);
+      return client.invalidateQueries({ queryKey: planKey, refetchType: 'none' });
+    },
     // Not returned: the mutation would stay pending until the refetches finish.
     onError: () => { void refresh(); },
   });

@@ -6,8 +6,8 @@ type Requirement = { name: string; status: string };
 export interface MergeBlock {
   conflicts: 'None' | 'Present' | 'Unknown';
   reasons: string[];
-  failures: string[];
-  required: { name: string; status: CheckStatus }[];
+  failures: { key: string; name: string }[];
+  required: { key: string; name: string; status: CheckStatus }[];
   requirements: Requirement[];
   rulesError?: string;
 }
@@ -40,10 +40,13 @@ function mergeChecks(info?: PRInfo) {
       candidates.forEach(check => matched.add(check));
       const states = candidates.map(checkStatus);
       const status = states.includes('Failed') ? 'Failed' : states.includes('Pending') ? 'Pending' : states[0] ?? 'Missing';
-      required.push({ name, status });
+      required.push({ key: `required:${app ?? 'any'}:${name}`, name, status });
     }
   }
-  const failures = checks.filter(check => !matched.has(check) && checkStatus(check) === 'Failed').map(check => check.name);
+  const failures = checks.filter(check => !matched.has(check) && checkStatus(check) === 'Failed').map(check => ({
+    key: `failure:${check.appId}:${check.workflowName}:${check.name}:${check.detailsUrl}`,
+    name: check.name,
+  }));
   return { required, failures };
 }
 
@@ -86,6 +89,6 @@ export function prMergeStatus(pr: PRItem, info?: PRInfo): { label: string; reaso
   };
   if (conflicting) return { label: 'CONFLICTING', reason: 'Resolve merge conflicts before merging', block };
   const reason = block.reasons.join(', ') || 'Merge blocked by branch rules, required checks or reviews';
-  const failures = [...block.required.filter(c => c.status === 'Failed').map(c => c.name), ...block.failures];
+  const failures = [...block.required.filter(c => c.status === 'Failed'), ...block.failures].map(c => c.name);
   return { label: 'BLOCKED', reason: failures.length ? reason + '. Failed checks: ' + failures.join(', ') : reason, block };
 }
