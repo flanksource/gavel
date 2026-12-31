@@ -119,6 +119,7 @@ function mergePRItemFromDetail(pr: PRItem, info: PRInfo): PRItem {
     isDraft: info.isDraft,
     reviewDecision: info.reviewDecision || pr.reviewDecision,
     mergeable: info.mergeable || pr.mergeable,
+    autoMerge: info.autoMerge,
     url: info.url || pr.url,
   };
 }

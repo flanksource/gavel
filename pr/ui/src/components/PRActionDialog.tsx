@@ -13,7 +13,7 @@ import { defaultMergeMessage, prActionFormKey, prActionMutationKey, readPRAction
 type Draft = ReturnType<typeof readPRActionDraft>;
 type UpdateBranchConflict = { error: string; rebase?: Record<string, unknown>; rebaseBlocked?: string };
 type RebaseRefusal = { error: string; detail?: string; rebase?: Record<string, unknown>; rebaseBlocked?: string };
-const titles = { merge: 'Merge pull request', approve: 'Approve pull request', ready: 'Mark ready for review', draft: 'Mark as draft', 'update-branch': 'Update branch' } as const;
+const titles = { merge: 'Merge pull request', approve: 'Approve pull request', ready: 'Mark ready for review', draft: 'Mark as draft', 'disable-auto-merge': 'Disable auto-merge', 'update-branch': 'Update branch' } as const;
 const methods: SegmentedOption<MergeMethod>[] = [
   { id: 'rebase', label: 'Rebase', icon: UiGitMerge, title: 'Rebase and merge' },
   { id: 'squash', label: 'Squash', icon: UiGitPr, title: 'Squash and merge' },
@@ -74,7 +74,7 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
   const busy = disabled || mutations > 0 || rebase.active;
   const { pending } = draft;
   const mergeDisabled = pending.type === 'merge' && !!mergeBlock && (!pending.auto || mergeBlock.conflicts === 'Present');
-  const copy = actionCopy(draft);
+  const copy = actionCopy(draft, initialDraft.autoMergeOn === true);
 
   function confirm() {
     if (busy || mergeDisabled || availability?.disabled || queryClient.isMutating({ mutationKey, exact: true }) > 0) return;
@@ -255,6 +255,8 @@ function sendAction({ pending, repo, number, nodeId, headSha, url, comment, comm
     case 'ready':
     case 'draft':
       return mutationJSON({ url: '/api/prs/draft', method, body: { repo, number, draft: pending.type === 'draft' }, context: titles[pending.type] });
+    case 'disable-auto-merge':
+      return mutationJSON({ url: '/api/prs/disable-auto-merge', method, body: { repo, number }, context: titles[pending.type] });
     case 'update-branch':
       return mutationJSON({ url: '/api/prs/update-branch', method, body: { repo, number, nodeId, headSha: headSha || undefined }, context: 'Update pull request branch' });
     case 'merge': {
@@ -264,12 +266,12 @@ function sendAction({ pending, repo, number, nodeId, headSha, url, comment, comm
   }
 }
 
-function actionCopy({ pending, repo, number, base, provider }: Draft) {
+function actionCopy({ pending, repo, number, base, provider }: Draft, autoMergeOn: boolean) {
   const ref = `${repo}#${number}`;
   switch (pending.type) {
     case 'merge':
       return {
-        label: pending.auto ? 'Enable auto-merge' : 'Merge',
+        label: !pending.auto ? 'Merge' : autoMergeOn ? 'Update auto-merge' : 'Enable auto-merge',
         // Azure DevOps auto-completes a pull request once its branch policies pass.
         description: pending.auto
           ? `${provider === 'azuredevops' ? 'Once its branch policies pass' : 'Once all required checks pass'}, ${ref} merges: it ${effects[pending.method]} ${base}.`
@@ -281,6 +283,8 @@ function actionCopy({ pending, repo, number, base, provider }: Draft) {
       return { label: titles.ready, description: `Mark ${ref} ready for review. GitHub may notify its reviewers and code owners.` };
     case 'draft':
       return { label: titles.draft, description: `Convert ${ref} to a draft. It can't be merged until it is marked ready for review.` };
+    case 'disable-auto-merge':
+      return { label: titles[pending.type], description: `Stop ${ref} from merging on its own once all required checks pass. It stays open until someone merges it.` };
     case 'update-branch':
       return { label: 'Update branch', description: `Rebase the head branch of ${ref} onto ${base} to bring it up to date. This rewrites the PR's commits without adding a merge commit.` };
   }

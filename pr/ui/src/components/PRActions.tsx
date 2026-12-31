@@ -3,13 +3,13 @@
 // each confirmed in a dialog first.
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { useIsMutating } from '@tanstack/react-query';
-import { Button, DropdownMenu, useModal, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
-import { UiCheck, UiEllipsis, UiEye, UiGitMerge, UiGitPr, UiSync } from '@flanksource/clicky-ui/icons';
+import { Button, DropdownMenu, SplitButton, useModal, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
+import { UiCancel, UiCheck, UiEllipsis, UiEye, UiGitMerge, UiGitPr, UiRocket, UiSync } from '@flanksource/clicky-ui/icons';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import type { ComponentType } from 'react';
 import type { PRItem, PRDetail } from '../types';
 import { prMergeStatus } from './prMergeStatus';
-import { prActionFormKey, prActionMutationKey, type MergeMessageSource, type PendingPRAction, type PRActionAvailability } from './prActionDraft';
+import { defaultMergeMessage, prActionFormKey, prActionMutationKey, type MergeMessageSource, type MergeMethod, type PendingPRAction, type PRActionAvailability } from './prActionDraft';
 
 // ExtraAction is a caller-supplied button (e.g. "New todo") folded into the PR
 // action cluster so it collapses together with the GitHub actions: an outline
@@ -26,11 +26,11 @@ export interface ExtraAction {
 // menuLabel pairs an icon component with text, rendered inside the label of a
 // Button/SplitButton/DropdownMenuItem (rather than via their `icon` prop) so the
 // label controls the icon's sizing and spacing.
-function menuLabel(icon: ComponentType<IconProps>, text: string) {
+function menuLabel(icon: ComponentType<IconProps>, text: string, iconColor = '') {
   const Icon = icon;
   return (
     <span className="inline-flex items-center gap-1.5">
-      <Icon className="text-xs" />
+      <Icon className={`text-xs ${iconColor}`} />
       {text}
     </span>
   );
@@ -77,7 +77,9 @@ export function PRActions({
   const { label, reason, block } = useMemo(() => prMergeStatus(pr, info), [pr, info]);
   const blocked = label === 'BLOCKED';
   const autoOnly = blocked && provider !== 'gitlab';
-  const mergeLabel = autoOnly ? 'Auto-merge' : 'Merge';
+  const autoMerge = info?.autoMerge;
+  const mergeLabel = autoMerge ? 'Auto-merge on' : autoOnly ? 'Auto-merge' : 'Merge';
+  const MergeIcon = autoMerge ? UiRocket : UiGitMerge;
   const base = info?.baseRefName || pr.target;
   const behind = pr.behind ?? 0;
   // Only OPEN PRs are actionable; merged/closed ones have nothing to merge or
@@ -99,8 +101,13 @@ export function PRActions({
       : reason;
 
   // Merging opens one confirmation that picks the method; rebase is the default, and a GitLab
-  // merge request's is a merge commit.
-  const openMerge = () => open({ type: 'merge', method: defaultMethod, auto: autoOnly });
+  // merge request's is a merge commit. With auto-merge on, it starts from the method that was
+  // enabled, to change it.
+  const openMerge = () => open({
+    type: 'merge',
+    method: autoMerge ? autoMerge.mergeMethod.toLowerCase() as MergeMethod : defaultMethod,
+    auto: autoOnly || !!autoMerge,
+  });
 
   // draftToggle flips the draft state: it leads a draft's actions, where it is the next step, and
   // follows the others on a PR already in review.
@@ -113,19 +120,6 @@ export function PRActions({
     disabled: loading,
     onSelect: () => open(draftToggle.pending),
   }];
-  const draftButton = !connection && (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-7 shrink-0 gap-1 px-2 text-xs"
-      onClick={() => open(draftToggle.pending)}
-      disabled={loading}
-      title={draftToggle.title}
-    >
-      <draftToggle.icon className="text-xs" />
-      {draftToggle.label}
-    </Button>
-  );
 
   const extraItems: DropdownMenuItem[] = extras.map(x => ({
     label: menuLabel(x.icon, x.label),
@@ -134,23 +128,33 @@ export function PRActions({
     onSelect: x.onClick,
   }));
 
+  const approveItem: DropdownMenuItem = {
+    label: menuLabel(UiCheck, 'Approve'),
+    title: 'Submit an approving review',
+    disabled: loading,
+    onSelect: () => open({ type: 'approve' }),
+  };
+  const mergeItem: DropdownMenuItem = {
+    label: menuLabel(MergeIcon, mergeLabel, autoMerge ? 'text-green-600' : undefined),
+    title: mergeDisabledReason ?? 'Merge options',
+    disabled: mergeDisabled,
+    onSelect: openMerge,
+  };
+  const disableAutoMergeItems: DropdownMenuItem[] = autoMerge ? [{
+    label: menuLabel(UiCancel, 'Disable auto-merge'),
+    title: 'Stop this PR from merging on its own',
+    disabled: loading,
+    onSelect: () => open({ type: 'disable-auto-merge' }),
+  }] : [];
+
   // menuItems is the flat overflow list: PR actions (only when OPEN) then extras.
   const menuItems: DropdownMenuItem[] = [
     ...(isOpen
       ? [
           ...(isDraft ? draftItems : []),
-          {
-            label: menuLabel(UiCheck, 'Approve'),
-            title: 'Submit an approving review',
-            disabled: loading,
-            onSelect: () => open({ type: 'approve' as const }),
-          },
-          {
-            label: menuLabel(UiGitMerge, mergeLabel),
-            title: mergeDisabledReason ?? 'Merge options',
-            disabled: mergeDisabled,
-            onSelect: openMerge,
-          },
+          approveItem,
+          mergeItem,
+          ...disableAutoMergeItems,
           ...(!connection && behind > 0
             ? [
                 {
@@ -173,10 +177,14 @@ export function PRActions({
       number: pr.number, title: info.title, body: info.body,
       headRef: `${pr.repo.split('/')[0]}/${info.headRefName}`, commits: info.prCommits ?? [],
     };
+    const message = pending.type === 'merge' && autoMerge && mergeSource
+      ? defaultMergeMessage(pending.method, mergeSource)
+      : { title: '', body: '' };
     openModal(prActionFormKey(pending.type), {
       repo: pr.repo, number: pr.number, url: pr.url, base,
       nodeId: nodeId ?? '', headSha: info?.headRefOid ?? '', provider,
-      pending, comment: '', commitTitle: '', commitBody: '', availability, mergeSource, onChanged,
+      pending, comment: '', commitTitle: message.title, commitBody: message.body,
+      availability, mergeSource, autoMergeOn: !!autoMerge, onChanged,
     });
   }
 
@@ -208,34 +216,27 @@ export function PRActions({
     );
   }
 
+  // The split button leads with the PR's next step: marking a draft ready where the host supports
+  // it, otherwise merging. The rest stay in its menu, reachable while the next step is blocked.
+  const [primary, ...secondary] = isDraft
+    ? [...draftItems, mergeItem, approveItem, ...disableAutoMergeItems]
+    : [mergeItem, approveItem, ...disableAutoMergeItems, ...draftItems];
+
   return (
     <>
       {isOpen && (
         <>
-          {isDraft && draftButton}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 gap-1 px-2 text-xs"
-            onClick={() => open({ type: 'approve' })}
-            disabled={loading}
-            title="Submit an approving review"
-          >
-            <UiCheck className="text-xs" />
-            Approve
-          </Button>
-
-          <span title={mergeDisabledReason}>
-            <Button
+          <span className="inline-flex shrink-0" title={primary.title}>
+            <SplitButton
               variant="outline"
               size="sm"
-              className="h-7 shrink-0 gap-1 px-2 text-xs"
-              disabled={mergeDisabled}
-              onClick={openMerge}
-            >
-              <UiGitMerge className="text-xs" />
-              {mergeLabel}
-            </Button>
+              className="[&_button]:h-7 [&_button]:text-xs"
+              title="More pull request actions"
+              label={primary.label}
+              onClick={primary.onSelect}
+              primaryDisabled={primary.disabled}
+              items={secondary}
+            />
           </span>
 
           {!connection && behind > 0 && (
@@ -251,8 +252,6 @@ export function PRActions({
               Update
             </Button>
           )}
-
-          {!isDraft && draftButton}
         </>
       )}
 

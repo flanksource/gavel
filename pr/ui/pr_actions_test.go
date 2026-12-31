@@ -158,6 +158,56 @@ func TestPRDraftEndpoint(t *testing.T) {
 	}
 }
 
+// TestPRDisableAutoMergeEndpoint verifies POST /api/prs/disable-auto-merge turns auto-merge off on
+// GitHub, and that a refused or invalid request answers 4xx without requesting a refresh.
+func TestPRDisableAutoMergeEndpoint(t *testing.T) {
+	tests := []struct {
+		name, method, body, response string
+		wantSts                      int
+		wantMutation                 bool
+		wantBody                     string
+	}{
+		{name: "disabled", method: "POST", body: `{"repo":"acme/widget","number":7}`, response: `{"data":{}}`, wantSts: 200, wantMutation: true},
+		{name: "refused by GitHub", method: "POST", body: `{"repo":"acme/widget","number":7}`,
+			response: `{"errors":[{"message":"Can't disable auto-merge for this pull request"}]}`, wantSts: 422,
+			wantMutation: true, wantBody: "disable auto-merge"},
+		{name: "wrong method", method: "GET", body: `{}`, wantSts: 405},
+		{name: "missing repo", method: "POST", body: `{"number":7}`, wantSts: 400},
+		{name: "connection pull request", method: "POST", body: `{"repo":"acme/Platform/rules","number":9}`, wantSts: 422, wantBody: "azure"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var mutation string
+			gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				request, _ := io.ReadAll(r.Body)
+				if !strings.Contains(string(request), "mutation(") {
+					_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"id":"PR_node_7","number":7,"state":"OPEN"}}}}`))
+					return
+				}
+				mutation = string(request)
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			t.Cleanup(gh.Close)
+			t.Setenv("GITHUB_API_URL", gh.URL)
+
+			s := &Server{refreshCh: make(chan struct{}, 1), ghOpts: github.Options{Token: "tok"},
+				prs: github.PRSearchResults{{Provider: "azure", Repo: "acme/Platform/rules", Number: 9}}}
+			rec := httptest.NewRecorder()
+			s.handlePRDisableAutoMerge(rec, httptest.NewRequest(tc.method, "/api/prs/disable-auto-merge", strings.NewReader(tc.body)))
+
+			if rec.Code != tc.wantSts || !strings.Contains(rec.Body.String(), tc.wantBody) {
+				t.Fatalf("status = %d, body = %q; want %d containing %q", rec.Code, rec.Body.String(), tc.wantSts, tc.wantBody)
+			}
+			if sent := strings.Contains(mutation, "disablePullRequestAutoMerge") && strings.Contains(mutation, "PR_node_7"); sent != tc.wantMutation {
+				t.Errorf("mutation = %q, want sent = %v", mutation, tc.wantMutation)
+			}
+			if refreshed := len(s.refreshCh) == 1; refreshed != (tc.wantSts == http.StatusOK) {
+				t.Errorf("refresh requested = %v with status %d", refreshed, rec.Code)
+			}
+		})
+	}
+}
+
 // TestHostedPRActionsStayWithinTheOrganizationsRepositories verifies a hosted action reaches GitHub
 // with the token of the source that grants the repository, though the organization has no GitHub App,
 // and that a repository no source grants is refused before any request.
@@ -170,6 +220,7 @@ func TestHostedPRActionsStayWithinTheOrganizationsRepositories(t *testing.T) {
 		{"approve", `{"repo":%q,"number":7}`, func(s *Server) http.HandlerFunc { return s.handlePRApprove }},
 		{"to draft", `{"repo":%q,"number":7,"draft":true}`, func(s *Server) http.HandlerFunc { return s.handlePRDraft }},
 		{"to ready", `{"repo":%q,"number":7,"draft":false}`, func(s *Server) http.HandlerFunc { return s.handlePRDraft }},
+		{"disable auto-merge", `{"repo":%q,"number":7}`, func(s *Server) http.HandlerFunc { return s.handlePRDisableAutoMerge }},
 		{"update branch", `{"repo":%q,"number":7}`, func(s *Server) http.HandlerFunc { return s.handlePRUpdateBranch }},
 	}
 	for _, action := range actions {

@@ -14,6 +14,7 @@ import {
   UiDebugStepOver,
   UiArrowDown,
   UiGitBranch,
+  UiRocket,
 } from '@flanksource/clicky-ui/icons';
 import type { PRItem, PRLinkedTodo, PRSyncStatus, GavelResultsSummary } from '../types';
 import { StatusIcon as TodoStatusIcon, statusLabel } from './todos/format';
@@ -163,6 +164,7 @@ function RowAge({ iso }: { iso: string }) {
 
 export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, inbox, linkedTodos, linkedTodosError, onClick }: Props) {
   const hasConflict = !pr.isDraft && pr.mergeable === 'CONFLICTING';
+  const autoMerge = pr.state === 'OPEN' ? pr.autoMerge : undefined;
   const status = prStatusIcon(pr, gavelResults);
   const StatusIcon = status.icon;
   const showAuthor = !!pr.author && pr.author.toLowerCase() !== viewer?.toLowerCase();
@@ -214,6 +216,9 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
             <UiGitMerge className="text-red-500" />
           </span>
         )}
+        {autoMerge && (
+          <UiRocket className="shrink-0 text-xs text-green-600" title={`Auto-merge enabled (${autoMerge.mergeMethod.toLowerCase()})`} />
+        )}
         {pr.isCurrent && (
           <span className="text-xs bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded" title="Current branch">
             current
@@ -252,6 +257,8 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
         )}
 
         {!mobile && hasConflict && <span className="text-red-500 font-medium">CONFLICTS</span>}
+
+        {!mobile && autoMerge && <span className="whitespace-nowrap text-green-600 font-medium">AUTO-MERGE</span>}
 
         {!mobile && pr.checkStatus && <span>{checkSummaryText(pr.checkStatus)}</span>}
 

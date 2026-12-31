@@ -240,6 +240,36 @@ func (s *Server) handlePRDraft(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `{"status":"ok"}`)
 }
 
+// handlePRDisableAutoMerge turns off a GitHub PR's auto-merge.
+func (s *Server) handlePRDisableAutoMerge(w http.ResponseWriter, r *http.Request) {
+	body, ok := decodePRAction(w, r)
+	if !ok {
+		return
+	}
+	if listed, ok := s.connectionPR(body.Repo, body.Number); ok {
+		writeJSONError(w, http.StatusUnprocessableEntity, fmt.Errorf("the auto-merge of %s pull requests can't be disabled from the dashboard", listed.Provider))
+		return
+	}
+	client, err := s.repoPRClient(r.Context(), body.Repo)
+	if err == nil {
+		err = client.DisableAutoMerge(r.Context(), body.Number)
+	}
+	if err != nil {
+		logger.Warnf("disable auto-merge of PR %s#%d: %v", body.Repo, body.Number, err)
+		status := prActionErrorStatus(err)
+		var rejected *github.GraphQLError
+		if errors.As(err, &rejected) {
+			status = http.StatusUnprocessableEntity
+		}
+		writeJSONError(w, status, err)
+		return
+	}
+
+	s.afterPRAction(r.Context(), body.Repo, body.Number)
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprint(w, `{"status":"ok"}`)
+}
+
 // prRebaseRequest is what the AI rebase (prompts/library/pr-rebase.prompt)
 // needs to rebase a PR the update-branch refused: the local checkout it works
 // in, the remote it force-pushes to, and the exact head and base commits —

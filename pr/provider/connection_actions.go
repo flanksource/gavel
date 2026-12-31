@@ -41,6 +41,10 @@ func (c connectionClient) SetDraft(context.Context, int, bool) error {
 	return c.unsupported("changing a pull request's draft state")
 }
 
+func (c connectionClient) DisableAutoMerge(context.Context, int) error {
+	return c.unsupported("disabling a pull request's auto-merge")
+}
+
 func (c connectionClient) UpdateBranch(context.Context, int, string) error {
 	return c.unsupported("updating a pull request's branch")
 }

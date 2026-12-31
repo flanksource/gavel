@@ -26,10 +26,10 @@ vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => {
   useToast,
   useModal,
   zIndex,
-  SplitButton: ({ label, onClick, title, disabled, items }: { label: ReactNode; onClick?: () => void; title?: string; disabled?: boolean; items?: Array<{ label: ReactNode; onSelect?: () => void }> }) => (
-    <div><Button onClick={onClick} title={title} disabled={disabled}>{label}</Button>
+  SplitButton: ({ label, onClick, title, primaryDisabled, items }: { label: ReactNode; onClick?: () => void; title?: string; primaryDisabled?: boolean; items?: Array<{ label: ReactNode; disabled?: boolean; onSelect?: () => void }> }) => (
+    <div role="group" aria-label={title}><Button onClick={onClick} disabled={primaryDisabled}>{label}</Button>
       {/* react-doctor-disable-next-line react-doctor/no-array-index-as-key -- test stub renders a fixed menu list */}
-      {items?.map((item, index) => <Button key={index} onClick={item.onSelect} disabled={disabled}>{item.label}</Button>)}
+      {items?.map((item, index) => <Button key={index} onClick={item.onSelect} disabled={item.disabled}>{item.label}</Button>)}
     </div>
   ),
   DropdownMenu: ({ trigger, items }: { trigger: ReactNode; items: { label?: ReactNode }[] }) => {
@@ -465,6 +465,84 @@ describe('PRActions draft state', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Draft pull requests are not supported');
     expect(alert.textContent).not.toContain('outcome unknown');
+  });
+});
+
+describe('PRActions with auto-merge on', () => {
+  const autoMerge = { mergeMethod: 'SQUASH', enabledAt: '2026-01-01T00:00:00Z' };
+  const enabled = (overrides: Partial<NonNullable<PRDetail['pr']>> = {}) => ({ pr: {
+    ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', autoMerge, ...overrides,
+  } });
+
+  it('says it is on and updates it from the method it was enabled with', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"status":"ok"}'));
+    vi.stubGlobal('fetch', fetchMock);
+    renderActions({ detail: enabled() });
+    expect(screen.queryByRole('button', { name: 'Auto-merge' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge on' }));
+    expect(screen.getByRole('radio', { name: /Squash/, checked: true })).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Commit title' }) as HTMLInputElement).value).toBe('Add widgets (#7)');
+    fireEvent.click(screen.getByRole('radio', { name: /Rebase/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Update auto-merge' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/prs/merge', expect.objectContaining({
+      body: JSON.stringify({ url: 'https://github.com/acme/widget/pull/7', method: 'rebase', auto: true, headSha: 'head-1' }),
+    })));
+  });
+
+  it('merges now when auto-merge is switched off on an unblocked PR', () => {
+    renderActions({ detail: enabled({ mergeStateStatus: 'UNSTABLE' }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge on' }));
+    fireEvent.click(screen.getByRole('switch', { name: /Auto-merge/ }));
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeTruthy();
+  });
+
+  it.each([
+    ['blocked', {}],
+    ['conflicting', { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' }],
+    ['a draft', { isDraft: true }],
+  ])('disables it after a confirmation when the PR is %s', async (_name, overrides) => {
+    const fetchMock = vi.fn(async () => new Response('{"status":"ok"}'));
+    vi.stubGlobal('fetch', fetchMock);
+    const onChanged = vi.fn();
+    renderActions({ detail: enabled(overrides), onChanged });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disable auto-merge' }));
+    expect(screen.getByRole('dialog', { name: 'Disable auto-merge' }).textContent).toContain('acme/widget#7');
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Disable auto-merge' }).at(-1)!);
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith('/api/prs/disable-auto-merge', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo: 'acme/widget', number: 7 }),
+    });
+  });
+
+  it.each([
+    ['on', enabled(), ['Auto-merge on', 'Disable auto-merge']],
+    ['off', enabled({ autoMerge: undefined }), ['Auto-merge']],
+  ])('lists the matching actions in the collapsed menu when it is %s', (_name, state, want) => {
+    renderActions({ detail: state, collapsed: true });
+    const items = menuItems.current.map(item => render(<div>{item.label}</div>).container.textContent ?? '');
+    expect(items.filter(item => /auto-merge/i.test(item))).toEqual(want);
+  });
+});
+
+describe('PRActions split button', () => {
+  const autoMerge = { mergeMethod: 'SQUASH', enabledAt: '2026-01-01T00:00:00Z' };
+  // The primary action comes first, then its menu; a trailing "(off)" marks a disabled one.
+  it.each([
+    ['a ready PR', {}, ['Merge', 'Approve', 'Mark as draft']],
+    ['auto-merge on', { mergeStateStatus: 'BLOCKED', autoMerge }, ['Auto-merge on', 'Approve', 'Disable auto-merge', 'Mark as draft']],
+    ['conflicts', { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' }, ['Merge (off)', 'Approve', 'Mark as draft']],
+    ['a draft', { isDraft: true, autoMerge }, ['Ready for review', 'Auto-merge on (off)', 'Approve', 'Disable auto-merge']],
+    ['an Azure DevOps draft', { provider: 'azuredevops', isDraft: true }, ['Merge (off)', 'Approve']],
+  ])('leads with the next step and keeps the rest in its menu for %s', (_name, overrides, want) => {
+    renderActions({ pr: makePR({ behind: 2 }), detail: { pr: { ...mergeDetail.pr!, ...overrides } }, extras: [newTodo] });
+    const buttons = Array.from(screen.getByRole('group', { name: 'More pull request actions' }).querySelectorAll('button'));
+    expect(buttons.map(button => `${button.textContent}${button.disabled ? ' (off)' : ''}`)).toEqual(want);
   });
 });
 

@@ -142,6 +142,7 @@ func (s *Server) registerDashboardRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/prs/merge", s.handlePRMerge)
 	mux.HandleFunc("POST /api/prs/approve", s.handlePRApprove)
 	mux.HandleFunc("POST /api/prs/draft", s.handlePRDraft)
+	mux.HandleFunc("POST /api/prs/disable-auto-merge", s.handlePRDisableAutoMerge)
 	mux.HandleFunc("POST /api/prs/update-branch", s.handlePRUpdateBranch)
 	mux.HandleFunc("/api/prs/job-logs", s.handleJobLogs)
 	mux.HandleFunc("/api/config", s.handleConfig)

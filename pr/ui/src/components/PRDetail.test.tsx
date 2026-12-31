@@ -74,6 +74,20 @@ describe('PRDetailPanel', () => {
     expect([screen.queryByText('Draft'), screen.queryByText('OPEN')].map(el => el?.textContent).filter(Boolean)).toEqual([label]);
   });
 
+  it.each([
+    ['enabled', 'OPEN', { mergeMethod: 'SQUASH', enabledAt: '2026-01-01T00:00:00Z' }, true],
+    ['off, over a stale list row', 'OPEN', undefined, false],
+    ['left on a merged PR', 'MERGED', { mergeMethod: 'SQUASH', enabledAt: '2026-01-01T00:00:00Z' }, false],
+  ])('shows auto-merge in the header when it is %s', (_name, state, autoMerge, shown) => {
+    const pr = makePR({ state, autoMerge: { mergeMethod: 'SQUASH', enabledAt: '2026-01-01T00:00:00Z' } });
+    const info = {
+      number: pr.number, title: pr.title, url: pr.url, author: { login: pr.author },
+      headRefName: 'feature', baseRefName: 'main', state, isDraft: false, reviewDecision: '', mergeable: 'MERGEABLE', autoMerge,
+    };
+    renderPRDetail(<PRDetailPanel pr={pr} detail={{ pr: info }} loading={false} />);
+    expect(screen.queryByText('Auto-merge (squash)') !== null).toBe(shown);
+  });
+
   it('renders inline and block Markdown in an expanded PR comment', () => {
     const guideUrl = 'https://example.com/guide';
     const comment = {

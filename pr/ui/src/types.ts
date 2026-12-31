@@ -32,7 +32,15 @@ export interface CheckSummary {
   failures?: FailedCheck[];
 }
 
+// AutoMerge is set while GitHub is to merge a PR on its own once its requirements
+// pass; mergeMethod is GitHub's spelling (REBASE, SQUASH or MERGE).
+export interface AutoMerge {
+  mergeMethod: string;
+  enabledAt: string;
+}
+
 export interface PRItem {
+  autoMerge?: AutoMerge;
   linkedTodos?: PRLinkedTodo[];
   linkedTodosError?: string;
   // The PR's host: 'azure' for Azure DevOps; absent for GitHub.
@@ -214,6 +222,7 @@ export interface PRSyncStatus {
 // Detail API types
 
 export interface PRInfo {
+  autoMerge?: AutoMerge;
   mergeRules?: {
     type: string;
     parameters?: {
