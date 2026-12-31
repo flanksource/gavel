@@ -27,6 +27,28 @@ type managedSessionRow struct {
 	LastDeliveredAt *time.Time
 }
 
+// UnsettledRuns are the tenant's open threads, with their messages, whose
+// agentRun has no outcome yet or failed and is due to be retried.
+func (s *Store) UnsettledRuns(ctx context.Context, tenant string) ([]comments.Comment, error) {
+	var ids []string
+	err := s.db.WithContext(ctx).Table("comments").Select("id").
+		Where("tenant_id = ? AND phase = ? AND payload->>'deletedAt' IS NULL", tenant, comments.Active).
+		Where("(payload#>>'{content,agentRun,state}' IN ('queued','sent','delivered') OR payload#>>'{content,agentRun,retryAt}' IS NOT NULL)").
+		Order("id").Find(&ids).Error
+	if err != nil {
+		return nil, err
+	}
+	threads := make([]comments.Comment, 0, len(ids))
+	for _, id := range ids {
+		c, err := s.Get(ctx, tenant, id)
+		if err != nil {
+			return nil, err
+		}
+		threads = append(threads, c)
+	}
+	return threads, nil
+}
+
 // GroupSession is the agent session last started for a delivery group in scope.
 func (s *Store) GroupSession(ctx context.Context, tenant, scope, group string) (string, error) {
 	var row struct{ SessionID string }

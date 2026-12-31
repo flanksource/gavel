@@ -205,6 +205,8 @@ func StatusError(err error) error {
 		return entity.NewStatusError(403, "forbidden", err.Error())
 	case errors.Is(err, comments.ErrNotFound):
 		return entity.NewStatusError(404, "not_found", err.Error())
+	case errors.Is(err, comments.ErrAgentBusy):
+		return entity.NewStatusError(423, "agent_busy", err.Error())
 	case errors.Is(err, comments.ErrConflict):
 		return entity.NewStatusError(409, "conflict", err.Error())
 	case errors.Is(err, comments.ErrInvalid):

@@ -25,6 +25,9 @@ type SessionStore interface {
 	TouchSession(ctx context.Context, tenant, scope, id string, at time.Time) error
 	// ManagedSessions are the scope's resumable managed sessions, newest first.
 	ManagedSessions(ctx context.Context, tenant, scope string) ([]comments.ManagedSession, error)
+	// UnsettledRuns are the tenant's open threads whose agentRun has no outcome
+	// yet, or failed and is due to be retried.
+	UnsettledRuns(ctx context.Context, tenant string) ([]comments.Comment, error)
 }
 
 // Options opt a comments host into agent delivery.
@@ -72,6 +75,9 @@ type delivery struct {
 	// expected, when set, is the hand-off each thread must still have when this
 	// delivery claims it: a later one is someone else's, and the claim fails.
 	expected map[string]time.Time
+	// operation and attempt are the deliver-agent operation being executed.
+	operation string
+	attempt   int
 }
 
 // Execute runs one deliver-agent operation; any failure is recorded on the
@@ -87,11 +93,15 @@ func (d delivery) execute(ctx context.Context, op comments.Operation, send func(
 	if err := json.Unmarshal(op.Payload, &payload); err != nil {
 		return nil, fmt.Errorf("decode delivery target: %w", err)
 	}
+	d.operation, d.attempt = op.ID, payload.Attempt
 	threads, err := d.threads(ctx, op.CommentID, payload.Threads)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(unsent{err}, d.RecordFailure(context.WithoutCancel(ctx), op.CommentID, payload.DeliverTarget, err))
 	}
 	run, err := AgentRun{}, requireEdits(payload.DeliverTarget)
+	if err == nil && payload.Takeover {
+		err = d.takeOver(ctx, threads, payload.DeliverTarget)
+	}
 	if err == nil {
 		run, err = send(ctx, threads, payload)
 	}
@@ -99,14 +109,9 @@ func (d delivery) execute(ctx context.Context, op comments.Operation, send func(
 		return nil, err
 	}
 	if err != nil {
-		if run.RequestedAt.IsZero() {
-			run.RequestedAt = time.Now().UTC()
-		}
-		run.State, run.Error, run.Edits = "error", err.Error(), payload.Edits
-		for _, thread := range threads {
-			_, recordErr := d.setAgentRun(context.WithoutCancel(ctx), thread.ID, run)
-			err = errors.Join(err, recordErr)
-		}
+		run, err = d.failed(run, err)
+		run.Edits = payload.Edits
+		err = errors.Join(err, d.setRuns(context.WithoutCancel(ctx), threads, run))
 	}
 	receipt, marshalErr := json.Marshal(run)
 	return receipt, errors.Join(err, marshalErr)
@@ -136,7 +141,7 @@ func (d delivery) threads(ctx context.Context, lead string, batch []string) ([]c
 // failed, and the failure is recorded all the same.
 func (d delivery) RecordFailure(ctx context.Context, commentID string, target comments.DeliverTarget, cause error) error {
 	run := AgentRun{SessionID: target.SessionID, RequestedAt: time.Now().UTC(), State: "error", Error: cause.Error(), Target: AgentRunTarget{Label: targetLabel(target)}, Edits: target.Edits}
-	_, err := d.setAgentRun(ctx, commentID, run)
+	_, err := d.setAgentRun(ctx, runUpdate{Thread: commentID, Run: run})
 	return err
 }
 
@@ -168,17 +173,18 @@ func (d delivery) deliver(ctx context.Context, threads []comments.Comment, paylo
 	if err != nil {
 		return AgentRun{SessionID: session, Edits: edits}, err
 	}
-	if live != nil {
-		return d.toLive(ctx, threads, *live, edits)
-	}
 	managed, err := d.managed(ctx, lead, session)
 	if err != nil {
 		return AgentRun{SessionID: session, Edits: edits}, err
 	}
-	if managed == nil {
+	switch {
+	case live != nil:
+		return d.toLive(ctx, threads, liveTarget{Session: *live, Managed: managed, Edits: edits})
+	case managed != nil:
+		return d.resume(ctx, threads, *managed, edits)
+	default:
 		return d.launch(ctx, threads, target)
 	}
-	return d.resume(ctx, threads, *managed, edits)
 }
 
 func (d delivery) NormalizeTarget(target comments.DeliverTarget) (comments.DeliverTarget, error) {

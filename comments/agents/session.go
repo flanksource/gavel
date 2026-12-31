@@ -2,10 +2,12 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
+	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/comments"
 )
 
@@ -19,37 +21,49 @@ func (d delivery) toSession(ctx context.Context, threads []comments.Comment, tar
 	if err != nil {
 		return run, err
 	}
-	if live != nil {
-		return d.toLive(ctx, threads, *live, edits)
-	}
 	managed, err := d.managed(ctx, threads[0], id)
 	if err != nil {
 		return run, err
 	}
-	if managed == nil {
+	if managed == nil && live == nil {
 		if managed, err = d.recentSession(ctx, threads[0], target); err != nil {
 			return run, err
 		}
 	}
-	if managed == nil {
-		return run, fmt.Errorf("agent session %s is no longer live; choose another", id)
+	if managed != nil {
+		// An explicit session selection follows that conversation even after its
+		// group has been switched to a fresh one, and is never replaced by another.
+		managed.GroupKey = ""
 	}
-	// An explicit session selection follows that conversation even after its
-	// group has been switched to a fresh one.
-	managed.GroupKey = ""
-	return d.resume(ctx, threads, *managed, edits)
+	switch {
+	case live != nil:
+		return d.toLive(ctx, threads, liveTarget{Session: *live, Managed: managed, Edits: edits})
+	case managed != nil:
+		return d.resume(ctx, threads, *managed, edits)
+	default:
+		return run, sessionGone(id)
+	}
+}
+
+// liveTarget is a live session threads go to. Managed, when gavel launched it,
+// is how captain resumes it should it end before it takes them.
+type liveTarget struct {
+	Session comments.AgentSession
+	Managed *comments.ManagedSession
+	Edits   string
 }
 
 // toLive hands threads to a live session as its agent (the user assigns, the
-// agent acknowledges) and delivers them into it in one message.
-func (d delivery) toLive(ctx context.Context, threads []comments.Comment, session comments.AgentSession, edits string) (AgentRun, error) {
-	run := AgentRun{SessionID: session.ID, RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: session.Title}, Edits: edits}
+// agent acknowledges) and has captain deliver them in one message.
+func (d delivery) toLive(ctx context.Context, threads []comments.Comment, target liveTarget) (AgentRun, error) {
+	session := target.Session
+	run := d.stamp(AgentRun{SessionID: session.ID, RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: session.Title}, Edits: target.Edits})
 	agent := comments.Actor{Kind: "agent", ID: session.Source + ":" + session.ID, Label: session.Model}
 	if agent.Label == "" {
 		agent.Label = session.Source
 	}
-	options := messageOptions{Agent: agent, BaseURL: d.BaseURL, Edits: edits}
-	if edits == comments.EditsPropose {
+	options := messageOptions{Agent: agent, BaseURL: d.BaseURL, Edits: target.Edits}
+	if target.Edits == comments.EditsPropose {
 		dir, err := d.Workdir(ctx, threads[0].Target)
 		if err != nil {
 			return run, err
@@ -64,19 +78,39 @@ func (d delivery) toLive(ctx context.Context, threads []comments.Comment, sessio
 	if err != nil {
 		return run, err
 	}
-	result, err := d.Bridge.Deliver(ctx, session.ID, message)
+	request := captaincli.SessionDelivery{SessionID: session.ID, Text: message}
+	var resume *preparedRun
+	if target.Managed != nil {
+		dir, err := d.sessionDir(ctx, threads[0].Target, *target.Managed)
+		if err != nil {
+			return run, err
+		}
+		if resume, err = d.prepare(ctx, threadStart(threads, *target.Managed, run, false), agent, dir); err != nil {
+			return run, err
+		}
+		ctx, request.Resume = resume.ctx, &resume.invocation
+	}
+	delivered, err := d.Bridge.Deliver(ctx, request)
 	if err != nil {
 		return run, fmt.Errorf("delivering %s to session %s: %w", threadIDs(threads), session.ID, err)
 	}
-	run.State, run.Target.Channel = string(result.Status), string(result.Channel)
-	lead := threads[0]
-	if err = d.Groups.TouchSession(ctx, lead.TenantID, lead.Target.ScopeURI, session.ID, time.Now().UTC()); err != nil {
-		return run, fmt.Errorf("%w: recording the delivery into session %s: %w", captaincli.ErrDeliveryUnconfirmed, session.ID, err)
+	if delivered.Run != nil {
+		return resume.recorder.launched(delivered.Run.RunID), nil
 	}
-	if err = d.setRuns(ctx, threads, run); err != nil {
-		return run, fmt.Errorf("%w: %w", captaincli.ErrDeliveryUnconfirmed, err)
+	run.State, run.Target.Channel = string(delivered.Sent.Status), string(delivered.Sent.Channel)
+	lead := threads[0]
+	recorded := errors.Join(d.setRuns(ctx, threads, run), d.Groups.TouchSession(ctx, lead.TenantID, lead.Target.ScopeURI, session.ID, time.Now().UTC()))
+	if recorded != nil {
+		// The agent has the threads: reporting this as a failed delivery would have them sent twice.
+		logger.Errorf("recording the delivery of %s into session %s: %v", threadIDs(threads), session.ID, recorded)
 	}
 	return run, nil
+}
+
+// stamp names the operation run is made by.
+func (d delivery) stamp(run AgentRun) AgentRun {
+	run.OperationID, run.Attempt = d.operation, d.attempt
+	return run
 }
 
 // claim assigns every thread to agent and records run as its agentRun,
@@ -86,14 +120,14 @@ func (d delivery) claim(ctx context.Context, threads []comments.Comment, agent c
 	claimed := make([]comments.Comment, 0, len(threads))
 	for _, thread := range threads {
 		if d.expected != nil {
-			if _, err := d.setAgentRun(ctx, thread.ID, run); err != nil {
+			if _, err := d.setAgentRun(ctx, runUpdate{Thread: thread.ID, Run: run}); err != nil {
 				return nil, err
 			}
 		}
 		if _, err := claimForAgent(ctx, d.service, thread.ID, agent); err != nil {
 			return nil, err
 		}
-		updated, err := d.setAgentRun(ctx, thread.ID, run)
+		updated, err := d.setAgentRun(ctx, runUpdate{Thread: thread.ID, Run: run})
 		if err != nil {
 			return nil, err
 		}
@@ -102,12 +136,13 @@ func (d delivery) claim(ctx context.Context, threads []comments.Comment, agent c
 	return claimed, nil
 }
 
-// setRuns records run as every thread's agentRun.
+// setRuns records run as every thread's agentRun; a thread that cannot be
+// updated does not keep the others from being.
 func (d delivery) setRuns(ctx context.Context, threads []comments.Comment, run AgentRun) error {
+	var failures error
 	for _, thread := range threads {
-		if _, err := d.setAgentRun(ctx, thread.ID, run); err != nil {
-			return err
-		}
+		_, err := d.setAgentRun(ctx, runUpdate{Thread: thread.ID, Run: run})
+		failures = errors.Join(failures, err)
 	}
-	return nil
+	return failures
 }

@@ -62,6 +62,8 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, comments.ErrDelivery):
 		status = http.StatusBadGateway
+	case errors.Is(err, comments.ErrAgentBusy):
+		status = http.StatusLocked
 	case errors.Is(err, comments.ErrUnsupported):
 		status = http.StatusNotImplemented
 	case errors.Is(err, comments.ErrInvalid):

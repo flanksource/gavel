@@ -90,7 +90,8 @@ type ProcessRequest struct {
 	Kinds       []string
 }
 
-// Process claims one request. Any unconfirmed delivery is retained as unknown and never automatically retried.
+// Process claims one request. A delivery that reached nobody (ErrNotSent) is
+// failed; any other unconfirmed one is retained as unknown, and neither is run again here.
 func (s *Service) Process(ctx context.Context, req ProcessRequest) (Operation, error) {
 	store, ok := s.store.(OperationStore)
 	if !ok || req.Executor == nil || req.Lease <= 0 {
@@ -112,11 +113,14 @@ func (s *Service) Process(ctx context.Context, req ProcessRequest) (Operation, e
 	if err != nil {
 		op.State = "failed"
 		op.Error = err.Error()
-		return store.Finish(ctx, op)
+		return store.Finish(context.WithoutCancel(ctx), op)
 	}
 	receipt, deliveryErr := executor.Execute(ctx, op)
 	if deliveryErr != nil {
 		op.State = "unknown"
+		if errors.Is(deliveryErr, ErrNotSent) {
+			op.State = "failed"
+		}
 		op.Error = deliveryErr.Error()
 		if op.Kind == DeliverAgent && len(receipt) == 0 && errors.Is(deliveryErr, ErrConflict) {
 			op.State, op.Conflict = "failed", true

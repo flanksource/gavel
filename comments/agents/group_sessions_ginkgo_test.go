@@ -10,7 +10,9 @@ import (
 
 	"github.com/flanksource/clicky/route"
 	"github.com/flanksource/gavel/comments"
+	"github.com/flanksource/gavel/comments/agents"
 	commentapi "github.com/flanksource/gavel/comments/clicky"
+	"github.com/flanksource/gavel/projects"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -27,6 +29,36 @@ var _ = Describe("Looking up a comment group's selected session", Ordered, func(
 				Label: entry.id, CWD: f.dir, StartedAt: firstStarted.Add(time.Duration(i) * time.Minute), LastDeliveredAt: lastDelivered,
 			})).To(Succeed())
 		}
+	})
+	It("labels live sessions from other projects while keeping resumable sessions scoped", func(ctx SpecContext) {
+		other := GinkgoT().TempDir()
+		live := f.live("outside", "outside")
+		live.Key = "captain-record"
+		live.Live.CWD = other
+		original := f.bridge.Sessions
+		defer func() { f.bridge.Sessions = original }()
+		f.bridge.Sessions = append(original, live)
+		delivery, err := agents.Delivery(agents.Options{
+			Bridge: f.bridge, Groups: f.store,
+			Workdir: func(context.Context, comments.Target) (string, error) { return f.dir, nil },
+			ProjectForDir: func(_ context.Context, dir string) (projects.Project, error) {
+				if dir == other {
+					return projects.Project{Name: "Docs"}, nil
+				}
+				return projects.Project{Name: "Store"}, nil
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		svc := f.service(comments.Options{Delivery: delivery})
+		scoped, err := svc.AgentSessions(ctx, comments.SessionQuery{ScopeURI: scope})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(scoped).NotTo(ContainElement(HaveField("ID", "outside")))
+		all, err := svc.AgentSessions(ctx, comments.SessionQuery{ScopeURI: scope, All: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(all).To(ContainElements(
+			And(HaveField("ID", "outside"), HaveField("CaptainSessionID", "captain-record"), HaveField("Project", "Docs")),
+			And(HaveField("ID", "current"), HaveField("Project", "Store"), HaveField("Resumable", true)),
+		))
 	})
 	It("returns only the current group session, including an ended session that can resume", func(ctx SpecContext) {
 		sessions, err := f.svc.AgentSessions(ctx, comments.SessionQuery{ScopeURI: scope, GroupKey: "shared"})

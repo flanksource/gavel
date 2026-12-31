@@ -23,6 +23,28 @@ type AgentRun struct {
 	Edits string `json:"edits,omitempty"`
 	// Reason is why AI delivery chose this session.
 	Reason string `json:"reason,omitempty"`
+	// RunID is the captain run launched for the thread; none when a session that
+	// was already running received it.
+	RunID string `json:"runId,omitempty"`
+	// OperationID is the delivery that made the run, and Attempt how many
+	// automatic retries led to it.
+	OperationID string `json:"operationId,omitempty"`
+	Attempt     int    `json:"attempt,omitempty"`
+	// RetryAt is when gavel delivers a failed run's threads again; none when it will not.
+	RetryAt *time.Time `json:"retryAt,omitempty"`
+}
+
+// unsettled reports whether the run has no outcome yet.
+func (r AgentRun) unsettled() bool {
+	return r.State == "queued" || r.State == "sent" || r.State == "delivered"
+}
+
+// holder names who the run handed its thread to.
+func (r AgentRun) holder() string {
+	if r.Target.Label != "" {
+		return r.Target.Label
+	}
+	return "session " + r.SessionID
 }
 
 // AgentRunOf is the hand-off recorded on c, nil when it has none.
@@ -78,9 +100,28 @@ func claimForAgent(ctx context.Context, service *comments.Service, id string, ag
 	return comment, nil
 }
 
-// setAgentRun records run under "agentRun" in the latest comment's content, keeping its other keys.
-func (d delivery) setAgentRun(ctx context.Context, id string, run AgentRun) (comments.Comment, error) {
-	run.Reason = d.reason
+// runUpdate records Run on Thread, unless the thread has since been handed on.
+type runUpdate struct {
+	Thread string
+	Run    AgentRun
+	// Replaces, when set, is the only run the update may replace: one that
+	// reported its own outcome meanwhile keeps it.
+	Replaces *AgentRun
+}
+
+func (u runUpdate) supersedes(current AgentRun) bool {
+	if u.Replaces != nil {
+		return current.RequestedAt.Equal(u.Replaces.RequestedAt) && current.State == u.Replaces.State
+	}
+	return !current.RequestedAt.After(u.Run.RequestedAt)
+}
+
+// setAgentRun records update under "agentRun" in the latest comment's content, keeping its other keys.
+func (d delivery) setAgentRun(ctx context.Context, update runUpdate) (comments.Comment, error) {
+	id, run := update.Thread, update.Run
+	if d.reason != "" {
+		run.Reason = d.reason
+	}
 	encoded, err := json.Marshal(run)
 	if err != nil {
 		return comments.Comment{}, err
@@ -108,7 +149,7 @@ func (d delivery) setAgentRun(ctx context.Context, id string, run AgentRun) (com
 			if expected, ok := d.expected[id]; ok && run.State == "queued" && !current.RequestedAt.Equal(run.RequestedAt) && current.RequestedAt.After(expected) {
 				return comments.Comment{}, fmt.Errorf("%w: thread %s was handed to another agent meanwhile", comments.ErrConflict, id)
 			}
-			if current.RequestedAt.After(run.RequestedAt) {
+			if !update.supersedes(current) {
 				if d.exclusive && run.State == "queued" {
 					return comments.Comment{}, comments.ErrConflict
 				}

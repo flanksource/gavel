@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/flanksource/gavel/comments"
@@ -14,7 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var _ comments.OperationStore = (*Store)(nil)
+var _ comments.DeliveryStore = (*Store)(nil)
 
 func (s *Store) OperationByRequest(ctx context.Context, tenant, requestID string) (comments.Operation, error) {
 	var row struct{ ID string }
@@ -79,6 +80,10 @@ func (s *Store) Queue(ctx context.Context, op comments.Operation, expected int64
 		if c.Version != expected {
 			return comments.ErrConflict
 		}
+		// An operation whose process died must not keep the thread locked.
+		if _, err = expireOperations(ctx, tx, op.TenantID); err != nil {
+			return err
+		}
 		data, err := json.Marshal(op)
 		if err != nil {
 			return err
@@ -120,11 +125,56 @@ func (s *Store) Operation(ctx context.Context, tenant, id string) (comments.Oper
 	}
 	return op, nil
 }
+
+// leaseExpired is why an operation whose lease ran out ended: whether it was
+// carried out is not known.
+const leaseExpired = "the process carrying this out stopped before its lease ended; it may or may not have been sent"
+
+func expireOperations(ctx context.Context, tx *gorm.DB, tenant string) ([]comments.Operation, error) {
+	var rows []struct{ Payload json.RawMessage }
+	err := tx.WithContext(ctx).Raw(`UPDATE comment_operations
+		SET state = 'unknown', payload = payload || jsonb_build_object('state', 'unknown', 'error', ?::text)
+		WHERE tenant_id = ? AND state = 'inflight' AND lease_until < now() RETURNING payload`, leaseExpired, tenant).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return decodeOperations(rows)
+}
+
+func decodeOperations(rows []struct{ Payload json.RawMessage }) ([]comments.Operation, error) {
+	operations := make([]comments.Operation, 0, len(rows))
+	for _, row := range rows {
+		var op comments.Operation
+		if err := json.Unmarshal(row.Payload, &op); err != nil {
+			return nil, fmt.Errorf("decode operation: %w", err)
+		}
+		operations = append(operations, op)
+	}
+	return operations, nil
+}
+
+// ExpireOperations marks the tenant's operations whose lease ran out as unknown.
+func (s *Store) ExpireOperations(ctx context.Context, tenant string) ([]comments.Operation, error) {
+	return expireOperations(ctx, s.db, tenant)
+}
+
+// PendingOperations are the tenant's operations of kind still pending since before, oldest first.
+func (s *Store) PendingOperations(ctx context.Context, tenant, kind string, before time.Time) ([]comments.Operation, error) {
+	var rows []struct{ Payload json.RawMessage }
+	err := s.db.WithContext(ctx).Table("comment_operations").Select("payload").
+		Where("tenant_id = ? AND state = 'pending' AND payload->>'kind' = ? AND (payload->>'createdAt')::timestamptz < ?", tenant, kind, before).
+		Order("payload->>'createdAt'").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return decodeOperations(rows)
+}
+
 func (s *Store) Claim(ctx context.Context, req comments.ClaimRequest) (comments.Operation, error) {
 	var op comments.Operation
 	lease := req.Lease
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("UPDATE comment_operations SET state = 'unknown' WHERE tenant_id = ? AND state = 'inflight' AND lease_until < now()", req.TenantID).Error; err != nil {
+		if _, err := expireOperations(ctx, tx, req.TenantID); err != nil {
 			return err
 		}
 		var row struct {
