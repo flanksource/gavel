@@ -47,6 +47,8 @@ const noTodos: TodoItem[] = [];
 const readyFamily: TodoFamilyStatus = { state: 'ready' };
 
 export interface TodoDetailProps {
+  invalidStep: boolean;
+  onInvalidStep: (invalid: boolean) => void;
   todo: TodoItem | null;
   loading: boolean;
   loadError?: string;
@@ -93,7 +95,7 @@ export function TodoDetail(props: TodoDetailProps) {
   const hosted = !hostControlsVisible(currentAuthMode());
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const actionsSlot = mobile ? null : headerSlot;
-  const [invalidStep, setInvalidStep] = useState(false);
+  const { invalidStep, onInvalidStep } = props;
   const canLeave = () => !invalidStep || window.confirm('Discard the step YAML that is not valid yet?');
   const shownRef = useRef(todo?.ref);
   useEffect(() => { shownRef.current = todo?.ref; }, [todo?.ref]);
@@ -141,7 +143,7 @@ export function TodoDetail(props: TodoDetailProps) {
   // The actions menu offers cmux Focus/Resume only for a session that ran in cmux.
   const viewedAttempt = selectAttempt(verificationDetail?.attempts ?? [], viewSessionId);
   const cmuxSession = isCmuxMode(viewedAttempt?.runtimeMode) && viewedAttempt?.providerSessionId
-    ? { sessionId: viewedAttempt.providerSessionId, resumeDisabled: busy || runBusy || sessionInProgress || viewingHistoricalSession }
+    ? { sessionId: viewedAttempt.providerSessionId, resumeDisabled: invalidStep || busy || runBusy || sessionInProgress || viewingHistoricalSession }
     : undefined;
 
   const sessionView = (
@@ -205,7 +207,7 @@ export function TodoDetail(props: TodoDetailProps) {
                   variant="ghost"
                   size="icon"
                   type="button"
-                  onClick={() => { if (canLeave()) onBack(); }}
+                  onClick={onBack}
                   title="Back to todos"
                   aria-label="Back to todos"
                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -213,14 +215,12 @@ export function TodoDetail(props: TodoDetailProps) {
                   <UiArrowLeft className="text-base" />
                 </Button>
               )}
-              {navigation && (!hosted || navigation.total > 1) && <TodoNavigationControls {...navigation}
-                onPrevious={() => { if (canLeave()) navigation.onPrevious(); }}
-                onNext={() => { if (canLeave()) navigation.onNext(); }} />}
+              {navigation && (!hosted || navigation.total > 1) && <TodoNavigationControls {...navigation} />}
               <div className="min-w-0 flex-1">
                 {parentTodo ? (
                   <TodoRouteLink
                     todoRef={parentTodo.ref}
-                    onOpen={onOpenTodo && (ref => { if (canLeave()) onOpenTodo(ref); })}
+                    onOpen={onOpenTodo}
                     title={`Parent: ${parentTodo.title}`}
                     className="block max-w-full truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
                   >
@@ -271,6 +271,7 @@ export function TodoDetail(props: TodoDetailProps) {
               dir={dir}
               busy={busy}
               runBusy={runBusy}
+              invalidStep={invalidStep}
               closed={closed}
               sessionInProgress={sessionInProgress}
               awaitingHumanAction={awaitingHumanAction}
@@ -295,7 +296,7 @@ export function TodoDetail(props: TodoDetailProps) {
               onPlan={() => runTodo(runSelections.plan ?? loadLastTodoRunOptions('plan', runContext))}
 
               onStop={stoppableAttempt ? stopRun : undefined}
-              onAdvanced={setAdvancedMode}
+              onAdvanced={mode => { if (!invalidStep) setAdvancedMode(mode); }}
               onVerify={() => patch({ status: 'verified' })}
               onToggleClosed={() => patch({ status: closed ? 'pending' : 'completed' })}
               onArchive={archiveTodo}
@@ -466,7 +467,7 @@ export function TodoDetail(props: TodoDetailProps) {
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
             <TodoVerification
               key={todo.ref}
-              onInvalidStep={setInvalidStep}
+              onInvalidStep={onInvalidStep}
               dir={dir}
               todo={todo}
               onChanged={onChanged}

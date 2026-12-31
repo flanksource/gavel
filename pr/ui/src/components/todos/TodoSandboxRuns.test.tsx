@@ -10,9 +10,9 @@ const run: SandboxRun = {
   id: 'run-1', kind: 'agent', status: 'succeeded', backend: 'substrate', hasLog: true, todoId: 'todo-1',
   createdAt: '2026-10-22T10:00:00Z', startedAt: '2026-10-22T10:00:05Z', finishedAt: '2026-10-22T10:09:00Z', spec: { step: 'implement' },
   events: [
-    { at: '2026-10-22T10:00:00Z', source: 'gavel', kind: 'queued', message: 'queued' },
-    { at: '2026-10-22T10:00:01Z', source: 'gavel', kind: 'created', message: 'created environment gavel-run-1', data: { environment: 'gavel-run-1' } },
-    { at: '2026-10-22T10:09:00Z', source: 'gavel', kind: 'deleted', message: 'deleted environment gavel-run-1', data: { environment: 'gavel-run-1' } },
+    { id: '1', at: '2026-10-22T10:00:00Z', source: 'gavel', kind: 'queued', message: 'queued' },
+    { id: '2', at: '2026-10-22T10:00:01Z', source: 'gavel', kind: 'created', message: 'created environment gavel-run-1', data: { environment: 'gavel-run-1' } },
+    { id: '3', at: '2026-10-22T10:09:00Z', source: 'gavel', kind: 'deleted', message: 'deleted environment gavel-run-1', data: { environment: 'gavel-run-1' } },
   ],
 };
 

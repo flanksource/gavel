@@ -19,7 +19,11 @@ vi.mock('./TodoSession', () => ({
   TodoSession: ({ sessionId }: { sessionId?: string }) => <div data-testid="session-viewer">{sessionId}</div>,
 }));
 vi.mock('./TodoPlan', () => ({ TodoPlan: () => null }));
-vi.mock('./TodoVerification', () => ({ TodoVerification: () => null }));
+vi.mock('./TodoVerification', () => ({
+  TodoVerification: ({ onInvalidStep }: { onInvalidStep: (invalid: boolean) => void }) => (
+    <button type="button" onClick={() => onInvalidStep(true)}>Enter invalid YAML</button>
+  ),
+}));
 vi.mock('./TodoCompose', () => ({
   TodoTitleEditor: () => null,
   TodoBodyEditor: () => null,
@@ -399,6 +403,15 @@ describe('TodoDetail Resume/Run/Plan guard', () => {
     });
 
     expect(screen.getByTestId('session-viewer').textContent).toBe(historicalSession);
+  });
+
+  it('disables mobile run actions while step YAML is invalid', async () => {
+    await renderDetail({ ...baseTodo, status: 'pending' }, { mobile: true });
+    fireEvent.click(screen.getByText('Definition of done'));
+    fireEvent.click(await screen.findByText('Enter invalid YAML'));
+    for (const label of ['Resume session', 'Run todo', 'Plan todo', 'Advanced run']) {
+      expect(screen.getByText(label).closest('button')).toHaveProperty('disabled', true);
+    }
   });
 
   it('keeps Resume, Run, and Plan enabled in the mobile menu for a pending todo', async () => {

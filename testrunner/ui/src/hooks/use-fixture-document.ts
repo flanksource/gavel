@@ -17,6 +17,8 @@ const CHECK_DELAY_MS = 300;
 export interface FixtureDocumentState {
   /** The open file as last read or saved; null until it has loaded. */
   doc: FixtureEditDocument | null;
+  /** Changes when disk contents replace the editor, even if the text is identical. */
+  loadVersion: number;
   draft: string;
   setDraft: (content: string) => void;
   dirty: boolean;
@@ -42,6 +44,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** One fixture file's text: loading, editing, checking and saving it. */
 export function useFixtureDocument(path: string | undefined, scope?: Scope): FixtureDocumentState {
   const [loaded, setLoaded] = useState<FixtureEditDocument | null>(null);
+  const [loadVersion, setLoadVersion] = useState(0);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState<FixtureEditDocument | null>(null);
@@ -53,6 +56,7 @@ export function useFixtureDocument(path: string | undefined, scope?: Scope): Fix
   const openPath = useRef(path);
 
   const show = useCallback((next: FixtureEditDocument) => {
+    setLoadVersion(version => version + 1);
     setLoaded(next);
     if (next.steps) setParsedSteps(next.steps);
     setDraft(next.content);
@@ -138,5 +142,5 @@ export function useFixtureDocument(path: string | undefined, scope?: Scope): Fix
   const steps = current?.steps ?? parsedSteps;
   const diagnostics = useMemo(() => current?.diagnostics ?? [], [current]);
 
-  return { doc, draft, setDraft, dirty, saving, error, conflict, steps, diagnostics, checked, reload, save, keepDraft, takeDisk };
+  return { doc, loadVersion, draft, setDraft, dirty, saving, error, conflict, steps, diagnostics, checked, reload, save, keepDraft, takeDisk };
 }

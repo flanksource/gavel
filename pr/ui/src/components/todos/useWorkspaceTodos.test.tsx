@@ -211,6 +211,31 @@ describe('useWorkspaceTodos', () => {
     expect(detailSignals[1]?.aborted).toBe(true);
   });
 
+  it('guards sidebar navigation with invalid YAML but follows completed transfers and deletions', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    const onNavigate = vi.fn();
+    const { result } = renderHook(() => useWorkspaceTodos(projects, { onNavigate }), { wrapper: queryTestWrapper() });
+    const first = { dir: '/work/gavel', ref: 'one' };
+    const second = { ...first, ref: 'two' };
+    act(() => result.current.select(first));
+    act(() => result.current.setDetailView({ tab: 'verification' }));
+    act(() => result.current.setInvalidStep(true));
+    act(() => result.current.select(second));
+    expect([result.current.selected, result.current.detailView, onNavigate.mock.calls]).toEqual([first, { tab: 'verification' }, [['one']]]);
+    confirm.mockReturnValueOnce(true);
+    act(() => result.current.select(second));
+    expect(result.current.selected).toEqual(second);
+    act(() => result.current.setInvalidStep(true));
+    act(() => result.current.transferred('/work/other', { ref: 'two', title: 'Moved', status: 'pending', priority: 'medium' }));
+    expect(result.current.selected?.dir).toBe('/work/other');
+    act(() => result.current.setInvalidStep(true));
+    act(() => result.current.deleted());
+    expect(result.current.selected).toBeNull();
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps an unrouted detail view locally and resets it when another todo is selected', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
     const { result } = renderHook(() => useWorkspaceTodos(projects), { wrapper: queryTestWrapper() });

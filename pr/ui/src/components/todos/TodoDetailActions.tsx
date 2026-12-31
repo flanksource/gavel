@@ -18,6 +18,7 @@ export function HeaderActionsMenu({
   dir,
   busy,
   runBusy,
+  invalidStep = false,
   closed,
   sessionInProgress,
   awaitingHumanAction,
@@ -59,6 +60,7 @@ export function HeaderActionsMenu({
   dir: string;
   busy: boolean;
   runBusy: boolean;
+  invalidStep?: boolean;
   closed: boolean;
   sessionInProgress: boolean;
   awaitingHumanAction: boolean;
@@ -104,6 +106,7 @@ export function HeaderActionsMenu({
 }) {
   // Owned here, not by the menu content: that unmounts the moment the menu closes.
   const [linkingPR, setLinkingPR] = useState(false);
+  const runBlocked = busy || runBusy || invalidStep;
   const advancedBlocked = awaitingHumanAction && todo.status !== 'review';
   return (
     <>
@@ -155,7 +158,7 @@ export function HeaderActionsMenu({
                   icon={UiDebugStepOver}
                   label="Resume session"
                   detail={awaitingHumanAction ? 'Resolve the pending plan review or question first' : undefined}
-                  disabled={busy || runBusy || sessionInProgress || awaitingHumanAction}
+                  disabled={runBlocked || sessionInProgress || awaitingHumanAction}
                   onClick={() => {
                     close();
                     onResume();
@@ -172,7 +175,7 @@ export function HeaderActionsMenu({
                 detail={sessionInProgress
                   ? (onStop ? undefined : 'This run cannot be interrupted')
                   : awaitingHumanAction ? 'Resolve the pending plan review or question first' : presetsDetail(runPresets)}
-                disabled={busy || runBusy || awaitingHumanAction || (sessionInProgress ? !onStop : false)}
+                disabled={busy || runBusy || awaitingHumanAction || (sessionInProgress ? !onStop : invalidStep)}
                 onClick={() => {
                   close();
                   if (sessionInProgress) onStop?.();
@@ -183,7 +186,7 @@ export function HeaderActionsMenu({
                 icon={UiListDashes}
                 label="Plan todo"
                 detail={awaitingHumanAction ? 'Resolve the pending plan review or question first' : presetsDetail(planPresets)}
-                disabled={busy || runBusy || sessionInProgress || awaitingHumanAction}
+                disabled={runBlocked || sessionInProgress || awaitingHumanAction}
                 onClick={() => {
                   close();
                   onPlan();
@@ -194,7 +197,7 @@ export function HeaderActionsMenu({
                   icon={UiCog}
                   label="Advanced run"
                   detail={advancedBlocked ? 'Resolve the pending question first' : undefined}
-                  disabled={busy || runBusy || advancedBlocked}
+                  disabled={runBlocked || advancedBlocked}
                   onClick={() => {
                     close();
                     onAdvanced('run');

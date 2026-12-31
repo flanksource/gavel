@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, SegmentedControl } from '@flanksource/clicky-ui/components';
 import type { JsonSchemaObject } from '@flanksource/clicky-ui/components';
@@ -90,7 +90,9 @@ export function TodoVerification({
   const [attemptId, setAttemptId] = useState<string | null>(null);
   // A step's YAML that is not a step is on screen but not in the fixture.
   const [invalidStep, setInvalidStep] = useState(false);
+  const invalidStepRef = useRef(false);
   const reportInvalidStep = useCallback((invalid: boolean) => {
+    invalidStepRef.current = invalid;
     setInvalidStep(invalid);
     onInvalidStep?.(invalid);
   }, [onInvalidStep]);
@@ -158,13 +160,14 @@ export function TodoVerification({
   // save says whether the todo now holds what is on screen.
   async function save(): Promise<boolean> {
     if (busy) return false;
-    setRefused(invalidStep);
-    if (invalidStep) return false;
+    setRefused(invalidStepRef.current);
+    if (invalidStepRef.current) return false;
     if (!dirty) return true;
     fixtureMutation.reset();
     try {
       await fixtureMutation.mutateAsync({ fixture, format });
-      return true;
+      setRefused(invalidStepRef.current);
+      return !invalidStepRef.current;
     } catch {
       return false;
     }

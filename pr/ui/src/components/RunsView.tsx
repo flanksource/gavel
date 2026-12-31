@@ -57,6 +57,7 @@ export interface SandboxRun {
 // moved to, waiting/stopping, or what captain reported of the run's environment (created, deleted,
 // …), or substrate, whose kind is what it reported of the run's sandbox (assigned, suspended, …).
 export interface RunEvent {
+  id: string;
   at: string;
   source: string;
   kind: string;
@@ -299,8 +300,6 @@ function RunLog({ run }: { run: SandboxRun }) {
 
 const eventDots: Record<string, DotStatus> = { ...statusDots, waiting: 'info', stopping: 'warning', assigned: 'info' };
 
-const eventKey = ({ at, source, kind, message }: RunEvent) => JSON.stringify([at, source, kind, message]);
-
 // RunEventChain shows what happened to a run as a chain of badges, oldest first, with the time
 // between each; a run still active ends in the time since its last event. Clicking a badge shows
 // its message under the chain, and its details when it has any; the run's reason line already
@@ -310,7 +309,7 @@ export function RunEventChain({ run }: { run: SandboxRun }) {
   const events = run.events ?? [];
   const [picked, setPicked] = useState<string>();
   if (events.length === 0) return null;
-  const event = events.find(item => eventKey(item) === picked);
+  const event = events.find(item => item.id === picked);
   const gap = (from: string, to: string | number) => (
     <span className="flex items-center gap-0.5 px-0.5 text-[11px] tabular-nums text-muted-foreground">
       +{formatSeconds(seconds(from, to))}<span aria-hidden>›</span>
@@ -320,12 +319,12 @@ export function RunEventChain({ run }: { run: SandboxRun }) {
     <div className="flex flex-col gap-1.5">
       <ol aria-label="Run events" className="flex flex-wrap items-center gap-y-1 text-xs">
         {events.map((e, i) => (
-          <li key={eventKey(e)} className="flex items-center">
+          <li key={e.id} className="flex items-center">
             {i > 0 && gap(events[i - 1].at, e.at)}
             <button
               type="button"
               aria-pressed={e === event}
-              onClick={() => setPicked(e === event ? undefined : eventKey(e))}
+              onClick={() => setPicked(e === event ? undefined : e.id)}
               title={e.message}
               className={`flex items-center gap-1.5 rounded-full px-2 py-0.5 ring-1 ring-inset ring-border hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary ${e === event ? 'bg-muted' : ''}`}
             >

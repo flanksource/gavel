@@ -137,6 +137,8 @@ export function MenubarTodos({ projects, projectsLoaded, projectError }: {
       detail={selected && (
         <div className="flex h-full min-h-0 flex-col">
           <TodoDetail
+            invalidStep={todos.invalidStep}
+            onInvalidStep={todos.setInvalidStep}
             todo={detail}
             loading={loadingDetail}
             loadError={detailError}

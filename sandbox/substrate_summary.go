@@ -73,7 +73,7 @@ func SubstrateSummary(id uuid.UUID, events []RunEvent) map[string]any {
 // RunEvents are run id's events, oldest first.
 func (d *Dispatcher) RunEvents(ctx context.Context, id uuid.UUID) ([]RunEvent, error) {
 	var encoded string
-	if err := d.DB.WithContext(ctx).Raw(`SELECT COALESCE(json_agg(json_build_object('at', e.at, 'source', e.source, 'kind', e.kind, 'message', e.message, 'data', e.data)
+	if err := d.DB.WithContext(ctx).Raw(`SELECT COALESCE(json_agg(json_build_object('id', e.id::text, 'at', e.at, 'source', e.source, 'kind', e.kind, 'message', e.message, 'data', e.data)
 		ORDER BY e.at, e.id), '[]')::text FROM sandbox_run_events AS e WHERE e.run_id = ?`, id).Scan(&encoded).Error; err != nil {
 		return nil, fmt.Errorf("read the events of sandbox run %s: %w", id, err)
 	}

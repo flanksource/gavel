@@ -124,6 +124,10 @@ func TestSandboxRunsShowEachEventsDetails(t *testing.T) {
 	require.Len(t, items, 1)
 	events := items[0].(map[string]any)["events"].([]any)
 	require.Len(t, events, 2)
+	var ids []string
+	require.NoError(t, h.db.Raw("SELECT id::text FROM sandbox_run_events WHERE run_id = ? ORDER BY at, id", id).Scan(&ids).Error)
+	assert.Equal(t, ids[0], events[0].(map[string]any)["id"])
+	assert.Equal(t, ids[1], events[1].(map[string]any)["id"])
 	assert.NotContains(t, events[0], "data", "an event without details has none")
 	assert.Equal(t, map[string]any{"environment": "gavel-run-1", "atespace": "ate-env"}, events[1].(map[string]any)["data"])
 }
