@@ -102,7 +102,8 @@ func (r workflowReader) readRun(ctx context.Context, runID int64, opts RunLogOpt
 		return model.WorkflowRun{}, err
 	}
 	contradicted := opts.Revalidate || (found && opts.JobID == 0 && contradictedByChecks(&cached, opts.Checks))
-	req.Force = contradicted || (found && !runSettled(&cached))
+	req.Refresh = contradicted
+	req.Force = !contradicted && found && !runSettled(&cached)
 	if !contradicted {
 		req.MaxAge = sharedAge(ctx)
 	}
@@ -120,9 +121,9 @@ func (r workflowReader) readRun(ctx context.Context, runID int64, opts RunLogOpt
 	}
 	result, err := resource.Read(ctx, req, load)
 	// A caller may share a cold load whose checks did not rule out a durable snapshot.
-	if err == nil && !loaded && !req.Force && opts.JobID == 0 && contradictedByChecks(&result, opts.Checks) {
+	if err == nil && !loaded && !req.Refresh && !req.Force && opts.JobID == 0 && contradictedByChecks(&result, opts.Checks) {
 		cached = result
-		req.Force, req.MaxAge = true, 0
+		req.Refresh = true
 		result, err = resource.Read(ctx, req, load)
 	}
 	if err == nil {

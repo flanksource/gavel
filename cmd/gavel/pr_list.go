@@ -488,8 +488,8 @@ func configureLocalDashboard(ctx context.Context, srv *ui.Server, runtime serveR
 	return nil
 }
 
-func localPRSearch(ctx context.Context, srv *ui.Server, ghOpts github.Options, searchOpts github.PRSearchOptions) func(time.Time) (github.PRSearchResults, *github.RateLimit, error) {
-	return func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+func localPRSearch(srv *ui.Server, ghOpts github.Options, searchOpts github.PRSearchOptions) func(context.Context, time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+	return func(ctx context.Context, since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 		cfg := srv.GetConfig()
 		so := searchOpts
 		if !since.IsZero() {
@@ -523,7 +523,9 @@ func localPRSearch(ctx context.Context, srv *ui.Server, ghOpts github.Options, s
 		if !srv.IncludeBots() {
 			so.ExcludeAuthors = srv.KnownBots()
 		}
-		return searchConfiguredPRs(ctx, ghOpts, so, connectionRepos)
+		opts := ghOpts
+		opts.Context = ctx
+		return searchConfiguredPRs(ctx, opts, so, connectionRepos)
 	}
 }
 
@@ -540,7 +542,7 @@ func startDashboardSync(ctx context.Context, srv *ui.Server, ghOpts github.Optio
 		return results, err
 	}
 
-	poller := ui.NewPoller(srv, localPRSearch(ctx, srv, ghOpts, searchOpts), interval)
+	poller := ui.NewPoller(srv, localPRSearch(srv, ghOpts, searchOpts), interval)
 	poller.Start(ctx)
 
 	syncer := ui.NewDetailSyncer(srv, srv.DetailCache(), ghOpts)

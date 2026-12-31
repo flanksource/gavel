@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/flanksource/clicky/cache/collection"
 	"github.com/flanksource/clicky/cache/registry"
@@ -28,8 +29,9 @@ type prDetail struct {
 	PR   *model.PRInfo                `json:"pr,omitempty"`
 	Runs map[int64]*model.WorkflowRun `json:"runs,omitempty"`
 	// RunsError says which workflow runs could not be loaded; Runs holds the rest.
-	RunsError string            `json:"runsError,omitempty"`
-	Comments  []model.PRComment `json:"comments,omitempty"`
+	RunsRetryAt time.Time         `json:"runsRetryAt,omitzero"`
+	RunsError   string            `json:"runsError,omitempty"`
+	Comments    []model.PRComment `json:"comments,omitempty"`
 	// GavelResults holds linked summaries followed by unlinked head uploads.
 	GavelResults        []*GavelResultsSummary `json:"gavelResults,omitempty"`
 	Error               string                 `json:"error,omitempty"`
@@ -365,7 +367,7 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 		if ctx.Err() == nil {
 			logger.Warnf("PR %s#%d: %v", repo, number, err)
 		}
-		detail.RunsError = err.Error()
+		detail.RunsError, detail.RunsRetryAt = err.Error(), github.RetryAt(err)
 	}
 	detail.Runs = runs
 	emit.emitRuns(detail.Runs, detail.RunsError)

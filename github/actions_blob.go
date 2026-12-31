@@ -105,7 +105,8 @@ func readActionsBlob(ctx context.Context, opts Options, read actionsBlobRead) er
 			}
 			return err
 		}
-		req.Force = true
+		req.Refresh = read.provider == nil
+		req.Force = read.provider != nil
 	}
 	return fmt.Errorf("open Actions blob %s: %w", read.path, err)
 }

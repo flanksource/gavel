@@ -35,7 +35,7 @@ func (ds *DetailSyncer) refreshSummaries(ctx context.Context, ids []string) ([]P
 				return nil, err
 			}
 		}
-		if row.UpdatedAt.Before(now.Add(-PRWatchWindow)) || !row.active() {
+		if row.RetryAt.After(now) || row.UpdatedAt.Before(now.Add(-PRWatchWindow)) || !row.active() {
 			skipped = append(skipped, row)
 			continue
 		}
@@ -51,7 +51,9 @@ func (ds *DetailSyncer) refreshSummaries(ctx context.Context, ids []string) ([]P
 		if err == nil {
 			err = ds.refreshSummary(opts, &rows[i], details[i], snapshot)
 		}
-		rows[i].RefreshError, rows[i].RetryAt = refreshProblem(err), github.RetryAt(err)
+		if err != nil {
+			rows[i].RefreshError, rows[i].RetryAt = err.Error(), github.RetryAt(err)
+		}
 		return !errors.Is(err, github.ErrPRUnavailable)
 	})
 	if err != nil {
@@ -124,6 +126,7 @@ func (ds *DetailSyncer) refreshSummary(opts github.Options, row *PRRow, detail *
 		*row = previous
 		return nil
 	}
+	row.RefreshError, row.RetryAt = "", time.Time{}
 	return refreshSummaryRuns(opts, row, activity.PR, headChanged)
 }
 
@@ -151,7 +154,8 @@ func (ds *DetailSyncer) refreshHotDetail(opts github.Options, row *PRRow, snapsh
 	if err := ds.refreshRow(opts, &next, activity); err != nil {
 		return err
 	}
-	next.RefreshError, next.RetryAt = "", time.Time{}
+	next.RefreshError, next.RetryAt = "", next.Detail.RunsRetryAt
+	row.RefreshError, row.RetryAt = next.Detail.RunsError, next.RetryAt
 	row.ActiveRuns = activeWorkflowIDs(next.Detail.Runs)
 	if next.Detail.PR.HeadRefOID != row.HeadSHA || next.Detail.PR.UpdatedAt.After(row.UpdatedAt) {
 		projectActivity(&row.PRListItem, next.Detail.PR, activity.Checks)
@@ -188,6 +192,10 @@ func (ds *DetailSyncer) refreshHistorical(ctx context.Context, ids []string) ([]
 			}
 			continue
 		}
+		if row.RetryAt.After(time.Now()) {
+			skipped = append(skipped, row)
+			continue
+		}
 		if s.listings.PRs != nil {
 			if summary, known := s.listings.PRs.PeekL0(key); known && !summary.UpdatedAt.Before(time.Now().Add(-PRWatchWindow)) {
 				row.Opened = false
@@ -203,6 +211,9 @@ func (ds *DetailSyncer) refreshHistorical(ctx context.Context, ids []string) ([]
 			err = ds.refreshRow(options, &rows[i], snapshot)
 		}
 		rows[i].RefreshError, rows[i].RetryAt = refreshProblem(err), github.RetryAt(err)
+		if err == nil {
+			rows[i].RetryAt = rows[i].Detail.RunsRetryAt
+		}
 		return !errors.Is(err, github.ErrPRUnavailable)
 	})
 	if err != nil {
@@ -292,8 +303,8 @@ func (ds *DetailSyncer) refreshRow(opts github.Options, row *PRDetailRow, activi
 	if !row.Complete || row.Refresh || !ds.srv.prDetailScopeMatches(*row, opts) || previous == nil || previous.HeadRefOID != current.HeadRefOID || previous.BaseRefName != current.BaseRefName || prBaseChanged(previous, current) || current.UpdatedAt.After(previous.UpdatedAt) {
 		detail := ds.srv.fetchFullPRDetail(opts, row.Number, prDetailFetch{})
 		if detail.Error != "" {
-			if errors.Is(detail.sourceError, github.ErrPRUnavailable) {
-				return detail.sourceError
+			if detail.sourceError != nil {
+				return fmt.Errorf("refresh %s: %w", prKey(row.PRListItem), detail.sourceError)
 			}
 			return fmt.Errorf("refresh %s: %s", prKey(row.PRListItem), detail.Error)
 		}
@@ -330,7 +341,7 @@ func refreshPRRuns(opts github.Options, detail prDetail, current *model.PRInfo) 
 		}
 	}
 	next, err := fetchHeadRuns(opts, fetch, github.RunLogOptions{Checks: current.StatusCheckRollup})
-	detail.RunsError = ""
+	detail.RunsError, detail.RunsRetryAt = "", github.RetryAt(err)
 	if err != nil {
 		detail.RunsError = err.Error()
 		for _, id := range fetch {

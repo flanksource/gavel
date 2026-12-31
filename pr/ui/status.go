@@ -134,7 +134,7 @@ func (s *Server) statusFromGitHub() ComponentStatus {
 	case github.AuthStateOK:
 		if tightest != nil && tightest.BlockedUntil > 0 {
 			return ComponentStatus{Severity: SeverityDegraded, Detail: detail,
-				Message: fmt.Sprintf("GitHub rate limit reached for %s until %s", tightest.Class, time.Unix(tightest.BlockedUntil, 0).Format(time.TimeOnly))}
+				Message: fmt.Sprintf("GitHub rate limit reached for %s until %s", tightest.Class, time.Unix(tightest.BlockedUntil, 0).Format(time.RFC3339))}
 		}
 		return ComponentStatus{Severity: SeverityOK, Message: auth.Message, Detail: detail}
 	case github.AuthStateNoToken, github.AuthStateInvalid:

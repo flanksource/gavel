@@ -60,8 +60,8 @@ func (s *Store) FetchFavicon(ctx context.Context, homepage string, opts FaviconO
 			return nil, "", nil
 		}
 		f, _, err := files.Open(ctx, ref.Key, blob.OpenOptions{})
-		if errors.Is(err, fs.ErrNotExist) && !req.Force {
-			req.Force = true
+		if errors.Is(err, fs.ErrNotExist) && !req.Refresh {
+			req.Refresh = true
 			continue
 		}
 		if err != nil {

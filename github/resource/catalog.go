@@ -138,6 +138,7 @@ func (c *catalog) get(ctx context.Context, req Request, kind reflect.Type) (*col
 		ID:              func(v snapshot) string { return v.ID },
 		Memory:          memory.Options{MaxEntries: 256, MaxBytes: 32 << 20},
 		Source:          loadSnapshot,
+		Middleware:      []collection.SourceMiddleware{sourceBackoff()},
 		ShareLoads:      true,
 		OnError:         func(err error) { logger.Warnf("%s: %v", name, err) },
 	})
@@ -154,6 +155,26 @@ func (c *catalog) get(ctx context.Context, req Request, kind reflect.Type) (*col
 	}
 	c.sets[name] = entry{rows: rows, result: kind}
 	return rows, nil
+}
+
+func sourceBackoff() collection.SourceMiddleware {
+	backoff := limit.Backoff(limit.DefaultBackoff)
+	return func(ctx context.Context, call collection.SourceCall, next func(context.Context) error) error {
+		// Nested cache misses and forced reads inherit the outer poll's priority.
+		if limit.PriorityOf(ctx) == limit.Scheduled {
+			call.Reason = collection.LoadScheduled
+		}
+		var sourceErr error
+		err := backoff(ctx, call, func(ctx context.Context) error {
+			sourceErr = next(ctx)
+			return sourceErr
+		})
+		// Only the outer scheduler should translate a typed refusal into a delay.
+		if sourceErr != nil {
+			return sourceErr
+		}
+		return err
+	}
 }
 
 // open connects a command line process to the shared store on first use. The

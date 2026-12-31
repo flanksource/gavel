@@ -314,6 +314,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
 
   const check = useMutation({
     mutationFn: () => mutationJSON<CheckResult>({ url: '/api/model-keys/check', method: 'POST', body: { kind: kind.name, key }, context: 'check the key' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.modelKeys('/api') }),
   });
   const save = useMutation({
     mutationFn: () => {

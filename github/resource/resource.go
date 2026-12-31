@@ -22,6 +22,8 @@ import (
 type Request struct {
 	Name, Scope, ID string
 	TTL             time.Duration
+	// Refresh requires this process's loader, even after a concurrent shared load.
+	Refresh bool
 	// Force asks the source unless a process sharing the store confirmed the
 	// value within MaxAge. Zero MaxAge joins only a read already in progress.
 	Force  bool
@@ -126,8 +128,13 @@ func Read[T any](ctx context.Context, req Request, load func(LoadContext) (T, er
 		}
 		return req.newSnapshot(k, body), nil
 	}))
-	if req.Force {
-		if err := c.RefreshIfOlder(ctx, req.MaxAge, key); err != nil {
+	if req.Refresh || req.Force {
+		if req.Refresh {
+			err = c.Refresh(ctx, key)
+		} else {
+			err = c.RefreshIfOlder(ctx, req.MaxAge, key)
+		}
+		if err != nil {
 			return zero, err
 		}
 		row, ok, err := c.Lookup(ctx, key)

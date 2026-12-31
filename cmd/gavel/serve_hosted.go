@@ -656,9 +656,9 @@ func orgGitHubGroups(ctx context.Context, account hostedGitHub, db *gorm.DB, org
 // github.com connection brings are searched with that connection's token. An org without a GitHub
 // account or such connections searches no GitHub repositories, and one without repositories has
 // no PRs.
-func orgPRSearch(srv *ui.Server, account hostedGitHub, cache *ghcache.Store, db *gorm.DB, org uuid.UUID) func(time.Time) (github.PRSearchResults, *github.RateLimit, error) {
-	return func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
-		ctx, cancel := context.WithTimeout(tenant.WithScope(context.Background(), tenant.Scope{OrgID: org}), connectionPRsTimeout)
+func orgPRSearch(srv *ui.Server, account hostedGitHub, cache *ghcache.Store, db *gorm.DB, org uuid.UUID) func(context.Context, time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+	return func(parent context.Context, since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+		ctx, cancel := context.WithTimeout(tenant.WithScope(context.WithoutCancel(parent), tenant.Scope{OrgID: org}), connectionPRsTimeout)
 		defer cancel()
 		groups, err := orgGitHubGroups(ctx, account, db, org)
 		if err != nil {
@@ -700,6 +700,7 @@ func searchGitHubPRs(ctx context.Context, srv *ui.Server, groups []github.RepoGr
 		opts.Context = ctx
 		opts.Cache = cache.ForOrg(org)
 		results, rl, err := github.SearchPRs(opts, search)
+		srv.NoteSearchRateLimits(group.Name, opts, rl)
 		if err != nil {
 			return all, rl, fmt.Errorf("search the pull requests of %s: %w", group.Name, err)
 		}

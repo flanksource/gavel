@@ -2,18 +2,21 @@ package ui
 
 import (
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 )
 
-// noteRateLimits records the budgets of the account opts acts as. seen is the
-// budget of the response just read, for a caller whose opts name no account: a
-// hosted poller searches with several.
 func (s *Server) noteRateLimits(opts github.Options, seen *github.RateLimit) {
+	s.NoteSearchRateLimits("", opts, seen)
+}
+
+// NoteSearchRateLimits records a group's budget even when the transport refused the search.
+func (s *Server) NoteSearchRateLimits(group string, opts github.Options, seen *github.RateLimit) {
 	var limits []github.RateLimit
-	if !s.hosted || opts.InstallationID() > 0 {
+	if !s.hosted || opts.TokenSource != nil || opts.Token != "" {
 		var err error
 		if limits, err = github.RateLimits(opts); err != nil {
 			logger.Debugf("read GitHub rate limits: %v", err)
@@ -28,9 +31,13 @@ func (s *Server) noteRateLimits(opts github.Options, seen *github.RateLimit) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rateLimits == nil {
-		s.rateLimits = map[int64][]github.RateLimit{}
+		s.rateLimits = map[string][]github.RateLimit{}
 	}
-	s.rateLimits[opts.InstallationID()] = limits
+	key := "connection:" + group
+	if id := opts.InstallationID(); id > 0 {
+		key = "installation:" + strconv.FormatInt(id, 10)
+	}
+	s.rateLimits[key] = limits
 }
 
 // tightestRateLimitLocked is the budget closest to stopping requests, or the

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,7 +52,8 @@ func classify(req *http.Request) (limit.Call, bool) {
 	if path == "/rate_limit" {
 		return limit.Call{}, false
 	}
-	call := limit.Call{Principal: limitPrincipal(token), Class: routeClass(path), Priority: limit.PriorityOf(req.Context())}
+	id, _ := req.Context().Value(installationKey{}).(int64)
+	call := limit.Call{Principal: limitPrincipal(token, id), Class: routeClass(path), Priority: limit.PriorityOf(req.Context())}
 	if class, ok := req.Context().Value(graphQLClassKey{}).(string); ok && path == "/graphql" {
 		call.Class = class
 	} else if req.Method != http.MethodGet && path != "/graphql" {
@@ -60,8 +62,12 @@ func classify(req *http.Request) (limit.Call, bool) {
 	return call, true
 }
 
-// limitPrincipal names the account behind token without disclosing it.
-func limitPrincipal(token string) string {
+type installationKey struct{}
+
+func limitPrincipal(token string, installation int64) string {
+	if installation > 0 {
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:installation:%d", githubAPIBase(), installation))))
+	}
 	mac := hmac.New(sha256.New, []byte(token))
 	fmt.Fprintf(mac, "gavel:github:limits:%s", githubAPIBase())
 	return fmt.Sprintf("%x", mac.Sum(nil))
@@ -89,16 +95,31 @@ func routeClass(path string) string {
 	return strings.TrimPrefix(route, "/")
 }
 
+func retryDeadline(h http.Header) time.Time {
+	if value := h.Get("Retry-After"); value != "" {
+		if seconds, err := strconv.ParseUint(value, 10, 32); err == nil && seconds > 0 {
+			return time.Now().Add(time.Duration(seconds) * time.Second)
+		}
+		if at, err := http.ParseTime(value); err == nil {
+			return at
+		}
+	}
+	if reset, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > 0 {
+		return time.Unix(reset, 0)
+	}
+	return time.Time{}
+}
+
 // rateLimitedUntil reports a refusal for rate, and when to try again if known.
 func rateLimitedUntil(err error) (time.Time, bool) {
 	if blocked, ok := errors.AsType[*limit.ErrBlocked](err); ok {
 		return blocked.Until, true
 	}
 	if status, ok := errors.AsType[*restStatusError](err); ok && status.rateLimited {
-		return time.Time{}, true
+		return status.retryAt, true
 	}
 	if status, ok := errors.AsType[*graphQLHTTPError](err); ok && status.rateLimited {
-		return time.Time{}, true
+		return status.retryAt, true
 	}
 	return time.Time{}, false
 }
@@ -113,9 +134,12 @@ func RetryAt(err error) time.Time {
 // RateLimits lists what is known of the budgets of the account opts acts as,
 // the one closest to stopping requests first. It makes no request.
 func RateLimits(opts Options) ([]RateLimit, error) {
-	token, err := opts.token()
-	if err != nil {
-		return nil, err
+	var token string
+	if opts.InstallationID() == 0 {
+		var err error
+		if token, err = opts.token(); err != nil {
+			return nil, err
+		}
 	}
 	limits, err := resource.Limits(opts.context())
 	if err != nil {
@@ -125,7 +149,7 @@ func RateLimits(opts Options) ([]RateLimit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read GitHub rate limits: %w", err)
 	}
-	principal, now := limitPrincipal(token), time.Now()
+	principal, now := limitPrincipal(token, opts.InstallationID()), time.Now()
 	var out []RateLimit
 	for _, b := range buckets {
 		if b.Principal != principal || (!b.Blocked(now) && (b.Limit == 0 || !b.Reset.After(now))) {
@@ -134,6 +158,8 @@ func RateLimits(opts Options) ([]RateLimit, error) {
 		rl := RateLimit{Class: b.Class, Resource: b.Resource, Limit: b.Limit, Remaining: b.Remaining, Used: b.Used, Reset: b.Reset.Unix()}
 		if b.Blocked(now) {
 			rl.BlockedUntil = b.BlockedUntil.Unix()
+		} else if b.Class != "write" && b.Remaining <= int(limit.DefaultReserve.OnDemand*float64(b.Limit)) {
+			rl.BlockedUntil = b.Reset.Unix()
 		}
 		out = append(out, rl)
 	}

@@ -300,18 +300,44 @@ var _ = Describe("PR detail refresh policy", func() {
 		Expect(response.Body.String()).NotTo(ContainSubstring("Privileged"))
 	})
 
+	It("keeps the first workflow refusal on both the partial detail and summary", func(ctx SpecContext) {
+		reset := time.Now().Add(time.Hour).Truncate(time.Second)
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", reset.UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		DeferCleanup(api.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
+		GinkgoT().Setenv("GAVEL_DB", "off")
+		opts := github.Options{Repo: "acme/widgets", Context: ctx, Token: "test"}
+		pr := &model.PRInfo{State: "MERGED", HeadRefOID: "head", StatusCheckRollup: model.StatusChecks{
+			{Status: "IN_PROGRESS", DetailsURL: "https://github.com/acme/widgets/actions/runs/91/job/7"},
+		}}
+		row := PRRow{PRListItem: github.PRListItem{Repo: opts.Repo, Number: 1, HeadSHA: "head", State: pr.State}}
+		var saved PRDetailRow
+		snapshot := &prDetailSnapshot{
+			row:    PRDetailRow{PRListItem: row.PRListItem, Complete: true, Detail: prDetail{PR: pr}},
+			commit: func(next PRDetailRow) (bool, error) { saved = next; return true, nil },
+		}
+		syncer := NewDetailSyncer(&Server{}, nil, opts)
+		Expect(syncer.refreshSummary(opts, &row, snapshot, &github.PRActivity{PR: pr})).To(Succeed())
+		Expect(saved.Detail.RunsError).To(ContainSubstring("rate limit"))
+		Expect(saved.RetryAt).To(BeTemporally("==", reset))
+		Expect(row.RetryAt).To(BeTemporally("==", reset))
+	})
+
 	It("retries full discovery after the initial discovery fails", func() {
 		server := &Server{githubCache: &ghcache.Store{}, knownBots: map[string]struct{}{}}
 		var timestamps []time.Time
-		poller := NewPoller(server, func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+		poller := NewPoller(server, func(_ context.Context, since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 			timestamps = append(timestamps, since)
 			if len(timestamps) == 1 {
 				return nil, nil, errors.New("discovery temporarily unavailable")
 			}
 			return nil, nil, nil
 		}, time.Minute)
-		poller.fetchFull()
-		poller.fetchIncremental()
+		poller.fetchFull(GinkgoT().Context())
+		poller.fetchIncremental(GinkgoT().Context())
 		Expect(timestamps).To(Equal([]time.Time{{}, {}}))
 		Expect(poller.lastFull).NotTo(BeZero())
 	})
