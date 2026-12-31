@@ -474,6 +474,9 @@ func (p *Provider) Create(ctx context.Context, request todos.CreateRequest) (*ty
 	body := strings.TrimSpace(request.Body)
 	body, bodyVerification, _ := todos.SplitVerificationFixture(body)
 	verification := todos.CombineVerificationFixtures(request.Verification, bodyVerification)
+	if _, err := parseIssueContent(title, body, verification, p.workDir, types.TODOFrontmatter{}); err != nil {
+		return nil, fmt.Errorf("%w: %w", native.ErrInvalidInput, err)
+	}
 	issueInput := native.CreateIssueInput{
 		CreationKey:  request.CreationKey,
 		CreationHash: request.CreationHash,
