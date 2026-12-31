@@ -420,7 +420,6 @@ func (d *Dispatcher) waitForRoom(ctx context.Context, run uuid.UUID, ticket *Tic
 // launch submits run's job, signing its token now, and follows it in the background, giving
 // back its ticket's room when it ends.
 func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, recorded recordedRun, ticket *Ticket, output io.Writer) error {
-	limits := d.Limits.withDefaults()
 	d.withCache(ctx, run.ID, scope.OrgID, spec, &recorded)
 	token, err := d.runToken(run.ID, scope.OrgID)
 	if err != nil {
@@ -429,35 +428,12 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 		_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, err.Error())
 		return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
 	}
-	job := Job{
-		RunID:       run.ID,
-		Scope:       scope,
-		Image:       d.Image,
-		Command:     []string{"gavel", "runner", "exec", "--run", run.ID.String()},
-		Env:         map[string]string{"GAVEL_SERVER": d.Server, "GAVEL_RUN_ID": run.ID.String(), "GAVEL_DB": "off", "CI": "1"},
-		SecretEnv:   map[string]string{"GAVEL_RUN_TOKEN": token},
-		Credentials: recorded.credentials,
-		Limits:      limits,
-		Template:    recorded.template.Name,
-		OnEnvironmentEvent: func(event promptrun.EnvironmentEvent) {
-			d.environmentEvent(ctx, run.ID, event)
-		},
-		BeforeEnvironment: recorded.beforeEnvironment,
-	}
-	maps.Copy(job.Env, recorded.env)
+	job := d.newJob(ctx, run.ID, scope, recorded, token)
 	lease := recorded.sandbox
-	if lease != nil {
-		job.Environment, job.Template = lease.Sandbox.Environment, lease.Sandbox.Template
-	}
 	// What the run held, its room or its sticky sandbox, goes back once it ends or fails to start.
 	release := func() {
 		ticket.Release()
 		lease.Release()
-	}
-	for key, value := range d.SecretEnv {
-		if key != "GAVEL_RUN_TOKEN" {
-			job.SecretEnv[key] = value
-		}
 	}
 	if d.Sources != nil {
 		source, err := d.jobSource(ctx, scope, spec)
@@ -477,11 +453,50 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 		_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, fmt.Sprintf("%s could not start the job: %v", d.Executor.Name(), err))
 		return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
 	}
+	d.followJob(ctx, run, scope, spec, recorded.keys, lease, handle, release, output, true)
+	return nil
+}
+
+// newJob is the job of run id: the runner's command, with the run's token, its credentials and its
+// sticky sandbox's environment, and the ledger that answers each of its calls once.
+func (d *Dispatcher) newJob(ctx context.Context, id uuid.UUID, scope tenant.Scope, recorded recordedRun, token string) Job {
+	job := Job{
+		RunID:       id,
+		Scope:       scope,
+		Image:       d.Image,
+		Command:     []string{"gavel", "runner", "exec", "--run", id.String()},
+		Env:         map[string]string{"GAVEL_SERVER": d.Server, "GAVEL_RUN_ID": id.String(), "GAVEL_DB": "off", "CI": "1"},
+		SecretEnv:   map[string]string{"GAVEL_RUN_TOKEN": token},
+		Credentials: recorded.credentials,
+		Limits:      d.Limits.withDefaults(),
+		Template:    recorded.template.Name,
+		OnEnvironmentEvent: func(event promptrun.EnvironmentEvent) {
+			d.environmentEvent(ctx, id, event)
+		},
+		BeforeEnvironment: recorded.beforeEnvironment,
+		calls:             answeredCalls{db: d.DB, run: id},
+	}
+	maps.Copy(job.Env, recorded.env)
+	if lease := recorded.sandbox; lease != nil {
+		job.Environment, job.Template = lease.Sandbox.Environment, lease.Sandbox.Template
+	}
+	for key, value := range d.SecretEnv {
+		if key != "GAVEL_RUN_TOKEN" {
+			job.SecretEnv[key] = value
+		}
+	}
+	return job
+}
+
+// followJob follows run's job, handle, to its end, recording how it ended, and gives back through
+// release what the run held. A job just submitted is recorded as submitted first; one taken over
+// already was.
+func (d *Dispatcher) followJob(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, keys []modelkeys.Summary, lease *StickyLease, handle Handle, release func(), output io.Writer, submitted bool) {
 	run.mu.Lock()
 	run.handle = handle
 	cancelled := run.cancelled
 	run.mu.Unlock()
-	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
+	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
 		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
 			logger.Warnf("stop sandbox run %s: %v", run.ID, err)
@@ -489,15 +504,20 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	})
 	// Its sticky sandbox stops it when the sandbox is deleted, or its worker is shutting down.
 	lease.OnStop(func(reason error) { d.stop(run.ID, reason) })
-	logKey := "runs/" + run.ID.String() + "/log.txt"
+	if detachable, ok := handle.(Detachable); ok {
+		d.letGoBy(run.ID, detachable.Detach)
+	}
+	logKey := runLogKey(run.ID)
 	provisioned, waits := handle.(Provisioned)
-	d.submitted(ctx, run.ID, handle.Ref(), logKey, waits)
+	if submitted {
+		d.submitted(ctx, run.ID, handle.Ref(), logKey, waits)
+	}
 	if waits {
 		// The watcher stops once the job ends, and at the run's lifetime whatever happens.
 		watchCtx, stopWatching := context.WithTimeout(context.WithoutCancel(ctx), d.RunLifetime())
 		environment := JobName(run.ID)
-		if job.Environment != "" {
-			environment = job.Environment
+		if lease != nil {
+			environment = lease.Sandbox.Environment
 		}
 		go d.watchActor(watchCtx, run.ID, environment, provisioned.Started())
 		go func() {
@@ -531,7 +551,6 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 			clickytask.WithRetryConfig(clickytask.RetryConfig{Retryable: func(error) bool { return false }}))
 		run.result, run.err = typed.GetResult()
 	}()
-	return nil
 }
 
 // jobSource is where on serve the commit spec runs is.
@@ -921,6 +940,12 @@ func (d *Dispatcher) follow(ctx context.Context, id, org uuid.UUID, handle Handl
 		_ = logs.Close()
 	}
 	result, err := handle.Wait(ctx)
+	if errors.Is(err, promptrun.ErrDetached) {
+		// The job runs on in its environment, for the serve after this one to take over: this serve
+		// only stops following it.
+		_ = d.untrack(id)
+		return Result{}, fmt.Errorf("sandbox run %s: %w", id, err)
+	}
 	// A start the job signalled is recorded before how it ended, which would otherwise race it.
 	if provisioned, ok := handle.(Provisioned); ok {
 		select {
