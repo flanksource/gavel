@@ -131,12 +131,12 @@ export function TodoSession({
   const { stats, state, error: statusError, inProgress, approvals, approve } = useSessionStatus(dir, statusSessionId, active);
   // An answer can resume the agent in a new run: the answered run's page moves on
   // to it. As an effect, it follows only while that page is still on screen.
-  const [resumedId, setResumedId] = useState<string>();
+  const [resumed, setResumed] = useState<{ from: string; to: string }>();
   useEffect(() => {
-    if (!resumedId) return;
-    setResumedId(undefined);
-    if (openRunId && openRunId !== resumedId) onOpenRunChange?.(resumedId);
-  }, [resumedId, openRunId, onOpenRunChange]);
+    if (!resumed) return;
+    setResumed(undefined);
+    if (openRunId === resumed.from && resumed.to !== resumed.from) onOpenRunChange?.(resumed.to);
+  }, [resumed, openRunId, onOpenRunChange]);
   // The blocking-question fallback needs the question's own input, which lives
   // in the transcript: read it from Captain only while the session asks.
   // A question answered from Captain stays the transcript's last word until
@@ -152,7 +152,7 @@ export function TodoSession({
     mutationKey: ['todos', 'session', 'answer', { dir: dir.trim(), ref: todo.ref }],
     // The session is named by the caller: the launch onMutate records stops this
     // view following it.
-    mutationFn: async ({ decision, answeredSessionId }: { decision: SessionToolDecision; answeredSessionId: string }) => {
+    mutationFn: async ({ decision, answeredSessionId }: { decision: SessionToolDecision; answeredSessionId: string; answeredRunId?: string }) => {
       const data = await todoMutationStream<{ todo?: TodoItem; status?: string; promptRunId?: string; sessionId?: string }>(
         '/api/todos/answer',
         {
@@ -177,11 +177,11 @@ export function TodoSession({
     onMutate: () => {
       setTodoLaunchProgress(queryClient, dir, todo.ref, { status: 'preparing', step: 'resume' });
     },
-    onSuccess: async ({ todo: updated, promptRunId, sessionId }, { answeredSessionId }) => {
+    onSuccess: async ({ todo: updated, promptRunId, sessionId }, { answeredSessionId, answeredRunId }) => {
       if (!updated) throw new Error('Could not resume the agent session: response did not include the updated todo');
       updateTodoLaunchProgress(queryClient, dir, todo.ref, previous => ({ ...previous, status: 'admitted', promptRunId, sessionId }));
       await setTodoCaches(queryClient, dir, updated);
-      setResumedId(promptRunId);
+      if (answeredRunId && promptRunId) setResumed({ from: answeredRunId, to: promptRunId });
       onChanged?.(updated);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: todoQueryKeys.sessionStats(dir, answeredSessionId) }),
@@ -240,9 +240,9 @@ export function TodoSession({
         await approve(approvalId, approvalAnswer(decision, approvals.find(item => item.approvalId === approvalId)));
         return;
       }
-      await answerMutation.mutateAsync({ decision, answeredSessionId: followedSessionId });
+      await answerMutation.mutateAsync({ decision, answeredSessionId: followedSessionId, answeredRunId: attempt?.promptRunId });
     },
-    [answerMutation.mutateAsync, approvals, approve, followedSessionId]
+    [answerMutation.mutateAsync, approvals, approve, attempt?.promptRunId, followedSessionId]
   );
 
   const stopAttempt = useCallback(

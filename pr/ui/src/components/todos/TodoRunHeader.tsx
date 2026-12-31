@@ -34,7 +34,7 @@ export function TodoRunHeader({ title, attempt, onBack, onStop }: {
           <span className="truncate" title={title}>{title}</span>
           {attempt && <span className="shrink-0 tabular-nums text-muted-foreground">#{attempt.ordinal}</span>}
         </h1>
-        {attempt && <AttemptStopAction attempt={attempt} onStop={onStop} />}
+        {attempt && <AttemptStopAction key={attempt.promptRunId} attempt={attempt} onStop={onStop} />}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-10 text-xs text-muted-foreground">
         {attempt ? (

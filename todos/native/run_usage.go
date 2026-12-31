@@ -39,8 +39,9 @@ type RunUsage struct {
 // A run's time leaves out what it spent waiting: on an approval or a question
 // (Captain's turn requests), and parked on an ask until its answer was recorded
 // (the issue's history). An ask answered from Captain is noticed only when gavel
-// next reads the run, which is also when gavel ends it: that wait ends when
-// Captain recorded the answer, and what follows the turn's end is idle too.
+// next reads the run, which is also when gavel ends it: that wait ends when the
+// answer's turn started, or when Captain recorded the answer if that is earlier,
+// and what follows the turn's end is idle too.
 // Waits can overlap, as parallel tool calls each raise an
 // approval, so they are merged before they are subtracted.
 const issueRunThreads = `
@@ -70,12 +71,30 @@ const issueRunThreads = `
 				SELECT range_agg(tstzrange(run.started_at, clock.until)
 				                 * tstzrange(wait.began_at, GREATEST(wait.began_at, COALESCE(wait.ended_at, 'infinity'))))
 				FROM (
+					WITH turns AS (
+						SELECT answered.sequence, turn.started_at, turn.finished_at
+						FROM todo_issue_events AS answered
+						JOIN LATERAL (
+							SELECT sent.started_at, sent.finished_at FROM captain_prompt_runs AS sent
+							WHERE sent.session_id = run.execution_session_id AND sent.origin = 'captain'
+							  AND answered.body = '**Answer (Captain):** ' || btrim(sent.prompt_markdown, E' \t\r\n')
+							  AND sent.created_at > (
+								SELECT max(parked.created_at) FROM todo_issue_events AS parked
+								WHERE parked.issue_id = answered.issue_id AND parked.sequence < answered.sequence
+								  AND parked.kind = 'lifecycle_outcome' AND parked.payload->>'status' = 'ask'
+								  AND parked.payload->>'promptRunId' = run.id::text)
+							ORDER BY sent.created_at, sent.id LIMIT 1
+						) AS turn ON true
+						WHERE answered.issue_id = link.issue_id AND answered.kind = 'ask_answered'
+						  AND answered.source = 'captain' AND answered.payload->>'promptRunId' = run.id::text
+					)
 					SELECT request.created_at AS began_at, request.resolved_at AS ended_at
 					FROM captain_turn_requests AS request
 					WHERE request.prompt_run_id = run.id AND request.kind <> 'prompt'
 					UNION ALL
 					SELECT parked.created_at, (
-						SELECT min(COALESCE(answer.recorded_at, next.created_at)) FROM todo_issue_events AS next
+						SELECT min(COALESCE(LEAST(turn.started_at, answer.recorded_at), next.created_at)) FROM todo_issue_events AS next
+						LEFT JOIN turns AS turn ON turn.sequence = next.sequence
 						LEFT JOIN captain_messages AS answer ON answer.id = CASE
 							WHEN next.kind = 'ask_answered' AND next.source = 'captain'
 							THEN split_part(next.source_id, ':', 3)::uuid END
@@ -88,22 +107,9 @@ const issueRunThreads = `
 					UNION ALL
 					SELECT turn.finished_at, (
 						SELECT min(next.created_at) FROM todo_issue_events AS next
-						WHERE next.issue_id = answered.issue_id AND next.sequence > answered.sequence
+						WHERE next.issue_id = link.issue_id AND next.sequence > turn.sequence
 						  AND next.kind = 'lifecycle_outcome' AND next.payload->>'promptRunId' = run.id::text)
-					FROM todo_issue_events AS answered
-					JOIN LATERAL (
-						SELECT sent.finished_at FROM captain_prompt_runs AS sent
-						WHERE sent.session_id = run.execution_session_id AND sent.origin = 'captain'
-						  AND answered.body = '**Answer (Captain):** ' || btrim(sent.prompt_markdown, E' \t\r\n')
-						  AND sent.created_at > (
-							SELECT max(parked.created_at) FROM todo_issue_events AS parked
-							WHERE parked.issue_id = answered.issue_id AND parked.sequence < answered.sequence
-							  AND parked.kind = 'lifecycle_outcome' AND parked.payload->>'status' = 'ask'
-							  AND parked.payload->>'promptRunId' = run.id::text)
-						ORDER BY sent.created_at, sent.id LIMIT 1
-					) AS turn ON turn.finished_at IS NOT NULL
-					WHERE answered.issue_id = link.issue_id AND answered.kind = 'ask_answered'
-					  AND answered.source = 'captain' AND answered.payload->>'promptRunId' = run.id::text
+					FROM turns AS turn WHERE turn.finished_at IS NOT NULL
 				) AS wait
 				WHERE run.started_at IS NOT NULL
 			)) AS gap

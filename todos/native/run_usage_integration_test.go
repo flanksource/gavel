@@ -227,7 +227,11 @@ func TestRunUsage(t *testing.T) {
 
 	// Gavel learns of an answer given in Captain when it next reads the run, which is also when it
 	// ends the run: both times say when gavel looked, not when the agent worked.
-	for name, noticed := range map[string]time.Duration{"while the turn ran": 12 * time.Minute, "after the turn ended": 2 * time.Hour} {
+	for name, at := range map[string]struct{ noticed, recorded time.Duration }{
+		"while the turn ran":                      {noticed: 12 * time.Minute, recorded: 11 * time.Minute},
+		"after the turn ended":                    {noticed: 2 * time.Hour, recorded: 11 * time.Minute},
+		"with the answer recorded after the turn": {noticed: 2 * time.Hour, recorded: 17 * time.Minute},
+	} {
 		t.Run("counts a turn resumed from Captain, noticed "+name, func(t *testing.T) {
 			provider := "usage-external-" + strings.ReplaceAll(name, " ", "-")
 			issue := createIssue(t, repo, workspace.ID, provider)
@@ -237,7 +241,7 @@ func TestRunUsage(t *testing.T) {
 			require.NoError(t, db.Exec(`
 				INSERT INTO captain_messages (id, session_id, provider_message_id, sequence, role, parts, recorded_at)
 				VALUES (?, ?, 'answer', 5, 'user', '[{"type":"text","text":"use the second"}]', ?)`,
-				message, session, start.Add(11*time.Minute)).Error)
+				message, session, start.Add(at.recorded)).Error)
 			require.NoError(t, db.Exec(`
 				INSERT INTO captain_prompt_runs (id, session_id, root_session_id, origin, prompt_markdown, runtime, state, phase, queued_at, started_at, finished_at, created_at)
 				SELECT ?, ?, ?, 'captain', E'use the second\n', runtime, 'succeeded', 'finished', ?, ?, ?, ? FROM captain_prompt_runs WHERE id = ?`,
@@ -247,7 +251,7 @@ func TestRunUsage(t *testing.T) {
 				at                                   time.Duration
 			}{
 				{kind: lifecycle.EventLifecycleOutcome, status: "ask", source: "gavel", at: time.Minute},
-				{kind: native.EventAskAnswered, source: "captain", sourceID: "ask-answer:" + runID.String() + ":" + message.String(), body: "**Answer (Captain):** use the second", at: noticed},
+				{kind: native.EventAskAnswered, source: "captain", sourceID: "ask-answer:" + runID.String() + ":" + message.String(), body: "**Answer (Captain):** use the second", at: at.noticed},
 				{kind: lifecycle.EventLifecycleOutcome, status: "completed", source: "gavel", at: 2 * time.Hour},
 			} {
 				require.NoError(t, db.Exec(`
