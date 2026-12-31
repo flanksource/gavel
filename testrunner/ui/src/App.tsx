@@ -867,7 +867,8 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
             ) : source && source.label !== 'Local' ? <div className="px-density-4 py-density-2 text-sm">{source.label}</div> : null}
             <div className="min-h-0 flex-1">
               <RunProcesses
-                trace={processUnavailable ? { ...trace, error: processUnavailable } : trace}
+                trace={trace}
+                {...(processUnavailable ? { unavailable: processUnavailable } : {})}
                 selectedKey={selectedProcess?.key ?? null}
                 onSelect={onSelectProcess}
                 hideExited={!!route.hideExited}

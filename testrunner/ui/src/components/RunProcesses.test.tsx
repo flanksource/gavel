@@ -85,6 +85,31 @@ describe('RunProcesses', () => {
     expect(screen.getByRole('alert').textContent).toContain('boom');
   });
 
+  it('shows only the failure when no process could be read', () => {
+    renderProcesses({}, { nodes: [], error: 'read process_tree window failed (500): boom' });
+
+    expect(screen.getByRole('alert').textContent).toContain('boom');
+    expect(screen.queryByRole('tree')).toBeNull();
+    expect(screen.queryByText('Select a process to view its trace')).toBeNull();
+  });
+
+  it('says why a run has no process details, in place of the tree and detail', () => {
+    renderProcesses({ unavailable: 'The trace store of run run-1 was pruned.' }, { nodes: [] });
+
+    expect(screen.getByText('No process details')).toBeTruthy();
+    expect(screen.getByText('The trace store of run run-1 was pruned.')).toBeTruthy();
+    expect(screen.queryByRole('tree')).toBeNull();
+  });
+
+  it('offers to include the children in the readings of a process that has some', () => {
+    renderProcesses();
+
+    expect(screen.getByRole('switch', { name: 'Include children' })).toBeTruthy();
+    cleanup();
+    renderProcesses({ selectedKey: exited.key });
+    expect(screen.queryByRole('switch', { name: 'Include children' })).toBeNull();
+  });
+
   it('collects a stack over the transport the selected process offers', () => {
     const props = renderProcesses();
 

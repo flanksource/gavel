@@ -50,8 +50,8 @@ describe('fixtureStepRows', () => {
   });
 
   it('gives the document steps a kind-aware row summary and leaves other arrays alone', () => {
-    const steps = fixtureStepRows(field('steps'), { key: 'steps', prop: { type: 'array' }, value: [] });
-    const other = fixtureStepRows(field('paths'), { key: 'paths', prop: { type: 'array' }, value: [] });
+    const steps = fixtureStepRows(field('steps'), { key: 'steps', prop: { type: 'array' }, value: [], resolve: () => field('steps') });
+    const other = fixtureStepRows(field('paths'), { key: 'paths', prop: { type: 'array' }, value: [], resolve: () => field('paths') });
 
     expect(steps?.itemSummary?.({ item: { exec: 'true' }, index: 0 }).glyph?.label).toBe('exec');
     expect(other?.itemSummary).toBeUndefined();
