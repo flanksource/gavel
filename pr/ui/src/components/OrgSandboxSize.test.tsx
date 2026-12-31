@@ -51,7 +51,7 @@ it('lets an admin set the size and says a new one rebuilds the sticky sandboxes'
   const requests = stubServer({ size: null, default: defaults, max, canEdit: true });
   render(<OrgSandboxSizePanel />, { wrapper: queryTestWrapper() });
   await screen.findByText('2 CPU · 4 GiB per environment, the default');
-  expect(screen.getByText(/A new size rebuilds the organization's sticky sandboxes, so their caches start empty/)).toBeTruthy();
+  expect(screen.getByText('Resizing rebuilds sticky sandboxes and clears their caches.')).toBeTruthy();
 
   fireEvent.change(screen.getByLabelText('CPU (cores)'), { target: { value: '3' } });
   fireEvent.change(screen.getByLabelText('Memory (GiB)'), { target: { value: '6' } });

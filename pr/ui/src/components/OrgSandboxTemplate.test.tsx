@@ -32,11 +32,11 @@ it('shows the template runs are created from, what it runs and what runs reach',
 
   expect(await screen.findByText('gavel-beta-0123-abcd')).toBeTruthy();
   expect(screen.getByText('Not made yet: the next run or sticky sandbox makes it.')).toBeTruthy();
-  expect(screen.getByText('A copy of gavel-runner at 2 CPU · 4 GiB')).toBeTruthy();
+  expect(screen.getByText('gavel-runner · 2 CPU · 4 GiB')).toBeTruthy();
   expect(screen.getByText('ghcr.io/flanksource/gavel-runner@sha256:1234')).toBeTruthy();
-  expect(screen.getByText(/No golden snapshot: each new environment boots from the image/)).toBeTruthy();
-  expect(screen.getByRole('list', { name: 'Hosts runs can reach' }).textContent).toBe('proxy.golang.orggithub.com');
-  expect(screen.getByText(/besides the APIs of the organization's model keys/)).toBeTruthy();
+  expect(screen.getByText(/New sandboxes boot from the image/)).toBeTruthy();
+  expect(screen.getByRole('list', { name: 'Hosts runs can reach' }).textContent).toBe('github.comproxy.golang.org');
+  expect(screen.getByText(/and your configured model APIs are accessible/)).toBeTruthy();
 });
 
 it('shows the made template\'s UID, and the base\'s image when serve sets none', async () => {

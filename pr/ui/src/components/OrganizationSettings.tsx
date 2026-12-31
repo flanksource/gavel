@@ -51,7 +51,7 @@ export function OrganizationSettings() {
           </div>
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Sandbox size" url="sandbox-size" labelIcon={<UiServer />}>
-          <div className="flex flex-col gap-6">
+          <div className="mx-auto flex w-full max-w-[50rem] flex-col gap-6">
             <OrgSandboxSizePanel />
             <OrgSandboxTemplatePanel />
           </div>
