@@ -301,6 +301,9 @@ type AliasInput struct {
 }
 
 type CreateIssueInput struct {
+	// CreationKey, when set, is unique: a second issue with it is refused.
+	CreationKey  string `json:"-"`
+	CreationHash string `json:"-"`
 	ID           uuid.UUID
 	WorkspaceID  uuid.UUID
 	Aliases      []AliasInput

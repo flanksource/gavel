@@ -475,6 +475,8 @@ func (p *Provider) Create(ctx context.Context, request todos.CreateRequest) (*ty
 	body, bodyVerification, _ := todos.SplitVerificationFixture(body)
 	verification := todos.CombineVerificationFixtures(request.Verification, bodyVerification)
 	issueInput := native.CreateIssueInput{
+		CreationKey:  request.CreationKey,
+		CreationHash: request.CreationHash,
 		ID:           uuid.New(),
 		WorkspaceID:  p.workspace.ID,
 		Title:        title,

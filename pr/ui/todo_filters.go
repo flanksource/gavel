@@ -25,49 +25,45 @@ func todoFiltersFromRequest(r *http.Request) (todos.DiscoveryFilters, error) {
 	return todos.DiscoveryFilters{IncludeStatuses: []types.Status{status}}, nil
 }
 
-func (s *Server) parseTodoNewPayload(r *http.Request) (todoNewPayload, []todoAttachmentSummary, error) {
+// parseTodoNewPayload leaves uploaded files in r.MultipartForm, so a replayed
+// request stores none.
+func (s *Server) parseTodoNewPayload(r *http.Request) (todoNewPayload, error) {
 	var payload todoNewPayload
-	var attachments []todoAttachmentSummary
 	contentType := strings.ToLower(r.Header.Get("Content-Type"))
 
 	switch {
 	case strings.HasPrefix(contentType, "multipart/form-data"):
 		if err := r.ParseMultipartForm(32 << 20); err != nil {
-			return payload, nil, fmt.Errorf("invalid multipart form: %w", err)
+			return payload, fmt.Errorf("invalid multipart form: %w", err)
 		}
 		if r.MultipartForm != nil {
 			if err := applyTodoNewValues(&payload, r.MultipartForm.Value, true); err != nil {
-				return payload, nil, err
+				return payload, err
 			}
-			stored, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm)
-			if err != nil {
-				return payload, nil, err
-			}
-			attachments = stored
 		}
 	case strings.HasPrefix(contentType, "application/x-www-form-urlencoded"):
 		if err := r.ParseForm(); err != nil {
-			return payload, nil, fmt.Errorf("invalid form: %w", err)
+			return payload, fmt.Errorf("invalid form: %w", err)
 		}
 		if err := applyTodoNewValues(&payload, r.PostForm, true); err != nil {
-			return payload, nil, err
+			return payload, err
 		}
 	case strings.HasPrefix(contentType, "application/json"):
 		if r.ContentLength != 0 {
 			if err := decodeTodoRequest(r, &payload); err != nil {
-				return payload, nil, err
+				return payload, err
 			}
 		}
 	case contentType == "":
 		// Query-only create requests are valid.
 	default:
-		return payload, nil, fmt.Errorf("unsupported content type %q", r.Header.Get("Content-Type"))
+		return payload, fmt.Errorf("unsupported content type %q", r.Header.Get("Content-Type"))
 	}
 
 	if err := applyTodoNewValues(&payload, r.URL.Query(), false); err != nil {
-		return payload, nil, err
+		return payload, err
 	}
-	return payload, attachments, nil
+	return payload, nil
 }
 
 func (s *Server) parseTodoUpdatePayload(r *http.Request) (todoUpdatePayload, []todoAttachmentSummary, error) {
