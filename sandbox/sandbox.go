@@ -48,6 +48,10 @@ type Job struct {
 	// BeforeEnvironment, when set, is called with the UID of the actor created for the job, before
 	// it first resumes. An error ends the job. Other executors don't call it.
 	BeforeEnvironment func(ctx context.Context, actorUID string) error
+	// calls keeps what each of the job's calls to serve was answered, so a job taken over that
+	// replays a call, such as posting its results, is answered as it was rather than serve acting
+	// again. Without one, each call is answered as it comes. Other executors ignore it.
+	calls answeredCalls
 }
 
 // JobSource is the repository on serve a job's commit is in.

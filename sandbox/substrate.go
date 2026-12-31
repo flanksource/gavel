@@ -165,9 +165,9 @@ func (e *substrateExecutor) start(ctx context.Context, job Job, attachment json.
 		},
 		// A job's run leaves no transcripts: a command is no agent.
 		OnTranscript: func(string, string, []byte) {},
-		HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
+		HostCalls: job.calls.hostCalls(map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 			runclient.HostCallName: runclient.AnswerHostCall(e.options.RunAPI, job.RunID.String(), token, runclient.JobReach),
-		},
+		}),
 		Timeout:  timeout,
 		TakeOver: attachment,
 		Seen:     seen,

@@ -93,13 +93,19 @@ func (r *RecordedRun) ToolsAnsweredOnce(tools []api.ToolDefinition) []api.ToolDe
 // HostCallsAnsweredOnce are calls that answer each of the run's calls once: a call the run
 // replays, as a run taken over does, is answered as it was.
 func (r *RecordedRun) HostCallsAnsweredOnce(calls map[string]func(context.Context, json.RawMessage) (json.RawMessage, error)) map[string]func(context.Context, json.RawMessage) (json.RawMessage, error) {
-	if calls == nil {
-		return nil
+	return r.calls.hostCalls(calls)
+}
+
+// hostCalls are calls that answer each of the run's calls once; with no database to keep answers
+// in, calls themselves.
+func (a answeredCalls) hostCalls(calls map[string]func(context.Context, json.RawMessage) (json.RawMessage, error)) map[string]func(context.Context, json.RawMessage) (json.RawMessage, error) {
+	if calls == nil || a.db == nil {
+		return calls
 	}
 	once := make(map[string]func(context.Context, json.RawMessage) (json.RawMessage, error), len(calls))
 	for name, call := range calls {
 		once[name] = func(ctx context.Context, request json.RawMessage) (json.RawMessage, error) {
-			return r.calls.answer(ctx, func(ctx context.Context) (json.RawMessage, error) { return call(ctx, request) })
+			return a.answer(ctx, func(ctx context.Context) (json.RawMessage, error) { return call(ctx, request) })
 		}
 	}
 	return once
