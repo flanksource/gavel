@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"path"
 	"slices"
 	"sort"
 	"strconv"
@@ -602,7 +603,7 @@ func handleFavicon(w http.ResponseWriter, r *http.Request) {
 // cache so a new build is picked up promptly.
 func (s *Server) assetsHandler() http.Handler {
 	return http.StripPrefix("/_assets", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.site == nil {
+		if s.site == nil || s.hosted && strings.HasPrefix(path.Clean(r.URL.Path)+"/", "/review/") {
 			http.NotFound(w, r)
 			return
 		}
@@ -683,7 +684,7 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req, ok := parseRouteRequest(r)
-	if !ok {
+	if !ok || s.hosted && isWebsiteSetup(r.URL.Path) {
 		http.NotFound(w, r)
 		return
 	}
@@ -692,6 +693,13 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.renderDashboard(w)
+}
+
+// isWebsiteSetup names the pages that set up comments on other websites. Their
+// panel is framed by those websites, so only a local dashboard serves it.
+func isWebsiteSetup(urlPath string) bool {
+	page := strings.Trim(urlPath, "/")
+	return page == "review" || page == "comments/setup"
 }
 
 func (s *Server) renderDashboard(w http.ResponseWriter) {

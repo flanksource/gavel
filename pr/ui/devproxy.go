@@ -29,6 +29,14 @@ func (s *Server) handleDevRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, fmt.Errorf("no API route for %s %s", r.Method, r.URL.Path))
 		return
 	}
+	// The website comment files are built outside Vite: serve the last build
+	// (`task website-comments`) from its root.
+	if review, ok := strings.CutPrefix(r.URL.Path, "/_assets/review/"); ok {
+		proxied := r.Clone(r.Context())
+		proxied.URL.Path, proxied.URL.RawPath = "/dist/review/"+review, ""
+		s.devProxy.ServeHTTP(w, proxied)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/_assets/") {
 		s.assetsHandler().ServeHTTP(w, r)
 		return

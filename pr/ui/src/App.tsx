@@ -940,7 +940,7 @@ export function App() {
             <TodoWorkspaceList todos={todos} projectsLoaded={projectsLoaded} projectError={projectError} inbox={!hostControls} />
           ) : activeTab === 'comments' ? (
             <CommentsSidebar query={comments} projects={visibleProjects} projectsLoaded={projectsLoaded} projectError={projectError}
-              filters={commentFilters ?? emptyCommentFilters} selectedId={selectedPath} onSelect={navigateComment}
+              filters={commentFilters ?? emptyCommentFilters} selectedId={selectedPath} local={hostControls} onSelect={navigateComment}
               onFiltersChange={next => commitRoute({ ...routeState, commentFilters: next }, 'replace')} />
           ) : activeTab === 'sessions' ? (
             <SessionsSidebar query={agentSessions} selectedId={selectedPath} scopeProject={scopeProject} onSelect={navigateSession} />

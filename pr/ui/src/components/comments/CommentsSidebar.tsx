@@ -91,13 +91,14 @@ function CopyComments({ items, listings, filters }: { items: InboxItem[]; listin
   </>;
 }
 
-export function CommentsSidebar({ query, projects, projectsLoaded, projectError, filters, selectedId, onSelect, onFiltersChange }: {
+export function CommentsSidebar({ query, projects, projectsLoaded, projectError, filters, selectedId, local, onSelect, onFiltersChange }: {
   query: CommentListings;
   projects: Project[];
   projectsLoaded: boolean;
   projectError: string;
   filters: InboxFilters;
   selectedId: string;
+  local: boolean;
   onSelect: (id: string) => void;
   onFiltersChange: (filters: InboxFilters) => void;
 }) {
@@ -149,7 +150,10 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
         leading={<h1 className="whitespace-nowrap text-sm font-semibold @max-[360px]:sr-only">
           Comments {listings.length > 0 && unresolved > 0 && <span className="text-xs font-normal text-muted-foreground @max-[620px]:sr-only">{unresolved} unresolved</span>}
         </h1>}
-        trailing={groups.length > 0 && <CopyComments items={visible} listings={listings} filters={filters} />}
+        trailing={<>
+          {local && <Button asChild variant="ghost" size="sm"><a href="/comments/setup" aria-label="Comment on a website" title="Comment on a website"><UiGlobe /></a></Button>}
+          {groups.length > 0 && <CopyComments items={visible} listings={listings} filters={filters} />}
+        </>}
         search={{ value: filters.q, onChange: q => set({ q }), placeholder: 'Search…', ariaLabel: 'Search comments' }}
         filters={[
           choice('project', 'Project', projects.map(({ name }) => ({ value: name, label: name }))),
@@ -207,6 +211,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
           <div className="no-threads flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
             <UiChatDots className="size-6 text-muted-foreground" />
             <p className="text-sm font-medium">{filtered ? 'No threads match these filters' : 'No comment threads yet'}</p>
+            {local && !filtered && <a href="/comments/setup" className="text-sm underline">Comment on a website</a>}
             {filtered && <Button size="sm" variant="outline" onClick={() => onFiltersChange(EMPTY_INBOX_FILTERS)}>Clear filters</Button>}
           </div>
         ))}

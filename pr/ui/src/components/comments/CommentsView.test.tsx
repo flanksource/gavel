@@ -42,7 +42,7 @@ function show({ local = false, selectedId = '', initialFilters = EMPTY_INBOX_FIL
     const comments = useCommentListings({ projects, filters, enabled: true });
     return <>
       <CommentsSidebar query={comments} projects={projects} projectsLoaded projectError=""
-        filters={filters} selectedId={selection} onSelect={setSelection} onFiltersChange={setFilters} />
+        filters={filters} selectedId={selection} local={local} onSelect={setSelection} onFiltersChange={setFilters} />
       <CommentsDetailPane query={comments} projects={projects} selectedId={selection} local={local} projectsLoaded projectError="" />
     </>;
   }
@@ -450,4 +450,13 @@ describe('dashboard comments', () => {
     const send = within(await screen.findByRole('dialog', { name: 'Send comment to agent' }));
     expect(send.getByRole('button', { name: 'Use session Docs review' }).getAttribute('aria-pressed')).toBe('true');
   });
+});
+
+it('links to website comment setup on a local dashboard only', () => {
+  vi.stubGlobal('fetch', () => new Promise(() => {}));
+  const { unmount } = show({ local: true });
+  expect(screen.getByRole('link', { name: 'Comment on a website' }).getAttribute('href')).toBe('/comments/setup');
+  unmount();
+  show();
+  expect(screen.queryByRole('link', { name: 'Comment on a website' })).toBeNull();
 });

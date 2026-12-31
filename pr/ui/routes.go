@@ -226,6 +226,9 @@ func parseRouteRequest(r *http.Request) (routeRequest, bool) {
 	req := routeRequest{Tab: viewTabPRs}
 
 	path := strings.Trim(r.URL.Path, "/")
+	if path == "review" {
+		return routeRequest{Tab: viewTabComments}, true
+	}
 	if path == "" {
 		req.Format = routeRequestedFormat(r, "")
 		req.IsExport = req.Format != ""
