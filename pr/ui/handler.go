@@ -208,6 +208,11 @@ type Server struct {
 	agentRuns *AgentRuns
 	// measuredUsage reads the organization's measured CPU and memory.
 	measuredUsage MeasuredUsage
+	// checkWriter is where hosted jobs' checks are written; nil writes them to GitHub.
+	checkWriter git.PullRequestCheckWriter
+	// completingChecks keeps one pass at a time completing the checks of ended runs, so none is
+	// completed twice.
+	completingChecks sync.Mutex
 }
 
 // SetOrg scopes the Server's stores to org, whose settings live in db. Call it

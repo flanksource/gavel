@@ -79,6 +79,17 @@ func (o *OrgServers) TakeOverRun(ctx context.Context, detached sandbox.DetachedR
 	return entry.server.TakeOverRun(ctx, detached)
 }
 
+// TakeOverJob takes over detached, a test, lint or push-check job the serve before this one left
+// running, through its organization's Server, which it builds when the organization has none yet.
+func (o *OrgServers) TakeOverJob(ctx context.Context, detached sandbox.DetachedJob) error {
+	entry, err := o.acquire(tenant.Scope{OrgID: detached.Org})
+	if err != nil {
+		return fmt.Errorf("take over sandbox run %s: open its organization's dashboard: %w", detached.Run, err)
+	}
+	defer o.release(entry)
+	return entry.server.TakeOverJob(ctx, detached.Run)
+}
+
 // acquire returns scope's entry, building its Server on first use, and counts the request open.
 func (o *OrgServers) acquire(scope tenant.Scope) (*orgEntry, error) {
 	o.mu.Lock()

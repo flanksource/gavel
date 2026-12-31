@@ -1,10 +1,14 @@
-// Takes over, for the serve that starts after a deploy, the agent runs the serve before it left
-// running: each todo step runs on through this serve, as the user who started it.
+// Takes over, for the serve that starts after a deploy, the runs the serve before it left running:
+// each todo step runs on through this serve, as the user who started it, and each test, lint or
+// push-check job is followed to its end, its GitHub checks completed.
 package ui
 
 import (
 	"context"
 	"fmt"
+
+	"github.com/flanksource/commons/logger"
+	"github.com/google/uuid"
 
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/tenant"
@@ -60,4 +64,31 @@ func (s *Server) TakeOverRun(ctx context.Context, detached sandbox.DetachedRun) 
 		return fmt.Errorf("take over sandbox run %s: %w", detached.SandboxRun, err)
 	}
 	return nil
+}
+
+// TakeOverJob takes over test, lint or push-check run id, which the serve before this one left
+// running, and follows it to its end, when its GitHub checks are completed: its own, and its
+// group's once the group's last run ends. A job it can't take over is failed, and its checks
+// completed with it.
+func (s *Server) TakeOverJob(ctx context.Context, id uuid.UUID) error {
+	if s.agentRuns == nil {
+		return fmt.Errorf("take over sandbox run %s: %w", id, errProjectActionsNeedSandbox)
+	}
+	run, err := s.agentRuns.Dispatcher.ResumeJob(ctx, id, tenant.Scope{OrgID: s.org})
+	if err != nil {
+		s.completeEndedChecks(ctx)
+		return err
+	}
+	go func() {
+		_, _ = run.Wait(ctx)
+		s.completeEndedChecks(ctx)
+	}()
+	return nil
+}
+
+// completeEndedChecks completes the checks of the organization's ended runs that no serve has.
+func (s *Server) completeEndedChecks(ctx context.Context) {
+	if err := s.RecoverHostedChecks(context.WithoutCancel(ctx)); err != nil {
+		logger.Errorf("complete the checks of the runs serve took over: %v", err)
+	}
 }
