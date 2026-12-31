@@ -15,6 +15,7 @@ import (
 
 	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/commons/http/middlewares"
+	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github/resource"
 )
 
@@ -95,17 +96,46 @@ func routeClass(path string) string {
 	return strings.TrimPrefix(route, "/")
 }
 
-func retryDeadline(h http.Header) time.Time {
+func retryDeadline(ctx context.Context, resp *http.Response, rateLimited bool) time.Time {
+	if !rateLimited {
+		return time.Time{}
+	}
+	h := resp.Header
 	if value := h.Get("Retry-After"); value != "" {
 		if seconds, err := strconv.ParseUint(value, 10, 32); err == nil && seconds > 0 {
 			return time.Now().Add(time.Duration(seconds) * time.Second)
 		}
-		if at, err := http.ParseTime(value); err == nil {
+		if at, err := http.ParseTime(value); err == nil && at.After(time.Now()) {
 			return at
 		}
 	}
-	if reset, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > 0 {
-		return time.Unix(reset, 0)
+	if h.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > 0 {
+			return time.Unix(reset, 0)
+		}
+	}
+	// A secondary refusal uses the transport's escalating cooldown.
+	if resp.Request == nil {
+		return time.Time{}
+	}
+	call, ok := classify(resp.Request)
+	if !ok {
+		return time.Time{}
+	}
+	limits, err := resource.Limits(ctx)
+	if err != nil {
+		logger.Warnf("open GitHub rate limits: %v", err)
+		return time.Time{}
+	}
+	buckets, err := limits.Buckets(ctx)
+	if err != nil {
+		logger.Warnf("read GitHub rate limits: %v", err)
+		return time.Time{}
+	}
+	for _, b := range buckets {
+		if b.Principal == call.Principal && b.Class == call.Class {
+			return b.BlockedUntil
+		}
 	}
 	return time.Time{}
 }

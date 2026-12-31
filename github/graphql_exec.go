@@ -61,11 +61,13 @@ func postGraphQL(ctx context.Context, token, endpoint, kind, query string, varia
 			SizeBytes: len(respBody),
 			Error:     fmt.Sprintf("status %d", resp.StatusCode),
 		})
+		rateLimited := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden &&
+			(rl != nil && rl.Remaining == 0 || resp.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(respBody), "secondary rate limit"))
 		return nil, rl, &graphQLHTTPError{
 			status:      resp.StatusCode,
 			body:        respBody,
-			retryAt:     retryDeadline(resp.Header),
-			rateLimited: resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden && (rl != nil && rl.Remaining == 0 || resp.Header.Get("Retry-After") != ""),
+			retryAt:     retryDeadline(ctx, resp.Response, rateLimited),
+			rateLimited: rateLimited,
 		}
 	}
 

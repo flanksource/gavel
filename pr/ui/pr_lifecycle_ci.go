@@ -49,7 +49,7 @@ func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle
 		return nil, fmt.Errorf("PR #%d changed during check discovery", host.Number)
 	}
 	if ids := headRunIDs(pr); len(ids) > 0 {
-		runs, err := fetchHeadRuns(options, ids, github.RunLogOptions{Checks: pr.StatusCheckRollup})
+		runs, _, err := fetchHeadRuns(options, ids, github.RunLogOptions{Checks: pr.StatusCheckRollup})
 		if err != nil {
 			return nil, err
 		}

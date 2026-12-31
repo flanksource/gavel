@@ -362,14 +362,14 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 		listing.Wait()
 	}()
 
-	runs, err := fetchHeadRuns(opts, runIDs, github.RunLogOptions{Checks: pr.StatusCheckRollup, Revalidate: fetch.Revalidate})
+	runs, retryAt, err := fetchHeadRuns(opts, runIDs, github.RunLogOptions{Checks: pr.StatusCheckRollup, Revalidate: fetch.Revalidate})
 	if err != nil {
 		if ctx.Err() == nil {
 			logger.Warnf("PR %s#%d: %v", repo, number, err)
 		}
-		detail.RunsError, detail.RunsRetryAt = err.Error(), github.RetryAt(err)
+		detail.RunsError = err.Error()
 	}
-	detail.Runs = runs
+	detail.Runs, detail.RunsRetryAt = runs, retryAt
 	emit.emitRuns(detail.Runs, detail.RunsError)
 
 	<-gavelDone
@@ -409,9 +409,9 @@ func headRunIDs(pr *model.PRInfo) []int64 {
 	return ids
 }
 
-// fetchHeadRuns returns the runs that loaded, and one error naming those that
-// did not.
-func fetchHeadRuns(opts github.Options, ids []int64, logOpts github.RunLogOptions) (map[int64]*model.WorkflowRun, error) {
+// fetchHeadRuns keeps stale snapshots usable and reports the latest retry
+// deadline across both stale and failed reads.
+func fetchHeadRuns(opts github.Options, ids []int64, logOpts github.RunLogOptions) (map[int64]*model.WorkflowRun, time.Time, error) {
 	fetched := make([]*model.WorkflowRun, len(ids))
 	errs := make([]error, len(ids))
 	slots := make(chan struct{}, maxRunFetches)
@@ -430,12 +430,18 @@ func fetchHeadRuns(opts github.Options, ids []int64, logOpts github.RunLogOption
 	}
 	fetches.Wait()
 	runs := make(map[int64]*model.WorkflowRun, len(ids))
+	var retryAt time.Time
 	for i, run := range fetched {
+		until := github.RetryAt(errs[i])
 		if run != nil {
 			runs[ids[i]] = run
+			until = run.RetryAt
+		}
+		if until.After(retryAt) {
+			retryAt = until
 		}
 	}
-	return runs, errors.Join(errs...)
+	return runs, retryAt, errors.Join(errs...)
 }
 
 // populatePRDetail fills a PRViewNode's detail fields using the same fetch

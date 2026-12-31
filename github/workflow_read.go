@@ -139,7 +139,7 @@ func (r workflowReader) readRun(ctx context.Context, runID int64, opts RunLogOpt
 	if reason := transientRESTError(err); reason != "" {
 		cached, lookupErr := r.lastRun(ctx, req, runID, opts.JobID)
 		if cached != nil {
-			cached.Stale = reason
+			cached.Stale, cached.RetryAt = reason, RetryAt(err)
 			logger.Warnf("serving last successful workflow run %d: %s", runID, reason)
 			return *cached, nil
 		}
@@ -265,14 +265,15 @@ func contradictedByChecks(run *model.WorkflowRun, checks model.StatusChecks) boo
 		if runID, err := ExtractRunID(check.DetailsURL); err != nil || runID != run.DatabaseID {
 			continue
 		}
-		if check.Status != "COMPLETED" {
+		if check.Status != "COMPLETED" && run.Status == "completed" {
 			return true
 		}
 		jobID, err := ExtractJobID(check.DetailsURL)
 		if err != nil {
 			continue
 		}
-		if !slices.ContainsFunc(run.Jobs, func(job model.Job) bool { return job.DatabaseID == jobID }) {
+		index := slices.IndexFunc(run.Jobs, func(job model.Job) bool { return job.DatabaseID == jobID })
+		if index < 0 || (check.Status == "COMPLETED") != (run.Jobs[index].Status == "completed") {
 			return true
 		}
 	}

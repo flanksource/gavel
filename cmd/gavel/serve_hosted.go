@@ -700,7 +700,7 @@ func searchGitHubPRs(ctx context.Context, srv *ui.Server, groups []github.RepoGr
 		opts.Context = ctx
 		opts.Cache = cache.ForOrg(org)
 		results, rl, err := github.SearchPRs(opts, search)
-		srv.NoteSearchRateLimits(group.Name, opts, rl)
+		srv.NoteRateLimits(opts, rl)
 		if err != nil {
 			return all, rl, fmt.Errorf("search the pull requests of %s: %w", group.Name, err)
 		}

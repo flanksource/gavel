@@ -43,10 +43,12 @@ func (o Options) InstallationID() int64 {
 
 type Options struct {
 	installationID int64
-	Context        context.Context `json:"-"`
-	WorkDir        string
-	Repo           string // owner/repo
-	Token          string // optional; falls back to the owning git connection, then GITHUB_TOKEN, then GH_TOKEN env
+	// RepoGroupName identifies the credential group across search and detail reads.
+	RepoGroupName string          `json:"-"`
+	Context       context.Context `json:"-"`
+	WorkDir       string
+	Repo          string // owner/repo
+	Token         string // optional; falls back to the owning git connection, then GITHUB_TOKEN, then GH_TOKEN env
 	// TokenSource, when set, is the only credential: no fallback to Token, the
 	// environment or auth.json, so a hosted organization never uses the host's token.
 	TokenSource func() (string, error)

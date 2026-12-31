@@ -122,7 +122,8 @@ type WorkflowRun struct {
 	Jobs         []Job  `json:"jobs"`
 	// Stale says why this is an earlier copy of the run: GitHub could not be
 	// asked for the current one. Empty when the run is current.
-	Stale string `json:"stale,omitempty"`
+	Stale   string    `json:"stale,omitempty"`
+	RetryAt time.Time `json:"-"`
 }
 
 type Job struct {

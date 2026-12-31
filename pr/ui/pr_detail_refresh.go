@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/pr/model"
@@ -52,7 +53,10 @@ func (ds *DetailSyncer) refreshSummaries(ctx context.Context, ids []string) ([]P
 			err = ds.refreshSummary(opts, &rows[i], details[i], snapshot)
 		}
 		if err != nil {
-			rows[i].RefreshError, rows[i].RetryAt = err.Error(), github.RetryAt(err)
+			rows[i].RefreshError = err.Error()
+			if until := github.RetryAt(err); until.After(rows[i].RetryAt) {
+				rows[i].RetryAt = until
+			}
 		}
 		return !errors.Is(err, github.ErrPRUnavailable)
 	})
@@ -143,7 +147,8 @@ func refreshSummaryRuns(opts github.Options, row *PRRow, pr *model.PRInfo, headC
 		return nil
 	}
 	slices.Sort(row.ActiveRuns)
-	runs, err := fetchHeadRuns(opts, row.ActiveRuns, github.RunLogOptions{Checks: pr.StatusCheckRollup})
+	runs, retryAt, err := fetchHeadRuns(opts, row.ActiveRuns, github.RunLogOptions{Checks: pr.StatusCheckRollup})
+	row.RetryAt = retryAt
 	row.ActiveRuns = slices.DeleteFunc(row.ActiveRuns, func(id int64) bool { return workflowComplete(runs[id]) })
 	return err
 }
@@ -266,13 +271,21 @@ func (ds *DetailSyncer) readActivityGroup(opts github.Options, items []github.PR
 	for i, index := range group {
 		prs[i] = items[index]
 	}
-	activities, limit, err := github.FetchPRActivities(opts, prs)
-	defer ds.srv.noteRateLimits(opts, limit)
+	activities, rate, err := github.FetchPRActivities(opts, prs)
+	defer ds.srv.NoteRateLimits(opts, rate)
 	if errors.Is(err, github.ErrPRUnavailable) {
 		return nil
 	}
 	if err != nil {
-		return err
+		if limit.PriorityOf(opts.Context) != limit.Scheduled || github.RetryAt(err).IsZero() {
+			return err
+		}
+		// Store the absolute deadline on each affected row. Clicky's batch
+		// delay is relative to the start of the entire scan.
+		for _, index := range group {
+			kept[index] = update(index, opts, &github.PRActivity{Error: err})
+		}
+		return nil
 	}
 	var workers errgroup.Group
 	workers.SetLimit(3)
@@ -340,8 +353,8 @@ func refreshPRRuns(opts github.Options, detail prDetail, current *model.PRInfo) 
 			fetch = append(fetch, id)
 		}
 	}
-	next, err := fetchHeadRuns(opts, fetch, github.RunLogOptions{Checks: current.StatusCheckRollup})
-	detail.RunsError, detail.RunsRetryAt = "", github.RetryAt(err)
+	next, retryAt, err := fetchHeadRuns(opts, fetch, github.RunLogOptions{Checks: current.StatusCheckRollup})
+	detail.RunsError, detail.RunsRetryAt = "", retryAt
 	if err != nil {
 		detail.RunsError = err.Error()
 		for _, id := range fetch {
