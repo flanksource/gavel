@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"strings"
 
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/form"
@@ -78,6 +80,12 @@ func readFixtureStepDetail(test parsers.Test) (fixtureStepDetail, error) {
 	}
 	if err != nil {
 		return detail, fmt.Errorf("read fixture step %q of %s: %w", test.Name, test.File, err)
+	}
+	if detail.Form != nil {
+		// A run does not save a password it was answered with: it is asked again.
+		maps.DeleteFunc(detail.Form.Values, func(_ string, value any) bool {
+			return strings.Contains(fmt.Sprint(value), fixtures.Redacted)
+		})
 	}
 	return detail, nil
 }

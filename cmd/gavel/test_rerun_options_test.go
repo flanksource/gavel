@@ -174,6 +174,21 @@ func TestResumeFixtureReusesEveryStepHoweverItEnded(t *testing.T) {
 	}
 }
 
+func TestResumeFixtureAsksAgainForAPasswordTheRunDidNotSave(t *testing.T) {
+	params := stepDetail(fixtures.ParamsStepID, fixtures.FormKind, map[string]any{
+		"form": map[string]any{"state": form.FormAnswered, "values": map[string]any{"db": "lab", "password": fixtures.Redacted}},
+	})
+	tests := []parsers.Test{fixtureStepTest(t, resumeFixtureFile, params, markStepPassed)}
+
+	got, err := resumeFixture(tests, fixtureResumeRequest{File: resumeFixtureFile, FromStep: "stage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"db": "lab"}; !reflect.DeepEqual(got.Params, want) {
+		t.Fatalf("params = %#v, want %#v", got.Params, want)
+	}
+}
+
 func TestResumeFixtureReusesAForeachStepsItemsNotItsLastItem(t *testing.T) {
 	items := []any{map[string]any{"json": map[string]any{"service": "east"}}, map[string]any{"json": map[string]any{"service": "west"}}}
 	broker := fixtureStepTest(t, resumeFixtureFile, stepDetail("broker", "exec", map[string]any{"outputs": map[string]any{"items": items, "count": len(items)}}), markStepPassed)

@@ -139,9 +139,10 @@ steps:
     connections: [{connection: "connection://acme/uat/db", env: {DB_USER: username, DB_PASS: password}}]
     env: {DB_USER: mine}
     script: 'echo "$DB_USER $DB_PASS [$PGUSER]"'
+    cel: stdout.trim() == "mine hunter2 []"
 `, nil)
 		passed(results)
-		Expect(results["mapped"].Stdout).To(Equal("mine hunter2 []\n"))
+		Expect(results["mapped"].Stdout).To(Equal("mine [REDACTED] []\n"))
 	})
 
 	It("gives each foreach item its own, at once", func() {

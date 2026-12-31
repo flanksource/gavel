@@ -20,6 +20,7 @@ import (
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/models"
 	"github.com/flanksource/commons-db/shell"
+	"github.com/flanksource/commons-db/types"
 	flanksourceContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/connectionuse/prepare"
@@ -184,6 +185,8 @@ type PreparedSetup struct {
 	given *prepare.Prepared
 	// fileEnv are the references of the file's `env:` that Env holds the values of.
 	fileEnv map[string]any
+	// secrets are the credentials in Env, given's aside.
+	secrets []string
 
 	cleanup func() error
 	once    sync.Once
@@ -344,6 +347,7 @@ func finishSetup(mdPath string, resolved *shell.Setup, dbCtx dbcontext.Context) 
 		Extra:   result.Extra,
 		cleanup: result.Cleanup,
 	}
+	prepared.secrets = setupSecrets(prepared.Env, resolved.EnvVars)
 	// A worktree outlives a SIGINT unless something removes it, and the runner's
 	// defer never runs on one. PriorityWorkers matches the git clone manager's
 	// hook, so both tear down before the database closes.
@@ -353,6 +357,41 @@ func finishSetup(mdPath string, resolved *shell.Setup, dbCtx dbcontext.Context) 
 		}
 	})
 	return prepared, nil
+}
+
+// credentialNames end the name of a variable that holds a credential.
+var credentialNames = []string{"PASSWORD", "TOKEN", "SECRET", "SECRET_ACCESS_KEY", "API_KEY", "PRIVATE_KEY"}
+
+// setupSecrets are the credentials of a prepared environment: what envVars read
+// from elsewhere, and what a connection or a dotenv file set under the name of
+// one. A value written in the fixture itself is no secret.
+func setupSecrets(env map[string]string, declared []types.EnvVar) []string {
+	var secrets []string
+	written := map[string]bool{}
+	for _, variable := range declared {
+		if variable.ValueFrom == nil || variable.ValueFrom.ConfigMapKeyRef != nil {
+			written[variable.Name] = true
+		} else {
+			written[variable.Name], secrets = true, append(secrets, env[variable.Name])
+		}
+	}
+	for name, value := range env {
+		if !written[name] && slices.ContainsFunc(credentialNames, func(suffix string) bool { return strings.HasSuffix(strings.ToUpper(name), suffix) }) {
+			secrets = append(secrets, value)
+		}
+	}
+	return secrets
+}
+
+// addSecrets has scope keep the setup's credentials out of its reports.
+func (p *PreparedSetup) addSecrets(scope *StepScope) {
+	if p == nil {
+		return
+	}
+	scope.AddSecrets(p.secrets...)
+	if p.given != nil {
+		scope.AddSecrets(p.given.Sensitive...)
+	}
 }
 
 // setupBaseDir is where a file's clones and worktrees land when it didn't say.

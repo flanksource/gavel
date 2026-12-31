@@ -82,7 +82,7 @@ func (s *nodeSetup) run(ctx context.Context, test FixtureTest, opts RunOptions) 
 		if test.Step != nil {
 			failed = stepID(test)
 		}
-		opts.Scope.MarkFailed(failed)
+		opts.Scope.MarkFailed(StepFailure{Step: failed, Error: "prepare setup: " + err.Error()})
 		return nodeError(test, "prepare setup: "+err.Error())
 	}
 	opts.Setup = s.prepared()

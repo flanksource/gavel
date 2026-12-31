@@ -212,6 +212,17 @@
 // if: on any step is a CEL gate evaluated before the step renders. False skips
 // the step ("skipped (if: <expr> = false)") without failing the fixture; an
 // expression that does not evaluate errors it. Markdown rows take an If column.
+// Once a step fails the rest are skipped, but for those whose if: calls
+// a status function such as failure(); {{.fixture.failed.step}} and {{.fixture.failed.error}}
+// tell them what failed.
+//
+// # Credentials
+//
+// What a fixture is given to log in with — its connections', its valueFrom
+// variables, its password params — is redacted from every result and from the
+// live view, while its steps read each other's real outputs. A kind that
+// resolves a credential of its own registers it with StepScope.AddSecrets
+// before using it, and passes text it sends elsewhere through StepContext.Scrub.
 //
 // # Query Steps and Findings
 //

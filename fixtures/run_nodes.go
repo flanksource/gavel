@@ -82,6 +82,7 @@ func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) (_ []F
 		}
 		opts.Scope = NewStepScope(scopeSeed(seed, firstFrontMatter(nodes), opts.ProcessRuntime.Env, nil))
 		opts.Scope.recordsFile = firstOriginFile(nodes)
+		seed.addSecrets(opts.Scope)
 	}
 	if err := setup.attach(opts.Scope, ownScope); err != nil {
 		return nil, nil, errors.Join(err, setup.setups.cleanup())
@@ -159,6 +160,7 @@ func RunNode(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResu
 		var release func() error
 		opts.Runners, release = executionRunners(opts.Runners)
 		opts.Scope = NewStepScope(scopeSeed(opts.Setup, test.FrontMatter, opts.ProcessRuntime.Env, nil))
+		opts.Setup.addSecrets(opts.Scope)
 		result = foldTeardown(dispatchNode(ctx, test, opts), teardownResults(ctx, opts.Scope))
 		if err := release(); err != nil {
 			result = foldTeardown(result, []FixtureResult{nodeError(test, "release runners: "+err.Error())})

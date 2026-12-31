@@ -83,6 +83,7 @@ func (r *Runner) addDocumentTasks(group task.TypedGroup[FixtureResult], parent c
 	for _, doc := range docs {
 		doc.scope = NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{doc.node}), r.options.ProcessRuntime.Env, r.fileTraceEnv(file)))
 		doc.scope.recordsFile = nodeFile(file) + "#" + doc.name
+		r.setups.get(nodeFile(file)).addSecrets(doc.scope)
 		if resume := r.options.Resume; resume != nil {
 			for _, need := range doc.needs {
 				doc.scope.resumed = doc.scope.resumed || rebuild[need]
@@ -132,7 +133,11 @@ func documentStep(doc *documentRun, node *FixtureNode, run fixtureRun, last bool
 			if node.Test.Step != nil {
 				name = stepID(*node.Test)
 			}
-			doc.scope.MarkFailed(name)
+			failure := StepFailure{Step: name, Error: result.Error}
+			if failure.Error == "" && err != nil {
+				failure.Error = err.Error()
+			}
+			doc.scope.MarkFailed(failure)
 		}
 		if last {
 			doc.end()
@@ -175,6 +180,7 @@ func (r *Runner) queueFixture(group task.TypedGroup[FixtureResult], parent conte
 func (r *Runner) newFileScope(file *FixtureNode) *StepScope {
 	scope := NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{file}), r.options.ProcessRuntime.Env, r.fileTraceEnv(file)))
 	scope.recordsFile = nodeFile(file)
+	r.setups.get(nodeFile(file)).addSecrets(scope)
 	return scope
 }
 
@@ -223,7 +229,7 @@ func (r *Runner) fixtureTask(node *FixtureNode, env fixtureEnv) func(flanksource
 		if errors.Is(cause, context.DeadlineExceeded) || r.options.ProcessRuntime.Slots.Enabled() && cause != nil {
 			result = cutOffVerdict(result, cause, "")
 			if node.Test.Step != nil && !node.Test.Step.ContinueOnError {
-				env.scope.MarkFailed(stepID(*node.Test))
+				env.scope.MarkFailed(StepFailure{Step: stepID(*node.Test), Error: result.Error})
 			}
 		}
 		return result, errors.Join(err, r.completeFixture(ctx, node, result))
@@ -288,7 +294,7 @@ func (r *Runner) settleFixture(ctx context.Context, q queuedFixture, returned Fi
 	r.cutOff[node] = true
 	r.attachResult(node, result)
 	if node.Test.Step != nil && isFailureStatus(result.Status) && !node.Test.Step.ContinueOnError {
-		q.scope.MarkFailed(stepID(*node.Test))
+		q.scope.MarkFailed(StepFailure{Step: stepID(*node.Test), Error: result.Error})
 	}
 	return node.Results, r.progress.Complete(ctx, node, result)
 }

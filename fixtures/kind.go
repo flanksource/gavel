@@ -316,7 +316,7 @@ func (s *StepContext) vars() map[string]any {
 		vars["needs"] = needs
 	}
 	vars["tmp"] = s.TmpDir
-	vars["fixture"] = map[string]any{"dir": s.Test.SourceDir}
+	vars["fixture"] = map[string]any{"dir": s.Test.SourceDir, "failed": s.Scope.Failure().templateValue()}
 	if location, err := s.RecordsLocation(); err == nil {
 		vars["records"] = map[string]any{"run": location.Run, "store": location.StoreName()}
 	}

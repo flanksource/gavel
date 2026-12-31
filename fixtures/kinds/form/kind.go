@@ -151,7 +151,20 @@ func newForm(step *fixtures.StepContext, cfg config, low *lowering) (*form, erro
 	if err := low.expandNames(shape, values); err != nil {
 		logger.Debugf("form %q: %v", id, err)
 	}
-	return &form{step: step, cfg: cfg, id: id, schema: schema, shape: shape, given: given, values: values, low: low}, nil
+	f := &form{step: step, cfg: cfg, id: id, schema: schema, shape: shape, given: given, values: values, low: low}
+	f.redactPasswords(given)
+	f.redactPasswords(values)
+	return f, nil
+}
+
+// redactPasswords keeps the answers to password questions out of the run's
+// results, the form's own record included.
+func (f *form) redactPasswords(values map[string]any) {
+	for name, property := range f.shape.declared() {
+		if text, ok := values[name].(string); ok && (property["format"] == "password" || property["writeOnly"] == true) {
+			f.step.Scope.AddSecrets(text)
+		}
+	}
 }
 
 func (f *form) canResolveParams() bool {
@@ -219,6 +232,7 @@ func (f *form) ask(ctx context.Context) (prompt.Answer, error) {
 	if answer.Cancelled {
 		return answer, nil
 	}
+	f.redactPasswords(answer.Values)
 	if err := prompt.Validate(f.schema, answer.Values); err != nil {
 		return prompt.Answer{}, fmt.Errorf("form %q: answer does not match its schema: %w", f.id, err)
 	}

@@ -93,7 +93,11 @@ func (r *remoteStep) prepareSent(ctx context.Context, run *StepContext, uses *Co
 	if runner, ok := r.runner.(kubeContexted); ok {
 		connecting.cluster = runner.KubeContext()
 	}
-	return connecting.prepare(ctx)
+	prepared, err := connecting.prepare(ctx)
+	if prepared != nil {
+		run.Scope.AddSecrets(prepared.Sensitive...)
+	}
+	return prepared, err
 }
 
 // copyPathVars copies what prepared's variables name to the runner, beneath

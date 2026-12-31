@@ -36,7 +36,7 @@ func (s *StepScope) publishMonitors() {
 	stream := s.monitorStream
 	s.monitorMu.Unlock()
 	if stream != nil {
-		stream.setMetadata("monitors", s.monitorSnapshot())
+		stream.setMetadata("monitors", scrubbed(s, s.monitorSnapshot()))
 	}
 }
 
@@ -75,6 +75,7 @@ func (m *liveMonitor) observe(ctx context.Context) (map[string]any, error) {
 	spec := m.spec.probeSpec()
 	opts, test := m.step.Opts, m.step.Test
 	opts.Scope = NewStepScope(m.step.Scope.Env.Environ())
+	opts.Scope.secrets = m.step.Scope.secrets
 	opts.Progress = nil
 	opts.Resume = nil
 	test.Step, test.Name = &spec, spec.ID

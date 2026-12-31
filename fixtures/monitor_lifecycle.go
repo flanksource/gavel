@@ -136,8 +136,8 @@ func (s *StepContext) guarded(ctx context.Context, kind Kind) (result FixtureRes
 		} else {
 			result = stepError(s, cause)
 			for _, m := range s.Scope.monitors {
-				if context.Cause(m.ctx) != nil {
-					s.Scope.MarkFailed(m.spec.ID)
+				if tripped := context.Cause(m.ctx); tripped != nil {
+					s.Scope.MarkFailed(StepFailure{Step: m.spec.ID, Error: tripped.Error()})
 				}
 			}
 		}

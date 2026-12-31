@@ -25,8 +25,13 @@ func (s StepSpec) ref() StepRef { return StepRef{ID: s.ID, Kind: s.Kind, Icon: s
 // for every frontend: render the step's config, Execute it (or Start it in the
 // background) under its retry policy, wait on its Observer, evaluate its
 // `cel:`, record its outputs under steps.<id>, apply its exports and register
-// its cleanup — all within the step's timeout.
+// its cleanup — all within the step's timeout. Its result is scrubbed of the
+// credentials the fixture was given; what later steps read of it is not.
 func runStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResult {
+	return opts.Scope.scrubResult(runScopedStep(ctx, test, opts))
+}
+
+func runScopedStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResult {
 	spec := test.StepSpec()
 	if spec.Kind == "" {
 		return nodeError(test, fmt.Sprintf("unable to determine fixture type for %q: it declares no command, query, runner fence, ai step or kind", test.Name))
@@ -70,7 +75,7 @@ func runStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResu
 	}
 	result := runKind(ctx, kind, step)
 	if (result.Status == task.StatusFAIL || result.Status == task.StatusERR) && !spec.ContinueOnError {
-		step.Scope.MarkFailed(stepLabel(step))
+		step.Scope.MarkFailed(StepFailure{Step: stepLabel(step), Error: result.Error})
 	}
 	return result
 }
@@ -328,7 +333,7 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 		if err := step.admit(ctx); err != nil {
 			return StepOutcome{}, err
 		}
-		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+		step.startEvidence(ctx)
 		if err := step.connect(ctx); err != nil {
 			return StepOutcome{}, err
 		}
@@ -562,7 +567,7 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 	if err != nil {
 		return stepError(step, err)
 	}
-	step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+	step.startEvidence(ctx)
 	if err := step.connect(ctx); err != nil {
 		return stepError(step, err)
 	}

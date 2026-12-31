@@ -67,6 +67,7 @@ func teardownResults(ctx context.Context, scope *StepScope) []FixtureResult {
 			Metadata: map[string]interface{}{}})
 	}
 	for i := range results {
+		results[i] = scope.scrubResult(results[i])
 		results[i].Metadata["teardown"] = true
 	}
 	return results

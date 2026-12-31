@@ -208,6 +208,7 @@ func (s *StepContext) newConnections(ctx context.Context) (*prepare.Prepared, ma
 		return nil, nil, err
 	}
 	if prepared != nil {
+		s.Scope.AddSecrets(prepared.Sensitive...)
 		for name, value := range prepared.Env {
 			if _, sent := env[name]; sent {
 				return nil, nil, errors.Join(fmt.Errorf("connections: %s is set both by a connection resolved on the host and by one resolved on the runner", name), prepared.Release(ctx))
