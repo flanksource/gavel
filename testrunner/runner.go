@@ -1445,14 +1445,36 @@ func (o *TestOrchestrator) runPackageTest(
 	}
 	stamp := attemptStamp{RunKind: o.RunKind, Started: runStart, Ended: runStart.Add(runDuration), PID: process.Pid(), ExitCode: result.ExitCode, Usage: usage}
 
+	return o.finishPackageTest(t, packageExecution{
+		path: pkgPath, framework: framework, run: testRun, result: result,
+		stamp: stamp, progress: progress, interrupted: supervision.interrupted, timedOut: timedOut,
+	}), nil
+}
+
+type packageExecution struct {
+	path        string
+	framework   Framework
+	run         *runners.TestRun
+	result      *exec.ExecResult
+	stamp       attemptStamp
+	progress    *packageProgress
+	interrupted error
+	timedOut    bool
+}
+
+func (o *TestOrchestrator) finishPackageTest(t *task.Task, execution packageExecution) packageResult {
+	pkgPath, framework := execution.path, execution.framework
+	result, progress := execution.result, execution.progress
+	stamp, timedOut := execution.stamp, execution.timedOut
+	runDuration := stamp.Ended.Sub(stamp.Started)
 	// Always attempt to parse test results first, even if there was an execution error
 	// This handles cases like `go test -json` which outputs valid JSON even when tests fail
-	testResults, parseErr := o.parseTestResults(testRun, result, pkgPath)
-	if supervision.interrupted != nil {
+	testResults, parseErr := o.parseTestResults(execution.run, result, pkgPath)
+	if execution.interrupted != nil {
 		if len(testResults.All()) == 0 && progress != nil && len(progress.tests) != 0 {
 			testResults = parsers.TestSuiteResults{{Framework: framework, Tests: cloneProgress(progress.tests)}}
 		}
-		testResults = (interruptedPackage{framework: framework, path: pkgPath, result: result, cause: supervision.interrupted}).apply(testResults)
+		testResults = (interruptedPackage{framework: framework, path: pkgPath, result: result, cause: execution.interrupted}).apply(testResults)
 		parseErr = nil
 	} else if result.Error != nil && len(testResults.All()) > 0 {
 		testResults = append(testResults, parsers.TestResults{Framework: framework, Tests: parsers.Tests{{Name: fmt.Sprintf("%s Runtime", framework), Failed: true, TimedOut: timedOut, Message: result.Error.Error()}}})
@@ -1460,35 +1482,8 @@ func (o *TestOrchestrator) runPackageTest(
 
 	// If parsing failed or returned no tests, create a fallback execution test
 	if parseErr != nil || len(testResults.All()) == 0 {
-		var message string
-		if parseErr != nil {
-			message = fmt.Sprintf("%s: %s", errors.Join(result.Error, parseErr), result.Output())
-		} else if result.Error != nil {
-			message = result.Error.Error()
-		} else {
-			message = strings.TrimSpace(result.Output())
-		}
-
-		fallback := parsers.Test{
-			Failed:   true,
-			TimedOut: timedOut,
-			Name:     fmt.Sprintf("%s Execution", framework),
-			Message:  message,
-			Stderr:   result.Stderr,
-			Stdout:   result.Stdout,
-		}
-		if timedOut {
-			fallback.Name = fmt.Sprintf("%s Timeout", framework)
-			fallback.Message = ""
-		}
-		testResults = parsers.TestSuiteResults{{
-			Command:   process.Cmd,
-			Framework: testRun.Framework,
-			Stderr:    result.Stderr,
-			Stdout:    result.Stdout,
-			ExitCode:  result.ExitCode,
-			Tests:     parsers.Tests{fallback},
-		}}
+		testResults = execution.failureResults(parseErr)
+		fallback := testResults[0].Tests[0]
 		stampAttempts(testResults, stamp)
 
 		// Fold the parse/execution failure reason into the compact task
@@ -1505,7 +1500,7 @@ func (o *TestOrchestrator) runPackageTest(
 			framework:   framework,
 			testResults: testResults,
 			timedOut:    timedOut,
-		}, nil
+		}
 	}
 
 	// If the package was killed by our timeout supervisor but the parser
@@ -1550,7 +1545,40 @@ func (o *TestOrchestrator) runPackageTest(
 		framework:   framework,
 		testResults: testResults,
 		timedOut:    timedOut,
-	}, nil
+	}
+}
+
+func (execution packageExecution) failureResults(parseErr error) parsers.TestSuiteResults {
+	result, framework, timedOut := execution.result, execution.framework, execution.timedOut
+	var message string
+	if parseErr != nil {
+		message = fmt.Sprintf("%s: %s", errors.Join(result.Error, parseErr), result.Output())
+	} else if result.Error != nil {
+		message = result.Error.Error()
+	} else {
+		message = strings.TrimSpace(result.Output())
+	}
+
+	fallback := parsers.Test{
+		Failed:   true,
+		TimedOut: timedOut,
+		Name:     fmt.Sprintf("%s Execution", framework),
+		Message:  message,
+		Stderr:   result.Stderr,
+		Stdout:   result.Stdout,
+	}
+	if timedOut {
+		fallback.Name = fmt.Sprintf("%s Timeout", framework)
+		fallback.Message = ""
+	}
+	return parsers.TestSuiteResults{{
+		Command:   execution.run.Process.Cmd,
+		Framework: execution.run.Framework,
+		Stderr:    result.Stderr,
+		Stdout:    result.Stdout,
+		ExitCode:  result.ExitCode,
+		Tests:     parsers.Tests{fallback},
+	}}
 }
 
 // clearOrphanedPipeError keeps a test package that exited 0 from failing only

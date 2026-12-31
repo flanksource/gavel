@@ -299,6 +299,33 @@ importers:
 		assert.Empty(t, vs)
 	})
 
+	testPnpmNestedLinks(t)
+	testPnpmNestedFiles(t)
+
+	t.Run("registry versions are clean", func(t *testing.T) {
+		repo := initCommitRepo(t)
+		writeFile(t, repo, "pnpm-lock.yaml", `lockfileVersion: '9.0'
+
+importers:
+  .:
+    dependencies:
+      '@flanksource/gavel':
+        specifier: 0.1.2
+        version: 0.1.2(@types/react@19.2.14)(react@19.2.5)
+
+packages:
+  '@flanksource/gavel@0.1.2':
+    resolution: {integrity: sha512-fake}
+`)
+		gitRun(t, repo, "add", "pnpm-lock.yaml")
+
+		vs, err := EvaluateLinkedDeps(repo, repo, []string{"pnpm-lock.yaml"}, nil)
+		require.NoError(t, err)
+		assert.Empty(t, vs)
+	})
+}
+
+func testPnpmNestedLinks(t *testing.T) {
 	// pnpm 10 resolves an importer's `link:`/`portal:` version and its
 	// `specifier` against the importer directory, but rewrites a `file:`
 	// version relative to the lockfile. The cases below pin each base against
@@ -342,7 +369,9 @@ importers:
 		assert.Equal(t, "@acme/lang", vs[0].Name)
 		assert.Equal(t, filepath.Join(filepath.Dir(repo), "sibling/lang"), vs[0].Resolved)
 	})
+}
 
+func testPnpmNestedFiles(t *testing.T) {
 	t.Run("nested importer file version resolves against the lockfile", func(t *testing.T) {
 		repo := initCommitRepo(t)
 		writeFileInDir(t, repo, "web/vendor/z/package.json", `{"name":"z"}`)
@@ -392,28 +421,6 @@ importers:
 			assert.Equal(t, "outside", v.Name)
 			assert.Equal(t, want, v.Resolved)
 		}
-	})
-
-	t.Run("registry versions are clean", func(t *testing.T) {
-		repo := initCommitRepo(t)
-		writeFile(t, repo, "pnpm-lock.yaml", `lockfileVersion: '9.0'
-
-importers:
-  .:
-    dependencies:
-      '@flanksource/gavel':
-        specifier: 0.1.2
-        version: 0.1.2(@types/react@19.2.14)(react@19.2.5)
-
-packages:
-  '@flanksource/gavel@0.1.2':
-    resolution: {integrity: sha512-fake}
-`)
-		gitRun(t, repo, "add", "pnpm-lock.yaml")
-
-		vs, err := EvaluateLinkedDeps(repo, repo, []string{"pnpm-lock.yaml"}, nil)
-		require.NoError(t, err)
-		assert.Empty(t, vs)
 	})
 }
 

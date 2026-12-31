@@ -40,7 +40,10 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	if fixturesRemote.active() {
 		return runFixturesRemote(cmd, args)
 	}
+	return runLocalFixtures(cmd, args)
+}
 
+func runLocalFixtures(cmd *cobra.Command, args []string) error {
 	wd, err := getWorkingDir(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
@@ -60,38 +63,9 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	if err != nil {
 		return fmt.Errorf("--traces: %w", err)
 	}
-	limits := fixtures.BenchmarkLimits{MaxDurationMS: float64(fixturesMaxTime) / 1e6,
-		MaxSQLDurationMS: float64(fixturesMaxSQLTime) / 1e6, MaxSQLQueryMS: float64(fixturesMaxSQLQuery) / 1e6}
-	for _, item := range []struct {
-		name  string
-		value float64
-	}{{"max-time", limits.MaxDurationMS}, {"max-sql-time", limits.MaxSQLDurationMS}, {"max-sql-query", limits.MaxSQLQueryMS}} {
-		if cmd.Flags().Changed(item.name) && item.value <= 0 {
-			return fmt.Errorf("--%s requires a positive duration", item.name)
-		}
-	}
-	if cmd.Flags().Changed("max-deviation-pct") {
-		limits.MaxDeviationPct = &fixturesMaxDeviationPct
-	}
-	if cmd.Flags().Changed("max-sql-queries") {
-		limits.MaxSQLQueries = &fixturesMaxSQLQueries
-	}
-	if cmd.Flags().Changed("max-slow-sql") {
-		limits.MaxSlowSQL = &fixturesMaxSlowSQL
-	}
-	for _, item := range []struct {
-		flag  string
-		value string
-		dest  *uint64
-	}{{"max-memory", fixturesMaxMemory, &limits.MaxRSSBytes}, {"max-io-read", fixturesMaxIORead, &limits.MaxDiskReadBytes}, {"max-io-write", fixturesMaxIOWrite, &limits.MaxDiskWriteBytes}} {
-		if item.value == "" {
-			continue
-		}
-		bytes, err := properties.ParseBytes(item.value)
-		if err != nil || bytes <= 0 {
-			return fmt.Errorf("--%s requires a positive byte size: %q", item.flag, item.value)
-		}
-		*item.dest = uint64(bytes)
+	limits, err := fixtureBenchmarkLimits(cmd)
+	if err != nil {
+		return err
 	}
 
 	runtime, runtimeArgs, err := cfg.RuntimeFor("test", "fixture", processruntime.Options{})
@@ -154,6 +128,52 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 			ShowStderr: fixtures.ParseOutputMode(fixturesShowStderr),
 		}, cmd.Flags().Changed("show-stdout"), cmd.Flags().Changed("show-stderr"))),
 	}
+	return executeFixtures(fixtureUIRunRequest{
+		Runner: &runnerOpts, UI: fixturesUI, Resume: resumed.Resume, Command: command,
+	}, dirs)
+}
+
+func fixtureBenchmarkLimits(cmd *cobra.Command) (fixtures.BenchmarkLimits, error) {
+	limits := fixtures.BenchmarkLimits{MaxDurationMS: float64(fixturesMaxTime) / 1e6,
+		MaxSQLDurationMS: float64(fixturesMaxSQLTime) / 1e6, MaxSQLQueryMS: float64(fixturesMaxSQLQuery) / 1e6}
+	for _, item := range []struct {
+		name  string
+		value float64
+	}{{"max-time", limits.MaxDurationMS}, {"max-sql-time", limits.MaxSQLDurationMS}, {"max-sql-query", limits.MaxSQLQueryMS}} {
+		if cmd.Flags().Changed(item.name) && item.value <= 0 {
+			return fixtures.BenchmarkLimits{}, fmt.Errorf("--%s requires a positive duration", item.name)
+		}
+	}
+	if cmd.Flags().Changed("max-deviation-pct") {
+		limits.MaxDeviationPct = &fixturesMaxDeviationPct
+	}
+	if cmd.Flags().Changed("max-sql-queries") {
+		limits.MaxSQLQueries = &fixturesMaxSQLQueries
+	}
+	if cmd.Flags().Changed("max-slow-sql") {
+		limits.MaxSlowSQL = &fixturesMaxSlowSQL
+	}
+	for _, item := range []struct {
+		flag  string
+		value string
+		dest  *uint64
+	}{{"max-memory", fixturesMaxMemory, &limits.MaxRSSBytes}, {"max-io-read", fixturesMaxIORead, &limits.MaxDiskReadBytes}, {"max-io-write", fixturesMaxIOWrite, &limits.MaxDiskWriteBytes}} {
+		if item.value == "" {
+			continue
+		}
+		bytes, err := properties.ParseBytes(item.value)
+		if err != nil || bytes <= 0 {
+			return fixtures.BenchmarkLimits{}, fmt.Errorf("--%s requires a positive byte size: %q", item.flag, item.value)
+		}
+		*item.dest = uint64(bytes)
+	}
+	return limits, nil
+}
+
+func executeFixtures(request fixtureUIRunRequest, dirs workspace.Dirs) (runError error) {
+	runnerOpts := request.Runner
+	wd := runnerOpts.WorkDir
+	ctx := runnerOpts.Context
 	if fixturesAllowWrites {
 		runnerOpts.Context = pullrequest.WithMutations(runnerOpts.Context)
 	}
@@ -170,18 +190,18 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	exporter := pageexport.New(pageRuntime)
 	defer func() { runError = errors.Join(runError, exporter.Close()) }()
 	runnerOpts.PageExporter = exporter
-	runOpts, detach := fixtureUIRunOptions(fixtureUIRunRequest{Runner: &runnerOpts, UI: fixturesUI, Resume: resumed.Resume, Command: command})
+	runOpts, detach := fixtureUIRunOptions(request)
 	runOpts.Dirs = dirs
-	if fixturesUI.UI {
+	if request.UI.UI {
 		_, err = runTests(runOpts, detach)
 		return err
 	}
-	if runnerOpts.Prompter, err = fixtureTerminalPrompter(cmd.Context(), wd); err != nil {
+	if runnerOpts.Prompter, err = fixtureTerminalPrompter(ctx, wd); err != nil {
 		return err
 	}
-	runnerOpts.Resume = resumed.Resume
+	runnerOpts.Resume = request.Resume
 
-	runner, err := fixtures.NewRunner(runnerOpts)
+	runner, err := fixtures.NewRunner(*runnerOpts)
 	if err != nil {
 		return fmt.Errorf("failed to create fixture runner: %w", err)
 	}
