@@ -139,21 +139,43 @@ func runHostedDashboard(opts DashboardOptions) error {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
-	detachRuns(run.Shared())
+	detachRuns(run.Shared(), stack.dispatcher)
 	return nil
+}
+
+// takeOverJobs takes over each of jobs through takeOver.
+func takeOverJobs(ctx context.Context, jobs []sandbox.DetachedJob, takeOver func(context.Context, sandbox.DetachedJob) error) {
+	taken := 0
+	for _, job := range jobs {
+		if err := takeOver(ctx, job); err != nil {
+			logger.Warnf("take over the job the serve before left running: %v", err)
+			continue
+		}
+		taken++
+	}
+	if taken > 0 {
+		logger.Infof("took over %d sandbox jobs the serve before left running", taken)
+	}
 }
 
 // runDetachTimeout bounds how long a stopping serve waits for its runs to let go, within the
 // 30 seconds Kubernetes gives a pod to stop.
 const runDetachTimeout = 20 * time.Second
 
-// detachRuns lets go of the runs in flight before anything else stops, so they run on in their
-// environments for the serve after this one to take over rather than being stopped with it.
-func detachRuns(runs *run.Registry) {
+// detachRuns lets go of the runs in flight before anything else stops, and of the jobs
+// dispatcher follows when it is set, so they run on in their environments for the serve after this
+// one to take over rather than being stopped with it.
+func detachRuns(runs *run.Registry, dispatcher *sandbox.Dispatcher) {
 	ctx, cancel := context.WithTimeout(context.Background(), runDetachTimeout)
 	defer cancel()
 	if err := runs.Detach(ctx); err != nil {
 		logger.Warnf("detach the runs in flight: %v", err)
+	}
+	if dispatcher == nil {
+		return
+	}
+	if err := dispatcher.DetachJobs(ctx); err != nil {
+		logger.Warnf("%v", err)
 	}
 }
 
@@ -262,7 +284,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	disablePlugins()
 	shell.SetAuthConfig(authConfig)
 	if dispatcher != nil {
-		startSandboxWorkers(ctx, dispatcher)
+		startSandboxWorkers(ctx, dispatcher, orgs.TakeOverJob)
 	}
 	captain, err := captaindb.Use(db)
 	if err != nil {
@@ -341,15 +363,26 @@ func hostedGitHubAccount(opts DashboardOptions, db *gorm.DB) (*github.App, hoste
 	return app, account, nil
 }
 
-func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher) {
+// startSandboxWorkers readies the sandbox for serve to take requests: the jobs the serve before
+// left running are taken over through takeOver, when set, and the other runs it left are failed.
+func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher, takeOver func(context.Context, sandbox.DetachedJob) error) {
 	// A run left waiting for room when serve stopped lost its caller with it.
 	if failed, err := dispatcher.FailQueuedRuns(ctx); err != nil {
 		logger.Warnf("%v", err)
 	} else if failed > 0 {
 		logger.Infof("failed %d sandbox runs left waiting for room when serve stopped", failed)
 	}
-	// A run serve was following when it stopped can't report how it ended; it is failed before
-	// serve takes a request that could start another, and its environment deleted meanwhile.
+	// A job the serve before left running is taken over where it runs; they are read before serve
+	// takes a request that could start another.
+	if takeOver != nil {
+		jobs, err := sandbox.DetachedJobs(ctx, dispatcher.DB)
+		if err != nil {
+			logger.Warnf("%v", err)
+		}
+		go takeOverJobs(ctx, jobs, takeOver)
+	}
+	// Another run serve was following when it stopped can't report how it ended; it is failed
+	// before serve takes a request that could start another, and its environment deleted meanwhile.
 	failed, environments, err := dispatcher.FailInterruptedRuns(ctx)
 	if err != nil {
 		logger.Warnf("%v", err)

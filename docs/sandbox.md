@@ -155,8 +155,13 @@ created from the runner image. The environment is deleted once the job exits or 
   a call, and the tool doesn't run again; a call the detach cut short runs again. A run whose
   serve stopped without detaching, as when its pod crashed, is taken over once that serve has
   stopped reporting for 90 seconds; one that can't be taken over is reclaimed then, failed with
-  the reason, and its environment deleted. Test and lint runs serve was following fail at
-  serve's start.
+  the reason, and its environment deleted. Test, lint and push-check jobs are let go of the same
+  way, and the serve that starts takes each over once, at its start, for what is left of its
+  timeout; its log is read again from its start, posting its results again is answered as the
+  first post was, and its GitHub checks are completed once it ends, the Gavel / Verify of several
+  cells once the last of them ends. A job that can't be taken over or that ran out of its time
+  fails then, and one that never said where it runs fails at serve's start; so does a job in a
+  sticky sandbox, whose lease only the serve that took it knew.
 - **Sticky sandboxes.** An organization admin creates a sticky sandbox, by name, on the Sandboxes
   page of its settings (`POST /api/sticky-sandboxes`): an environment, `gavel-sandbox-<id>`, created from
   the organization's template and kept running, outside the `gavel-run-` sweep. A member starting
