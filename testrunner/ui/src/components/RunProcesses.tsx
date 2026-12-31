@@ -1,7 +1,6 @@
-import { useMemo } from 'react';
-import { GoProfileView, ProcessTraceDetail, ProcessTraceTree, armedFacets } from '@flanksource/clicky-ui/data';
-import { Button, Section, SplitPane } from '@flanksource/clicky-ui/components';
-import { UiBeaker, UiLoader, UiRefresh } from '@flanksource/clicky-ui/icons';
+import { ProcessTracePanel } from '@flanksource/clicky-ui/data';
+import { Button } from '@flanksource/clicky-ui/components';
+import { UiBeaker } from '@flanksource/clicky-ui/icons';
 import type { ProcessTraceState } from '../hooks/use-process-trace';
 import type { ProcessStepLink } from '../utils';
 import { Field } from './Field';
@@ -19,107 +18,51 @@ export interface RunProcessesProps {
   /** The fixture step that started each pid, linked from the process that has one. */
   stepLinks?: Map<number, ProcessStepLink>;
   onOpenStep?: (link: ProcessStepLink) => void;
+  /** Why the run has no process details, shown in place of the view. */
+  unavailable?: string;
   className?: string;
 }
 
-/**
- * The Processes view: the run's process tree beside the selected process's
- * detail (command, lifetime, usage, stack dumps with their collect buttons,
- * environment and the facet tabs the samples carry) and, when the run ingested
- * Go profiles for it, its profiles. Collect and refresh need the run's live
- * capture (`trace.canCollect`): a stored run shows what was recorded and offers
- * neither.
- */
-export function RunProcesses({
-  trace,
-  selectedKey,
-  onSelect,
-  hideExited,
-  onHideExitedChange,
-  expandAll,
-  onExpandAllChange,
-  stepLinks,
-  onOpenStep,
-  className,
-}: RunProcessesProps) {
-  const selected = useMemo(() => trace.nodes.find(node => node.key === selectedKey) ?? null, [trace.nodes, selectedKey]);
-  const stepLink = selected ? stepLinks?.get(selected.pid) : undefined;
-  const canRefresh = trace.canCollect && armedFacets(trace.samples).length > 0;
-  const hasProfiles = !!selected && trace.goprof.some(record => record.key === selected.key);
-
+function StepLink({ link, onOpen }: { link: ProcessStepLink; onOpen: (link: ProcessStepLink) => void }) {
   return (
-    <SplitPane
-      className={className ?? 'h-full min-h-0'}
-      defaultSplit={45}
-      minLeft={25}
-      minRight={30}
-      leftClass="border-r-2 border-border bg-muted/30"
-      left={(
-        <ProcessTraceTree
-          className="h-full"
-          nodes={trace.nodes}
-          samples={trace.samples}
-          selectedKey={selectedKey}
-          onSelect={onSelect}
-          expandAll={expandAll}
-          onExpandAllChange={onExpandAllChange}
-          hideExited={hideExited}
-          onHideExitedChange={onHideExitedChange}
-          loading={trace.loading}
-          {...(trace.error ? { error: trace.error } : {})}
-        />
-      )}
-      right={(
-        <div className="flex h-full min-h-0 flex-col">
-          {selected && canRefresh && (
-            <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border px-density-4 py-density-1">
-              {trace.refreshError && <span className="min-w-0 truncate text-xs text-red-700 dark:text-red-400" role="alert" title={trace.refreshError}>{trace.refreshError}</span>}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={trace.refreshing}
-                title="Read the open files, sockets, ports and connections of this process in full on the next sample"
-                onClick={() => void trace.refreshFacets(selected.key)}
-              >
-                {trace.refreshing ? <UiLoader className="mr-1 animate-spin" /> : <UiRefresh className="mr-1" />}
-                Refresh facets
-              </Button>
-            </div>
-          )}
-          <ProcessTraceDetail
-            className="min-h-0 flex-1"
-            node={selected}
-            samples={trace.samples}
-            stacks={trace.stacks}
-            {...(trace.canCollect ? { onCollectStack: trace.collectStack } : {})}
-            collecting={trace.collecting}
-            {...(trace.collectError ? { collectError: trace.collectError } : {})}
-            {...(stepLink && onOpenStep ? {
-              links: (
-                <Field title="Step">
-                  <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => onOpenStep(stepLink)}>
-                    <UiBeaker className="mr-1" />
-                    {stepLink.name}
-                  </Button>
-                </Field>
-              ),
-            } : {})}
-          />
-          {selected && hasProfiles && (
-            <div className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border px-density-4 py-density-2" data-go-profiles="">
-              <Section title="Go profiles" defaultOpen>
-                <GoProfileView records={trace.goprof} processKey={selected.key} />
-                {trace.goprofExportUrl && (
-                  <a className="mt-2 inline-block text-xs text-primary hover:underline" href={trace.goprofExportUrl} download>
-                    Download pprof
-                  </a>
-                )}
-              </Section>
-            </div>
-          )}
-        </div>
-      )}
+    <Field title="Step">
+      <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => onOpen(link)}>
+        <UiBeaker className="mr-1" />
+        {link.name}
+      </Button>
+    </Field>
+  );
+}
+
+/**
+ * The Processes view of a run: clicky-ui's `ProcessTracePanel` over gavel's
+ * capture, with a link to the fixture step that started a process. Collect and
+ * refresh need the run's live capture (`trace.canCollect`): a stored run shows
+ * what was recorded and offers neither.
+ */
+export function RunProcesses({ trace, stepLinks, onOpenStep, unavailable, className, ...view }: RunProcessesProps) {
+  const renderLinks = stepLinks && onOpenStep && ((node: { pid: number }) => {
+    const link = stepLinks.get(node.pid);
+    return link ? <StepLink link={link} onOpen={onOpenStep} /> : null;
+  });
+  return (
+    <ProcessTracePanel
+      {...view}
+      {...(className ? { className } : {})}
+      nodes={trace.nodes}
+      samples={trace.samples}
+      stacks={trace.stacks}
+      goprof={trace.goprof}
+      {...(trace.goprofExportUrl ? { goprofExportUrl: trace.goprofExportUrl } : {})}
+      loading={trace.loading}
+      {...(trace.error ? { error: trace.error } : {})}
+      {...(unavailable ? { unavailable } : {})}
+      {...(trace.canCollect ? { onCollectStack: trace.collectStack, onRefreshFacets: trace.refreshFacets } : {})}
+      collecting={trace.collecting}
+      {...(trace.collectError ? { collectError: trace.collectError } : {})}
+      refreshing={trace.refreshing}
+      {...(trace.refreshError ? { refreshError: trace.refreshError } : {})}
+      {...(renderLinks ? { renderLinks } : {})}
     />
   );
 }

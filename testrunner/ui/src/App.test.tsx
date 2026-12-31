@@ -93,6 +93,31 @@ describe('App', () => {
     expect(await screen.findByText('Ok')).toBeTruthy();
   });
 
+  it('says why a runner has no process details, in place of the processes view', async () => {
+    const process = { tree: { kind: 'process_tree', stream: 't' }, samples: { kind: 'process_samples', stream: 's' }, stacks: { kind: 'stacks', stream: 'k' } };
+    const snap = snapshot();
+    serve({
+      ...snap,
+      status: {
+        ...snap.status,
+        traces: {
+          runs: { 'run-1': { mount: '/query/run-1' }, 'remote-b': { unavailable: 'The builder can no longer be reached' } },
+          process_run: 'run-1',
+          process,
+          process_sources: [{ run: 'run-1', label: 'Local', process }, { run: 'remote-b', label: 'builder', process }],
+        },
+      },
+    }, {
+      'GET /query/run-1/api/v1/traces/process_tree/export?format=ndjson&stream=t': () => new Response(''),
+      'GET /query/run-1/api/v1/traces/process_samples/seq?stream=s': () => new Response('{"seq":0}'),
+    });
+    open('/processes?source=remote-b');
+
+    expect(await screen.findByText('No process details')).toBeTruthy();
+    expect(screen.getByText('The builder can no longer be reached')).toBeTruthy();
+    expect(screen.queryByRole('tree')).toBeNull();
+  });
+
   it('reads a deferred step detail only once its step is selected', async () => {
     const step: Test = {
       name: 'lint', framework: 'fixture', passed: true,
