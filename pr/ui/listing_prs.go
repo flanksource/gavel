@@ -52,17 +52,7 @@ func (r PRRow) active() bool {
 }
 
 func prSourceMiddleware() []collection.SourceMiddleware {
-	return []collection.SourceMiddleware{limit.Backoff(limit.DefaultBackoff), deferRateLimitedRefresh}
-}
-
-func deferRateLimitedRefresh(ctx context.Context, call collection.SourceCall, next func(context.Context) error) error {
-	err := next(ctx)
-	if call.Reason == collection.LoadScheduled {
-		if wait := time.Until(github.RetryAt(err)); wait > 0 {
-			return &collection.RefreshDeferred{After: wait}
-		}
-	}
-	return err
+	return []collection.SourceMiddleware{limit.Backoff(limit.DefaultBackoff)}
 }
 
 // openPRListing opens the "prs" listing: every organization's pull requests as
@@ -133,7 +123,7 @@ func loadPRSummary(ctx context.Context, l *Listings, org uuid.UUID, id string) (
 		return PRRow{}, err
 	}
 	activities, limit, err := github.FetchPRActivities(opts, []github.PRListItem{row.PRListItem})
-	s.noteRateLimits(opts, limit)
+	defer s.NoteRateLimits(opts, limit)
 	if errors.Is(err, github.ErrPRUnavailable) {
 		return PRRow{}, collection.ErrNotFound
 	}
@@ -153,7 +143,6 @@ func loadPRSummary(ctx context.Context, l *Listings, org uuid.UUID, id string) (
 	if err := s.detailSyncer.refreshSummary(opts, &row, detail, activity); err != nil {
 		return PRRow{}, err
 	}
-	row.RefreshError, row.RetryAt = "", time.Time{}
 	return row, nil
 }
 

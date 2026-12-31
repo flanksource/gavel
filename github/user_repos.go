@@ -19,7 +19,7 @@ type RepoGroup struct {
 }
 
 func (group RepoGroup) Options() Options {
-	return Options{TokenSource: group.Token, installationID: group.Installation}
+	return Options{TokenSource: group.Token, installationID: group.Installation, RepoGroupName: group.Name}
 }
 
 var userReposHTTP = &http.Client{Timeout: 20 * time.Second, Transport: limited}

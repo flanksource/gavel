@@ -13,6 +13,7 @@ import (
 
 	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/gavel/github/resource"
+	"github.com/flanksource/gavel/pr/model"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -120,6 +121,22 @@ var _ = Describe("GitHub rate limits", func() {
 		Expect(RetryAt(err)).To(BeTemporally("==", reset))
 	})
 
+	It("uses the observed secondary cooldown when primary quota remains", func() {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-RateLimit-Limit", "5000")
+			w.Header().Set("X-RateLimit-Remaining", "4000")
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		DeferCleanup(api.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
+		_, _, first := readGraphQL(loading(opts.Context), opts.Token, graphqlEndpoint(), "search", "{ viewer { login } }", nil)
+		_, _, blocked := readGraphQL(loading(opts.Context), opts.Token, graphqlEndpoint(), "search", "{ viewer { login } }", nil)
+		Expect(RetryAt(first)).To(BeTemporally(">", time.Now()))
+		Expect(RetryAt(first)).To(BeTemporally("<", reset))
+		Expect(RetryAt(first)).To(BeTemporally("==", RetryAt(blocked)))
+	})
+
 	It("shares an installation budget across rotating tokens", func() {
 		opts.installationID = 42
 		opts.TokenSource = func() (string, error) { return "first", nil }
@@ -161,7 +178,9 @@ var _ = Describe("GitHub rate limits", func() {
 		scheduled := opts
 		scheduled.Context = limit.WithPriority(opts.Context, limit.Scheduled)
 		for range 3 {
-			_, err := FetchRunJobs(scheduled, 101, RunLogOptions{})
+			_, err := FetchRunJobs(scheduled, 101, RunLogOptions{Checks: model.StatusChecks{
+				{Status: "IN_PROGRESS", DetailsURL: "https://github.com/acme/widgets/actions/runs/101"},
+			}})
 			Expect(err).NotTo(HaveOccurred())
 		}
 		Expect(count("/runs/101")).To(Equal(1))

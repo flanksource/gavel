@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"github.com/flanksource/clicky/cache/collection"
@@ -17,19 +19,50 @@ var _ = Describe("Displayed GitHub rate limits", func() {
 	graphql := github.RateLimit{Class: "graphql", Limit: 5000, Remaining: 4900, Used: 100, Reset: reset}
 	runs := github.RateLimit{Class: "actions/runs/*", Resource: "core", Limit: 5000, Used: 5000, Reset: reset, BlockedUntil: reset}
 
-	It("defers the scheduled batch but keeps foreground refusals typed", func(ctx SpecContext) {
+	It("keeps foreground refusals typed through source backoff", func(ctx SpecContext) {
 		block := &limit.ErrBlocked{Until: time.Now().Add(time.Minute)}
 		read := func(context.Context) error { return block }
-		scheduled := collection.SourceCall{Reason: collection.LoadScheduled}
-		Expect(deferRateLimitedRefresh(ctx, scheduled, read)).To(BeAssignableToTypeOf(&collection.RefreshDeferred{}))
-		Expect(deferRateLimitedRefresh(ctx, collection.SourceCall{Reason: collection.LoadRefresh}, read)).To(BeIdenticalTo(block))
+		Expect(prSourceMiddleware()[0](ctx, collection.SourceCall{Reason: collection.LoadRefresh}, read)).To(BeIdenticalTo(block))
 	})
 
 	It("keeps blocked connection groups visible after another hosted search succeeds", func() {
 		s := &Server{hosted: true}
-		s.NoteSearchRateLimits("first", github.Options{}, &runs)
-		s.NoteSearchRateLimits("second", github.Options{}, &graphql)
+		s.NoteRateLimits(github.RepoGroup{Name: "first"}.Options(), &runs)
+		s.NoteRateLimits(github.RepoGroup{Name: "second"}.Options(), &graphql)
 		Expect(s.tightestRateLimitLocked()).To(Equal(&runs))
+	})
+
+	It("keeps each hosted detail refresh under its search account", func() {
+		s := &Server{hosted: true}
+		first := github.RepoGroup{Name: "first", Token: func() (string, error) { return "one", nil }}.Options()
+		second := github.RepoGroup{Name: "second", Token: func() (string, error) { return "two", nil }}.Options()
+		s.NoteRateLimits(first, &runs)
+		s.NoteRateLimits(second, &graphql)
+		Expect(s.tightestRateLimitLocked()).To(Equal(&runs))
+		s.NoteRateLimits(first, &graphql)
+		Expect(s.tightestRateLimitLocked()).To(Equal(&graphql))
+	})
+
+	It("passes an absolute batch refusal to each scheduled row", func(ctx SpecContext) {
+		until := time.Unix(reset, 0)
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", until.UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		DeferCleanup(api.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
+		ds := NewDetailSyncer(&Server{}, nil, github.Options{Token: "example"})
+		items := []github.PRListItem{{Repo: "acme/widgets", Number: 1}, {Repo: "acme/widgets", Number: 2}}
+		deadlines := make([]time.Time, len(items))
+		kept, err := ds.readActivities(limit.WithPriority(ctx, limit.Scheduled), items, func(i int, _ github.Options, activity *github.PRActivity) bool {
+			deadlines[i] = github.RetryAt(activity.Error)
+			return true
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(kept).To(Equal([]bool{true, true}))
+		for _, deadline := range deadlines {
+			Expect(deadline).To(BeTemporally("==", until))
+		}
 	})
 
 	It("shows the blocked budget over a healthy one, and degrades the status", func() {
@@ -54,9 +87,9 @@ var _ = Describe("Displayed GitHub rate limits", func() {
 
 	It("keeps what a response reported when nothing is known of the account", func() {
 		s := &Server{hosted: true}
-		s.noteRateLimits(github.Options{}, &graphql)
+		s.NoteRateLimits(github.Options{}, &graphql)
 		Expect(s.tightestRateLimitLocked()).To(Equal(&graphql))
-		s.noteRateLimits(github.Options{}, nil)
+		s.NoteRateLimits(github.Options{}, nil)
 		Expect(s.tightestRateLimitLocked()).To(Equal(&graphql))
 	})
 

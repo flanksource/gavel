@@ -171,7 +171,7 @@ func (s *Server) refreshMissingPRs(ctx context.Context, links []native.PendingPR
 				return
 			}
 			activities, rate, err := github.FetchPRActivities(opts, batch)
-			s.noteRateLimits(opts, rate)
+			s.NoteRateLimits(opts, rate)
 			if err != nil {
 				logger.Warnf("refresh linked PRs in %s: %v", name, err)
 				continue

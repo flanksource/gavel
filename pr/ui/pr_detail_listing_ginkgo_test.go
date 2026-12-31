@@ -300,16 +300,35 @@ var _ = Describe("PR detail refresh policy", func() {
 		Expect(response.Body.String()).NotTo(ContainSubstring("Privileged"))
 	})
 
-	It("keeps the first workflow refusal on both the partial detail and summary", func(ctx SpecContext) {
+	DescribeTable("keeps the first workflow refusal on both the partial detail and summary", func(ctx SpecContext, cached bool) {
 		reset := time.Now().Add(time.Hour).Truncate(time.Second)
-		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Retry-After", reset.UTC().Format(http.TimeFormat))
+		var refuse atomic.Bool
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !refuse.Load() {
+				if r.URL.Path == "/repos/acme/widgets/actions/runs/91" {
+					fmt.Fprint(w, `{"id":91,"status":"in_progress"}`)
+				} else {
+					fmt.Fprint(w, `{"total_count":1,"jobs":[{"id":7,"run_id":91,"status":"in_progress"}]}`)
+				}
+				return
+			}
+			if cached {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("X-RateLimit-Reset", fmt.Sprint(reset.Unix()))
+			} else {
+				w.Header().Set("Retry-After", reset.UTC().Format(http.TimeFormat))
+			}
 			w.WriteHeader(http.StatusTooManyRequests)
 		}))
 		DeferCleanup(api.Close)
 		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
 		GinkgoT().Setenv("GAVEL_DB", "off")
 		opts := github.Options{Repo: "acme/widgets", Context: ctx, Token: "test"}
+		if cached {
+			_, err := github.FetchRunJobs(opts, 91, github.RunLogOptions{})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		refuse.Store(true)
 		pr := &model.PRInfo{State: "MERGED", HeadRefOID: "head", StatusCheckRollup: model.StatusChecks{
 			{Status: "IN_PROGRESS", DetailsURL: "https://github.com/acme/widgets/actions/runs/91/job/7"},
 		}}
@@ -321,10 +340,17 @@ var _ = Describe("PR detail refresh policy", func() {
 		}
 		syncer := NewDetailSyncer(&Server{}, nil, opts)
 		Expect(syncer.refreshSummary(opts, &row, snapshot, &github.PRActivity{PR: pr})).To(Succeed())
-		Expect(saved.Detail.RunsError).To(ContainSubstring("rate limit"))
+		if cached {
+			Expect(row.RetryAt).To(BeTemporally("==", reset))
+			Expect(saved.Detail.RunsError).To(BeEmpty())
+			Expect(saved.Detail.Runs[91].Stale).To(ContainSubstring("rate limit"))
+			Expect(refreshSummaryRuns(opts, &row, pr, false)).To(Succeed())
+		} else {
+			Expect(saved.Detail.RunsError).To(ContainSubstring("rate limit"))
+		}
 		Expect(saved.RetryAt).To(BeTemporally("==", reset))
 		Expect(row.RetryAt).To(BeTemporally("==", reset))
-	})
+	}, Entry("without a cached run", false), Entry("with a stale run", true))
 
 	It("retries full discovery after the initial discovery fails", func() {
 		server := &Server{githubCache: &ghcache.Store{}, knownBots: map[string]struct{}{}}

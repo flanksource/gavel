@@ -9,12 +9,8 @@ import (
 	"github.com/flanksource/gavel/github"
 )
 
-func (s *Server) noteRateLimits(opts github.Options, seen *github.RateLimit) {
-	s.NoteSearchRateLimits("", opts, seen)
-}
-
-// NoteSearchRateLimits records a group's budget even when the transport refused the search.
-func (s *Server) NoteSearchRateLimits(group string, opts github.Options, seen *github.RateLimit) {
+// NoteRateLimits records an account's budgets even if the transport refused the request.
+func (s *Server) NoteRateLimits(opts github.Options, seen *github.RateLimit) {
 	var limits []github.RateLimit
 	if !s.hosted || opts.TokenSource != nil || opts.Token != "" {
 		var err error
@@ -33,7 +29,7 @@ func (s *Server) NoteSearchRateLimits(group string, opts github.Options, seen *g
 	if s.rateLimits == nil {
 		s.rateLimits = map[string][]github.RateLimit{}
 	}
-	key := "connection:" + group
+	key := "connection:" + opts.RepoGroupName
 	if id := opts.InstallationID(); id > 0 {
 		key = "installation:" + strconv.FormatInt(id, 10)
 	}
