@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/api"
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/linters"
@@ -45,6 +46,9 @@ type SnapshotMetadata struct {
 	// when the run was not watched.
 	ProcessTrace *traces.ProcessRefs `json:"process_trace,omitempty"`
 	RemoteRuns   []RemoteRunRef      `json:"remote_runs,omitempty"`
+	// AI is what the run's calls to models used in all so far, by model, those of its remote work and its reruns included.
+	// Empty when it called none.
+	AI []client.AIUsage `json:"ai,omitempty"`
 	// BuilderJobs are the jobs the run started on gavel-proxy builders.
 	BuilderJobs []BuilderJob `json:"builder_jobs,omitempty"`
 	// Routes are the shards remote.router placed, on this machine and on runners.

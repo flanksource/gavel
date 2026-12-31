@@ -68,7 +68,7 @@ func confirmRunnerWrite(ctx context.Context, c runnerConfig, r verify.RemoteRunn
 	if err := r.Validate(); err != nil {
 		return fmt.Errorf("remote runner %s: %w", c.name, err)
 	}
-	preview, err := verify.RunnerYAML(c.name, r)
+	preview, err := verify.RunnerYAML(c.name, r.Masked())
 	if err != nil {
 		return err
 	}

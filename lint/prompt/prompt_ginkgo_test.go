@@ -15,6 +15,8 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 	captaincli "github.com/flanksource/captain/pkg/cli"
+	"github.com/flanksource/gavel/ai/aiuse"
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/linters"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -288,9 +290,9 @@ var _ = Describe("runReviews", func() {
 		Expect(results).To(HaveExactElements(SatisfyAll(HaveField("Success", false), HaveField("Error", context.Canceled.Error()))))
 	})
 
-	It("forwards rejected response events and keeps the terminal schema failure", func() {
+	It("forwards rejected response events, counts what they cost and keeps the terminal schema failure", func() {
 		rejected := api.Event{Kind: api.EventText, Text: "# Findings\n\n- Define a baseline.", Rejected: true}
-		failure := api.Event{Kind: api.EventError, Error: "schema validation failed: expected JSON"}
+		failure := api.Event{Kind: api.EventError, Error: "schema validation failed: expected JSON", Model: "a", Usage: &api.Usage{InputTokens: 7}}
 		var observed []api.Event
 		launch := launchPrompt
 		launchPrompt = func(ctx context.Context, inv captaincli.PromptInvocation) (captaincli.PromptRunResult, error) {
@@ -301,10 +303,12 @@ var _ = Describe("runReviews", func() {
 		awaitPromptRun = func(context.Context, string) (captaincli.PromptRunSummary, error) {
 			return captaincli.PromptRunSummary{Text: rejected.Text, Error: failure.Error}, errors.New(failure.Error)
 		}
-		results := runReviews(context.Background(), reviewsInput{Reviews: reviewsFor("a.go"), WorkDir: "/w",
+		meter := &aiuse.Meter{}
+		results := runReviews(aiuse.With(context.Background(), meter), reviewsInput{Reviews: reviewsFor("a.go"), WorkDir: "/w",
 			OnEvent: func(_ int, event api.Event) { observed = append(observed, event) },
 		})
 		Expect(observed).To(Equal([]api.Event{rejected, failure}))
+		Expect(meter.Usage()).To(Equal([]client.AIUsage{{Model: "a", InputTokens: 7}}))
 		Expect(results).To(HaveExactElements(And(HaveField("Success", false), HaveField("Error", failure.Error))))
 	})
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/github/checks"
 	"github.com/flanksource/gavel/lint"
@@ -28,7 +29,7 @@ type testCommandRun struct {
 	stop        context.Context
 	trace       *runTrace
 	offload     *remoteOffload
-	resultPipe  *os.File
+	resultPipe  *resultPipe
 	detach      bool
 	succeeded   bool
 	performance *fixtures.BenchmarkPerformance
@@ -54,9 +55,10 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	if err := pushRunDirs(&opts.Dirs, opts.UIListenerFD, opts.ResultFD); err != nil {
 		return nil, err
 	}
-	resultPipe, pipeErr := openResultFD(opts.ResultFD)
-	if pipeErr != nil {
-		return nil, pipeErr
+	meter := &aiuse.Meter{}
+	results, err := openResultPipe(opts.ResultFD, opts.UsageFD, meter)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateUIRTestFlags(opts); err != nil {
 		return nil, err
@@ -75,7 +77,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		},
 	})
 	defer cancelRun()
-	opts.Context = runCtx
+	opts.Context = aiuse.With(runCtx, meter)
 
 	installTimeoutDiagnosticsHook(diagnostics)
 
@@ -86,7 +88,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	if err := resolveTestRunSelection(&opts); err != nil {
 		return nil, err
 	}
-	run := testCommandRun{opts: opts, started: time.Now().UTC(), stop: stop, resultPipe: resultPipe, detach: detach}
+	run := testCommandRun{opts: opts, started: time.Now().UTC(), stop: stop, resultPipe: results, detach: detach}
 	gitInfo := snapshots.GitInfo(opts.WorkDir)
 	if err := run.startTrace(diagnostics); err != nil {
 		return nil, err
@@ -151,6 +153,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			return nil, err
 		}
 		defer func() { runErr = errors.Join(runErr, uiServer.ClosePageRuntime()) }()
+		uiServer.CountAIUse(meter)
 	}
 	run.attachUpdates(tee)
 	if len(opts.FixtureEditRoots) > 0 {
@@ -320,6 +323,7 @@ func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (
 		tee.Options = rerunOpts
 		if opts.UI {
 			uiServer.BeginRun("rerun")
+			uiServer.CountAIUse(aiuse.From(opts.Context))
 			tee.Downstream, _ = testUIRerunUpdates()
 		}
 		return attachRecorderTee(tee)

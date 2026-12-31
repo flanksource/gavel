@@ -11,6 +11,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/github/checks"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
@@ -127,7 +128,8 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	if err := pushRunDirs(&opts.Dirs, opts.UIListenerFD, opts.ResultFD); err != nil {
 		return nil, err
 	}
-	resultPipe, err := openResultFD(opts.ResultFD)
+	meter := &aiuse.Meter{}
+	results, err := openResultPipe(opts.ResultFD, opts.UsageFD, meter)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +153,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	defer stopSignals()
 	runCtx, cancelRun := newStopContext(stop, 0)
 	defer cancelRun()
-	opts.Context = runCtx
+	opts.Context = aiuse.With(runCtx, meter)
 	opts.Selection = opts.ChangeSelection()
 
 	if opts.DryRun {
@@ -173,7 +175,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 			runErr = errors.Join(runErr, check.Finish(stop, nil, runErr))
 		}
 	}()
-	return executeLintCommand(lintResultOptions{Check: check, Options: opts, Started: runStarted, ResultPipe: resultPipe, Stop: stop}, cancelRun)
+	return executeLintCommand(lintResultOptions{Check: check, Options: opts, Started: runStarted, ResultPipe: results, Stop: stop}, cancelRun)
 }
 
 // dryRunLint prints what would run and, with a router, where. --failed is not
@@ -374,12 +376,14 @@ func startLintUI(opts lintUIOptions) (*testui.Server, error) {
 	}
 	srv.SetStopFunc(standaloneUIStop(opts.Cancel))
 	srv.BeginRun("lint")
+	srv.CountAIUse(aiuse.From(opts.Context))
 	srv.SetRerunFunc(func(req testui.RerunRequest, output *testui.RerunOutputBuffer) error {
 		clicky.ClearGlobalTasks()
 		rerunCtx, cancelRerun := newStopContext(opts.Context, 0)
 		defer cancelRerun()
 		srv.SetStopFunc(standaloneUIStop(cancelRerun))
 		srv.BeginRun("lint")
+		rerunCtx = countRerun(rerunCtx, srv)
 		srv.SetLintResults(nil)
 		srv.SetLintFix(nil)
 		results, err := opts.Rerun(rerunCtx, req, output)
@@ -393,6 +397,7 @@ func startLintUI(opts lintUIOptions) (*testui.Server, error) {
 			srv.SetStopFunc(standaloneUIStop(cancelFix))
 			current := srv.Snapshot().Lint
 			srv.BeginRun("lint")
+			fixCtx = countRerun(fixCtx, srv)
 			results, record, err := opts.Fix(fixCtx, req, output, current)
 			if err != nil {
 				srv.SetLintResults(current)
@@ -403,6 +408,14 @@ func startLintUI(opts lintUIOptions) (*testui.Server, error) {
 		})
 	}
 	return srv, nil
+}
+
+// countRerun counts the AI use of a run that the page started by itself: it is
+// saved as a run of its own, and what ran before it is not its use.
+func countRerun(ctx context.Context, srv *testui.Server) context.Context {
+	meter := &aiuse.Meter{}
+	srv.CountAIUse(meter)
+	return aiuse.With(ctx, meter)
 }
 
 // finishLintUIRun publishes a UI-started lint run's results and saves it as a
@@ -441,7 +454,7 @@ type lintResultOptions struct {
 	Files      []string
 	Results    []*linters.LinterResult
 	Started    time.Time
-	ResultPipe *os.File
+	ResultPipe *resultPipe
 	// Stop is the run's stop context (notifyStopSignals): the UI is held until it ends.
 	Stop context.Context
 	// Trace is the run's trace store and process capture, nil without --ui.
@@ -512,6 +525,7 @@ func lintSnapshot(run lintResultOptions) *testui.Snapshot {
 		snap.Metadata.RunID, snap.Metadata.StateRoot, snap.Metadata.ProcessTrace = run.Trace.runID(), opts.Dirs.StateRoot, run.Trace.processRefs()
 	}
 	snap.Metadata.Runner = os.Getenv(remote.PushRunRunnerEnv)
+	snap.Metadata.AI = aiuse.From(opts.Context).Usage()
 	run.Offload.attachRemoteRuns(snap)
 	return snap
 }

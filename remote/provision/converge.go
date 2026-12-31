@@ -255,12 +255,15 @@ func (s *session) configStep(name string, runner *verify.RemoteRunner) step {
 		if runner.SSH.API != "" {
 			builder += ", api: " + runner.SSH.API
 		}
+		if runner.SSH.Dashboard != "" {
+			builder += ", dashboard: " + verify.MaskDashboard(runner.SSH.Dashboard)
+		}
 		return res.changed(fmt.Sprintf("set remote.runners.%s = {url: %s, identity: %s, knownHosts: %s%s}", name, runner.SSH.URL, identity, runner.SSH.KnownHosts, builder))
 	}}
 }
 
-// keepSSHSettings carries over what provisioning does not set. Whether a gavel-proxy builder is there, and its
-// API, only hold for the address they were saved with.
+// keepSSHSettings carries over what provisioning does not set. Whether a gavel-proxy builder is there, its API
+// and dashboard only hold for the address they were saved with.
 func keepSSHSettings(runner *verify.RemoteRunner, got verify.RemoteRunner) {
 	if runner.SSH == nil || got.SSH == nil {
 		return
@@ -270,6 +273,7 @@ func keepSSHSettings(runner *verify.RemoteRunner, got verify.RemoteRunner) {
 	if sameAddress(ssh.URL, got.SSH.URL) {
 		ssh.Proxy = ssh.Proxy || got.SSH.Proxy
 		ssh.API = cmp.Or(ssh.API, got.SSH.API)
+		ssh.Dashboard = cmp.Or(ssh.Dashboard, got.SSH.Dashboard)
 	}
 	runner.SSH = &ssh
 }

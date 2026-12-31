@@ -21,6 +21,13 @@ type encodedPayload struct {
 	running  bool
 }
 
+// pageSnapshot is what the page of a run gets, and nobody else.
+type pageSnapshot struct {
+	Snapshot
+	// RemoteTraces is where a runner's dashboard shows what a RemoteWork, by its ID, does.
+	RemoteTraces map[string]string `json:"remote_traces,omitempty"`
+}
+
 func (s *Server) encodedSnapshot(mode detailsMode) (string, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -47,7 +54,11 @@ func (s *Server) encodedSnapshot(mode detailsMode) (string, bool, error) {
 		}
 		details = splitter.splits
 	}
-	payload, err := json.Marshal(snapshot)
+	page := pageSnapshot{Snapshot: snapshot}
+	if !s.readOnly {
+		page.RemoteTraces = s.remoteTraces
+	}
+	payload, err := json.Marshal(page)
 	if err != nil {
 		return "", false, err
 	}

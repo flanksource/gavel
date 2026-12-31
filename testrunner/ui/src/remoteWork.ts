@@ -1,5 +1,6 @@
 // What a run's runners do, read from a snapshot's remote_work and routes.
-import type { RemoteQueue, RemoteWork, RemoteWorkState, Route, Snapshot, SnapshotStatus, Test } from './types';
+import type { AIUsage, JobUsage, RemoteQueue, RemoteWork, RemoteWorkState, Route, Snapshot, SnapshotStatus, Test } from './types';
+import { sumAI, sumUsage } from './usage';
 
 /** The states of remote work, and those only a runner's routes can end in. */
 export type RunnerState = RemoteWorkState | 'replaced' | 'unused' | 'cancelled';
@@ -8,6 +9,7 @@ export type RunnerState = RemoteWorkState | 'replaced' | 'unused' | 'cancelled';
 export interface RunPlacement {
   status: Pick<SnapshotStatus, 'remote_work'>;
   metadata?: { routes?: Route[]; started?: string };
+  remote_traces?: Record<string, string>;
 }
 
 export interface RouteView {
@@ -32,6 +34,12 @@ export interface RunnerLine {
   routes: RouteView[];
   /** The work that no route describes: a whole job. */
   work: RemoteWork[];
+  /** What its jobs use together: those that run, or all of them once none does. */
+  usage?: JobUsage;
+  /** What all its work used of models. */
+  ai: AIUsage[];
+  /** Where the builder's dashboard shows each work, by the work's id. */
+  traces: Record<string, string>;
 }
 
 type LineState = Pick<RunnerLine, 'state' | 'message' | 'since' | 'queue' | 'duration'>;
@@ -148,15 +156,23 @@ function finished(work: RemoteWork[], routes: Route[], runStarted: string | unde
   return { state, message: sentence ?? FINISHED_MESSAGES[state], ...(duration === undefined ? {} : { duration }) };
 }
 
-function runnerLine(runner: string, work: RemoteWork[], routes: Route[], runStarted: string | undefined): RunnerLine {
+function runnerLine(runner: string, work: RemoteWork[], routes: Route[], snapshot: RunPlacement): RunnerLine {
   const name = runner === 'local' ? 'This machine' : runner;
+  const usage = sumUsage((work.some(isActive) ? work.filter(isActive) : work).map(w => w.usage));
+  const traces = work.flatMap(w => {
+    const url = snapshot.remote_traces?.[w.id];
+    return url ? [[w.id, url] as const] : [];
+  });
   return {
     runner,
     name,
     routes: routes.map(route => routeView(route, work.find(w => w.route === route.id))),
     // Beside routes, a finished connection says nothing they do not.
     work: work.filter(w => !routes.some(r => r.id === w.route) && (routes.length === 0 || isActive(w) || w.state === 'failed')),
-    ...(activeState(runner, work, routes) ?? finished(work, routes, runStarted)),
+    ...(activeState(runner, work, routes) ?? finished(work, routes, snapshot.metadata?.started)),
+    ...(usage ? { usage } : {}),
+    ai: sumAI(work.map(w => w.ai)),
+    traces: Object.fromEntries(traces),
   };
 }
 
@@ -169,7 +185,7 @@ export function runnerLines(snapshot: RunPlacement): RunnerLine[] {
     runner,
     work.filter(w => w.runner === runner),
     routes.filter(r => r.target === runner),
-    snapshot.metadata?.started,
+    snapshot,
   ));
 }
 

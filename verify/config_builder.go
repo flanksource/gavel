@@ -10,6 +10,14 @@ import (
 func (s SSHRunner) UsesAPI() bool { return s.API != "" }
 
 func (s SSHRunner) validateBuilder() error {
+	if s.Dashboard != "" {
+		if !s.Proxy {
+			return errors.New("ssh.dashboard: only a gavel-proxy builder has a dashboard, set ssh.proxy: true too")
+		}
+		if err := ValidateDashboard(s.Dashboard); err != nil {
+			return fmt.Errorf("ssh.dashboard: %w", err)
+		}
+	}
 	if s.API == "" {
 		return nil
 	}

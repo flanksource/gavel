@@ -12,6 +12,7 @@ import (
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/cmd/gavel/fixtureargs"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
@@ -176,7 +177,7 @@ func localFixtureOptions(cmd *cobra.Command, wd string, args []string) (*fixture
 		TraceArchive:   archive,
 		ProcessRuntime: runtime,
 		Args:           runtimeArgs,
-		Context:        cmd.Context(),
+		Context:        aiuse.With(cmd.Context(), &aiuse.Meter{}),
 		Paths:          args,
 		Includes:       fixtureargs.AbsoluteIncludes(fixturesIncludes, cwd),
 		IncludesOrigin: "--" + fixtureargs.IncludeFlag,

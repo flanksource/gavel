@@ -12,6 +12,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/router"
@@ -329,10 +330,17 @@ func (r *offloadRouter) merged(runner string) *testui.Snapshot {
 		if merged == nil {
 			first := *snapshot
 			first.Tests, first.Lint = slices.Clone(first.Tests), slices.Clone(first.Lint)
+			if first.Metadata != nil {
+				metadata := *first.Metadata
+				first.Metadata = &metadata
+			}
 			merged = &first
 			continue
 		}
 		merged.Tests, merged.Lint = append(merged.Tests, snapshot.Tests...), append(merged.Lint, snapshot.Lint...)
+		if merged.Metadata != nil && snapshot.Metadata != nil {
+			merged.Metadata.AI = aiuse.Sum(merged.Metadata.AI, snapshot.Metadata.AI)
+		}
 	}
 	return merged
 }

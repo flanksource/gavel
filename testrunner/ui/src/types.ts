@@ -184,6 +184,8 @@ export interface TestSummary {
 }
 
 export interface Snapshot {
+  // remote_traces is where a builder's dashboard shows a remote_work, by its id. Only a run's live page gets it.
+  remote_traces?: Record<string, string>;
   metadata?: RunMeta;
   git?: SnapshotGit;
   status: SnapshotStatus;
@@ -375,6 +377,8 @@ export interface RunMeta {
   builder_jobs?: BuilderJob[];
   // routes are the shards remote.router placed, on this machine and on runners.
   routes?: Route[];
+  // ai is what the run's calls to models used so far, those of its remote work included.
+  ai?: AIUsage[];
 }
 
 export type RemoteKind = 'test' | 'lint';
@@ -409,6 +413,30 @@ export interface RemoteWork {
   job?: string;
   /** The id of its Route in a routed run. */
   route?: number;
+  /** What its job uses now, or used in all once it has ended. */
+  usage?: JobUsage;
+  /** What its calls to models used so far, which the run's own `ai` counts too. */
+  ai?: AIUsage[];
+}
+
+/** Measured in the job's own control group (Go client.Usage). */
+export interface JobUsage {
+  /** Of one core, lately; absent once the job has ended. */
+  cpuPercent?: number;
+  cpuSeconds: number;
+  memoryBytes?: number;
+  memoryPeakBytes?: number;
+}
+
+/** What the calls to one model used (Go client.AIUsage). The counts do not overlap. */
+export interface AIUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  /** Absent when it is not known. */
+  costUsd?: number;
 }
 
 export type RouteOutcome = 'running' | 'done' | 'busy' | 'lost' | 'failed' | 'cancelled';

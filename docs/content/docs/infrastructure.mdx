@@ -326,7 +326,7 @@ When a later step fails after the binary was replaced, the update is undone: the
 ✗ Incompatible gavel version     beta
     Run gavel remote update beta: it speaks protocol 3, this gavel 4
 ✓ Online, gavel version differs  builder      2 of 2  1 waiting
-    running    7f3a2c91  gavel test git commit  flanksource/gavel  2m
+    running    7f3a2c91  gavel test git commit  flanksource/gavel  2m, 340% CPU, 2.1 GiB, 120k tokens
     queued     81bc02de  gavel lint  flanksource/gavel  5s, you're next
 ✗ Unreachable                    mac-builder
     Connect 192.168.1.2:2222: dial tcp 192.168.1.2:2222: connect: network is unreachable
@@ -335,11 +335,12 @@ When a later step fails after the binary was replaced, the update is undone: the
 
 - `✓` can take work, also when only its gavel version differs from this one. `⚠` works in part, and `✗` cannot take work. The lines beneath say why, and what to do about it.
 - Slots, the queue and your jobs are a [gavel-proxy builder's](#gavel-proxy-builders). A builder lists your jobs of the repository you are in. Slots that none of them has are used by others, by another repository, or by a workspace being prepared, and the status says so.
-- `--details` adds each runner's gavel version, commit, build date, protocol, platform and addresses, and shows whole errors.
+- A running job shows its CPU use, where 100% is one core, its memory, and the tokens its AI steps used. What the builder does not tell is left out.
+- `--details` adds each runner's gavel version, commit, build date, protocol, platform and addresses, shows whole errors, and lists each job's peak memory, CPU time, and tokens and cost by model.
 - `--watch` keeps the status up to date until Ctrl-C. It needs a terminal, and cannot be combined with `--format`.
 - `--format json` always has every field. There, `match` is `match`, `version-mismatch`, `protocol-mismatch`, `not-authorized` or `unreachable` for an ssh runner, and `timedOut` marks one that did not answer in time.
 
-The dashboard of `gavel serve` shows the same at `/runners`, and checks the runners only while the page is open.
+The dashboard of `gavel serve` shows the same at `/runners`, and checks the runners only while the page is open. There, **Trace** opens a job's page on the [builder's dashboard](#the-builders-dashboard).
 
 `gavel remote doctor [name]` checks whether each configured runner, or just the named one, can run this checkout's test frameworks and linters. It snapshots the working tree and pushes it to an offload ref, as an offloaded run does, then opens a `gavel-doctor` SSH session. The runner checks the commit out into a temporary directory, runs `gavel doctor` there, and sends the report back as JSON. The runner's log streams to stderr. `gavel doctor` runs the same checks on this host. Both detect the frameworks and linters the way `gavel test` and `gavel lint` do, then report:
 
@@ -453,6 +454,28 @@ With `api`, jobs go over the builder's HTTPS API. It logs in with the same SSH k
 - The builder runs no more jobs at once than its organization allows. The router only gives it work for free job slots, and other runs wait for one.
 - The image for jobs must have the tools a run needs. The default image has no `git`.
 - In a repository whose `slots.project` is a percentage, jobs fail on a builder, because its sandbox hides the CPU limits. Use a number instead.
+
+#### The builder's dashboard
+
+A builder has a dashboard of its own, which shows the processes, CPU and memory of a job over time. Gavel links to it from `/runners` and from **Where this runs** on a run's page once it knows the address:
+
+```yaml
+# ~/.gavel.yaml
+remote:
+  runners:
+    builder:
+      ssh:
+        proxy: true
+        url: ssh://me@builder.lan:2223
+        dashboard: http://builder.lan:58817/<private path>/
+```
+
+- `gavel remote add` and `gavel remote update` save `dashboard` when your ssh login on the host may use `sudo`. Otherwise ask the builder's administrator for the address, which `sudo gavel-proxy status --dashboard` prints there. The host and port alone answer 404.
+- Treat the address as a password. Anyone who has it sees the jobs of every organization on the builder. Gavel masks its path in all output, and keeps it out of saved runs, so a run opened from the history has no **Trace** link.
+
+#### AI use of a run
+
+A run counts the tokens that its AI fixture steps, prompt lints and AI fixes used, by model, with their cost when the provider reports it. Answers from the cache count nothing. The run's page shows the total beside its actions, and the snapshot has it as `metadata.ai`. What runners used is included. A model that your own tests call is not.
 
 ### Runner keys and version handshake
 

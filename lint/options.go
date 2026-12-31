@@ -45,6 +45,7 @@ type Options struct {
 	Addr         string                 `flag:"addr" yaml:"addr,omitempty" help:"Interface to bind --ui HTTP server. Defaults to 0.0.0.0 (all interfaces); set localhost to restrict to this machine." default:"0.0.0.0"`
 	UIListenerFD int                    `flag:"ui-listener-fd" yaml:"-" json:"-" help:"Serve --ui on this inherited listening socket fd instead of binding --addr (internal: set by gavel ssh serve)"`
 	ResultFD     int                    `flag:"result-fd" hidden:"true" yaml:"-" json:"-" help:"Internal (set by gavel ssh serve): write the finished run as a zstd snapshot to this fd"`
+	UsageFD      int                    `flag:"usage-fd" hidden:"true" yaml:"-" json:"-" help:"Internal (set by gavel ssh serve): write what the run's models used to this fd, as it changes"`
 	UIToken      string                 `flag:"ui-token" yaml:"-" json:"-" help:"Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN"`
 	NoRemote     bool                   `flag:"no-remote" yaml:"-" json:"-" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
 	Prepare      bool                   `flag:"prepare" yaml:"-" json:"-" help:"Prepare the selected lint invocations; remote runners enable this automatically"`

@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/clicky/sse"
 	"github.com/flanksource/commons/logger"
 
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/builder/workspace"
 	"github.com/flanksource/gavel/remote/provision"
 )
@@ -24,25 +25,26 @@ type runnersReport struct {
 }
 
 type runnerRow struct {
-	Name         string                      `json:"name"`
-	Kind         string                      `json:"kind"`
-	URL          string                      `json:"url,omitempty"`
-	Platform     string                      `json:"platform,omitempty"`
-	Health       string                      `json:"health"`
-	Summary      string                      `json:"summary"`
-	Hint         string                      `json:"hint,omitempty"`
-	Error        string                      `json:"error,omitempty"`
-	Version      string                      `json:"version,omitempty"`
-	Commit       string                      `json:"commit,omitempty"`
-	Built        string                      `json:"built,omitempty"`
-	Protocol     int                         `json:"protocol,omitempty"`
-	Proxy        bool                        `json:"proxy,omitempty"`
-	API          string                      `json:"api,omitempty"`
-	DashboardURL string                      `json:"dashboardUrl,omitempty"`
-	Slots        *provision.BuilderSlots     `json:"slots,omitempty"`
-	SlotsError   string                      `json:"slotsError,omitempty"`
-	Jobs         []runnerJob                 `json:"jobs,omitempty"`
-	Resources    *provision.BuilderResources `json:"resources,omitempty"`
+	Name          string                      `json:"name"`
+	Kind          string                      `json:"kind"`
+	URL           string                      `json:"url,omitempty"`
+	Platform      string                      `json:"platform,omitempty"`
+	Health        string                      `json:"health"`
+	Summary       string                      `json:"summary"`
+	Hint          string                      `json:"hint,omitempty"`
+	Error         string                      `json:"error,omitempty"`
+	Version       string                      `json:"version,omitempty"`
+	Commit        string                      `json:"commit,omitempty"`
+	Built         string                      `json:"built,omitempty"`
+	Protocol      int                         `json:"protocol,omitempty"`
+	Proxy         bool                        `json:"proxy,omitempty"`
+	API           string                      `json:"api,omitempty"`
+	DashboardURL  string                      `json:"dashboardUrl,omitempty"`
+	DashboardHint string                      `json:"dashboardHint,omitempty"`
+	Slots         *provision.BuilderSlots     `json:"slots,omitempty"`
+	SlotsError    string                      `json:"slotsError,omitempty"`
+	Jobs          []runnerJob                 `json:"jobs,omitempty"`
+	Resources     *provision.BuilderResources `json:"resources,omitempty"`
 }
 
 type runnerJob struct {
@@ -53,6 +55,9 @@ type runnerJob struct {
 	Created     time.Time           `json:"created"`
 	Started     *time.Time          `json:"started,omitempty"`
 	Queue       *provision.JobQueue `json:"queue,omitempty"`
+	Usage       *client.Usage       `json:"usage,omitempty"`
+	AI          []client.AIUsage    `json:"ai,omitempty"`
+	TraceURL    string              `json:"traceUrl,omitempty"`
 }
 
 // SetRunnerMonitor serves the status of this host's remote runners. Only a local
@@ -74,10 +79,11 @@ func newRunnerRow(row provision.StatusRow) runnerRow {
 	health := row.Health()
 	out := runnerRow{Name: row.Name, Kind: row.Kind, URL: withoutPassword(row.URL), Platform: row.Platform, Health: health.Level, Summary: health.Summary,
 		Hint: row.Hint, Error: workspace.Redact(row.Error), Version: row.Version, Commit: row.Commit, Built: row.Built, Protocol: row.Protocol,
-		Proxy: row.Proxy, API: withoutPassword(row.API), DashboardURL: row.DashboardURL(), Slots: row.Slots, SlotsError: workspace.Redact(row.SlotsError), Resources: row.Resources}
+		Proxy: row.Proxy, API: withoutPassword(row.API), DashboardURL: string(row.Dashboard), DashboardHint: row.DashboardHint(), Slots: row.Slots, SlotsError: workspace.Redact(row.SlotsError), Resources: row.Resources}
 	for _, job := range row.Jobs {
 		out.Jobs = append(out.Jobs, runnerJob{ID: job.ID, State: job.State, Description: workspace.Redact(job.Description), Repo: job.Repo,
-			Created: job.Created, Started: job.Started, Queue: job.Queue})
+			Created: job.Created, Started: job.Started, Queue: job.Queue,
+			Usage: job.Usage, AI: job.AI, TraceURL: string(job.TraceURL)})
 	}
 	return out
 }

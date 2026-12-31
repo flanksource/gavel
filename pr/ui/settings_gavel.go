@@ -103,7 +103,7 @@ func (s *Server) handleSettingsGavelTrace(w http.ResponseWriter, r *http.Request
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	respondJSON(w, http.StatusOK, trace)
+	respondJSON(w, http.StatusOK, trace.Masked())
 }
 
 // handleSettingsGavel reads (GET) or writes (PUT) a single .gavel.yaml file for

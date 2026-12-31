@@ -102,6 +102,36 @@ describe('RunnersView', () => {
     expect(runner.getByRole('link', { name: /dashboard/i }).getAttribute('href')).toBe('https://builder.example/dashboard');
   });
 
+  it('says what a job uses and links to its trace', async () => {
+    const traceUrl = 'http://builder.example:58817/PRIVATE/?storage.view=jobs&jobs.id=1b2c3d';
+    const [queued, running] = builder.jobs!;
+    renderView();
+    await emit(report({ ...builder, jobs: [queued!, {
+      ...running!, traceUrl,
+      usage: { cpuPercent: 340, cpuSeconds: 754, memoryBytes: 2.1 * 1024 ** 3, memoryPeakBytes: 3.4 * 1024 ** 3 },
+      ai: [{ model: 'claude-sonnet-5', inputTokens: 100_000, outputTokens: 20_000, costUsd: 0.42 }],
+    }] }));
+
+    const [first, second] = within(block('builder')).getAllByRole('listitem');
+    for (const text of ['340% CPU', '2.1 GiB', '120k tokens', '$0.42', 'claude-sonnet-5']) {
+      expect(within(first!).getByText(text)).toBeTruthy();
+    }
+    expect(within(first!).getByTitle('Memory, 3.4 GiB at most')).toBeTruthy();
+    const link = within(first!).getByRole('link', { name: "Trace of gavel test git, on the builder's dashboard" });
+    expect([link.getAttribute('href'), link.getAttribute('target')]).toEqual([traceUrl, '_blank']);
+    expect(second!.textContent).not.toMatch(/CPU|token|\$|Trace/);
+  });
+
+  it('links to no dashboard whose address is not known, and says how to get it', async () => {
+    const { dashboardUrl: _, ...unknown } = builder;
+    renderView();
+    await emit(report({ ...unknown, dashboardHint: 'For links to it, run gavel remote add builder' }));
+
+    expect(screen.queryByRole('link')).toBeNull();
+    fireEvent.click(within(block('builder')).getByRole('button', { name: 'Details' }));
+    expect(screen.getByText('For links to it, run gavel remote add builder')).toBeTruthy();
+  });
+
   it('copies the attach command of a job', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });

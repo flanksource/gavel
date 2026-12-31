@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { WhereItRuns } from './WhereItRuns';
 import { at, BUSY_MESSAGE, doneSnapshot, routedSnapshot, waitingSnapshot } from '../remoteWork.fixtures';
@@ -11,7 +11,7 @@ const row = (name: RegExp) => within(strip()).getByRole('button', { name });
 
 describe('WhereItRuns', () => {
   it('renders nothing for a run without remote work or routes', () => {
-    const { container } = render(<WhereItRuns snapshot={{ status: { running: true }, tests: [] }} now={now(0)} />);
+    const { container } = render(<WhereItRuns snapshot={{ status: {} }} now={now(0)} />);
 
     expect(container.innerHTML).toBe('');
   });
@@ -72,6 +72,44 @@ describe('WhereItRuns', () => {
       expect(within(line).getByText(text)).toBeTruthy();
     }
     expect(row(/This machine/).textContent).toContain('2 packages');
+  });
+
+  it('says what the work uses, with a link to its trace beside the line', () => {
+    const [work] = routedSnapshot.status.remote_work!;
+    const trace = 'http://builder.lan:58817/PRIVATE/?storage.view=jobs&jobs.id=job-7f3a';
+    const snapshot = {
+      ...routedSnapshot,
+      status: { running: true, remote_work: [{
+        ...work,
+        usage: { cpuPercent: 340, cpuSeconds: 754, memoryBytes: 2.1 * 1024 ** 3 },
+        ai: [{ model: 'claude-sonnet-5', inputTokens: 120_000, outputTokens: 0, costUsd: 0.42 }],
+      }] },
+      remote_traces: { [work.id]: trace },
+    };
+    render(<WhereItRuns snapshot={snapshot} now={now(120)} />);
+
+    for (const text of ['340% CPU', '2.1 GiB', '120k tokens', '$0.42', 'claude-sonnet-5']) {
+      expect(within(row(/builder/)).getByText(text)).toBeTruthy();
+    }
+    const link = within(strip()).getByRole('link', { name: "Trace of builder, on the builder's dashboard" });
+    expect([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel')]).toEqual([trace, '_blank', 'noopener noreferrer']);
+    expect(row(/builder/).contains(link)).toBe(false);
+  });
+
+  it('shows no use and no link that nobody told, as in a saved run', () => {
+    render(<WhereItRuns snapshot={routedSnapshot} now={now(120)} />);
+
+    expect(strip().textContent).not.toMatch(/CPU|token|\$|Trace|Processes/);
+    expect(within(strip()).queryByRole('link')).toBeNull();
+  });
+
+  it('opens the Processes tab for the work on this machine', () => {
+    const onOpenProcesses = vi.fn();
+    render(<WhereItRuns snapshot={routedSnapshot} now={now(120)} onOpenProcesses={onOpenProcesses} />);
+
+    fireEvent.click(within(strip()).getByRole('button', { name: 'Processes' }));
+
+    expect(onOpenProcesses).toHaveBeenCalledOnce();
   });
 
   it('announces state changes politely, and not the passing of time', () => {

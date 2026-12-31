@@ -27,6 +27,9 @@ type remoteStatus struct {
 	mu     sync.Mutex
 	work   testui.RemoteWork
 	waited time.Duration // for slots
+	// measured is whether its job told what it used in all.
+	measured bool
+	meterID  string // of its AI use, in the run's meter
 }
 
 func (s *remoteStatus) phase(phase remote.Phase) {
@@ -83,9 +86,7 @@ func (s *remoteStatus) startedJob(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.work.Job = id
-	if s.work.State != "" {
-		s.offload.setWork(s.work)
-	}
+	s.publish()
 }
 
 // end is the work's final state. Work a runner had no slot for did not start.

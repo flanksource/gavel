@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/internal/webassets"
 	"github.com/flanksource/gavel/snapshots"
@@ -367,6 +368,7 @@ func mergeSnapshotMetadata(dst, src *testui.SnapshotMetadata) *testui.SnapshotMe
 			dst.RemoteRuns = append(dst.RemoteRuns, source)
 		}
 	}
+	dst.AI = aiuse.Sum(dst.AI, src.AI)
 	if src.Args != nil {
 		dst.Args = make(map[string]any, len(src.Args))
 		for k, v := range src.Args {

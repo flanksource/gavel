@@ -19,6 +19,7 @@ import (
 	"github.com/flanksource/clicky/prompt"
 	"github.com/flanksource/clicky/sse"
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/lookup"
 	"github.com/flanksource/gavel/linters"
@@ -57,6 +58,10 @@ type Server struct {
 	traceRuns  map[string]*servedTraces
 	remoteRuns map[string]remoteRunView
 	remoteWork []RemoteWork
+	// remoteTraces is of SetRemoteTraces; aiUse is of CountAIUse, and stopFollowing ends its updates.
+	remoteTraces  map[string]string
+	aiUse         *aiuse.Meter
+	stopFollowing func()
 	// recordStores are the record stores served at RecordsMount, by name.
 	recordStores map[string]*servedRecords
 	// processSessions are the running process capture's sessions, nil once
@@ -103,6 +108,7 @@ func NewServer() *Server {
 }
 
 func (s *Server) BeginRun(kind string) {
+	s.stopAIUse()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := 1
@@ -116,7 +122,7 @@ func (s *Server) BeginRun(kind string) {
 	meta.Started = time.Now().UTC()
 	meta.Ended = time.Time{}
 	meta.SavedRun, meta.SavedRunPath = "", ""
-	meta.Routes, meta.BuilderJobs, s.remoteWork = nil, nil, nil
+	meta.Routes, meta.BuilderJobs, meta.AI, s.remoteWork, s.remoteTraces = nil, nil, nil, nil, nil
 	s.done = false
 	s.fixtureBenchmark = nil
 	s.replayed = false
@@ -228,6 +234,7 @@ func (s *Server) SetGitInfo(git *SnapshotGit) {
 
 func (s *Server) LoadSnapshot(snapshot Snapshot) {
 	remoteRuns := restoreRemoteRuns(snapshot.Metadata)
+	s.stopAIUse()
 	s.mu.Lock()
 	s.tests = snapshot.Tests
 	s.lint = snapshot.Lint
@@ -240,7 +247,7 @@ func (s *Server) LoadSnapshot(snapshot Snapshot) {
 	s.logTail = snapshot.LogTail
 	s.metadata = cloneSnapshotMetadata(snapshot.Metadata)
 	s.remoteRuns = remoteRuns
-	s.remoteWork = snapshot.Status.RemoteWork
+	s.remoteWork, s.remoteTraces = snapshot.Status.RemoteWork, nil
 	s.git = cloneSnapshotGit(snapshot.Git)
 	s.done = !snapshot.Status.Running
 	s.replayed = true
@@ -647,8 +654,15 @@ func (s *Server) snapshotWithTasks(taskTests []parsers.Test, taskRunning bool) S
 	if stopped {
 		stopMessage = s.stopMessage
 	}
+	metadata := cloneSnapshotMetadata(s.metadata)
+	if s.aiUse != nil {
+		if metadata == nil {
+			metadata = &SnapshotMetadata{}
+		}
+		metadata.AI = s.aiUse.Usage()
+	}
 	return Snapshot{
-		Metadata: cloneSnapshotMetadata(s.metadata),
+		Metadata: metadata,
 		Git:      cloneSnapshotGit(s.git),
 		Status: SnapshotStatus{
 			Running:           running,

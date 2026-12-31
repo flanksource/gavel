@@ -62,7 +62,7 @@ var _ = Describe("a status report", func() {
 	It("keeps the build and the addresses for --details, with whole errors and commands", func() {
 		Expect(plain(DetailedStatusReport(report).Pretty())).To(And(
 			ContainSubstring("\n    gavel      v1.2.2, commit bbb2222, built 2026-12-01T10:00:00Z, protocol 4\n    platform   linux/amd64\n"),
-			ContainSubstring("\n    api        https://builder.lan:2224\n    dashboard  http://builder.lan:58817\n"),
+			ContainSubstring("\n    api        https://builder.lan:2224\n    dashboard  For links to it, run gavel remote add builder me@builder.lan --port 2223 with an ssh login that may use sudo there"),
 			ContainSubstring(strings.Repeat("./a/long/package ", 20)),
 			ContainSubstring("No answer within 10s: remote runner cluster: get pod ci/x: i/o timeout"),
 		))

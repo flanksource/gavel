@@ -91,9 +91,12 @@ type SSHRunner struct {
 	// API is a gavel-proxy builder's https://host[:port] API. With it gavel uses the API, without it ssh.
 	API           string `yaml:"api,omitempty" json:"api,omitempty"`
 	DashboardPort uint16 `yaml:"dashboardPort,omitempty" json:"dashboardPort,omitempty"`
-	URL           string `yaml:"url" json:"url"`                                   // ssh://host[:port][/<repo> or /<owner>/<repo>, used without a git origin]
-	Identity      string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent
-	KnownHosts    string `yaml:"knownHosts,omitempty" json:"knownHosts,omitempty"` // default ~/.ssh/known_hosts
+	// Dashboard is the address of a gavel-proxy builder's dashboard. Its path is a secret, the only thing that keeps
+	// others out of it: show it nowhere but as a link on this machine (MaskDashboard).
+	Dashboard  string `yaml:"dashboard,omitempty" json:"dashboard,omitempty"`
+	URL        string `yaml:"url" json:"url"`                                   // ssh://host[:port][/<repo> or /<owner>/<repo>, used without a git origin]
+	Identity   string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent
+	KnownHosts string `yaml:"knownHosts,omitempty" json:"knownHosts,omitempty"` // default ~/.ssh/known_hosts
 }
 
 // HTTPSRunner is a gavel endpoint reached by git push over https; the push

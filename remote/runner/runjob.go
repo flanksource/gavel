@@ -10,6 +10,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/text"
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
@@ -98,6 +99,10 @@ type RunJobOptions struct {
 	// OnJob is called with the job a builder started, which another command can
 	// follow (Resolver.AttachJob).
 	OnJob func(testui.BuilderJob)
+	// OnBuilderJob is called with each state of the job a builder started, the last of which says what it used in all.
+	OnBuilderJob func(client.Job)
+	// OnUsage is called with what the calls to models of the job used in all so far, if the runner's gavel tells.
+	OnUsage func([]client.AIUsage)
 	// OnUI is called once the job's live UI is up.
 	OnUI func(UI)
 	// OnResult is called with the result before the runner is told to shut
@@ -189,7 +194,7 @@ func RunJob(ctx context.Context, resolver JobResolver, name string, j job.Job, o
 
 // checkedJob is j as an exec runner takes it, or why no runner may run it.
 func checkedJob(name string, j job.Job) (job.Job, error) {
-	j.Protocol = job.ProtocolVersion
+	j.Protocol, j.ReportUsage = job.ProtocolVersion, true
 	if err := j.Validate(); err != nil {
 		return j, fmt.Errorf("runner %s: %w", name, err)
 	}
@@ -212,9 +217,9 @@ func runWorkspaceJob(ctx context.Context, w JobWorkspace, j job.Job, opts RunJob
 // finishJob follows a started job to its end. An error that means the runner
 // went away is marked gone.
 func finishJob(started *startedJob, opts RunJobOptions) (*testui.Snapshot, int, error) {
-	client := jobClient{job: started, opts: opts}
-	defer client.closeRelays()
-	snapshot, eventsErr := readJobEvents(started.events, client.onUI, client.onResult)
+	reader := jobClient{job: started, opts: opts}
+	defer reader.closeRelays()
+	snapshot, eventsErr := readJobEvents(started.events, &reader)
 	_ = started.events.Close() // the job may still write events, which nobody reads now
 	sendErr := started.finish()
 	exit := <-started.exited
@@ -281,7 +286,7 @@ func (c *jobClient) closeRelays() {
 // readJobEvents decodes the job's events until its stdout closes, returning
 // the result, the runner's error event as the error, or job.ErrBusy. A stream
 // that breaks off or speaks another protocol is marked gone.
-func readJobEvents(events io.Reader, onUI func(job.Event) error, onResult func(*testui.Snapshot, int) error) (*testui.Snapshot, error) {
+func readJobEvents(events io.Reader, c *jobClient) (*testui.Snapshot, error) {
 	decoder := json.NewDecoder(events)
 	var snapshot *testui.Snapshot
 	var remoteErr error
@@ -294,7 +299,7 @@ func readJobEvents(events io.Reader, onUI func(job.Event) error, onResult func(*
 		}
 		switch event.Event {
 		case job.EventUI:
-			if err := onUI(event); err != nil {
+			if err := c.onUI(event); err != nil {
 				return nil, err
 			}
 		case job.EventResult:
@@ -302,8 +307,12 @@ func readJobEvents(events io.Reader, onUI func(job.Event) error, onResult func(*
 			if snapshot, err = job.DecodeResult(event); err != nil {
 				return nil, gone(err)
 			}
-			if err := onResult(snapshot, len(event.Data)); err != nil {
+			if err := c.onResult(snapshot, len(event.Data)); err != nil {
 				return nil, err
+			}
+		case job.EventUsage:
+			if c.opts.OnUsage != nil {
+				c.opts.OnUsage(event.AI)
 			}
 		case job.EventError:
 			remoteErr = errors.New(event.Error)

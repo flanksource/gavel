@@ -35,6 +35,7 @@ func remoteRunnerSchema() map[string]any {
 	proxy["description"] = "Hosted workspace runner. Use ssh://ws@host:port/owner/repo."
 	delete(proxy["properties"].(map[string]any), "proxy")
 	delete(proxy["properties"].(map[string]any), "api")
+	delete(proxy["properties"].(map[string]any), "dashboard")
 	proxy["properties"].(map[string]any)["workspace"] = stringProp("Sticky workspace name. Omit for disposable runs.")
 	runner := object("A remote runner: set exactly one of ssh, https, docker, kubernetes or proxy.", map[string]any{
 		"proxy":      proxy,
@@ -63,8 +64,10 @@ func remoteRunnerSchema() map[string]any {
 
 func sshRunnerSchema() map[string]any {
 	ssh := object("A host running the `gavel ssh serve` service.", map[string]any{
-		"proxy":         map[string]any{"type": "boolean", "description": "A gavel-proxy builder, which updates its own gavel."},
-		"api":           stringProp("https://host[:port] of a gavel-proxy builder's API. gavel uses it instead of ssh when set."),
+		"proxy": map[string]any{"type": "boolean", "description": "A gavel-proxy builder, which updates its own gavel."},
+		"api":   stringProp("https://host[:port] of a gavel-proxy builder's API. gavel uses it instead of ssh when set."),
+		"dashboard": stringProp("Address of a gavel-proxy builder's dashboard, for links to it. Its path is a secret: gavel shows it only on this machine. " +
+			"gavel remote add and update save it when your ssh login may ask the builder for it."),
 		"dashboardPort": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535, "description": "Private HTTP port served directly by the runner host."},
 		"url":           stringProp("ssh://host[:port], optionally with a /<repo> or /<owner>/<repo> path used only for a checkout without a git origin. The port defaults to 22."),
 		"identity": stringProp("Private key path used to authenticate. Defaults to the keys offered by " +

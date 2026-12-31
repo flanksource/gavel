@@ -3,6 +3,7 @@ package testui
 import (
 	"time"
 
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/builder/workspace"
 )
 
@@ -35,4 +36,8 @@ type RemoteWork struct {
 	// Job is its ID on a gavel-proxy builder, and Route the ID of its status.Route in a routed run.
 	Job   string `json:"job,omitempty"`
 	Route int    `json:"route,omitempty"`
+	// Usage is what that job uses now, or used in all once it has ended, if the builder tells it.
+	Usage *client.Usage `json:"usage,omitempty"`
+	// AI is what the calls to models of the work used in all so far. It is a part of the run's own (SnapshotMetadata.AI).
+	AI []client.AIUsage `json:"ai,omitempty"`
 }

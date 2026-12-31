@@ -6081,6 +6081,10 @@
                     "description": "https://host[:port] of a gavel-proxy builder's API. gavel uses it instead of ssh when set.",
                     "type": "string"
                   },
+                  "dashboard": {
+                    "description": "Address of a gavel-proxy builder's dashboard, for links to it. Its path is a secret: gavel shows it only on this machine. gavel remote add and update save it when your ssh login may ask the builder for it.",
+                    "type": "string"
+                  },
                   "dashboardPort": {
                     "description": "Private HTTP port served directly by the runner host.",
                     "maximum": 65535,

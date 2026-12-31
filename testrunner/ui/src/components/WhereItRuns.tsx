@@ -12,6 +12,7 @@ import {
 } from '@flanksource/clicky-ui/icons';
 import { announcement, formatElapsed, isActive, placeInLine, runnerLines, type RouteView, type RunnerLine, type RunnerState, type RunPlacement } from '../remoteWork';
 import type { RemoteWork, Route } from '../types';
+import { TraceLink, UseFacts } from './UseFacts';
 
 const STATES: Record<RunnerState, { label: string; tone: BadgeTone; icon: StaticIconComponent }> = {
   queued: { label: 'Queued', tone: 'warning', icon: UiHourglass },
@@ -54,6 +55,7 @@ function LineHeader({ line, now }: { line: RunnerLine; now: number }) {
       <span className="min-w-0 flex-1 basis-0 truncate text-muted-foreground max-sm:order-last max-sm:basis-full! max-sm:whitespace-normal!" title={line.message}>
         {line.message}
       </span>
+      <UseFacts usage={line.usage} ai={line.ai} className="max-sm:order-last max-sm:basis-full!" />
       <span className="ml-auto flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
         {place && <span>{place}</span>}
         {time && <span>{time}</span>}
@@ -84,7 +86,7 @@ function Units({ view }: { view: RouteView }) {
   );
 }
 
-function RouteDetail({ view, name, now }: { view: RouteView; name: string; now: number }) {
+function RouteDetail({ view, name, now, traces }: { view: RouteView; name: string; now: number; traces: Record<string, string> }) {
   const { route, work } = view;
   const time = elapsedSince(route.started, route.finished ? Date.parse(route.finished) : now);
   const place = placeInLine(work?.queue);
@@ -97,6 +99,7 @@ function RouteDetail({ view, name, now }: { view: RouteView; name: string; now: 
         {time && <span className="ml-auto tabular-nums text-muted-foreground">{time}</span>}
       </div>
       {work && isActive(work) && <p className="break-words">{work.message}{place ? ` (${place})` : ''}</p>}
+      {work && <WorkUse work={work} name={`${name}, ${view.what}`} trace={traces[work.id]} />}
       {route.reason && (
         <p className="break-words text-muted-foreground">Why here: <span className="text-foreground">{route.reason}</span></p>
       )}
@@ -110,6 +113,16 @@ function RouteDetail({ view, name, now }: { view: RouteView; name: string; now: 
   );
 }
 
+function WorkUse({ work, name, trace }: { work: RemoteWork; name: string; trace: string | undefined }) {
+  if (!work.usage && !work.ai?.length && !trace) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+      <UseFacts usage={work.usage} ai={work.ai} />
+      {trace && <TraceLink url={trace} what={name} />}
+    </div>
+  );
+}
+
 function LineDetail({ line, now }: { line: RunnerLine; now: number }) {
   return (
     <div className="flex flex-col gap-1 text-xs">
@@ -117,22 +130,38 @@ function LineDetail({ line, now }: { line: RunnerLine; now: number }) {
         <div key={work.id}>
           <p className="break-words">{work.kind === 'lint' ? 'Lint' : 'Test'} · {work.message}</p>
           {work.job && <p className="break-all text-muted-foreground">Job {work.job}</p>}
+          <WorkUse work={work} name={`${line.name}, ${work.kind}`} trace={line.traces[work.id]} />
         </div>
       ))}
       {line.routes.length > 0 && (
         <ul className="flex flex-col gap-1">
-          {line.routes.map(view => <RouteDetail key={view.route.id} view={view} name={line.name} now={now} />)}
+          {line.routes.map(view => <RouteDetail key={view.route.id} view={view} name={line.name} now={now} traces={line.traces} />)}
         </ul>
       )}
     </div>
   );
 }
 
+/** The way to what a line's work does in detail, beside its header, which is a button. */
+function LineTrace({ line, onOpenProcesses }: { line: RunnerLine; onOpenProcesses: (() => void) | undefined }) {
+  if (line.runner === 'local') {
+    return onOpenProcesses && (
+      <Button type="button" variant="link" size="sm" className="h-auto shrink-0 p-0 text-xs" title="What ran on this machine, on the Processes tab" onClick={onOpenProcesses}>
+        Processes
+      </Button>
+    );
+  }
+  const traces = Object.values(line.traces);
+  // Of several jobs, each has its own link in the open line.
+  return traces.length === 1 && <TraceLink url={traces[0]} what={line.name} />;
+}
+
 /**
  * Where the run's work is: one line per runner, expandable into its routes.
- * Renders nothing for a run without remote work or routes.
+ * Renders nothing for a run without remote work or routes. onOpenProcesses opens
+ * what ran on this machine, on a page that has it.
  */
-export function WhereItRuns({ snapshot, now }: { snapshot: RunPlacement; now: number }) {
+export function WhereItRuns({ snapshot, now, onOpenProcesses }: { snapshot: RunPlacement; now: number; onOpenProcesses?: (() => void) | undefined }) {
   // By runner, not by row: a runner that appears later must not move the open panel.
   const [open, setOpen] = useState<string | null>(null);
   const lines = runnerLines(snapshot);
@@ -152,6 +181,7 @@ export function WhereItRuns({ snapshot, now }: { snapshot: RunPlacement; now: nu
         expanded={openIndex < 0 ? null : openIndex}
         onExpandedChange={index => setOpen(index === null ? null : lines[index].runner)}
         renderHeader={({ item }) => <LineHeader line={item} now={now} />}
+        renderMeta={({ item }) => <LineTrace line={item} onOpenProcesses={onOpenProcesses} />}
         renderBody={({ item }) => <LineDetail line={item} now={now} />}
       />
     </section>

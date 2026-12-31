@@ -17,9 +17,12 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
 	"github.com/flanksource/clicky/prompt"
+	"github.com/flanksource/gavel/ai/aiuse"
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/fixtures/internal/prmutation"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/slots"
+	"github.com/google/uuid"
 )
 
 const WorkerCommand = "__fixture-worker"
@@ -121,6 +124,8 @@ type workerEvent struct {
 	Chunk  []byte `json:"chunk,omitempty"`
 	// Traces are the windows and rows of the traces a seeded run armed.
 	Traces *remoteTraceHarvest `json:"traces,omitempty"`
+	// AI is what the calls to models of the worker used in all so far. An older worker does not tell.
+	AI []client.AIUsage `json:"ai,omitempty"`
 }
 
 const (
@@ -190,6 +195,8 @@ func RunWorker(wio WorkerIO) error {
 		ctx, cancelDeadline = context.WithDeadline(ctx, *request.Deadline)
 		defer cancelDeadline()
 	}
+	meter := &aiuse.Meter{}
+	ctx = aiuse.With(ctx, meter)
 	request.Options.Context = ctx
 	request.Options.Runners = wio.Runners
 	if request.NodeOptions != nil {
@@ -212,6 +219,7 @@ func RunWorker(wio WorkerIO) error {
 	var lock sync.Mutex
 	encoder := json.NewEncoder(wio.Output)
 	send := func(event workerEvent) error {
+		event.AI = meter.Usage()
 		lock.Lock()
 		defer lock.Unlock()
 		return encoder.Encode(event)
@@ -360,8 +368,10 @@ func (r *Runner) runWorker(ctx context.Context, input []byte, transport workerTr
 	if r.workerHooks != nil {
 		r.workerHooks.attach(relay)
 	}
+	source := "fixture worker " + uuid.NewString()
+	used := func(totals []client.AIUsage) { aiuse.From(ctx).Report(source, totals) }
 	go func() {
-		done <- r.readWorkerEvents(ctx, reader, &result, workerEvents{kill: transport.kill, finish: finish}, relay)
+		done <- r.readWorkerEvents(ctx, reader, &result, workerEvents{kill: transport.kill, finish: finish, used: used}, relay)
 	}()
 	runErr := transport.run(ctx, workerWire{input: input, events: writer})
 	finish()
@@ -402,10 +412,12 @@ func (r *Runner) workerInput(ctx context.Context, request workerRequest) ([]byte
 }
 
 // workerEvents is what the event loop calls on its worker: kill when its
-// stream is malformed or a relay fails, finish once its result arrived.
+// stream is malformed or a relay fails, finish once its result arrived, and used
+// with what its calls to models used in all so far.
 type workerEvents struct {
 	kill   func() error
 	finish func()
+	used   func([]client.AIUsage)
 }
 
 func (r *Runner) readWorkerEvents(ctx context.Context, reader io.Reader, result **workerEvent, worker workerEvents, relay *promptRelay) error {
@@ -430,6 +442,9 @@ func (r *Runner) readWorkerEvents(ctx context.Context, reader io.Reader, result 
 		if err := r.workerHooks.handle(event); err != nil {
 			_ = worker.kill()
 			return err
+		}
+		if len(event.AI) > 0 {
+			worker.used(event.AI)
 		}
 		if event.Snapshot != nil {
 			r.resultMu.Lock()

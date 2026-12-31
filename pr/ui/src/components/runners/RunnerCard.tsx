@@ -2,6 +2,7 @@
 import { CopyButton, Panel, Section, type PanelTone } from '@flanksource/clicky-ui/components';
 import { Badge, KeyValueList, ProgressBar, type BadgeTone } from '@flanksource/clicky-ui/data';
 import { UiLinkExternal, UiServer } from '@flanksource/clicky-ui/icons';
+import { TraceLink, UseFacts } from '@flanksource/gavel/testrunner';
 import type { ReactNode } from 'react';
 import { Spinner } from '../../icons/Spinner';
 import { Elapsed } from '../Elapsed';
@@ -111,6 +112,12 @@ function JobRow({ job, runner }: { job: RunnerJob; runner: string }) {
           <Elapsed startedAt={job.state === 'queued' ? job.created : (job.started ?? job.created)} running />
         </span>
       </div>
+      {(job.usage || job.ai?.length || job.traceUrl) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <UseFacts usage={job.usage} ai={job.ai} />
+          {job.traceUrl && <TraceLink url={job.traceUrl} what={job.description} />}
+        </div>
+      )}
       <div className="flex items-center gap-1">
         <code className="min-w-0 break-all text-[11px] text-muted-foreground">{command}</code>
         <CopyButton value={command} label={`Copy attach command for ${job.description}`} />
@@ -125,6 +132,7 @@ function Details({ runner }: { runner: Runner }) {
   const items: [string, ReactNode][] = [
     ['Status', runner.summary === healthWord(runner) ? undefined : runner.summary],
     ['Advice', runner.health === 'ok' ? runner.hint : undefined],
+    ['Dashboard', runner.dashboardHint],
     ['Kind', runner.kind],
     ['Version', runner.version],
     ['Commit', runner.commit],

@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/router"
+	"github.com/flanksource/gavel/remote/runner"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/runconfig"
 	"github.com/flanksource/gavel/testrunner"
@@ -90,10 +91,11 @@ func outsideRepository(err error) (*outsideError, error) {
 // prepare finds o's runners. Paths and options a runner cannot take refuse only
 // work assigned to one: the router keeps such work here.
 func (o *remoteOffload) prepare(workDir string, outside *outsideError, unsupported []string) (*remoteOffload, error) {
-	var err error
-	if o.runners, err = newRunnerResolver(workDir); err != nil {
+	resolver, err := newRunnerResolver(workDir)
+	if err != nil {
 		return nil, fmt.Errorf("remote offload: %w", err)
 	}
+	o.runners, o.usage = resolver, runner.NewStatusSource(resolver)
 	if len(o.frameworks)+len(o.linters) == 0 {
 		return o, nil
 	}

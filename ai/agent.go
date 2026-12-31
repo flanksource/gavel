@@ -18,6 +18,8 @@ import (
 	_ "github.com/flanksource/captain/pkg/ai/provider"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/collections"
+
+	"github.com/flanksource/gavel/ai/aiuse"
 )
 
 // Type aliases to captain so existing call sites compile unchanged.
@@ -50,7 +52,8 @@ var normalizeOnce sync.Once
 // default middleware applied: request/response logging always, plus response
 // caching when cfg configures it (CacheTTL/CacheDBPath with NoCache unset). This
 // is the batteries-included middleware.NewProvider, which also makes the
-// --ai-cache-* flags actually take effect. Callers supply a resolved configuration;
+// --ai-cache-* flags actually take effect. Its calls are
+// counted by the aiuse.Meter of their context. Callers supply a resolved configuration;
 // saved defaults are captured and resolved by the owning operation.
 func NewProvider(cfg AgentConfig) (captainai.Provider, error) {
 	NormalizeEnv()
@@ -60,7 +63,7 @@ func NewProvider(cfg AgentConfig) (captainai.Provider, error) {
 		// user actually typed ("api:terra"), not the id it resolved to.
 		return nil, withCredentialHint(cfg, err)
 	}
-	return provider, nil
+	return aiuse.Metered(provider), nil
 }
 
 // CloseProvider releases a provider built by NewProvider. Process-backed

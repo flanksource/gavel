@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
@@ -84,7 +85,7 @@ func persistRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started tim
 // emitResult writes snap zstd-compressed to the --result-fd pipe and closes
 // it, handing a `gavel ssh serve` runner the finished run. A nil pipe (no
 // --result-fd) writes nothing.
-func emitResult(pipe *os.File, snap *testui.Snapshot, srv *testui.Server) error {
+func emitResult(pipe *resultPipe, snap *testui.Snapshot, srv *testui.Server) error {
 	if pipe == nil {
 		return nil
 	}
@@ -104,15 +105,15 @@ func emitResult(pipe *os.File, snap *testui.Snapshot, srv *testui.Server) error 
 	}
 	data, err := json.Marshal(snap)
 	if err != nil {
-		return errors.Join(fmt.Errorf("--result-fd: marshal snapshot: %w", err), pipe.Close())
+		return errors.Join(fmt.Errorf("--result-fd: marshal snapshot: %w", err), pipe.end(), pipe.file.Close())
 	}
-	if err := errors.Join(snapshots.EncodeZstd(pipe, data), pipe.Close()); err != nil {
+	if err := errors.Join(pipe.end(), snapshots.EncodeZstd(pipe.file, data), pipe.file.Close()); err != nil {
 		return fmt.Errorf("--result-fd: %w", err)
 	}
 	return nil
 }
 
-func emitFailure(pipe *os.File, snap *testui.Snapshot, srv *testui.Server, err error) error {
+func emitFailure(pipe *resultPipe, snap *testui.Snapshot, srv *testui.Server, err error) error {
 	if pipe == nil {
 		return err
 	}
@@ -153,6 +154,7 @@ func buildTestSnapshot(
 			Sequence:     1,
 			Args:         snapshotArgs(opts),
 			Changes:      opts.Selection.Snapshot(),
+			AI:           aiuse.From(opts.Context).Usage(),
 			RunID:        trace.runID(),
 			StateRoot:    opts.Dirs.StateRoot,
 			ProcessTrace: trace.processRefs(),
