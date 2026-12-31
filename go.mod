@@ -26,6 +26,7 @@ require (
 	github.com/flanksource/commons v1.67.3
 	github.com/flanksource/commons-db v0.1.182
 	github.com/flanksource/commons-db/cmd/query v0.1.182
+	github.com/flanksource/commons-db/curl v0.1.181
 	github.com/flanksource/commons-db/plugin v0.1.182
 	github.com/flanksource/commons-db/recordstore v0.1.182
 	github.com/flanksource/commons-db/tracing v0.1.182
@@ -201,6 +202,9 @@ require (
 	github.com/ebitengine/purego v0.10.2 // indirect
 	github.com/eko/gocache/store/go_cache/v4 v4.2.5 // indirect
 	github.com/elazarl/goproxy v1.7.2 // indirect
+	github.com/emersion/go-message v0.18.2 // indirect
+	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6 // indirect
+	github.com/emersion/go-smtp v0.25.0 // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/emirpasic/gods v1.18.1 // indirect
 	github.com/erikgeiser/coninput v0.0.0-20211004153227-1c3628e74d0f // indirect
@@ -364,6 +368,7 @@ require (
 	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/sirupsen/logrus v1.9.4 // indirect
 	github.com/skeema/knownhosts v1.3.2 // indirect
+	github.com/slack-go/slack v0.29.0 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.8.1 // indirect
 	github.com/superfly/ltx v0.5.2 // indirect

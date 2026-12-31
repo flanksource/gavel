@@ -86,6 +86,8 @@ const KIND_FIELDS: Record<string, string[]> = {
   todo: ['ref', 'create'],
   todo_prompt: ['todo', 'step'],
   telltale: ['agent', 'operation', 'params', 'capture', 'duration'],
+  http: ['connection', 'url', 'method', 'headers', 'body'],
+  notification: ['connection', 'title', 'message'],
 };
 // A kind not listed above shows its own fields when it has no more than these.
 const FEW_FIELDS = 8;

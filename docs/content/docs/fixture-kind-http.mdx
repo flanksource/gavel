@@ -1,0 +1,87 @@
+---
+title: HTTP
+description: Send an HTTP request, check its response, and wait for a server to answer.
+parent: fixture-step-reference
+order: 16
+---
+
+import FixtureKindReference from "../../src/components/site/FixtureKindReference";
+
+An `http` step sends one request with the installed `curl` (7.72 or newer), and its response becomes the step's outputs.
+
+```yaml
+kind: Fixture
+env:
+  API: http://127.0.0.1:8080
+  API_TOKEN: {valueFrom: {secretKeyRef: {name: api, key: token}}}
+steps:
+  - id: ready
+    kind: http
+    url: "{{.env.API}}/health"
+    wait: {until: statusCode == 200, interval: 500ms, timeout: 1m}
+  - id: create
+    kind: http
+    url: "{{.env.API}}/users"
+    headers: {Authorization: "Bearer {{.env.API_TOKEN}}"}
+    body: {name: Ada, admin: false}
+    expectStatus: 201
+    cel: json.name == "Ada"
+  - id: read
+    kind: http
+    url: "{{.env.API}}/users/{{.create.json.id}}"
+    cel: json.id == create.json.id
+```
+
+## Request
+
+`url` is an absolute URL without a login in it. `method` defaults to `GET`, or `POST` with a `body`. A `body` that is text is sent as it is; a map or list is sent as JSON, with a JSON `Content-Type` unless `headers` sets one. Redirects are followed unless `followRedirects` is `false`.
+
+`curl` takes further options by group (`auth`, `connection`, `dns`, `http`, `proxy`, `tls` and `transfer`), under the names curl gives them:
+
+```yaml
+- id: internal
+  kind: http
+  url: https://api.internal/health
+  curl:
+    tls: {cacert: "{{.fixture.dir}}/ca.pem"}
+    connection: {connectTimeout: 5s}
+```
+
+## Connections
+
+`connection` names an HTTP, Prometheus, OpenSearch, Loki or Jaeger connection, and the request uses its URL, login, bearer token, OAuth client, headers and certificates. `url` is then a path beneath the connection's, or left out.
+
+```yaml
+- id: up
+  kind: http
+  connection: prometheus
+  url: api/v1/query?query=up
+```
+
+A connection's credentials go to its own address only: a `url` on another host fails the step. A connection that sends headers of its own does not follow redirects, because curl would send those headers on. Setting a login or header that the connection also sets is an error.
+
+## Outputs
+
+| Output | Value |
+| --- | --- |
+| `statusCode` | Status code; `0` for a waiting step whose last request got no response |
+| `headers` | Response headers by lower-case name, such as `headers['content-type']` |
+| `body` | Response body as text, up to 16 MiB. A body that is not UTF-8 is in `bodyBase64` instead |
+| `json` | The body when it is JSON, else null |
+| `url`, `redirects` | The final URL, and how many redirects led to it |
+| `timings` | `dnsMs`, `connectMs`, `tlsMs`, `firstByteMs` and `totalMs`, each from the start of the request |
+| `error` | Why there was no response; set only then |
+
+## Status, retries and waits
+
+Any 2xx passes unless `expectStatus` names one code or a list. Another status fails the step with the start of the response. The step keeps its outputs, so a retry can decide by them:
+
+```yaml
+retry: {attempts: 5, when: statusCode == 503, delay: 1s}
+```
+
+With `wait`, the step sends the request until `until` holds, and `until` judges the response in place of `expectStatus`. A server that does not answer yet is not a failure. Only `GET`, `HEAD` and `OPTIONS` can wait, since the request is repeated.
+
+The request goes through the proxy of an armed [HTTP trace](/docs/traces-profiling-benchmarks). On a remote runner it is sent from there. Credentials it uses, and cookies the response sets, are [redacted from results](/docs/connections#credentials-in-results).
+
+<FixtureKindReference kind="http" />
