@@ -11,6 +11,7 @@ import { RelativeTime } from './RelativeTime';
 import { stripAnsi } from '../ansi';
 import { Markdown } from './Markdown';
 import { Avatar } from './Avatar';
+import { failedChecks, PRFailedChecks, WORKFLOWS_SECTION_ID } from './PRFailedChecks';
 import { WorkflowRunView } from './WorkflowView';
 import { BotCommentBody, BotBadge } from './BotComment';
 import type { WorkflowRun } from '../types';
@@ -54,6 +55,7 @@ import { copyText } from '../clipboard';
 import { useContainerWidth } from '../useContainerWidth';
 import { prFileDiffQuery } from './oneShotQueries';
 import { PRCommitList } from './PRCommitList';
+import { currentAuthMode } from '../query';
 import { buildRoute, emptyRouteState } from '../routes';
 import { branchRef } from '../projectRef';
 
@@ -196,6 +198,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
   const info = detail?.pr;
   const commits = info?.prCommits ?? [];
   const files = info?.prFiles ?? [];
+  const failed = failedChecks(detail?.runs);
 
   return (
     <div ref={containerRef} className="p-4 bg-card h-full overflow-y-auto md:[.inbox_&]:p-8">
@@ -273,6 +276,8 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
 
       {activeTab === 'overview' && (
         <>
+          <PRFailedChecks key={`${pr.url} ${failed.map(({ run, job }) => job?.nativeId || job?.databaseId || run.databaseId).join()}`} pr={pr} failed={failed}
+            canRerun={(info?.provider ?? 'github') === 'github' && currentAuthMode() !== 'clerk'} onRerun={onActionDone} />
           <PRLinkedTodos prUrl={pr.url} linkedTodos={pr.linkedTodos} />
           <PRLifecycleActions key={pr.url} pr={pr} info={info} projects={workspaces} />
 
@@ -285,6 +290,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
 
           {detail?.runs && Object.keys(detail.runs).length > 0 && (
             <Section
+              id={WORKFLOWS_SECTION_ID}
               title="Workflows"
               actions={{
                 json: () => detail.runs,
@@ -1374,9 +1380,9 @@ interface SectionActions {
   json?: () => unknown;
 }
 
-function Section({ title, children, actions }: { title: string; children: any; actions?: SectionActions }) {
+function Section({ id, title, children, actions }: { id?: string; title: string; children: any; actions?: SectionActions }) {
   return (
-    <div className="mt-4">
+    <div id={id} className="mt-4">
       <div className="flex items-center justify-between mb-2 border-b border-border pb-1">
         <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide [.inbox_&]:text-sm [.inbox_&]:normal-case [.inbox_&]:tracking-normal">{title}</h3>
         {actions && <SectionActionsBar actions={actions} title={title} />}
