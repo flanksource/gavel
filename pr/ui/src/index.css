@@ -18,26 +18,41 @@ body,
   height: 100%;
 }
 
-/* Hosted dialogs are portalled beside the shell. Share its font with them and
-   with clicky-ui's explicit font-sans utilities. */
-body:has(.inbox) {
+/* Scope the five dashboard text styles to the hosted shell and its portals.
+   Shared clicky-ui controls and embedded panels also supply size utilities. */
+body:where(:has(.inbox)) {
   --clicky-font-sans: -apple-system, BlinkMacSystemFont, 'Open Sans', 'Segoe UI', sans-serif;
   font-family: var(--clicky-font-sans);
   -webkit-font-smoothing: antialiased;
-  .org-settings, [role=dialog]:has(> [data-slot=modal-body]) {
-    --text-xs: 0.8125rem;
-    --text-xs--line-height: calc(20 / 13);
-    @apply text-sm;
+  @apply text-sm font-normal;
+
+  /* Body, controls and section headings share the same size. */
+  :where(.text-base, .text-\[13px\], .text-\[15px\], input, select, textarea) {
+    @apply text-sm font-normal;
   }
+  :where(button, label, [role=tab], .font-medium):not(.font-normal, .inbox-row, [role=option], input, select, textarea),
+  [data-slot=filter-bar] button {
+    @apply text-sm font-medium;
+  }
+  :is(.text-xs, .text-\[9px\], .text-\[10px\], .text-\[11px\], .text-\[11\.5px\], .text-\[12px\],
+      .recharts-cartesian-axis-tick-value, kbd, small):where(:not(svg, button, input, select, textarea, label)) {
+    @apply text-xs font-normal;
+  }
+  :is(h2, h3, h4, h5, h6, summary, strong, b, .font-semibold, .font-bold) {
+    @apply text-sm font-semibold;
+  }
+  :is(h1, .text-lg, .text-xl, .text-2xl, .text-3xl, .text-4xl):not(svg),
   [role=dialog] > div:has(+ [data-slot=modal-body]) h2, .org-settings header h2 {
-    @apply text-xl font-semibold tracking-tight;
+    @apply text-lg font-semibold tracking-tight;
   }
-  [data-slot=modal-body] textarea[aria-label="Body"] { font-family: inherit; }
-  .org-settings {
-    header p { @apply text-sm leading-relaxed; }
-    h3.text-base, h4, summary { @apply text-sm font-medium; }
-    .cl-table :is(th, td) { @apply text-[13px]; }
+  :is(.inbox-row, .todo-list-row, .run-queue [role=option], [aria-label="Comment inbox"] ol) .font-medium {
+    @apply font-normal;
   }
+  :is(kbd, .font-mono):not(pre, code, pre *, code *, [role=log], [role=log] *) {
+    font-family: var(--clicky-font-sans);
+  }
+  .org-settings header p { @apply text-sm leading-relaxed; }
+  .org-settings .cl-table :is(th, td) { @apply text-sm; }
 }
 
 .inbox {
@@ -82,14 +97,13 @@ body:has(.inbox) {
   }
   [aria-label="Comment thread"] { @apply mx-auto max-w-[54rem] px-4 md:px-8; }
   [aria-label="Comment thread"] > header { @apply px-0 pt-4 pb-5 md:pt-8; }
-  [aria-label="Comment thread"] h1 { @apply font-sans text-xl font-semibold tracking-tight; }
   .run-queue { container-type: inline-size; }
   .run-filters { @apply flex min-h-14 shrink-0 items-center justify-between gap-2 px-3; }
   @container (max-width: 18rem) {
     .run-filters h1 { @apply sr-only; }
   }
   .run-filters [role=radio] {
-    @apply px-2.5 text-[13px];
+    @apply px-2.5 text-sm;
     &[aria-checked=true] { @apply border-border/50 bg-card text-foreground shadow-sm; }
   }
   .inbox-row, .run-queue [role=option], [aria-label="Comment inbox"] ol button[aria-description] {
@@ -127,9 +141,7 @@ body:has(.inbox) {
 /* iOS zooms the whole page into any focused field under 16px and never zooms
    back out. Unlayered, so it outranks the dense text-xs/text-sm utilities. */
 @media (pointer: coarse) {
-  input,
-  textarea,
-  select {
+  body :is(input, textarea, select) {
     font-size: max(16px, 1em);
   }
 }

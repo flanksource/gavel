@@ -67,13 +67,13 @@ export function ResourceCards({ budgets, usage, selected, onPick }: Props) {
             onClick={() => onPick(resource)}
             className={`h-auto flex-col items-stretch justify-start gap-1 whitespace-normal rounded-lg p-2.5 text-left font-normal ${selected === resource ? 'border-2 border-primary' : 'border-border'}`}
           >
-            <span className="text-[13px] font-medium text-muted-foreground">{resourceNames[resource]}</span>
+            <span className="text-sm font-medium text-muted-foreground">{resourceNames[resource]}</span>
             <span className="text-sm font-semibold tabular-nums">{formatAmount(resource, kind, used)}</span>
             <span className="text-xs text-muted-foreground">{of}</span>
             <span aria-hidden className="block h-1.5 overflow-hidden rounded bg-muted">
               <span className="block h-1.5" style={{ width: `${share}%`, background: state.color }} />
             </span>
-            <span className="text-xs font-semibold" style={{ color: state.color }}>{state.label}</span>
+            <span className="text-xs" style={{ color: state.color }}>{state.label}</span>
           </Button>
         );
       })}

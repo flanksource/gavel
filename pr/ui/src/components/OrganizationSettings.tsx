@@ -25,9 +25,9 @@ export const billingPath = `${settingsPath}/organization-billing`;
 const pageAppearance = {
   variables: { fontFamily: 'var(--clicky-font-sans)', fontSize: '0.875rem' },
   elements: {
-    headerTitle: { fontSize: '1.25rem', fontWeight: 600, letterSpacing: '-0.025em' },
+    headerTitle: { fontSize: '1.125rem', fontWeight: 600, letterSpacing: '-0.025em' },
     navbarButton: { fontSize: '0.875rem', fontWeight: 500 },
-    profileSectionTitleText: { fontSize: '0.875rem', fontWeight: 500 },
+    profileSectionTitleText: { fontSize: '0.875rem', fontWeight: 600 },
     rootBox: { width: '100%', height: '100%' },
     cardBox: { width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none', gridTemplateColumns: 'auto 1fr', boxShadow: 'none', borderRadius: 0, border: 'none' },
   },

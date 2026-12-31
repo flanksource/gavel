@@ -96,12 +96,12 @@ export function SandboxSizeEditor<T extends PlatformSandboxSize>({ className, he
           {data.size
             ? <p>{`${sizeName(data.size)} per environment, set for this organization`}</p>
             : data.default && <p>{`${sizeName(data.default)} per environment, the default`}</p>}
-          {data.size && data.default && <p className="text-[13px] text-muted-foreground">{`The default is ${sizeName(data.default)}.`}</p>}
-          {data.defaultError && <p className="text-[13px] text-muted-foreground">{`gavel couldn't read the default: ${data.defaultError}`}</p>}
+          {data.size && data.default && <p className="text-xs text-muted-foreground">{`The default is ${sizeName(data.default)}.`}</p>}
+          {data.defaultError && <p className="text-xs text-muted-foreground">{`gavel couldn't read the default: ${data.defaultError}`}</p>}
           {notes?.(data, entered)}
           {canEdit(data) && (
             <>
-              <p className="text-[13px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 A new size rebuilds the organization's sticky sandboxes, so their caches start empty, before their next run.
               </p>
               <form

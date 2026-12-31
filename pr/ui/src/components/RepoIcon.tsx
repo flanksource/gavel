@@ -34,8 +34,8 @@ export function RepoIcon({ repo, homepageUrl, size }: RepoIconProps) {
   const short = repo.split('/').pop() || repo;
   return (
     <span
-      className={`inline-flex items-center justify-center shrink-0 rounded font-semibold ${paletteClass(repo)}`}
-      style={{ width: size, height: size, fontSize: Math.max(9, Math.floor(size * 0.5)) }}
+      className={`inline-flex items-center justify-center shrink-0 rounded text-xs font-normal ${paletteClass(repo)}`}
+      style={{ width: size, height: size }}
       title={repo}
     >
       {(short.charAt(0) || '?').toUpperCase()}

@@ -4,7 +4,6 @@
   .todo-heading {
     padding: 2rem 2rem .5rem;
     border-bottom: 0;
-    h1 { font-size: 20px; font-weight: 600; letter-spacing: -.025em; }
     button[aria-label="Issue actions"] {
       border: 0;
       svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 16; }
@@ -15,7 +14,6 @@
     margin-inline-start: -.5rem;
     gap: .25rem;
     button[aria-label^="Update todo"], > button, > a {
-      font-size: 13px;
       border: 0;
       height: 2rem;
       &:not(:hover) { background: transparent; }
@@ -24,7 +22,6 @@
     button[aria-label="Add tag"] {
       width: auto;
       gap: .25rem;
-      font-size: 13px;
       &::after { content: 'Add tag'; }
     }
   }
@@ -35,10 +32,8 @@
     > button {
       margin-bottom: 0;
       border-radius: 0;
-      font-size: 14px;
       padding: .625rem .25rem;
-      &[aria-pressed=true] { font-weight: 600; }
-      span { font-size: 13px; border: 0; padding-block: 0; }
+      span { border: 0; padding-block: 0; }
     }
   }
 
@@ -51,12 +46,12 @@
     flex-wrap: wrap;
     gap: .5rem;
     > section, > div:has(input) { width: 100%; }
-    > button, > div:not(:has(input)) button { font-size: 13px; color: var(--muted-foreground); }
+    > button, > div:not(:has(input)) button { color: var(--muted-foreground); }
     > button:first-child { margin-left: -.625rem; }
   }
   .todo-overview {
     > section:has(> details):not(:last-child) { margin-bottom: 0; }
-    > section > details > summary { padding-block: .75rem; font-size: 13px; }
+    > section > details > summary { padding-block: .75rem; }
     > div:has(> input[aria-label="Comment body"]) {
       > svg { display: none; }
       button:disabled { background: var(--muted); color: var(--muted-foreground); opacity: 1; }
@@ -70,24 +65,22 @@
       padding-inline: 0;
       &:not(:first-child) { border-top-width: 1px; padding-top: 1rem; }
       > :is(header, div, p), > ul > li { padding-inline: 0; }
-      > p { padding-block: .375rem; font-size: 13px; }
+      > p { padding-block: .375rem; }
       &:has(> details) { padding-top: 0; }
       > :is(header, div):first-child {
         background: transparent;
         border-bottom: 0;
         padding: 0;
-        > button { font-size: 13px; }
         > button[aria-expanded] { padding: .375rem 0; }
         .uppercase {
           text-transform: none;
           letter-spacing: normal;
-          font-size: 14px;
-          font-weight: 500;
+          font-size: var(--text-sm);
+          font-weight: var(--font-weight-semibold);
           color: var(--foreground);
         }
         span.rounded-md:has(> svg) { width: auto; border: 0; background: transparent; }
         svg { font-size: 1rem; }
-        > span:not(.uppercase) { font-size: 13px; }
         > span.rounded-full { border: 0; }
       }
     }
@@ -103,7 +96,6 @@
       padding: 0 .5rem;
       > button {
         padding-inline: 0;
-        font-size: 13px;
         min-height: 44px;
         > svg { display: none; }
       }

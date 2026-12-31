@@ -34,8 +34,8 @@ export function Avatar({ src, alt, size = 20, rounded = 'full', title, href, col
     />
   ) : (
     <span
-      className={`${baseClass} ${paletteClass(key)} inline-flex items-center justify-center font-semibold`}
-      style={{ width: size, height: size, fontSize: Math.max(9, Math.floor(size * 0.5)) }}
+      className={`${baseClass} ${paletteClass(key)} inline-flex items-center justify-center ${size >= 32 ? 'text-lg font-semibold' : 'text-xs font-normal'}`}
+      style={{ width: size, height: size }}
       title={title ?? alt}
     >
       {(alt.replace(/^@/, '').charAt(0) || '?').toUpperCase()}

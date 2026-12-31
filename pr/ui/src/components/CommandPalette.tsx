@@ -254,7 +254,7 @@ export function CommandPalette({ open, onClose, prs, prsLoading = false, prError
 function Group({ label, overflow, children }: { label: string; overflow: number; children: ReactNode }) {
   return (
     <div className="mb-1">
-      <div className="flex items-center justify-between px-2 py-1 text-[13px] font-medium text-muted-foreground">
+      <div className="flex items-center justify-between px-2 py-1 text-sm font-semibold text-muted-foreground">
         <span>{label}</span>
         {overflow > 0 && <span>+{overflow} more</span>}
       </div>
@@ -286,7 +286,7 @@ function PaletteRow({ row, index, active, onHover }: {
         <Icon className="shrink-0 text-sm text-muted-foreground" />
         <span className="min-w-0 truncate text-sm text-foreground" title={row.title}>{row.title}</span>
       </span>
-      <span data-slot="secondary" className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-[13px] text-muted-foreground">
+      <span data-slot="secondary" className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground">
         {row.hint && <span className="min-w-0 truncate" title={`Child of ${row.hint}`}>↳ {row.hint}</span>}
         {row.meta && <span className="shrink-0 capitalize">{row.meta}</span>}
         <span className="min-w-0 truncate tabular-nums" title={row.subtitle}>{row.subtitle}</span>
