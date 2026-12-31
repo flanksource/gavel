@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/github/cache"
@@ -164,12 +165,13 @@ func (s *Server) refreshMissingPRs(ctx context.Context, links []native.PendingPR
 		if err != nil {
 			continue
 		}
+		opts.Context = limit.WithPriority(ctx, limit.Scheduled)
 		for batch := range slices.Chunk(items, github.PRActivityBatch) {
-			if s.detailSyncer != nil && s.detailSyncer.deferredFor() > 0 {
+			if s.IsPaused() {
 				return
 			}
-			activities, limit, err := github.FetchPRActivities(opts, batch)
-			s.SetRateLimit(limit)
+			activities, rate, err := github.FetchPRActivities(opts, batch)
+			s.noteRateLimits(opts, rate)
 			if err != nil {
 				logger.Warnf("refresh linked PRs in %s: %v", name, err)
 				continue

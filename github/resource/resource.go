@@ -22,7 +22,33 @@ import (
 type Request struct {
 	Name, Scope, ID string
 	TTL             time.Duration
-	Force           bool
+	// Force asks the source unless a process sharing the store confirmed the
+	// value within MaxAge. Zero MaxAge joins only a read already in progress.
+	Force  bool
+	MaxAge time.Duration
+}
+
+// LoadContext is what a loader receives and the only context GitHub reads
+// accept, so a read cannot be made outside a collection's source callback.
+type LoadContext interface {
+	context.Context
+	loading()
+}
+
+type loadContext struct{ context.Context }
+
+func (loadContext) loading() {}
+
+// Rebind carries a loader's permission to read to a context derived from it.
+func Rebind(_ LoadContext, ctx context.Context) LoadContext { return loadContext{ctx} }
+
+// Stream reads something still being written, such as a running job's log,
+// which no collection can hold.
+func Stream(ctx context.Context, read func(LoadContext) error) error {
+	if err := tenant.CheckMembership(ctx); err != nil {
+		return err
+	}
+	return read(loadContext{ctx})
 }
 
 // A snapshot owns its encoded value. Readers can freely attach logs or
@@ -80,7 +106,7 @@ func decode[T any](row snapshot) (T, error) {
 
 // Read binds the loader only for this operation. Credentials never enter
 // the registry, the stored value or a long-lived background closure.
-func Read[T any](ctx context.Context, req Request, load func(context.Context) (T, error)) (T, error) {
+func Read[T any](ctx context.Context, req Request, load func(LoadContext) (T, error)) (T, error) {
 	var zero T
 	if load == nil {
 		return zero, fmt.Errorf("missing GitHub loader for %s", req.Name)
@@ -90,7 +116,7 @@ func Read[T any](ctx context.Context, req Request, load func(context.Context) (T
 		return zero, err
 	}
 	ctx = context.WithValue(ctx, sourceKey{}, source(func(ctx context.Context, k collection.Key) (snapshot, error) {
-		value, err := load(ctx)
+		value, err := load(loadContext{ctx})
 		if err != nil {
 			return snapshot{}, err
 		}
@@ -101,7 +127,7 @@ func Read[T any](ctx context.Context, req Request, load func(context.Context) (T
 		return req.newSnapshot(k, body), nil
 	}))
 	if req.Force {
-		if err := c.Refresh(ctx, key); err != nil {
+		if err := c.RefreshIfOlder(ctx, req.MaxAge, key); err != nil {
 			return zero, err
 		}
 		row, ok, err := c.Lookup(ctx, key)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/clicky/cache/memory"
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/clicky/shutdown"
@@ -32,6 +33,7 @@ type catalog struct {
 	registry *registry.Registry
 	sets     map[string]entry
 	cli      *listcache.Store
+	limits   *limit.Limits
 	closed   bool
 }
 
@@ -99,6 +101,9 @@ func (c *catalog) close(ctx context.Context) error {
 	for _, v := range c.sets {
 		err = errors.Join(err, v.rows.Close(ctx))
 	}
+	if c.limits != nil {
+		err = errors.Join(err, c.limits.Close(ctx))
+	}
 	if c.cli != nil {
 		c.cli.Close()
 	}
@@ -118,12 +123,8 @@ func (c *catalog) get(ctx context.Context, req Request, kind reflect.Type) (*col
 		}
 		return e.rows, nil
 	}
-	if c.store == nil {
-		store, err := listcache.OpenStore(ctx, os.Getenv("GAVEL_CACHE_URL"))
-		if err != nil {
-			return nil, err
-		}
-		c.cli, c.store = store, store.ChangeStore
+	if err := c.open(ctx); err != nil {
+		return nil, err
 	}
 	rows, err := collection.New(ctx, collection.Options[snapshot]{
 		Namespace: "gavel:" + name + ":v1", Store: c.store, Partitioned: true,
@@ -137,6 +138,7 @@ func (c *catalog) get(ctx context.Context, req Request, kind reflect.Type) (*col
 		ID:              func(v snapshot) string { return v.ID },
 		Memory:          memory.Options{MaxEntries: 256, MaxBytes: 32 << 20},
 		Source:          loadSnapshot,
+		ShareLoads:      true,
 		OnError:         func(err error) { logger.Warnf("%s: %v", name, err) },
 	})
 	if err != nil {
@@ -152,6 +154,43 @@ func (c *catalog) get(ctx context.Context, req Request, kind reflect.Type) (*col
 	}
 	c.sets[name] = entry{rows: rows, result: kind}
 	return rows, nil
+}
+
+// open connects a command line process to the shared store on first use. The
+// caller holds c.mu.
+func (c *catalog) open(ctx context.Context) error {
+	if c.store != nil {
+		return nil
+	}
+	store, err := listcache.OpenStore(ctx, os.Getenv("GAVEL_CACHE_URL"))
+	if err != nil {
+		return err
+	}
+	c.cli, c.store = store, store.ChangeStore
+	return nil
+}
+
+// Limits are the GitHub rate limits every process on the store shares.
+func Limits(ctx context.Context) (*limit.Limits, error) {
+	c := catalogFor(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, errors.New("GitHub collections closed")
+	}
+	if c.limits != nil {
+		return c.limits, nil
+	}
+	if err := c.open(ctx); err != nil {
+		return nil, err
+	}
+	limits, err := limit.New(ctx, limit.Options{Namespace: "gavel:github-limits:v1", Store: c.store,
+		OnError: func(err error) { logger.Warnf("GitHub rate limits: %v", err) }})
+	if err != nil {
+		return nil, err
+	}
+	c.limits = limits
+	return limits, nil
 }
 
 // The registry can report tier usage without exposing private payloads or keys.

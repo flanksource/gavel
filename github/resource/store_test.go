@@ -60,7 +60,7 @@ var _ = Describe("GitHub collection stores", func() {
 		req := Request{Name: "example", Scope: org.String() + ":secret-identity", ID: "private-repo", TTL: time.Minute}
 		Expect(Put(open(org), req, "first")).To(Succeed())
 		calls := 0
-		load := func(context.Context) (string, error) { calls++; return "second", nil }
+		load := func(LoadContext) (string, error) { calls++; return "second", nil }
 		reader := open(org)
 		Expect(Read(reader, req, load)).To(Equal("first"))
 		req.Scope = org.String() + ":separate-identity"

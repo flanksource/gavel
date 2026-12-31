@@ -1,8 +1,8 @@
 package github
 
 import (
-	"context"
 	"fmt"
+	"github.com/flanksource/gavel/github/resource"
 )
 
 const checkContextsQuery = `query($id: ID!, $after: String!) {
@@ -20,7 +20,7 @@ const checkContextsQuery = `query($id: ID!, $after: String!) {
   } }
 }`
 
-func completeHeadChecks(ctx context.Context, token string, pr *graphQLPR) error {
+func completeHeadChecks(ctx resource.LoadContext, token string, pr *graphQLPR) error {
 	if len(pr.Commits.Nodes) == 0 {
 		return nil
 	}

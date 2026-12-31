@@ -23,7 +23,7 @@ export function PollStatus({ fetchedAt, nextFetchIn, paused, rateLimit, error, o
   const countdown = fetchedAt
     ? Math.max(0, nextFetchIn - Math.floor((Date.now() - new Date(fetchedAt).getTime()) / 1000))
     : nextFetchIn;
-  const rlLow = rateLimit && rateLimit.remaining < 100;
+  const rlLow = rateLimit && (rateLimit.remaining < 100 || !!rateLimit.blockedUntil);
   const PauseIcon = paused ? UiPlay : UiPause;
   const RefreshIcon = networkBusy ? Spinner : UiRefresh;
 
@@ -55,7 +55,7 @@ export function PollStatus({ fetchedAt, nextFetchIn, paused, rateLimit, error, o
       {rateLimit && (
         <span
           className={`inline-flex items-center gap-1 font-mono ${rlLow ? 'text-red-600 dark:text-red-400' : ''}`}
-          title={`GitHub API: ${rateLimit.used}/${rateLimit.limit} used (${rateLimit.resource}), resets ${new Date(rateLimit.reset * 1000).toLocaleTimeString()}`}
+          title={`GitHub API: ${rateLimit.used}/${rateLimit.limit} used (${rateLimit.class || rateLimit.resource}), resets ${new Date(rateLimit.reset * 1000).toLocaleTimeString()}`}
         >
           <span className={`w-1.5 h-1.5 rounded-full ${rlLow ? 'bg-red-500' : 'bg-green-500'}`} />
           {rateLimit.remaining}<span className="opacity-50">/{rateLimit.limit}</span>

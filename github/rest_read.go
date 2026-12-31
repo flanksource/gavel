@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/tenant"
 )
 
@@ -36,7 +39,8 @@ func (o Options) readScope(token string) string {
 }
 
 var readClient = http.Client{
-	Timeout: 2 * time.Minute,
+	Transport: limited,
+	Timeout:   2 * time.Minute,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("too many GitHub redirects")
@@ -57,12 +61,20 @@ type restStatusError struct {
 }
 
 func (e *restStatusError) Error() string {
+	if e.rateLimited {
+		// GitHub's message names each request, so it would make every refusal
+		// look like a new problem.
+		return fmt.Sprintf("GET %s: status %d: GitHub rate limit reached", e.path, e.status)
+	}
 	return fmt.Sprintf("GET %s: status %d: %s", e.path, e.status, e.message)
 }
 
 func transientRESTError(err error) string {
 	if errors.Is(err, context.Canceled) {
 		return ""
+	}
+	if blocked, ok := errors.AsType[*limit.ErrBlocked](err); ok {
+		return blocked.Error()
 	}
 	if e, ok := errors.AsType[*restStatusError](err); ok {
 		if e.rateLimited {
@@ -78,7 +90,7 @@ func transientRESTError(err error) string {
 	return ""
 }
 
-func restGet(ctx context.Context, token, path, accept string) ([]byte, error) {
+func restGet(ctx resource.LoadContext, token, path, accept string) ([]byte, error) {
 	var body bytes.Buffer
 	if err := streamREST(ctx, token, path, accept, &body); err != nil {
 		return nil, err
@@ -86,18 +98,58 @@ func restGet(ctx context.Context, token, path, accept string) ([]byte, error) {
 	return body.Bytes(), nil
 }
 
-func streamREST(ctx context.Context, token, path, accept string, dst io.Writer) error {
-	return readREST(ctx, token, path, accept, func(src io.Reader) (int64, error) {
+func streamREST(ctx resource.LoadContext, token, path, accept string, dst io.Writer) error {
+	_, err := readREST(ctx, restRequest{token: token, path: path, accept: accept}, func(src io.Reader) (int64, error) {
 		return io.Copy(dst, src)
 	})
+	return err
 }
 
-func readREST(ctx context.Context, token, path, accept string, consume func(io.Reader) (int64, error)) (err error) {
+type restRequest struct {
+	token, path, accept string
+	// etag asks for the body only if it changed; see errNotModified.
+	etag string
+}
+
+var errNotModified = errors.New("not modified")
+
+// validated is a response body and the validator GitHub gave it.
+type validated struct {
+	ETag string          `json:"etag"`
+	Body json.RawMessage `json:"body"`
+}
+
+// restRevalidate reads path, sending the validator of the body last read under
+// req. GitHub does not count an unchanged answer against the rate limit.
+func restRevalidate(ctx resource.LoadContext, req resource.Request, token, path string) ([]byte, error) {
+	held, _, err := resource.Peek[validated](ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	var body bytes.Buffer
+	etag, err := readREST(ctx, restRequest{token: token, path: path, etag: held.ETag}, func(src io.Reader) (int64, error) {
+		return io.Copy(&body, src)
+	})
+	if errors.Is(err, errNotModified) {
+		return held.Body, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if etag == "" || !json.Valid(body.Bytes()) {
+		return body.Bytes(), nil
+	}
+	return body.Bytes(), resource.Put(ctx, req, validated{ETag: etag, Body: body.Bytes()})
+}
+
+// readREST returns the response's ETag.
+func readREST(ctx resource.LoadContext, read restRequest, consume func(io.Reader) (int64, error)) (etag string, err error) {
 	start := time.Now()
+	path, accept := read.path, read.accept
 	entry := activity.Entry{Method: http.MethodGet, URL: path, Kind: activity.KindREST}
 	defer func() {
 		entry.Duration = time.Since(start)
-		if err != nil {
+		if err != nil && !errors.Is(err, errNotModified) {
 			if entry.StatusCode >= 400 {
 				entry.Error = http.StatusText(entry.StatusCode)
 			}
@@ -109,34 +161,41 @@ func readREST(ctx context.Context, token, path, accept string, consume func(io.R
 	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubAPIBase()+path, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if accept == "" {
 		accept = "application/vnd.github+json"
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+read.token)
 	req.Header.Set("Accept", accept)
+	if read.etag != "" {
+		req.Header.Set("If-None-Match", read.etag)
+	}
 	resp, err := readClient.Do(req)
 	if err != nil {
 		// Redirect locations can include signed download credentials.
 		if e, ok := errors.AsType[*url.Error](err); ok {
 			e.URL = path
 		}
-		return fmt.Errorf("GET %s: %w", path, err)
+		return "", fmt.Errorf("GET %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 	entry.StatusCode = resp.StatusCode
+	if resp.StatusCode == http.StatusNotModified && read.etag != "" {
+		entry.FromCache = true
+		return read.etag, errNotModified
+	}
 	if resp.StatusCode != http.StatusOK {
 		message, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if err != nil {
-			return fmt.Errorf("read error response %s: %w", path, err)
+			return "", fmt.Errorf("read error response %s: %w", path, err)
 		}
 		rateLimited := resp.StatusCode == http.StatusTooManyRequests ||
 			(resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" ||
 				resp.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(string(message)), "secondary rate limit")))
-		return &restStatusError{status: resp.StatusCode, path: path, message: string(message), rateLimited: rateLimited}
+		return "", &restStatusError{status: resp.StatusCode, path: path, message: string(message), rateLimited: rateLimited}
 	}
 	size, err := consume(resp.Body)
 	entry.SizeBytes = int(size)
-	return err
+	return resp.Header.Get("ETag"), err
 }

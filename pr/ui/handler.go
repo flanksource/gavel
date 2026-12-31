@@ -62,11 +62,13 @@ type Server struct {
 	interval  time.Duration
 	err       error
 	paused    bool
-	rateLimit *github.RateLimit
-	updated   sse.Notifier
-	refreshCh chan struct{}
-	ghOpts    github.Options
-	config    SearchConfig
+	// rateLimits are the GitHub budgets last seen, by installation; the local
+	// dashboard's are under 0.
+	rateLimits map[int64][]github.RateLimit
+	updated    sse.Notifier
+	refreshCh  chan struct{}
+	ghOpts     github.Options
+	config     SearchConfig
 
 	detailCache  *DetailCache
 	detailSyncer *DetailSyncer
@@ -561,15 +563,6 @@ func (s *Server) SetError(err error) {
 	s.notify()
 }
 
-func (s *Server) SetRateLimit(rl *github.RateLimit) {
-	if rl == nil {
-		return
-	}
-	s.mu.Lock()
-	s.rateLimit = rl
-	s.mu.Unlock()
-}
-
 func (s *Server) IsPaused() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -748,7 +741,7 @@ func (s *Server) snapshotLocked() snapshot {
 		BotsAvailable: len(s.knownBots) > 0,
 		IncludeBots:   s.includeBots,
 		ShowClosed:    s.showClosed,
-		RateLimit:     s.rateLimit,
+		RateLimit:     s.tightestRateLimitLocked(),
 	}
 	if errors.Is(s.err, github.ErrNoToken) {
 		snap.Error, snap.ErrorKind = noTokenMessage, github.AuthStateNoToken

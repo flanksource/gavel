@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -51,7 +50,7 @@ func FetchCommitDiff(opts Options, sha string) (DiffPayload, error) {
 
 	path := fmt.Sprintf("/repos/%s/commits/%s", repoPath, url.PathEscape(sha))
 	req := resource.Request{Name: "commit-diffs", Scope: opts.readScope(token), ID: repoPath + ":" + sha, TTL: commitTTL(sha)}
-	return resource.Read(opts.context(), req, func(ctx context.Context) (DiffPayload, error) {
+	return resource.Read(opts.context(), req, func(ctx resource.LoadContext) (DiffPayload, error) {
 		body, err := restGet(ctx, token, path, "application/vnd.github.diff")
 		if err != nil {
 			return DiffPayload{}, err
@@ -109,7 +108,7 @@ func FetchPRFilePatch(opts Options, patch PRFilePatchRequest) (DiffPayload, erro
 	key := fmt.Sprintf("%s:%q:%q:%s", generationRequest.ID, generation, revision, patch.Filename)
 	request := resource.Request{Name: "pull-request-file-patches", Scope: generationRequest.Scope, ID: key, TTL: ttl}
 	path := fmt.Sprintf("/repos/%s/pulls/%d", repoPath, patch.Number)
-	return resource.Read(opts.context(), request, func(ctx context.Context) (DiffPayload, error) {
+	return resource.Read(opts.context(), request, func(ctx resource.LoadContext) (DiffPayload, error) {
 		result, err := readPRFilePatch(ctx, token, path, patch)
 		if err != nil || revision == "" {
 			return result, err
@@ -121,7 +120,7 @@ func FetchPRFilePatch(opts Options, patch PRFilePatchRequest) (DiffPayload, erro
 	})
 }
 
-func readPRFilePatch(ctx context.Context, token, path string, patch PRFilePatchRequest) (DiffPayload, error) {
+func readPRFilePatch(ctx resource.LoadContext, token, path string, patch PRFilePatchRequest) (DiffPayload, error) {
 	for page := 1; page <= 30; page++ {
 		body, err := restGet(ctx, token, fmt.Sprintf("%s/files?per_page=100&page=%d", path, page), "")
 		if err != nil {
@@ -153,9 +152,9 @@ const prPatchRevisionQuery = `query($owner: String!, $repo: String!, $number: In
   }
 }`
 
-func validatePRPatchRevision(ctx context.Context, token, repo string, number int, revision string) error {
+func validatePRPatchRevision(ctx resource.LoadContext, token, repo string, number int, revision string) error {
 	owner, name, _ := strings.Cut(repo, "/")
-	body, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, prPatchRevisionQuery, map[string]any{
+	body, _, err := readGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, prPatchRevisionQuery, map[string]any{
 		"owner": owner, "repo": name, "number": number,
 	})
 	if err != nil {

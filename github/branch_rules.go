@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -28,7 +27,7 @@ func FetchBranchRules(opts Options, branch string) ([]json.RawMessage, error) {
 		return nil, err
 	}
 	req := resource.Request{Name: "branch-rules", Scope: opts.readScope(token), ID: repo + ":" + branch, TTL: 30 * time.Second}
-	return resource.Read(opts.context(), req, func(ctx context.Context) ([]json.RawMessage, error) {
+	return resource.Read(opts.context(), req, func(ctx resource.LoadContext) ([]json.RawMessage, error) {
 		var rules []json.RawMessage
 		for page := 1; ; page++ {
 			path := fmt.Sprintf("/repos/%s/rules/branches/%s?per_page=100&page=%d", repo, url.PathEscape(branch), page)

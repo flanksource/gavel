@@ -19,30 +19,30 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.147
-	github.com/flanksource/clicky v1.21.140
-	github.com/flanksource/clicky/aichat v1.21.135
-	github.com/flanksource/clicky/valkey v1.21.135
-	github.com/flanksource/commons v1.67.3
-	github.com/flanksource/commons-db v0.1.182
-	github.com/flanksource/commons-db/cmd/query v0.1.182
-	github.com/flanksource/commons-db/plugin v0.1.182
-	github.com/flanksource/commons-db/recordstore v0.1.182
-	github.com/flanksource/commons-db/tracing v0.1.182
-	github.com/flanksource/deps v1.0.72
-	github.com/flanksource/deps/start v1.0.72
+	github.com/flanksource/captain v0.0.157
+	github.com/flanksource/clicky v1.21.143-0.20261231100102-c43eb9776fec
+	github.com/flanksource/clicky/aichat v1.21.142
+	github.com/flanksource/clicky/valkey v1.21.142
+	github.com/flanksource/commons v1.68.2
+	github.com/flanksource/commons-db v0.1.185
+	github.com/flanksource/commons-db/cmd/query v0.1.185
+	github.com/flanksource/commons-db/plugin v0.1.185
+	github.com/flanksource/commons-db/recordstore v0.1.185
+	github.com/flanksource/commons-db/tracing v0.1.185
+	github.com/flanksource/deps v1.0.75
+	github.com/flanksource/deps/start v1.0.75
 	github.com/flanksource/gavel/sdk v0.1.1
-	github.com/flanksource/gomplate/v4 v4.0.15
+	github.com/flanksource/gomplate/v4 v4.0.18
 	github.com/flanksource/mission-control-sdk/go v0.0.4
 	github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4
-	github.com/flanksource/sqlglot-go v1.7.38
+	github.com/flanksource/sqlglot-go v1.7.39
 	github.com/flanksource/telltale/sdk v0.0.8
 	github.com/flanksource/telltale/sdk/captain v0.0.8
 	github.com/flanksource/telltale/sdk/clicky v0.0.8
 	github.com/flanksource/telltale/sdk/commonsdb v0.0.8
 	github.com/flanksource/telltale/sdk/commonslog v0.0.8
 	github.com/flanksource/telltale/sdk/otel v0.0.8
-	github.com/flanksource/uir v1.17.2
+	github.com/flanksource/uir v1.21.2
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/ghodss/yaml v1.0.0
 	github.com/gliderlabs/ssh v0.3.8
@@ -210,7 +210,7 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/firebase/genkit/go v1.13.1 // indirect
-	github.com/flanksource/clicky/cache/swr v1.21.135 // indirect
+	github.com/flanksource/clicky/cache/swr v1.21.142 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
 	github.com/fsnotify/fsevents v0.2.0 // indirect
@@ -345,6 +345,7 @@ require (
 	github.com/peterbourgon/diskv v2.0.1+incompatible // indirect
 	github.com/pierrec/lz4/v4 v4.1.34 // indirect
 	github.com/pjbgf/sha1cd v0.6.0 // indirect
+	github.com/pkg/diff v0.0.0-20241224192749-4e6772a4315c // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pkg/sftp v1.13.10 // indirect
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect

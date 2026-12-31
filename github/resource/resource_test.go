@@ -27,7 +27,7 @@ var _ = Describe("Resource reads", func() {
 	})
 	It("returns isolated snapshots and only calls the loader for cold and forced reads", func(ctx SpecContext) {
 		calls := 0
-		load := func(context.Context) ([]int, error) { calls++; return []int{calls}, nil }
+		load := func(LoadContext) ([]int, error) { calls++; return []int{calls}, nil }
 		data, err := Read(ctx, req, load)
 		Expect(err).NotTo(HaveOccurred())
 		data[0] = 99
@@ -35,7 +35,7 @@ var _ = Describe("Resource reads", func() {
 		req.Force = true
 		Expect(Read(ctx, req, load)).To(Equal([]int{2}))
 		denied := errors.New("no permission")
-		_, err = Read(ctx, req, func(context.Context) ([]int, error) { return nil, denied })
+		_, err = Read(ctx, req, func(LoadContext) ([]int, error) { return nil, denied })
 		Expect(err).To(MatchError(denied))
 		saved, ok, err := Peek[[]int](ctx, req)
 		Expect(err).NotTo(HaveOccurred())
@@ -69,7 +69,7 @@ var _ = Describe("Resource reads", func() {
 		}
 		var calls atomic.Int32
 		release := make(chan struct{})
-		load := func(context.Context) ([]int, error) {
+		load := func(LoadContext) ([]int, error) {
 			calls.Add(1)
 			<-release
 			return []int{5}, nil
@@ -98,7 +98,7 @@ var _ = Describe("Resource reads", func() {
 		started := make(chan struct{})
 		done := make(chan error, 1)
 		go func() {
-			_, err := Read(leader, req, func(ctx context.Context) ([]int, error) {
+			_, err := Read(leader, req, func(ctx LoadContext) ([]int, error) {
 				close(started)
 				<-ctx.Done()
 				return nil, ctx.Err()
@@ -108,7 +108,7 @@ var _ = Describe("Resource reads", func() {
 		Eventually(started).Should(BeClosed())
 		timer := time.AfterFunc(50*time.Millisecond, cancel)
 		defer timer.Stop()
-		Expect(Read(ctx, req, func(context.Context) ([]int, error) { return []int{7}, nil })).To(Equal([]int{7}))
+		Expect(Read(ctx, req, func(LoadContext) ([]int, error) { return []int{7}, nil })).To(Equal([]int{7}))
 		Eventually(done).Should(Receive(MatchError(context.Canceled)))
 	})
 
@@ -118,7 +118,7 @@ var _ = Describe("Resource reads", func() {
 		Expect(err).NotTo(HaveOccurred())
 		feed := rows.Changes()
 		value := 1
-		load := func(context.Context) ([]int, error) { return []int{value}, nil }
+		load := func(LoadContext) ([]int, error) { return []int{value}, nil }
 		Expect(Read(ctx, req, load)).To(Equal([]int{1}))
 		req.Force = true
 		Expect(Read(ctx, req, load)).To(Equal([]int{1}))

@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -28,13 +27,13 @@ func FetchDefaultBranchStatus(opts Options) (RepoBranchStatus, error) {
 		return RepoBranchStatus{}, err
 	}
 	request := resource.Request{Name: "repo-branch-status", Scope: opts.readScope(token), ID: strings.ToLower(repo), TTL: branchStatusTTL, Force: true}
-	return resource.Read(opts.context(), request, func(ctx context.Context) (RepoBranchStatus, error) {
+	return resource.Read(opts.context(), request, func(ctx resource.LoadContext) (RepoBranchStatus, error) {
 		return loadDefaultBranchStatus(ctx, token, repo, map[string]any{"owner": parts[0], "name": parts[1]})
 	})
 }
 
-func loadDefaultBranchStatus(ctx context.Context, token, repo string, vars map[string]any) (RepoBranchStatus, error) {
-	body, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, repoDefaultBranchStatusQuery, vars)
+func loadDefaultBranchStatus(ctx resource.LoadContext, token, repo string, vars map[string]any) (RepoBranchStatus, error) {
+	body, _, err := readGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, repoDefaultBranchStatusQuery, vars)
 	if err != nil {
 		return RepoBranchStatus{}, err
 	}

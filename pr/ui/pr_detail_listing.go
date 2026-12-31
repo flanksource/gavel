@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/listcache"
@@ -40,12 +41,13 @@ type PRDetailRow struct {
 	Refresh        bool      `json:"refresh,omitempty"`
 	Opened         bool      `json:"opened,omitempty"`
 	RefreshError   string    `json:"refreshError,omitempty"`
+	RetryAt        time.Time `json:"retryAt,omitzero"`
 	InstallationID int64     `json:"installationId,omitempty"`
 }
 
 func (r PRDetailRow) RefreshAfter(state collection.RefreshContext) time.Duration {
 	if (r.Opened || r.UpdatedAt.Before(state.Now.Add(-PRWatchWindow))) && r.active() && prViewing(state) {
-		return prDetailViewRefresh
+		return max(prDetailViewRefresh, r.RetryAt.Sub(state.Now))
 	}
 	return 0
 }
@@ -76,12 +78,13 @@ func (r PRDetailRow) active() bool {
 
 func openPRDetails(ctx context.Context, store *listcache.Store, l *Listings) (*listcache.Listing[PRDetailRow], error) {
 	return listcache.Open(ctx, store, listcache.Spec[PRDetailRow]{
-		Name:    "pr-details",
-		ID:      func(row PRDetailRow) string { return prKey(row.PRListItem) },
-		Org:     func(row PRDetailRow) uuid.UUID { return row.Org },
-		TTL:     PRWatchWindow,
-		Ref:     collection.Ref(func(row PRDetailRow) time.Time { return row.ResidentFrom }),
-		Prewarm: collection.Prewarm{Since: prDetailResidency, ExplicitTouches: true, Batch: github.PRActivityBatch},
+		Name:       "pr-details",
+		ID:         func(row PRDetailRow) string { return prKey(row.PRListItem) },
+		Org:        func(row PRDetailRow) uuid.UUID { return row.Org },
+		TTL:        PRWatchWindow,
+		Middleware: []collection.SourceMiddleware{limit.Backoff(limit.DefaultBackoff)},
+		Ref:        collection.Ref(func(row PRDetailRow) time.Time { return row.ResidentFrom }),
+		Prewarm:    collection.Prewarm{Since: prDetailResidency, ExplicitTouches: true, Batch: github.PRActivityBatch},
 		Visibility: func(ctx context.Context) (func(PRDetailRow) bool, string, error) {
 			return listingPRVisibility(ctx, l, func(row PRDetailRow) github.PRListItem { return row.PRListItem }, func(row PRDetailRow) int64 { return row.InstallationID })
 		},

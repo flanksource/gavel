@@ -152,7 +152,7 @@ var _ = Describe("Actions job targets", func() {
 		DeferCleanup(func() { once.Do(func() { close(release) }) })
 		first := make(chan error, 1)
 		go func() {
-			_, err := resource.Read(ctx, req, func(context.Context) (model.WorkflowRun, error) {
+			_, err := resource.Read(ctx, req, func(resource.LoadContext) (model.WorkflowRun, error) {
 				close(started)
 				<-release
 				return model.WorkflowRun{DatabaseID: 101, Attempt: 1, Status: "completed"}, nil

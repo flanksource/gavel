@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	nethttp "net/http"
 	"time"
 
@@ -111,10 +112,14 @@ func (s *Server) statusFromGitHub() ComponentStatus {
 	s.mu.RLock()
 	auth := s.auth
 	checkedAt := s.authCheckedAt
+	tightest := s.tightestRateLimitLocked()
 	s.mu.RUnlock()
 
 	detail := map[string]any{}
-	if auth.RateLimit != nil {
+	// The probe's own limit covers only some routes, so it is the fallback.
+	if tightest != nil {
+		detail["rateLimit"] = tightest
+	} else if auth.RateLimit != nil {
 		detail["rateLimit"] = auth.RateLimit
 	}
 	if auth.Login != "" {
@@ -127,6 +132,10 @@ func (s *Server) statusFromGitHub() ComponentStatus {
 
 	switch auth.State {
 	case github.AuthStateOK:
+		if tightest != nil && tightest.BlockedUntil > 0 {
+			return ComponentStatus{Severity: SeverityDegraded, Detail: detail,
+				Message: fmt.Sprintf("GitHub rate limit reached for %s until %s", tightest.Class, time.Unix(tightest.BlockedUntil, 0).Format(time.TimeOnly))}
+		}
 		return ComponentStatus{Severity: SeverityOK, Message: auth.Message, Detail: detail}
 	case github.AuthStateNoToken, github.AuthStateInvalid:
 		return ComponentStatus{Severity: SeverityDown, Message: auth.Message, Detail: detail}

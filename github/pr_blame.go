@@ -62,7 +62,7 @@ func commitAuthor(ctx context.Context, opts Options, sha string) (string, error)
 		return "", err
 	}
 	req := resource.Request{Name: "commit-authors", Scope: opts.readScope(token), ID: repoPath + ":" + sha, TTL: commitTTL(sha)}
-	return resource.Read(ctx, req, func(ctx context.Context) (string, error) {
+	return resource.Read(ctx, req, func(ctx resource.LoadContext) (string, error) {
 		response, err := restGet(ctx, token, "/repos/"+repoPath+"/commits/"+url.PathEscape(sha), "")
 		if err != nil {
 			return "", err

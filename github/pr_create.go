@@ -34,7 +34,7 @@ func DefaultBranch(opts Options) (string, error) {
 	}
 
 	request := resource.Request{Name: "default-branches", Scope: opts.readScope(token), ID: repo, TTL: 30 * time.Second}
-	return resource.Read(opts.context(), request, func(ctx context.Context) (string, error) {
+	return resource.Read(opts.context(), request, func(ctx resource.LoadContext) (string, error) {
 		resp, err := restGet(ctx, token, "/repos/"+repo, "")
 		if err != nil {
 			return "", fmt.Errorf("fetch repo %s: %w", repo, err)
@@ -136,7 +136,7 @@ func OpenPRFrom(opts Options, branch string) (*model.CreatePRResult, error) {
 	}
 	query := url.Values{"head": {owner + ":" + branch}, "state": {"open"}}
 	request := resource.Request{Name: "open-pull-requests", Scope: opts.readScope(token), ID: path + ":" + branch, TTL: 5 * time.Second, Force: true}
-	result, err := resource.Read(opts.context(), request, func(ctx context.Context) (openPRRead, error) {
+	result, err := resource.Read(opts.context(), request, func(ctx resource.LoadContext) (openPRRead, error) {
 		return readOpenPR(ctx, token, "/repos/"+path+"/pulls?"+query.Encode())
 	})
 	if err != nil {
@@ -148,7 +148,7 @@ func OpenPRFrom(opts Options, branch string) (*model.CreatePRResult, error) {
 	return result.PR, nil
 }
 
-func readOpenPR(ctx context.Context, token, path string) (openPRRead, error) {
+func readOpenPR(ctx resource.LoadContext, token, path string) (openPRRead, error) {
 	body, err := restGet(ctx, token, path, "")
 	if err != nil {
 		return openPRRead{}, err

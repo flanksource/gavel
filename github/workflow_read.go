@@ -19,6 +19,10 @@ import (
 
 const workflowSnapshotTTL = 30 * time.Minute
 
+// pollMaxAge lets processes polling the same record share one read. It is just
+// under the fastest refresh interval, so a due refresh is never skipped.
+const pollMaxAge = 4 * time.Second
+
 type workflowReader struct {
 	opts               Options
 	token, repo, scope string
@@ -86,9 +90,13 @@ func (r workflowReader) readRun(ctx context.Context, runID int64, opts RunLogOpt
 	if err != nil {
 		return model.WorkflowRun{}, err
 	}
-	req.Force = opts.Revalidate || (found && (!runSettled(&cached) || (opts.JobID == 0 && contradictedByChecks(&cached, opts.Checks))))
+	contradicted := opts.Revalidate || (found && opts.JobID == 0 && contradictedByChecks(&cached, opts.Checks))
+	req.Force = contradicted || (found && !runSettled(&cached))
+	if !contradicted {
+		req.MaxAge = pollMaxAge
+	}
 	loaded := false
-	load := func(ctx context.Context) (model.WorkflowRun, error) {
+	load := func(ctx resource.LoadContext) (model.WorkflowRun, error) {
 		loaded = true
 		observedAt := time.Now().UTC()
 		result, err := r.loadRun(ctx, runID, opts, &cached, observedAt)
@@ -103,7 +111,7 @@ func (r workflowReader) readRun(ctx context.Context, runID int64, opts RunLogOpt
 	// A caller may share a cold load whose checks did not rule out a durable snapshot.
 	if err == nil && !loaded && !req.Force && opts.JobID == 0 && contradictedByChecks(&result, opts.Checks) {
 		cached = result
-		req.Force = true
+		req.Force, req.MaxAge = true, 0
 		result, err = resource.Read(ctx, req, load)
 	}
 	if err == nil {
@@ -139,7 +147,7 @@ func (r workflowReader) lastRun(ctx context.Context, req resource.Request, runID
 	return r.loadCompletedRun(ctx, runID)
 }
 
-func (r workflowReader) loadRun(ctx context.Context, runID int64, opts RunLogOptions, previous *model.WorkflowRun, observedAt time.Time) (model.WorkflowRun, error) {
+func (r workflowReader) loadRun(ctx resource.LoadContext, runID int64, opts RunLogOptions, previous *model.WorkflowRun, observedAt time.Time) (model.WorkflowRun, error) {
 	if opts.JobID == 0 && previous.DatabaseID == 0 {
 		cached, err := r.loadCompletedRun(ctx, runID)
 		if err != nil {

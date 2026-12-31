@@ -8,13 +8,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 )
 
 // graphqlEndpoint returns the GraphQL endpoint, honoring GITHUB_API_URL the
 // same way githubAPIBase() does so tests and GitHub Enterprise can redirect it.
 func graphqlEndpoint() string {
 	return githubAPIBase() + "/graphql"
+}
+
+// readGraphQL is postGraphQL for a query, which only a collection's loader makes.
+func readGraphQL(ctx resource.LoadContext, token, endpoint, kind, query string, variables map[string]any) ([]byte, *RateLimit, error) {
+	return postGraphQL(ctx, token, endpoint, kind, query, variables)
+}
+
+// mutateGraphQL is postGraphQL for a mutation: it may use the last of the budget.
+func mutateGraphQL(ctx context.Context, token, endpoint, kind, query string, variables map[string]any) ([]byte, *RateLimit, error) {
+	return postGraphQL(limit.WithPriority(ctx, limit.Write), token, endpoint, kind, query, variables)
 }
 
 // postGraphQL runs a single GraphQL query against endpoint, records the call in
@@ -24,6 +36,7 @@ func graphqlEndpoint() string {
 // that boilerplate. kind tags the call for activity stats (e.g. KindSearch,
 // KindGraphQL).
 func postGraphQL(ctx context.Context, token, endpoint, kind, query string, variables map[string]any) ([]byte, *RateLimit, error) {
+	ctx = withGraphQLClass(ctx, kind)
 	body := map[string]any{"query": query, "variables": variables}
 
 	client := newClient(token)
@@ -75,6 +88,9 @@ type graphQLHTTPError struct {
 }
 
 func (e *graphQLHTTPError) Error() string {
+	if e.rateLimited {
+		return fmt.Sprintf("GraphQL request: status %d: GitHub rate limit reached", e.status)
+	}
 	return fmt.Sprintf("GraphQL request: status %d: %s", e.status, e.body)
 }
 

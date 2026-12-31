@@ -1,12 +1,12 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 )
 
 const commentsQuery = `query($id: ID!, $before: String!) {
@@ -20,13 +20,13 @@ const commentsQuery = `query($id: ID!, $before: String!) {
 
 // completeComments prepends the comments older than the first page. Gavel's
 // sticky comments are edited in place, so they are often a PR's oldest.
-func completeComments(ctx context.Context, token string, pr *graphQLPR) error {
+func completeComments(ctx resource.LoadContext, token string, pr *graphQLPR) error {
 	page := pr.Comments.PageInfo
 	for page.HasPreviousPage {
 		if pr.ID == "" || page.StartCursor == "" {
 			return fmt.Errorf("comment pagination requires a native node ID and cursor")
 		}
-		data, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, commentsQuery, map[string]any{"id": pr.ID, "before": page.StartCursor})
+		data, _, err := readGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, commentsQuery, map[string]any{"id": pr.ID, "before": page.StartCursor})
 		if err != nil {
 			return err
 		}

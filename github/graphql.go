@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -604,7 +603,7 @@ func fetchPR(opts Options, prNumber int, protectionFields string) (*model.PRInfo
 
 	// Detail includes viewer permissions and merge readiness used by mutations.
 	request := resource.Request{Name: "pull-request-details", Scope: opts.readScope(token), ID: id, TTL: 5 * time.Second, Force: true}
-	return resource.Read(opts.context(), request, func(ctx context.Context) (*model.PRInfo, error) {
+	return resource.Read(opts.context(), request, func(ctx resource.LoadContext) (*model.PRInfo, error) {
 		detail, err := read.load(ctx, token)
 		if prAccessDenied(err) {
 			return nil, fmt.Errorf("%w: %w", ErrPRUnavailable, err)
@@ -620,9 +619,9 @@ type pullRequestRead struct {
 	variables map[string]any
 }
 
-func (read pullRequestRead) load(ctx context.Context, token string) (*model.PRInfo, error) {
+func (read pullRequestRead) load(ctx resource.LoadContext, token string) (*model.PRInfo, error) {
 	logger.Tracef("fetching PR via GraphQL (pr=%s, repo=%s)", formatPRArg(read.number), read.repo)
-	respBody, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, read.query, read.variables)
+	respBody, _, err := readGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, read.query, read.variables)
 	if err != nil {
 		return nil, err
 	}

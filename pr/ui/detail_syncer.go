@@ -226,19 +226,6 @@ func discoveryChanged(row PRDetailRow, item, prior github.PRListItem, seen bool)
 	return seen && !reflect.DeepEqual(prior.CheckStatus, item.CheckStatus) && !reflect.DeepEqual(row.CheckStatus, item.CheckStatus)
 }
 
-func (ds *DetailSyncer) deferredFor() time.Duration {
-	if ds.srv.IsPaused() {
-		return prDetailIdleRefresh
-	}
-	ds.srv.mu.RLock()
-	rl := ds.srv.rateLimit
-	ds.srv.mu.RUnlock()
-	if rl == nil || rl.Remaining >= 1500 || rl.Reset > 0 && time.Now().Unix() >= rl.Reset {
-		return 0
-	}
-	return max(prDetailIdleRefresh, time.Until(time.Unix(rl.Reset, 0)))
-}
-
 func (ds *DetailSyncer) detailSources(ctx context.Context) ([]PRDetailSource, error) {
 	if ds.sources != nil {
 		return ds.sources(ctx)

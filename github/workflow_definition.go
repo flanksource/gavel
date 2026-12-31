@@ -2,7 +2,6 @@ package github
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -37,7 +36,7 @@ func FetchWorkflowDefinition(opts Options, run *model.WorkflowRun) (string, erro
 	}
 	req := reader.request("workflow-definitions", fmt.Sprintf("%d/%s", run.WorkflowID, ref))
 	req.TTL = commitTTL(ref)
-	def, err := resource.Read(opts.context(), req, func(ctx context.Context) (workflowDefinition, error) {
+	def, err := resource.Read(opts.context(), req, func(ctx resource.LoadContext) (workflowDefinition, error) {
 		return reader.loadDefinition(ctx, run, ref, pinned)
 	})
 	if err != nil {
@@ -50,7 +49,7 @@ func FetchWorkflowDefinition(opts Options, run *model.WorkflowRun) (string, erro
 	return def.YAML, nil
 }
 
-func (r workflowReader) loadDefinition(ctx context.Context, run *model.WorkflowRun, ref string, pinned bool) (workflowDefinition, error) {
+func (r workflowReader) loadDefinition(ctx resource.LoadContext, run *model.WorkflowRun, ref string, pinned bool) (workflowDefinition, error) {
 	store := r.opts.cacheStore()
 	var path string
 	if pinned {
@@ -95,7 +94,7 @@ func workflowFilePath(path string) string {
 	return path
 }
 
-func (r workflowReader) fetchWorkflowPath(ctx context.Context, workflowID int64) (string, error) {
+func (r workflowReader) fetchWorkflowPath(ctx resource.LoadContext, workflowID int64) (string, error) {
 	path := fmt.Sprintf("/repos/%s/actions/workflows/%d", r.repo, workflowID)
 	body, err := restGet(ctx, r.token, path, "")
 	if err != nil {

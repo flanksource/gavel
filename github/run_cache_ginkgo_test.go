@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -182,6 +183,8 @@ var _ = Describe("Workflow read resilience", func() {
 				if status := int(jobsStatus.Load()); status != http.StatusOK {
 					if limited.Load() {
 						w.Header().Set("X-RateLimit-Remaining", "0")
+						// The window is over, so the next read may ask again.
+						w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Unix(), 10))
 					}
 					http.Error(w, "job list unavailable", status)
 					return
@@ -288,7 +291,7 @@ var _ = Describe("PR comment pagination", func() {
 			PageInfo: graphQLPageInfo{HasPreviousPage: true, StartCursor: "cursor"},
 			Nodes:    []graphQLCommentNode{{DatabaseID: 2, Body: "later"}},
 		}}
-		Expect(completeComments(GinkgoT().Context(), "test-token", pr)).To(Succeed())
+		Expect(completeComments(loading(GinkgoT().Context()), "test-token", pr)).To(Succeed())
 		Expect(FindGavelArtifacts(pr.toPRInfo().Comments)).To(Equal([]GavelArtifact{{
 			StickyID: "gavel", RunID: 101, ArtifactID: 4242, CommentID: 1,
 			ArtifactURL: "https://github.com/acme/widgets/actions/runs/101/artifacts/4242",

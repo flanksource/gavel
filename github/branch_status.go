@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,7 +150,7 @@ func FetchOrgDefaultBranchStatus(opts Options, opt OrgStatusOptions) (OrgBranchS
 	}
 	key := fmt.Sprintf("%q:%s:%d:%t", strings.ToLower(opt.Org), opt.Since.UTC().Format(time.RFC3339Nano), opt.MaxRepos, opt.FailedOnly)
 	request := resource.Request{Name: "org-branch-status", Scope: opts.readScope(token), ID: key, TTL: branchStatusTTL, Force: true}
-	snapshot, err := resource.Read(opts.context(), request, func(ctx context.Context) (orgBranchStatusSnapshot, error) {
+	snapshot, err := resource.Read(opts.context(), request, func(ctx resource.LoadContext) (orgBranchStatusSnapshot, error) {
 		status, limit, err := loadOrgDefaultBranchStatus(ctx, token, opt)
 		loaded := orgBranchStatusSnapshot{Status: status, RateLimit: limit}
 		if err != nil {
@@ -167,7 +166,7 @@ func FetchOrgDefaultBranchStatus(opts Options, opt OrgStatusOptions) (OrgBranchS
 	return snapshot.Status, snapshot.RateLimit, err
 }
 
-func loadOrgDefaultBranchStatus(ctx context.Context, token string, opt OrgStatusOptions) (OrgBranchStatusResults, *RateLimit, error) {
+func loadOrgDefaultBranchStatus(ctx resource.LoadContext, token string, opt OrgStatusOptions) (OrgBranchStatusResults, *RateLimit, error) {
 	var (
 		out    = OrgBranchStatusResults{Org: opt.Org}
 		lastRL *RateLimit
@@ -179,7 +178,7 @@ func loadOrgDefaultBranchStatus(ctx context.Context, token string, opt OrgStatus
 
 	for {
 		vars := map[string]any{"org": opt.Org, "first": orgRepoPageSize, "after": cursor}
-		body, rl, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, orgDefaultBranchStatusQuery, vars)
+		body, rl, err := readGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, orgDefaultBranchStatusQuery, vars)
 		if rl != nil {
 			lastRL = rl
 		}

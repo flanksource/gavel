@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,7 +67,7 @@ func FetchPRActivities(opts Options, prs []PRListItem) ([]*PRActivity, *RateLimi
 		ids = append(ids, fmt.Sprintf("%q#%d", pr.Repo, pr.Number))
 	}
 	request := resource.Request{Name: "pull-request-activity", Scope: opts.readScope(token), ID: strings.Join(ids, ","), TTL: 5 * time.Second, Force: true}
-	result, err := resource.Read(opts.context(), request, func(ctx context.Context) (prActivityRead, error) {
+	result, err := resource.Read(opts.context(), request, func(ctx resource.LoadContext) (prActivityRead, error) {
 		activities, limit, err := readPRActivity(ctx, token, query, variables, prs)
 		if err != nil {
 			if prAccessDenied(err) {
@@ -96,8 +95,8 @@ func FetchPRActivities(opts Options, prs []PRListItem) ([]*PRActivity, *RateLimi
 	return result.Activities, result.Rate, err
 }
 
-func readPRActivity(ctx context.Context, token, query string, variables map[string]any, prs []PRListItem) ([]*PRActivity, *RateLimit, error) {
-	body, limit, requestErr := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, query, variables)
+func readPRActivity(ctx resource.LoadContext, token, query string, variables map[string]any, prs []PRListItem) ([]*PRActivity, *RateLimit, error) {
+	body, limit, requestErr := readGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, query, variables)
 	var graphqlErr *GraphQLError
 	if requestErr != nil && !errors.As(requestErr, &graphqlErr) {
 		return nil, limit, requestErr

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/commons/logger"
 	"github.com/google/uuid"
 
@@ -22,6 +23,9 @@ import (
 func (r PRRow) RefreshAfter(state collection.RefreshContext) time.Duration {
 	if r.UpdatedAt.Before(state.Now.Add(-PRWatchWindow)) || !r.active() {
 		return 0
+	}
+	if wait := r.RetryAt.Sub(state.Now); wait > 0 {
+		return wait
 	}
 	if prViewing(state) {
 		return prDetailViewRefresh
@@ -48,8 +52,9 @@ func openPRListing(ctx context.Context, store *listcache.Store, l *Listings) (*l
 		Source: func(ctx context.Context, org uuid.UUID, id string) (PRRow, error) {
 			return loadPRSummary(ctx, l, org, id)
 		},
-		Indexes: prIndexes(),
-		Prewarm: collection.Prewarm{All: true, Batch: github.PRActivityBatch},
+		Middleware: []collection.SourceMiddleware{limit.Backoff(limit.DefaultBackoff)},
+		Indexes:    prIndexes(),
+		Prewarm:    collection.Prewarm{All: true, Batch: github.PRActivityBatch},
 		Visibility: func(ctx context.Context) (func(PRRow) bool, string, error) {
 			return listingPRVisibility(ctx, l, func(row PRRow) github.PRListItem { return row.PRListItem }, nil)
 		},
@@ -104,7 +109,7 @@ func loadPRSummary(ctx context.Context, l *Listings, org uuid.UUID, id string) (
 		return PRRow{}, err
 	}
 	activities, limit, err := github.FetchPRActivities(opts, []github.PRListItem{row.PRListItem})
-	s.SetRateLimit(limit)
+	s.noteRateLimits(opts, limit)
 	if errors.Is(err, github.ErrPRUnavailable) {
 		return PRRow{}, collection.ErrNotFound
 	}
@@ -124,7 +129,7 @@ func loadPRSummary(ctx context.Context, l *Listings, org uuid.UUID, id string) (
 	if err := s.detailSyncer.refreshSummary(opts, &row, detail, activity); err != nil {
 		return PRRow{}, err
 	}
-	row.RefreshError = ""
+	row.RefreshError, row.RetryAt = "", time.Time{}
 	return row, nil
 }
 

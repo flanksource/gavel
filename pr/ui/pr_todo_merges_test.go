@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/github"
@@ -35,6 +37,7 @@ type todoMergeFixture struct {
 	pr          github.PRListItem
 	panelMerged atomic.Bool
 	lookups     atomic.Int32
+	remaining   atomic.Int32 // of 5000 GraphQL points; 0 reports no limit
 }
 
 func newTodoMergeFixture(t *testing.T) *todoMergeFixture {
@@ -49,6 +52,13 @@ func newTodoMergeFixture(t *testing.T) *todoMergeFixture {
 	pr := github.PRListItem{Repo: "Acme/Service", Number: 27, URL: "https://github.com/acme/service/pull/27", State: "MERGED"}
 	f := &todoMergeFixture{db: db, server: s, repo: repo, workspaceID: workspace.ID, pr: pr}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if remaining := int(f.remaining.Load()); remaining > 0 {
+			w.Header().Set("X-RateLimit-Resource", "graphql")
+			w.Header().Set("X-RateLimit-Limit", "5000")
+			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+			w.Header().Set("X-RateLimit-Used", strconv.Itoa(5000-remaining))
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+		}
 		var body struct{ Query string }
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
@@ -115,15 +125,17 @@ func (f *todoMergeFixture) testMergeDetection(t *testing.T) {
 	})
 	t.Run("auto-merge waits for confirmation even with open-only search", func(t *testing.T) {
 		issue := f.create(t)
+		f.remaining.Store(500)
 		f.merge(t, true)
 		f.check(t, issue, native.StatusVerified)
 		f.server.detailSyncer = NewDetailSyncer(f.server, nil, f.server.ghOpts)
-		f.server.SetRateLimit(&github.RateLimit{Remaining: 100})
 		before := f.lookups.Load()
 		require.NoError(t, f.server.SetResults(nil, false))
 		require.Equal(t, before, f.lookups.Load())
 		f.check(t, issue, native.StatusVerified)
-		f.server.SetRateLimit(&github.RateLimit{Remaining: 5000})
+		// Another account has its own budget.
+		f.remaining.Store(5000)
+		f.server.ghOpts.Token = "other-fixture-token"
 		require.NoError(t, f.server.SetResults(nil, false))
 		f.check(t, issue, native.StatusClosed, "Merged "+f.pr.URL)
 	})

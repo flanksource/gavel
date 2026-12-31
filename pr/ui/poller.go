@@ -68,7 +68,7 @@ func (p *Poller) fetchFull() {
 	logger.Debugf("pr poller: full fetch")
 	started := time.Now()
 	results, rl, err := p.searchFn(time.Time{})
-	p.srv.SetRateLimit(rl)
+	p.srv.noteRateLimits(p.srv.ghOpts, rl)
 	if err != nil {
 		logger.Warnf("pr poller: full fetch failed: %v", err)
 		p.srv.SetError(err)
@@ -94,7 +94,7 @@ func (p *Poller) fetchIncremental() {
 
 	started := time.Now()
 	results, rl, err := p.searchFn(since)
-	p.srv.SetRateLimit(rl)
+	p.srv.noteRateLimits(p.srv.ghOpts, rl)
 	if err != nil {
 		logger.Warnf("pr poller: incremental fetch failed: %v", err)
 		p.srv.SetError(err)

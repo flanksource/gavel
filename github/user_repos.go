@@ -22,7 +22,7 @@ func (group RepoGroup) Options() Options {
 	return Options{TokenSource: group.Token, installationID: group.Installation}
 }
 
-var userReposHTTP = &http.Client{Timeout: 20 * time.Second}
+var userReposHTTP = &http.Client{Timeout: 20 * time.Second, Transport: limited}
 
 // UserRepos lists every repository token can see, page by page.
 func UserRepos(ctx context.Context, token string) ([]InstallationRepo, error) {
