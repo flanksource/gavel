@@ -34,6 +34,8 @@ var _ = Describe("runner form", func() {
 		Entry("kubernetes with a tool", RunnerForm{Runtime: RuntimeKubernetes, Image: image, Tools: []string{"acme-cli=registry.example/acme/tool:v1#/usr/local/bin/acme-cli"}},
 			RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Resources: DefaultKubernetesResources,
 				Tools: []KubernetesTool{{Name: "acme-cli", Image: "registry.example/acme/tool:v1", Path: "/usr/local/bin/acme-cli"}}}}),
+		Entry("substrate", RunnerForm{Runtime: RuntimeSubstrate, Backend: "dev"},
+			RemoteRunner{Substrate: &SubstrateRunner{Backend: "dev"}}),
 		Entry("https with env", RunnerForm{Runtime: RuntimeHTTPS, URL: "https://ci.example/gavel", EnvForward: []string{"CI"}},
 			RemoteRunner{HTTPS: &HTTPSRunner{URL: "https://ci.example/gavel"}, Env: RemoteEnv{Forward: []string{"CI"}}}),
 	)
@@ -74,7 +76,7 @@ var _ = Describe("runner form", func() {
 
 	It("refuses an unknown runtime", func() {
 		_, err := RunnerForm{Runtime: "lxc", Image: image}.Runner(RemoteRunner{})
-		Expect(err).To(MatchError(`runtime "lxc": want ssh, https, docker, podman, kubernetes or proxy`))
+		Expect(err).To(MatchError(`runtime "lxc": want ssh, https, docker, podman, kubernetes, proxy or substrate`))
 	})
 
 	It("names the required values a form lacks for its runtime", func() {
@@ -102,6 +104,7 @@ var _ = Describe("runner form", func() {
 		},
 		Entry("a new ssh runner", false, RuntimeSSH, []string{"name", "runtime", "host", "port", "system", "identity"}, []string{"name", "runtime", "host"}),
 		Entry("an ssh runner edited", true, RuntimeSSH, []string{"name", "runtime", "url", "identity", "dashboardPort", "syncDown", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
+		Entry("substrate", false, RuntimeSubstrate, []string{"name", "runtime", "backend", "workdir", "syncMode", "syncDown", "syncExclude", "envForward", "envSet"}, []string{"name", "runtime", "backend"}),
 		Entry("https", false, RuntimeHTTPS, []string{"name", "runtime", "url", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
 		Entry("docker", false, RuntimeDocker, append(containerFormKeys(), "network", "volumes"), []string{"name", "runtime", "image"}),
 		Entry("podman", false, RuntimePodman, append(containerFormKeys(), "network", "volumes"), []string{"name", "runtime", "image"}),
@@ -125,7 +128,7 @@ var _ = Describe("runner form", func() {
 			kubernetes["ephemeralStorageLimit"]["default"], schema.Properties["name"]}).To(Equal([]any{
 			[]any{"kind-dev", "connection://k8s"},
 			map[string]any{"kind-dev": "kind-dev (kubeconfig context)", "connection://k8s": "k8s (connection)"},
-			"Absolute remote root of a docker or kubernetes runner; the workspace syncs to <workdir>/src. An ssh runner manages its own workspaces.",
+			"Absolute remote root of a docker, kubernetes or substrate runner; the workspace syncs to <workdir>/src. An ssh runner manages its own workspaces.",
 			"20Gi",
 			map[string]any(nil),
 		}))

@@ -46,6 +46,7 @@ func detectRunnerChoices(ctx context.Context, workDir string) (runnerDetection, 
 		verify.RuntimeProxy:      "Lease a hosted workspace over SSH for a fixture or offload.",
 		verify.RuntimeSSH:        "Install gavel on a host over your own ssh and run its gavel ssh service.",
 		verify.RuntimeKubernetes: "A bare pod in a kubeconfig context or a kubernetes connection.",
+		verify.RuntimeSubstrate:  "An environment on a substrate backend that captain's config names.",
 		verify.RuntimeHTTPS:      "A gavel endpoint reached by git push over https; takes gavel test and lint offload only.",
 	}}
 	for _, runtime := range []string{verify.RuntimeDocker, verify.RuntimePodman} {

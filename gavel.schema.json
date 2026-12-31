@@ -5780,7 +5780,7 @@
         "runners": {
           "additionalProperties": {
             "additionalProperties": false,
-            "description": "A remote runner: set exactly one of ssh, https, docker, kubernetes or proxy.",
+            "description": "A remote runner: set exactly one of ssh, https, docker, kubernetes, proxy or substrate.",
             "oneOf": [
               {
                 "required": [
@@ -5805,6 +5805,11 @@
               {
                 "required": [
                   "proxy"
+                ]
+              },
+              {
+                "required": [
+                  "substrate"
                 ]
               }
             ],
@@ -6057,9 +6062,23 @@
                 ],
                 "type": "object"
               },
+              "substrate": {
+                "additionalProperties": false,
+                "description": "Run the runner as an environment on a substrate backend.",
+                "properties": {
+                  "backend": {
+                    "description": "Name of a substrate backend under sandbox.backends in captain's config (~/.captain.yaml).",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "backend"
+                ],
+                "type": "object"
+              },
               "sync": {
                 "additionalProperties": false,
-                "description": "How the workspace reaches a docker, kubernetes or ssh runner and what comes back after each step.",
+                "description": "How the workspace reaches a docker, kubernetes, substrate or ssh runner and what comes back after each step.",
                 "properties": {
                   "down": {
                     "default": [
@@ -6093,7 +6112,7 @@
               },
               "workdir": {
                 "default": "/workspace",
-                "description": "Absolute remote root of a docker or kubernetes runner; the workspace syncs to \u003cworkdir\u003e/src. An ssh runner manages its own workspaces.",
+                "description": "Absolute remote root of a docker, kubernetes or substrate runner; the workspace syncs to \u003cworkdir\u003e/src. An ssh runner manages its own workspaces.",
                 "type": "string"
               }
             },

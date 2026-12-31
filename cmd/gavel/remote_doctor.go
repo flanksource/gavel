@@ -108,7 +108,7 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 	var report RemoteDoctorReport
 	var pushed []string
 	for _, name := range names {
-		if kind := config.Runners[name].Kind(); kind == verify.RunnerDocker || kind == verify.RunnerKubernetes {
+		if kind := config.Runners[name].Kind(); kind == verify.RunnerDocker || kind == verify.RunnerKubernetes || kind == verify.RunnerSubstrate {
 			probe, err := probeRunner(ctx, name, kind)
 			if err != nil {
 				return nil, err
@@ -124,7 +124,7 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 			return nil, err
 		}
 	case opts.Fix || len(opts.Frameworks) > 0 || len(opts.Linters) > 0:
-		return nil, errors.New("--fix, --framework and --linters apply to ssh runners; a docker or kubernetes runner is only probed")
+		return nil, errors.New("--fix, --framework and --linters apply to ssh runners; a docker, kubernetes or substrate runner is only probed")
 	}
 	return report, report.Err()
 }

@@ -47,6 +47,7 @@ const (
 	RunnerHTTPS      = "https"
 	RunnerDocker     = "docker"
 	RunnerKubernetes = "kubernetes"
+	RunnerSubstrate  = "substrate"
 )
 
 // ProxyRunner retains a named actor's caches when Workspace is set.
@@ -55,8 +56,9 @@ type ProxyRunner struct {
 	Workspace string `yaml:"workspace,omitempty" json:"workspace,omitempty"`
 }
 
-// RemoteRunner is one named runner. Exactly one of Proxy, SSH, HTTPS, Docker or
-// Kubernetes is set. WorkDir and Sync apply to docker and kubernetes runners;
+// RemoteRunner is one named runner. Exactly one of Proxy, SSH, HTTPS, Docker,
+// Kubernetes or Substrate is set. WorkDir and Sync apply to docker, kubernetes and
+// substrate runners;
 // ssh runners sync with git only, and https runners run the pushed commit.
 type RemoteRunner struct {
 	Proxy      *ProxyRunner      `yaml:"proxy,omitempty" json:"proxy,omitempty"`
@@ -64,11 +66,18 @@ type RemoteRunner struct {
 	HTTPS      *HTTPSRunner      `yaml:"https,omitempty" json:"https,omitempty"`
 	Docker     *DockerRunner     `yaml:"docker,omitempty" json:"docker,omitempty"`
 	Kubernetes *KubernetesRunner `yaml:"kubernetes,omitempty" json:"kubernetes,omitempty"`
+	Substrate  *SubstrateRunner  `yaml:"substrate,omitempty" json:"substrate,omitempty"`
 	// WorkDir is the remote root; the workspace syncs to <workdir>/src.
 	WorkDir string           `yaml:"workdir,omitempty" json:"workdir,omitempty"`
 	Sync    RemoteRunnerSync `yaml:"sync,omitempty" json:"sync,omitempty"`
 	// Env is this runner's environment, added to remote.env.
 	Env RemoteEnv `yaml:"env,omitempty" json:"env,omitempty"`
+}
+
+// SubstrateRunner runs the runner as an environment on a substrate backend that
+// captain's own config (sandbox.backends) names.
+type SubstrateRunner struct {
+	Backend string `yaml:"backend" json:"backend"`
 }
 
 // SSHRunner is a host running the `gavel ssh serve` service.
