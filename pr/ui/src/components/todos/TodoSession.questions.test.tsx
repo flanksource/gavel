@@ -46,7 +46,7 @@ it('answers an envelope question in the real Transcript after failed verificatio
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <TodoSession dir="/repo" sessionId={todo.sessionId} active todo={todo} sessionTab="transcript" onChanged={onChanged} />
+      <TodoSession dir="/repo" sessionId={todo.sessionId} active todo={todo} openRunId={attempt.promptRunId} sessionTab="transcript" onChanged={onChanged} />
     </QueryClientProvider>,
   );
 

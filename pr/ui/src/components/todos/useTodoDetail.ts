@@ -21,7 +21,7 @@ import { postSessionMessage } from '../sessions/sessionChat';
 // or, before the view names anything, the one a todo was opened by. A run that has
 // just been launched has its page before the server lists it.
 function openRun(attempts: TodoSessionAttempt[], view: TodoDetailView, launch: TodoLaunchProgress | null, lookupSessionId: string | undefined) {
-  if (!view.tab && !view.sessionIds?.length && lookupSessionId && attempts.length > 1) return selectAttempt(attempts, lookupSessionId)?.promptRunId;
+  if (!view.tab && !view.sessionIds?.length && lookupSessionId) return selectAttempt(attempts, lookupSessionId)?.promptRunId;
   const launchedId = launch?.status === 'admitted' ? launch.promptRunId : undefined;
   return view.sessionIds?.find(id => id === launchedId || attempts.some(attempt => attempt.promptRunId === id));
 }

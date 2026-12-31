@@ -1,11 +1,12 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiChevronRight, UiCircleFilled, UiError, UiPass, UiStop, UiWarningTriangle, type IconProps } from '@flanksource/clicky-ui/icons';
+import { UiChevronRight, UiCircleFilled, UiError, UiPass, UiProhibit, UiWarningTriangle, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoSessionAttempt } from '../../types';
 import { Spinner } from '../../icons/Spinner';
 import { timeAgo } from '../../utils';
 import { AttemptStopAction, AttemptWorkspaceSummary } from './TodoSessionDetail';
-import { ctxBarColor, formatCost, formatDuration, formatTokens } from './TodoSessionTimer';
+import { ContextDial, RunEffort, RunModel } from './TodoRunCells';
+import { formatCost, formatDuration, formatTokens } from './TodoSessionTimer';
 
 /** A run being launched, which the server doesn't list yet. */
 export interface LaunchingRun {
@@ -14,24 +15,22 @@ export interface LaunchingRun {
   status: string;
 }
 
-const COLUMNS = ['Run', 'Status', 'Cost', 'Time', 'Model', 'Context', 'Tokens', 'Checks', 'Branch'];
+const COLUMNS = ['Run', 'Status', 'Cost', 'Time', 'Model', 'Effort', 'Tokens', 'Checks', 'Branch'];
 
 /**
  * Every run of a todo, newest first, one row each with the same figures.
- * Choosing a row opens that run's own page. `fill` takes the pane's height, for a
- * table with nothing below it.
+ * Choosing a row opens that run's own page.
  */
-export function TodoRunsTable({ attempts, launching, fill, onOpen, onStop }: {
+export function TodoRunsTable({ attempts, launching, onOpen, onStop }: {
   attempts: TodoSessionAttempt[];
   launching?: LaunchingRun;
-  fill: boolean;
   onOpen: (id: string) => void;
   onStop: (attempt: TodoSessionAttempt) => Promise<void>;
 }) {
   const now = useNow(attempts.some(isTicking));
 
   return (
-    <div className={fill ? 'min-h-0 flex-1 overflow-auto' : 'shrink-0 overflow-x-auto'}>
+    <div className="min-h-0 flex-1 overflow-auto">
       <table aria-label="Runs" className="w-full min-w-[52rem] border-separate border-spacing-0 text-left text-xs">
         <thead>
           <tr>
@@ -76,7 +75,6 @@ function RunCells({ attempt, now, onOpen, onStop }: {
   const started = attempt.startedAt || attempt.queuedAt;
   const checks = attempt.verification?.summary;
   const reason = failureReason(attempt);
-  const contextPercent = usage.contextWindow > 0 ? Math.min(100, usage.contextTokens / usage.contextWindow * 100) : 0;
   return (
     <>
       <Cell>
@@ -103,26 +101,14 @@ function RunCells({ attempt, now, onOpen, onStop }: {
         <span className="block tabular-nums">{runDurationMs(attempt, now) > 0 ? formatDuration(runDurationMs(attempt, now)) : <Absent />}</span>
         <Secondary title={new Date(started).toLocaleString()}>{timeAgo(started)}</Secondary>
       </Cell>
+      <Cell>{attempt.model || attempt.provider ? <RunModel model={attempt.model} provider={attempt.provider} mode={attempt.runtimeMode} /> : <Absent />}</Cell>
+      <Cell>{attempt.effort ? <RunEffort effort={attempt.effort} /> : <Absent />}</Cell>
       <Cell>
-        <span className="block max-w-40 truncate" title={attempt.model}>{attempt.model || attempt.provider || <Absent />}</span>
-        <Secondary>{[attempt.effort, attempt.runtimeMode].filter(Boolean).join(' · ')}</Secondary>
-      </Cell>
-      <Cell>
-        {contextPercent > 0 ? (
-          <span className="inline-flex items-center gap-1.5 tabular-nums" title={`${usage.contextTokens.toLocaleString()} of ${usage.contextWindow.toLocaleString()} context tokens`}>
-            <span className="h-1.5 w-10 overflow-hidden rounded-full bg-border">
-              <span className={`block h-full rounded-full ${ctxBarColor(contextPercent)}`} style={{ width: `${contextPercent}%` }} />
-            </span>
-            {Math.round(contextPercent)}%
+        {usage.totalTokens > 0 || usage.contextTokens > 0 ? (
+          <span className="inline-flex items-center gap-2">
+            <ContextDial tokens={usage.contextTokens} window={usage.contextWindow} />
+            <span className="font-medium tabular-nums" title={tokenBreakdown(usage)}>{formatTokens(usage.totalTokens)}</span>
           </span>
-        ) : <Absent />}
-      </Cell>
-      <Cell>
-        {usage.totalTokens > 0 ? (
-          <>
-            <span className="block tabular-nums">{formatTokens(usage.totalTokens)}</span>
-            <Secondary title={tokenBreakdown(usage)}>{formatTokens(usage.inputTokens)} in · {formatTokens(usage.outputTokens)} out</Secondary>
-          </>
         ) : <Absent />}
       </Cell>
       <Cell>
@@ -167,7 +153,7 @@ const STATUS_VIEW: Record<string, { label: string; tone: string; icon: Component
   completed: { label: 'Completed', tone: 'text-emerald-600', icon: UiPass },
   failed: { label: 'Failed', tone: 'text-red-600', icon: UiError },
   zombie: { label: 'Lost', tone: 'text-red-600', icon: UiError },
-  cancelled: { label: 'Cancelled', tone: 'text-muted-foreground', icon: UiStop },
+  cancelled: { label: 'Cancelled', tone: 'text-muted-foreground', icon: UiProhibit },
   ask: { label: 'Needs you', tone: 'text-amber-600', icon: UiWarningTriangle },
   running: { label: 'Running', tone: 'text-sky-600', icon: Spinner },
   planning: { label: 'Planning', tone: 'text-sky-600', icon: Spinner },

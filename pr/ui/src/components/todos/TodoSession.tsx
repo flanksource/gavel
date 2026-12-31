@@ -265,11 +265,8 @@ export function TodoSession({
     ...(stopMutation.error ? [{ source: 'Session stop', message: stopMutation.error.message }] : []),
   ];
   const launching = activeLaunch && !launchAttempt ? { ordinal: attempts.length + 1, step: activeLaunch.step, status: 'starting' } : undefined;
-  // A todo's only run leaves the pane empty under its row, so its session shows there.
-  const onlyRun = attempts.length + (launching ? 1 : 0) === 1;
-  const shownId = openRunId ?? (onlyRun ? currentId : undefined);
-  const shown = attempts.find(item => item.promptRunId === shownId);
-  const waiting = pendingTools.length > 0 && !!attempt && shownId !== attempt.promptRunId ? attempt : undefined;
+  const shown = attempts.find(item => item.promptRunId === openRunId);
+  const waiting = pendingTools.length > 0 && !!attempt && openRunId !== attempt.promptRunId ? attempt : undefined;
 
   // Only the followed session has live stats and can be waiting on the user;
   // any other run is read as it was recorded.
@@ -306,12 +303,11 @@ export function TodoSession({
         </p>
       )}
       {currentId ? (
-        <>
-          {!openRunId && <TodoRunsTable attempts={attempts} launching={launching} fill={!onlyRun} onOpen={id => onOpenRunChange?.(id)} onStop={stopAttempt} />}
-          {shown ? renderInspector(runSessionUrl(shown), shown) : shownId && (
-            <p className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground"><Spinner /> Starting the run…</p>
-          )}
-        </>
+        !openRunId ? (
+          <TodoRunsTable attempts={attempts} launching={launching} onOpen={id => onOpenRunChange?.(id)} onStop={stopAttempt} />
+        ) : shown ? renderInspector(runSessionUrl(shown), shown) : (
+          <p className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground"><Spinner /> Starting the run…</p>
+        )
       ) : detail && sessionId ? (
         // A session no attempt owns (recorded before attempts were linked) is
         // still Captain's to read by its provider id.

@@ -69,7 +69,7 @@ describe('TODO session verification failure', () => {
     { state: 'error', verification: report, error: 'Agent connection failed' },
   ])('keeps $state independent of a failed report', async stats => {
     stubStats(stats);
-    render(<TodoSession dir="/repo" sessionId={todo.sessionId} active todo={todo} />, { wrapper: queryTestWrapper() });
+    render(<TodoSession dir="/repo" sessionId={todo.sessionId} active todo={todo} openRunId={attempt.promptRunId} />, { wrapper: queryTestWrapper() });
     await screen.findByTestId('session-inspector');
     await waitFor(() => expect(screen.queryByText('Session error') !== null).toBe(stats.state === 'error'));
     expect(screen.queryByText('Verification failed')).toBeNull();

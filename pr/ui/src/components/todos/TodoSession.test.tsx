@@ -335,10 +335,10 @@ describe('TodoSession', () => {
 
     await screen.findByRole('table', { name: 'Runs' });
     const figures = [3, 2, 1].map(ordinal => cells(row(ordinal)));
-    expect(figures.map(([, status, cost, time, model, context, tokens]) => [status, cost, time?.slice(0, 5), model, context, tokens?.slice(0, 4)])).toEqual([
-      ['Completed', '$1.25', '01:00', 'claude-opus-5high · agent', '25%', '2.0k'],
-      ['Failed', '$2.00', '02:00', 'claude-opus-5high · agent', '90%', '1.0k'],
-      ['Completed', '$4.50', '03:00', 'claude-opus-5high · agent', '10%', '5000'],
+    expect(figures.map(([, status, cost, time, model, effort, tokens]) => [status, cost, time?.slice(0, 5), model, effort, tokens])).toEqual([
+      ['Completed', '$1.25', '01:00', 'claude-opus-5', 'High', '252.0k'],
+      ['Failed', '$2.00', '02:00', 'claude-opus-5', 'High', '901.0k'],
+      ['Completed', '$4.50', '03:00', 'claude-opus-5', 'High', '10500'],
     ]);
     expect(cells(screen.getByRole('rowheader', { name: 'Total of 3 runs' }).closest('tr')!)).toEqual(['Total of 3 runs', '$7.75', '06:00', '', '3.5k', '']);
   });
@@ -383,11 +383,15 @@ describe('TodoSession', () => {
     expect(inspected()).toBe('/api/v1/sessions/admission-3?run=run-3');
   });
 
-  it('shows the session of a todo\'s only run under its row', async () => {
+  it('opens a todo\'s only run on its own page too, never under its row', async () => {
     stubServer(statsRoute({}), [current]);
     renderSession();
-    await waitFor(() => expect(inspected()).toBe('/api/v1/sessions/admission-2?run=run-2'));
-    expect(row(2)).toBeTruthy();
+    await screen.findByRole('table', { name: 'Runs' });
+    expect(inspected()).toBeUndefined();
+
+    open(2);
+    expect(inspected()).toBe('/api/v1/sessions/admission-2?run=run-2');
+    expect(screen.queryByRole('table')).toBeNull();
   });
 
   it('keeps a question with the run that asked it, and points to it from the table and from another run', async () => {
@@ -479,7 +483,6 @@ describe('TodoSession', () => {
     renderSession({ sessionId: undefined, todo: { ...todo, sessionId: undefined } }, client);
 
     expect(screen.getByRole('table', { name: 'Runs' }).textContent).toContain('#1runStarting');
-    expect(screen.getByText(/Starting the run/)).toBeTruthy();
   });
 
   it('lists a run being launched above the others', async () => {
@@ -501,9 +504,10 @@ describe('TodoSession', () => {
     stubServer(() => undefined, [failed]);
     renderSession({ sessionId: undefined, todo: { ...todo, status: 'failed', sessionId: undefined, attempts: 1 } });
 
-    const inspector = await screen.findByTestId('session-inspector');
-    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/admission-1?run=run-1');
+    await screen.findByRole('table', { name: 'Runs' });
     expect(row(1).textContent).toContain('Failed');
+    open(1);
+    expect(inspected()).toBe('/api/v1/sessions/admission-1?run=run-1');
   });
 
   it('reads a session no attempt owns straight from Captain by its provider id', async () => {
