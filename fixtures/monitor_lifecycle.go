@@ -36,7 +36,7 @@ func (s *StepContext) prepareMonitors(ctx context.Context, specs []MonitorSpec) 
 
 func (s *StepContext) enterMonitors(ctx context.Context) error {
 	scope := s.Scope
-	if scope.monitors == nil {
+	if scope.monitors == nil && !s.unguarded {
 		fixture, err := s.prepareMonitors(ctx, s.Spec.FixtureMonitors)
 		if err != nil {
 			return err
@@ -54,7 +54,10 @@ func (s *StepContext) enterMonitors(ctx context.Context) error {
 	}
 	scope.monitorMu.Lock()
 	scope.localMonitors = local
-	s.guards = slices.Concat(scope.monitors, local)
+	s.guards = local
+	if !s.unguarded {
+		s.guards = slices.Concat(scope.monitors, local)
+	}
 	scope.monitorMu.Unlock()
 	for _, m := range local {
 		go m.start(ctx)

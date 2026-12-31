@@ -213,7 +213,7 @@
 // the step ("skipped (if: <expr> = false)") without failing the fixture; an
 // expression that does not evaluate errors it. Markdown rows take an If column.
 // Once a step fails the rest are skipped, but for those whose if: calls
-// a status function such as failure(); {{.fixture.failed.step}} and {{.fixture.failed.error}}
+// always() or failure(); {{.fixture.failed.step}} and {{.fixture.failed.error}}
 // tell them what failed.
 //
 // # Credentials

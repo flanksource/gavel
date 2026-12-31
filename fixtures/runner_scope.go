@@ -80,9 +80,12 @@ func (r *Runner) addDocumentTasks(group task.TypedGroup[FixtureResult], parent c
 	var scopes []fileScope
 	byNode := map[*FixtureNode]queuedFixture{}
 	rebuild := map[*documentRun]bool{}
+	// A document's outputs may carry a credential to those that need it.
+	secrets := &secretSet{}
 	for _, doc := range docs {
 		doc.scope = NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{doc.node}), r.options.ProcessRuntime.Env, r.fileTraceEnv(file)))
 		doc.scope.recordsFile = nodeFile(file) + "#" + doc.name
+		doc.scope.secrets = secrets
 		r.setups.get(nodeFile(file)).addSecrets(doc.scope)
 		if resume := r.options.Resume; resume != nil {
 			for _, need := range doc.needs {
@@ -133,11 +136,11 @@ func documentStep(doc *documentRun, node *FixtureNode, run fixtureRun, last bool
 			if node.Test.Step != nil {
 				name = stepID(*node.Test)
 			}
-			failure := StepFailure{Step: name, Error: result.Error}
-			if failure.Error == "" && err != nil {
-				failure.Error = err.Error()
+			cause := result.Error
+			if err != nil {
+				cause = err.Error()
 			}
-			doc.scope.MarkFailed(failure)
+			doc.scope.MarkFailed(StepFailure{Step: name, Error: cause})
 		}
 		if last {
 			doc.end()
@@ -358,7 +361,7 @@ func (r *Runner) attachTeardownResults(ctx context.Context, scopes []fileScope) 
 // declared timeout, so the declared one fires first and reads as a timeout.
 const declaredTimeoutGrace = 10 * time.Second
 
-// stepTaskTimeout is the task deadline of a typed step that declares no
+// stepTaskTimeout is the deadline of a typed step that declares no
 // timeout: room for its wait (declared, document default, or built-in) on top
 // of the default fixture timeout.
 func stepTaskTimeout(step StepSpec) time.Duration {

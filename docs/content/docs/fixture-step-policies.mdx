@@ -15,6 +15,7 @@ Every typed step has a common envelope alongside its kind-specific fields. These
 | `kind` | Required registered kind, such as `exec`, `services`, or `test` |
 | `id` | Reference name for later `steps.<id>` CEL expressions |
 | `name` | Human-readable result label |
+| `if` | CEL condition over the environment and earlier step results. False skips the step. `always()` and `failure()` [run it after a failure](#run-a-step-after-a-failure) |
 | `cel` | Verdict over current outputs, environment, and earlier step results |
 | `export` | Environment names mapped to templates over outputs |
 | `override` | Explicitly permit replacing an earlier export |
@@ -26,6 +27,30 @@ Every typed step has a common envelope alongside its kind-specific fields. These
 | `timeout` | Execution deadline |
 | `wait` | Poll observable state until a verdict or deadline |
 | `retry` | Repeat execution when its configured failed-result predicate holds |
+
+## Run a step after a failure
+
+A step whose `if:` calls `always()`, `failure()` or `cancelled()` [still runs after a failure](/docs/fixture-step-reference#gates-and-failures), so it can report the failure or clean up after it:
+
+```yaml
+kind: Fixture
+steps:
+  - id: migrate
+    exec: ./migrate.sh
+  - id: logs
+    if: always()
+    exec: ./collect-logs.sh
+  - id: report
+    if: failure()
+    exec: echo
+    args: ["{{.fixture.failed.step}}: {{.fixture.failed.error}}"]
+```
+
+`{{.fixture.failed.step}}` and `{{.fixture.failed.error}}` describe the first failure. `{{.fixture.failed}}` is null while nothing has failed, so a step that runs either way tests it with `{{if .fixture.failed}}`. A failed step marked `continueOnError` does not count.
+
+Such a step does not run when the file's `setup:` failed, because there is no prepared directory or environment to run it in, or when the run itself is cancelled. Use an `exec` step's `cleanup` for work that must happen then.
+
+The fixture's `monitors` do not guard it, so it also runs after a monitor stopped the fixture. Its own `monitors` still do.
 
 ## Outputs and exports
 

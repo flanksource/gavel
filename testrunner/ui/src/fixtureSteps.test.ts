@@ -24,6 +24,12 @@ describe('fixtureStepSummary', () => {
     ['a PR step by action and url', { kind: 'pull_request', action: 'push', url: 'https://example.com/pr/1' }, {
       title: 'pull_request', summary: 'push https://example.com/pr/1', glyph: { tone: 'violet', label: 'pull_request' },
     }],
+    ['a request by its method and address', { kind: 'http', method: 'POST', url: 'https://example.com/users' }, {
+      title: 'http', summary: 'POST https://example.com/users', glyph: { tone: 'neutral', label: 'http' },
+    }],
+    ['a notification by its title', { kind: 'notification', id: 'alert', title: 'Deploy failed', message: 'see the log' }, {
+      title: 'alert', summary: 'Deploy failed', glyph: { tone: 'neutral', label: 'notification' },
+    }],
     ['a kind without a tone as neutral', { kind: 'services', name: 'db' }, {
       title: 'db', glyph: { tone: 'neutral', label: 'services' },
     }],

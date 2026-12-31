@@ -63,6 +63,9 @@ func runScopedStep(ctx context.Context, test FixtureTest, opts RunOptions) Fixtu
 	// too: only a typed step marks the scope failed, and in a markdown file that
 	// is the `params:` form every row reads. A status-aware if: (always(),
 	// failure(), cancelled()) runs anyway: teardown and failure reports.
+	if runsAfterFailure(spec.If) {
+		step.handler()
+	}
 	if blocked := step.Scope.skipReason(statusAwareIf(spec.If)); blocked != "" {
 		result := normalizeResult(FixtureResult{Type: spec.Kind, Status: task.StatusSKIP, Error: "skipped: " + blocked}, step)
 		if test.Step != nil {
@@ -70,11 +73,8 @@ func runScopedStep(ctx context.Context, test FixtureTest, opts RunOptions) Fixtu
 		}
 		return recordSkipped(result, step, blocked)
 	}
-	if test.Step == nil {
-		return runKind(ctx, kind, step)
-	}
 	result := runKind(ctx, kind, step)
-	if (result.Status == task.StatusFAIL || result.Status == task.StatusERR) && !spec.ContinueOnError {
+	if test.Step != nil && (result.Status == task.StatusFAIL || result.Status == task.StatusERR) && !spec.ContinueOnError {
 		step.Scope.MarkFailed(StepFailure{Step: stepLabel(step), Error: result.Error})
 	}
 	return result
@@ -88,6 +88,9 @@ var errStepTimeout = errors.New("step timed out")
 // pass once that deadline fired is failed as timed out.
 func runKind(ctx context.Context, kind Kind, step *StepContext) FixtureResult {
 	timeout := step.Test.DeclaredTimeout()
+	if timeout == nil {
+		timeout = step.Opts.UndeclaredTimeout
+	}
 	if timeout == nil {
 		return runKindUntimed(ctx, kind, step)
 	}

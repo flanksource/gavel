@@ -143,6 +143,8 @@ type Runner struct {
 	// backstopGrace is how long a fixture task's deadline outlasts a declared
 	// timeout (declaredTimeoutGrace outside tests).
 	backstopGrace time.Duration
+	// undeclaredTimeout is the deadline of a typed step that declares none.
+	undeclaredTimeout func(StepSpec) time.Duration
 	// cutOff holds the fixtures whose task was cut off by its backstop deadline
 	// or failed outright: their verdict is final, and a run function that
 	// returns late must not overwrite it.
@@ -223,7 +225,7 @@ func NewRunner(opts RunnerOptions) (*Runner, error) {
 		baseline:      baseline,
 		fixtures:      []FixtureTest{},
 		evaluator:     evaluator,
-		backstopGrace: declaredTimeoutGrace,
+		backstopGrace: declaredTimeoutGrace, undeclaredTimeout: stepTaskTimeout,
 		tree: &FixtureNode{
 			Name: "Fixtures",
 			Type: SectionNode,
@@ -590,7 +592,7 @@ func fixtureTimeout(fixture FixtureTest, grace time.Duration) time.Duration {
 		return *timeout + grace
 	}
 	if fixture.Step != nil {
-		return stepTaskTimeout(*fixture.Step)
+		return stepTaskTimeout(*fixture.Step) + grace
 	}
 	return defaultFixtureTimeout
 }
@@ -731,6 +733,10 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		ExtraArgs: map[string]interface{}{
 			"flanksource_context": ctx,
 		},
+	}
+
+	if fixture.Step != nil {
+		opts.UndeclaredTimeout = new(r.undeclaredTimeout(*fixture.Step))
 	}
 
 	start := time.Now()

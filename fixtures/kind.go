@@ -228,7 +228,10 @@ type StepOutcome struct {
 // what the run produced (Stdout, Stderr, SetDetail, SetCommand, Progress): the
 // runner folds that into the step's result whether Execute succeeded or not.
 type StepContext struct {
-	guards  []*liveMonitor
+	guards []*liveMonitor
+	// unguarded keeps the fixture's monitors off a step that runs after a failure.
+	unguarded bool
+
 	Test    FixtureTest
 	Spec    StepSpec
 	Opts    RunOptions

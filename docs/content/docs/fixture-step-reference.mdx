@@ -117,8 +117,6 @@ steps:
   - { id: cleanup, kind: exec, if: "always()", script: make clean }
 ```
 
-`{{.fixture.failed.step}}` and `{{.fixture.failed.error}}` describe the first failure. `{{.fixture.failed}}` is null while nothing has failed, so a step that runs either way tests it with `{{if .fixture.failed}}`.
-
 An `if` written as one `${{ … }}` expression is evaluated by the registered expression language, such as the GitHub Actions emulator's, instead of CEL. Go templates leave every `${{ … }}` in a config string untouched for the kind to evaluate. A `${{ }}` with no language registered fails the step.
 
 ## Documents as a DAG

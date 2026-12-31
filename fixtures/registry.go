@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	dbcontext "github.com/flanksource/commons-db/context"
@@ -69,6 +70,11 @@ type RunOptions struct {
 
 	// PreparedExecutable is the program staged for this step on its execution host.
 	PreparedExecutable string `json:",omitempty" yaml:"-"`
+
+	// UndeclaredTimeout is the deadline of a typed step that declares none; nil
+	// leaves it to the step's context. It ends the step itself, so that the steps
+	// after it still get their turn, where the task's own deadline cancels them.
+	UndeclaredTimeout *time.Duration `json:"-" yaml:"-"`
 
 	// Setup is the environment prepared for the markdown file this fixture came
 	// from, or nil when that file declared no `setup:`. It lives here rather than

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -116,6 +118,41 @@ var _ = Describe("scrubbing a fixture's credentials from what it reports", func(
 		expectClean(results)
 	})
 
+	It("redacts a credential that one document hands to another through needs", func() {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "dag.fixture.yaml")
+		Expect(os.WriteFile(path, []byte(`kind: Fixture
+id: first
+outputs: {token: "{{.login.token}}"}
+steps:
+- {id: login, kind: leak}
+---
+kind: Fixture
+id: second
+needs: [first]
+steps:
+- {id: show, kind: show}
+`), 0o600)).To(Succeed())
+		var handed string
+		useKind(fakeKind{name: "show", execute: func(_ context.Context, step *StepContext) (StepOutcome, error) {
+			var err error
+			handed, err = step.Template("{{.needs.first.outputs.token}}")
+			return StepOutcome{Result: FixtureResult{Status: task.StatusPASS}, Outputs: map[string]any{"handed": handed}}, err
+		}})
+		runner, err := NewRunner(RunnerOptions{Paths: []string{path}, WorkDir: dir})
+		Expect(err).NotTo(HaveOccurred())
+
+		tree, err := runner.Run()
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handed).To(Equal(testCredential))
+		tree.Walk(func(node *FixtureNode) {
+			if node.Results != nil {
+				expectClean(node.Results)
+			}
+		})
+	})
+
 	It("refuses to resume over an export the saved run could not keep", func() {
 		nodes := []*FixtureNode{stepNode(StepSpec{ID: "login", Kind: "leak"}), stepNode(StepSpec{ID: "use", Kind: "read"})}
 		results, _, err := RunNodes(context.Background(), nodes, RunOptions{WorkDir: GinkgoT().TempDir(), Resume: &Resume{FromStep: "use",
@@ -168,5 +205,25 @@ var _ = Describe("scrubbing a fixture's credentials from what it reports", func(
 
 	It("takes a setup's credentials by where they came from", func() {
 		Expect(setupSecrets(map[string]string{"AWS_SECRET_ACCESS_KEY": "aws", "REGION": "eu", "OWN_TOKEN": "written"}, nil)).To(ConsistOf("aws", "written"))
+	})
+})
+
+var _ = Describe("a credential in a workflow command", func() {
+	It("is redacted from the log, and real in the output later steps read", func() {
+		scope := NewStepScope(nil)
+		scope.AddSecrets("hunter2-hunter2")
+		step := &StepContext{Scope: scope}
+
+		_, err := step.Stdout().Write([]byte("login hunter2-\n::set-output name=token::hunter2-hun"))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = step.Stdout().Write([]byte("ter2\ndone hunter2-hunter2\n"))
+		Expect(err).NotTo(HaveOccurred())
+
+		outputs, _ := step.WorkflowOutputs()
+		Expect(outputs).To(Equal(map[string]string{"token": "hunter2-hunter2"}))
+		result := step.recorder().fill(FixtureResult{Status: task.StatusPASS})
+		Expect(result.Stdout).To(Equal("login hunter2-\ndone [REDACTED]\n"))
+		Expect(result.Log).To(ContainSubstring("::set-output name=token::[REDACTED]"))
+		Expect(result.Log).NotTo(ContainSubstring("hunter2-hunter2"))
 	})
 })
