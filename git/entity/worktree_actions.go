@@ -62,7 +62,7 @@ func (RebaseOperationOptions) ClickyActionFlags() {}
 
 func worktreeActions() []entity.EntityAction {
 	additive, destructive := false, true
-	writes := entity.MCPToolHints{Group: "Git", DestructiveHint: &additive}
+	writes := entity.MCPToolHints{Group: "Git", ReadOnlyHint: new(false), DestructiveHint: &additive, CELScript: new(false)}
 	publishes := entity.MCPToolHints{Group: "Git", DestructiveHint: &destructive, DefaultPermission: entity.ToolPermissionAsk}
 	actions := []entity.EntityAction{
 		entity.TypedActionWithContext("commit", CommitOptions{}, commitWorktree).
@@ -78,7 +78,7 @@ func worktreeActions() []entity.EntityAction {
 				return runRebase(ctx, id, branchrebase.Options{Action: step, Operation: opts.Operation, Resolved: opts.Resolved})
 			}).WithShort(step+" a recoverable worktree rebase").WithMethod("POST").WithToolHints(writes))
 	}
-	return append(actions, worktreeRunActions()...)
+	return append(append(actions, worktreeRunActions()...), evidenceActions()...)
 }
 
 func commitWorktree(ctx context.Context, id string, opts CommitOptions) (*commitpkg.Result, error) {

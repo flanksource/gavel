@@ -609,8 +609,9 @@ func runTestCommand(ctx context.Context, cmd *cobra.Command, opts testrunner.Run
 func init() {
 	var flags testCommandFlags
 	testCmd = clicky.AddNamedCommandWithContext("test", rootCmd, testrunner.RunOptions{}, func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
-		return isolated(ctx, testCmd, opts.StartingPaths, func() (any, error) { return runTestCommand(ctx, testCmd, opts, flags) })
+		return runTestCommand(ctx, testCmd, opts, flags)
 	})
+	isolateMCP(testCmd)
 	testCmd.Use = "test [flags] [path...] [-- runner args...]"
 	testCmd.Short = "Discover and run project tests"
 	// Allow flags and positional package paths to interleave so callers (e.g. the

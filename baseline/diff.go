@@ -24,6 +24,7 @@ func filterTestNode(t *parsers.Test, baselineKeys map[TestKey]bool, cell string)
 	}
 	if t.Failed {
 		if baselineKeys[key] {
+			t.BaselineFailed = true
 			t.Failed = false
 			t.Passed = true
 		}
@@ -57,6 +58,8 @@ func FilterNewViolations(results []*linters.LinterResult, baselineKeys map[Viola
 			key := ViolationKey{Linter: r.Linter, File: file, Rule: rule}
 			if !baselineKeys[key] {
 				kept = append(kept, v)
+			} else {
+				r.BaselineViolations = append(r.BaselineViolations, v)
 			}
 		}
 		r.Violations = kept

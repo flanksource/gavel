@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/baseline"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )
@@ -71,10 +72,10 @@ func (r *testCommandRun) finishFailure(result testCommandResult) error {
 	// a crash envelope, so `--format json=FILE` always produces a file.
 	// Persisted on every runner failure so `gavel ui serve` still lists
 	// the tests that completed and why the run failed.
-	failedSnapshot := saveFinishedRun(finishedRun{
-		Opts: opts, Tests: tests, Lint: lintResults, Started: r.started, Trace: r.trace, Offload: r.offload, Performance: r.performance, Err: err,
+	failedSnapshot, saveErr := saveFinishedRun(finishedRun{
+		Revision: r.revision, Opts: opts, Tests: tests, Lint: lintResults, Started: r.started, Trace: r.trace, Offload: r.offload, Performance: r.performance, Err: err,
 	})
-	err = errors.Join(err, r.check.Finish(r.stop, &failedSnapshot, err))
+	err = errors.Join(err, saveErr, r.check.Finish(r.stop, &failedSnapshot, err))
 	err = emitFailure(r.resultPipe, &failedSnapshot, uiServer, err)
 	if uiServer != nil {
 		uiServer.SetSavedRun(failedSnapshot.Metadata.SavedRun, failedSnapshot.Metadata.SavedRunPath)
@@ -98,7 +99,22 @@ func (r *testCommandRun) finishTests(tests []parsers.Test, result testCommandRes
 	snapshot := buildTestSnapshot(opts, tests, lintResults, r.started, time.Now().UTC(), r.trace)
 	r.offload.attachRemoteRuns(&snapshot)
 	snapshot.Performance = r.performance
-	persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, r.started)
+	snapshots.RecordRevision(&snapshot, r.revision, exitCode)
+	if err := persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, r.started); err != nil {
+		snapshot.Error = err.Error()
+		snapshot.Metadata.ExitCode = new(1)
+		err = errors.Join(err, r.check.Finish(r.stop, &snapshot, err))
+		err = emitFailure(r.resultPipe, &snapshot, uiServer, err)
+		if isPrettyFormat() {
+			if uiServer == nil || r.detach {
+				clicky.StopCapturingOutput()
+				clicky.WaitForGlobalCompletion()
+				printTestRunResults(tests, opts, fullSummary, lintResults)
+			}
+			return nil, err
+		}
+		return nil, testRunFailure{Snapshot: snapshot, err: err}
+	}
 	if err := r.check.Finish(r.stop, &snapshot, nil); err != nil {
 		return nil, err
 	}

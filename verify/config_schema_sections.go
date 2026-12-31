@@ -428,12 +428,15 @@ func effortSchema() map[string]any {
 
 // budgetSchema documents api.Budget: the per-operation resource ceilings.
 func budgetSchema() map[string]any {
+	resultTokens := intProp("Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.")
+	resultTokens["minimum"] = 0
 	return object(
 		"Resource ceilings for the run. Zero/unset means unbounded.",
 		map[string]any{
-			"cost":      numberProp("Maximum spend in USD; 0 = no ceiling."),
-			"maxTokens": intProp("Cap on output tokens per model call; 0 = backend default."),
-			"maxTurns":  intProp("Cap on agent turns; 0 = backend default."),
+			"cost":            numberProp("Maximum spend in USD; 0 = no ceiling."),
+			"maxTokens":       intProp("Cap on output tokens per model call; 0 = backend default."),
+			"maxResultTokens": resultTokens,
+			"maxTurns":        intProp("Cap on agent turns; 0 = backend default."),
 		},
 	)
 }

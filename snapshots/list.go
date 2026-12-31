@@ -27,15 +27,19 @@ const (
 // run-<timestamp>.json snapshot. It carries enough to render a run list row;
 // ReadRun(workDir, RunID) reads the snapshot itself.
 type RunInfo struct {
-	RunID        string    `json:"runId"`             // file stem, e.g. run-2026-06-28T10-43-42Z
-	Path         string    `json:"path"`              // where the snapshot is stored (see Location)
-	Started      time.Time `json:"started,omitempty"` // run start (UTC)
-	Ended        time.Time `json:"ended,omitempty"`   // run end (UTC)
-	Kind         string    `json:"kind"`              // test | lint | test+lint | fixture
-	Repo         string    `json:"repo,omitempty"`    // git repo name (Git.Repo)
-	SHA          string    `json:"sha,omitempty"`     // git HEAD sha at run time
-	Frameworks   []string  `json:"frameworks,omitempty"`
-	FixtureFiles []string  `json:"fixtureFiles,omitempty"`
+	// Revision is eligible for attribution only after a local run finished.
+	Revision     *testui.SnapshotGit `json:"revision,omitempty"`
+	Tree         string              `json:"tree,omitempty"`
+	ExitCode     *int                `json:"exitCode,omitempty"`
+	RunID        string              `json:"runId"`             // file stem, e.g. run-2026-06-28T10-43-42Z
+	Path         string              `json:"path"`              // where the snapshot is stored (see Location)
+	Started      time.Time           `json:"started,omitempty"` // run start (UTC)
+	Ended        time.Time           `json:"ended,omitempty"`   // run end (UTC)
+	Kind         string              `json:"kind"`              // test | lint | test+lint | fixture
+	Repo         string              `json:"repo,omitempty"`    // git repo name (Git.Repo)
+	SHA          string              `json:"sha,omitempty"`     // git HEAD sha at run time
+	Frameworks   []string            `json:"frameworks,omitempty"`
+	FixtureFiles []string            `json:"fixtureFiles,omitempty"`
 
 	Passed  int `json:"passed"`
 	Failed  int `json:"failed"`
@@ -89,6 +93,8 @@ func LastRun(workDir string) (*RunInfo, error) {
 
 // ListRunsOptions narrows ListRuns.
 type ListRunsOptions struct {
+	Kind string
+	Tree string
 	// Since skips runs whose start time is at or before it — run-*.json
 	// snapshots are immutable once written, so the start time is a sound
 	// incremental watermark.
@@ -99,6 +105,20 @@ type ListRunsOptions struct {
 	// Limit stops after this many runs, taken newest-first by RunID (the start
 	// timestamp), so only the snapshots of one page are read. 0 means no limit.
 	Limit int
+}
+
+func (o ListRunsOptions) Matches(info RunInfo) bool {
+	if o.Tree != "" && o.Tree != info.Tree {
+		return false
+	}
+	switch o.Kind {
+	case "":
+		return true
+	case RunKindLint, RunKindTest:
+		return info.Kind == o.Kind || info.Kind == RunKindTestLint
+	default:
+		return info.Kind == o.Kind
+	}
 }
 
 // ListRuns enumerates workDir's per-run snapshots (run-*.json), returning one RunInfo per run
@@ -147,6 +167,9 @@ func ListRuns(workDir string, opts ListRunsOptions) ([]RunInfo, error) {
 			return nil, err
 		}
 		if !opts.Since.IsZero() && !info.Started.After(opts.Since) {
+			continue
+		}
+		if !opts.Matches(info) {
 			continue
 		}
 		runs = append(runs, info)
@@ -388,10 +411,17 @@ func runInfo(snap testui.Snapshot, name, path string, started time.Time) RunInfo
 	}
 	if snap.Metadata != nil {
 		info.Ended = snap.Metadata.Ended.UTC()
+		info.ExitCode = snap.Metadata.ExitCode
+		if !snap.Status.Running && !info.Ended.IsZero() && len(snap.Metadata.RemoteRuns) == 0 {
+			info.Revision = snap.Git
+		}
 	}
 	if snap.Git != nil {
 		info.Repo = snap.Git.Repo
 		info.SHA = snap.Git.SHA
+		if snap.Git.Start != nil {
+			info.Tree = snap.Git.Start.Tree
+		}
 	}
 	info.Kind = runKind(sum.Total, info.LintLinters, snap.Status.LintRun)
 	info.Frameworks, info.FixtureFiles = historyIdentity(snap)

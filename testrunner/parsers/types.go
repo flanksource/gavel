@@ -82,16 +82,18 @@ func ParseFramework(name string) (Framework, error) {
 
 // Test represents a single test failure.
 type Test struct {
-	Name        string   `json:"name,omitempty"`
-	Cell        string   `json:"cell,omitempty"` // Name of the test cell (a matrix combination, partition or shard) the node is the root of
-	Package     string   `json:"package,omitempty"`
-	PackagePath string   `json:"package_path,omitempty"` // Relative path to the package (e.g., "./pkg/testrunner")
-	WorkDir     string   `json:"work_dir,omitempty"`
-	Command     string   `json:"command,omitempty"` // Command used to run this test
-	Suite       []string `json:"suite,omitempty"`   // Hierarchical suite path (e.g., ["Outer Describe", "Inner Context"])
-	Message     string   `json:"message,omitempty"`
-	File        string   `json:"file,omitempty"`
-	Line        int      `json:"line,omitempty"`
+	BaselineFailed bool     `json:"baseline_failed,omitempty"`
+	Inherited      bool     `json:"inherited,omitempty"`
+	Name           string   `json:"name,omitempty"`
+	Cell           string   `json:"cell,omitempty"` // Name of the test cell (a matrix combination, partition or shard) the node is the root of
+	Package        string   `json:"package,omitempty"`
+	PackagePath    string   `json:"package_path,omitempty"` // Relative path to the package (e.g., "./pkg/testrunner")
+	WorkDir        string   `json:"work_dir,omitempty"`
+	Command        string   `json:"command,omitempty"` // Command used to run this test
+	Suite          []string `json:"suite,omitempty"`   // Hierarchical suite path (e.g., ["Outer Describe", "Inner Context"])
+	Message        string   `json:"message,omitempty"`
+	File           string   `json:"file,omitempty"`
+	Line           int      `json:"line,omitempty"`
 	// EndLine, when set, is the test's last source line: a failure then shows
 	// lines Line..EndLine of File.
 	EndLine   int           `json:"end_line,omitempty"`

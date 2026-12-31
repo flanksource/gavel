@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
+	"github.com/flanksource/gavel/snapshots"
+	"github.com/flanksource/gavel/workspace"
+	"time"
 
 	commitpkg "github.com/flanksource/gavel/commit"
 	"github.com/flanksource/gavel/lint"
@@ -29,9 +33,26 @@ func runCommitLint(ctx context.Context, workDir string, linterNames, files []str
 		Files:   files,
 		Context: ctx,
 	}
-	results, err := lint.Execute(opts)
+	dirs, err := workspace.Resolve(workDir)
 	if err != nil {
 		return nil, err
+	}
+	start := snapshots.CaptureRevision(ctx, workDir)
+	started := time.Now().UTC()
+	results, err := lint.Execute(opts)
+	snap := lint.Snapshot(lint.SnapshotOptions{WorkDir: workDir, Started: started, Files: files, Results: results, Version: version})
+	snap.Metadata.Args = map[string]any{"source": "commit", "linters": linterNames}
+	code := 0
+	if err != nil {
+		snap.Error = err.Error()
+	}
+	if err != nil || linters.HasFailures(results) {
+		code = 1
+	}
+	snapshots.RecordRevision(snap, start, code)
+	_, saveErr := snapshots.SavePerRun(dirs.StateRoot, snap, started, "commit")
+	if err != nil || saveErr != nil {
+		return nil, errors.Join(err, saveErr)
 	}
 	if len(exclude) > 0 {
 		results = filterOutLinters(results, exclude)

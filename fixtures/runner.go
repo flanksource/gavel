@@ -347,22 +347,17 @@ func (r *Runner) prepareFixtureTree() (*FixtureNode, error) {
 	return r.tree, nil
 }
 
-// parseFixtureFiles parses all fixture files from the provided paths and builds tree structure
-func (r *Runner) parseFixtureFiles() error {
-	var allFixtures []FixtureTest
-	r.tree = &FixtureNode{
-		Name: "Fixtures",
-		Type: SectionNode,
-	}
-
-	for _, pattern := range r.options.Paths {
+// ResolveFixturePaths expands the runner's file patterns from the process directory.
+func ResolveFixturePaths(patterns []string) ([]string, error) {
+	var files []string
+	for _, pattern := range patterns {
 		// Callers that already resolved concrete files (outline discovery) would
 		// otherwise pay a second glob per path.
 		matches := []string{pattern}
 		if info, err := os.Stat(pattern); err != nil || !info.Mode().IsRegular() {
 			matches, err = doublestar.FilepathGlob(pattern)
 			if err != nil {
-				return fmt.Errorf("invalid glob pattern '%s': %w", pattern, err)
+				return nil, fmt.Errorf("invalid glob pattern '%s': %w", pattern, err)
 			}
 		}
 
@@ -371,31 +366,47 @@ func (r *Runner) parseFixtureFiles() error {
 			continue
 		}
 
-		for _, filepath := range matches {
-			// Parse with tree structure
-			fileTree, err := ParseFixtureFile(filepath, r.options.parseOptions())
-			if err != nil {
-				var diagnostic *yamldiag.Error
-				if errors.As(err, &diagnostic) {
-					return err
-				}
-				return fmt.Errorf("failed to parse fixture file '%s': %w", filepath, err)
-			}
+		files = append(files, matches...)
+	}
+	return files, nil
+}
 
-			// Merge file tree into main tree
-			if fileTree != nil {
-				r.tree.AddChild(fileTree)
-			}
+// parseFixtureFiles parses all fixture files from the provided paths and builds tree structure
+func (r *Runner) parseFixtureFiles() error {
+	var allFixtures []FixtureTest
+	r.tree = &FixtureNode{
+		Name: "Fixtures",
+		Type: SectionNode,
+	}
 
-			fileFixtureCount := 0
-			fileTree.Walk(func(node *FixtureNode) {
-				if node.Test != nil {
-					allFixtures = append(allFixtures, *node.Test)
-					fileFixtureCount++
-				}
-			})
-			logger.Debugf("Parsed %d fixtures from %s", fileFixtureCount, filepath)
+	files, err := ResolveFixturePaths(r.options.Paths)
+	if err != nil {
+		return err
+	}
+	for _, filepath := range files {
+		// Parse with tree structure
+		fileTree, err := ParseFixtureFile(filepath, r.options.parseOptions())
+		if err != nil {
+			var diagnostic *yamldiag.Error
+			if errors.As(err, &diagnostic) {
+				return err
+			}
+			return fmt.Errorf("failed to parse fixture file '%s': %w", filepath, err)
 		}
+
+		// Merge file tree into main tree
+		if fileTree != nil {
+			r.tree.AddChild(fileTree)
+		}
+
+		fileFixtureCount := 0
+		fileTree.Walk(func(node *FixtureNode) {
+			if node.Test != nil {
+				allFixtures = append(allFixtures, *node.Test)
+				fileFixtureCount++
+			}
+		})
+		logger.Debugf("Parsed %d fixtures from %s", fileFixtureCount, filepath)
 	}
 
 	r.fixtures = allFixtures

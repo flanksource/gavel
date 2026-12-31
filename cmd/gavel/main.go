@@ -175,6 +175,7 @@ func gavelMCPBuilder() *mcp.Builder {
 
 	server := mcp.NewMcpServer(rootCmd).
 		WithConfig(cfg).
+		WithScripts(toolScripts()).
 		AutoExpose().
 		WithExclude(gavelMCPExcludedCommands()...)
 	for _, rule := range gavelMCPIgnoredParams() {

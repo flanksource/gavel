@@ -34,8 +34,9 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return isolated(ctx, lintCmd, opts.Files, func() (any, error) { return runLintCommand(ctx, lintCmd, opts) })
+		return runLintCommand(ctx, lintCmd, opts)
 	})
+	isolateMCP(lintCmd)
 	lintCmd.Use = "lint [flags] [path...] [-- linter args...]"
 	lintCmd.Short = "Discover and run project linters"
 	bindLintSourceFlags(lintCmd)
@@ -199,6 +200,10 @@ func executeLintCommand(finished lintResultOptions, cancelRun context.CancelFunc
 		uiServer, err = startLintUI(lintUIOptions{Addr: opts.Addr, Context: opts.Context, Cancel: cancelRun,
 			ListenerFD: opts.UIListenerFD, Token: uiToken(opts.UIToken),
 			PersistRerun: func(snapshot *testui.Snapshot) error {
+				if snapshot.Error != "" {
+					_, err := snapshots.SavePerRun(opts.Dirs.StateRoot, snapshot, snapshot.Metadata.Started, "lint")
+					return err
+				}
 				_, err := lint.SaveSnapshot(opts.Dirs.StateRoot, snapshot)
 				return err
 			},
@@ -235,6 +240,9 @@ func executeLintCommand(finished lintResultOptions, cancelRun context.CancelFunc
 
 	finished.Server, finished.Options, finished.Files = uiServer, opts, lintScope(groups)
 	finished.Trace, finished.Offload = trace, offload
+	if len(groups) == 1 {
+		finished.Revision = snapshots.CaptureRevision(runCtx, opts.WorkDir)
+	}
 	return runLintSelection(runOpts, finished)
 }
 
@@ -365,8 +373,13 @@ func startLintUI(opts lintUIOptions) (*testui.Server, error) {
 		srv.BeginRun("lint")
 		srv.SetLintResults(nil)
 		srv.SetLintFix(nil)
+		root := req.WorkDir
+		if root == "" {
+			root = srv.GitRoot()
+		}
+		start := snapshots.CaptureRevision(rerunCtx, root)
 		results, err := opts.Rerun(rerunCtx, req, output)
-		return finishLintUIRun(srv, opts.PersistRerun, results, err)
+		return finishLintUIRun(srv, opts.PersistRerun, lintAttempt{Root: root, Start: start, Results: results, Err: err})
 	})
 	if opts.Fix != nil {
 		srv.SetLintFixFunc(func(req testui.LintFixRequest, output *testui.RerunOutputBuffer) error {
@@ -376,42 +389,59 @@ func startLintUI(opts lintUIOptions) (*testui.Server, error) {
 			srv.SetStopFunc(standaloneUIStop(cancelFix))
 			current := srv.Snapshot().Lint
 			srv.BeginRun("lint")
+			start := snapshots.CaptureRevision(fixCtx, srv.GitRoot())
 			results, record, err := opts.Fix(fixCtx, req, output, current)
 			if err != nil {
 				srv.SetLintResults(current)
 			} else {
 				srv.SetLintFix(record)
 			}
-			return finishLintUIRun(srv, opts.PersistRerun, results, err)
+			return finishLintUIRun(srv, opts.PersistRerun, lintAttempt{Root: srv.GitRoot(), Start: start, Results: results, Err: err})
 		})
 	}
 	return srv, nil
 }
 
+type lintAttempt struct {
+	Root    string
+	Start   *testui.Revision
+	Results []*linters.LinterResult
+	Err     error
+}
+
 // finishLintUIRun publishes a UI-started lint run's results and saves it as a
 // run of its own, so history keeps every rerun and fix.
-func finishLintUIRun(srv *testui.Server, persist func(*testui.Snapshot) error, results []*linters.LinterResult, runErr error) error {
-	if runErr != nil {
-		srv.SetRunError(runErr)
-		srv.MarkDone()
-		return runErr
+func finishLintUIRun(srv *testui.Server, persist func(*testui.Snapshot) error, run lintAttempt) error {
+	if run.Err != nil {
+		srv.SetRunError(run.Err)
+	} else {
+		srv.SetLintResults(run.Results)
 	}
-	srv.SetLintResults(results)
 	snapshot := srv.Snapshot()
 	snapshot.Tests = nil
 	snapshot.Status.Running = false
 	snapshot.Metadata.Kind = "lint"
 	snapshot.Metadata.Ended = time.Now().UTC()
-	snapshot.Git = snapshots.GitInfo(srv.GitRoot())
+	snapshot.Git = snapshots.GitInfo(run.Root)
+	snapshot.Lint = run.Results
+	code := 0
+	if run.Err != nil {
+		snapshot.Error = run.Err.Error()
+	}
+	if run.Err != nil || linters.HasFailures(run.Results) {
+		code = 1
+	}
+	snapshots.RecordRevision(&snapshot, run.Start, code)
 	if persist != nil {
 		if err := persist(&snapshot); err != nil {
+			err = errors.Join(run.Err, err)
 			srv.SetRunError(err)
 			srv.MarkDone()
 			return err
 		}
 	}
 	srv.MarkDone()
-	return nil
+	return run.Err
 }
 
 // lintResultOptions is a finished `gavel lint` run: Files are the absolute
@@ -419,6 +449,7 @@ func finishLintUIRun(srv *testui.Server, persist func(*testui.Snapshot) error, r
 // the --result-fd pipe the finished run is also written to (nil when unset).
 type lintResultOptions struct {
 	Check      *checks.Run
+	Revision   *testui.Revision
 	Server     *testui.Server
 	Options    LintOptions
 	Files      []string
@@ -476,6 +507,8 @@ func finishLint(run lintResultOptions) (any, error) {
 func recordLintError(run lintResultOptions, runErr error) error {
 	snap := lintSnapshot(run)
 	snap.Error = runErr.Error()
+	failed := 1
+	snap.Metadata.ExitCode = &failed
 	runErr = errors.Join(runErr, run.Check.Finish(run.Stop, snap, runErr))
 	path, err := snapshots.SavePerRun(run.Options.Dirs.StateRoot, snap, run.Started, "")
 	if err != nil {
@@ -496,6 +529,12 @@ func lintSnapshot(run lintResultOptions) *testui.Snapshot {
 	}
 	snap.Metadata.Runner = os.Getenv(remote.PushRunRunnerEnv)
 	run.Offload.attachRemoteRuns(snap)
+	snap.Metadata.Args = map[string]any{"linters": opts.Linters, "baseline": opts.Baseline, "failed": opts.Failed, "runner_args": opts.PassThroughArgs}
+	code := 0
+	if linters.HasFailures(run.Results) {
+		code = 1
+	}
+	snapshots.RecordRevision(snap, run.Revision, code)
 	return snap
 }
 
@@ -507,6 +546,10 @@ func lintRunReturnValue(snap *testui.Snapshot, opts LintOptions) any {
 }
 
 func executeLintRerun(base LintOptions, req testui.RerunRequest) ([]*linters.LinterResult, error) {
+	return lint.Execute(lintRerunOptions(base, req))
+}
+
+func lintRerunOptions(base LintOptions, req testui.RerunRequest) LintOptions {
 	workDir := base.WorkDir
 	if req.WorkDir != "" {
 		workDir = req.WorkDir
@@ -534,9 +577,5 @@ func executeLintRerun(base LintOptions, req testui.RerunRequest) ([]*linters.Lin
 		rerunOpts.Linters = append([]string(nil), req.LintLinters...)
 	}
 
-	results, err := lint.Execute(rerunOpts)
-	if err != nil {
-		return nil, err
-	}
-	return results, nil
+	return rerunOpts
 }

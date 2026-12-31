@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/flanksource/gavel/pageruntime/pageexport"
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/verify"
 	"github.com/flanksource/gavel/workspace"
 	"github.com/samber/lo"
@@ -181,6 +183,17 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	}
 	runnerOpts.Resume = resumed.Resume
 
+	runnerOpts.Paths, err = fixtures.ResolveFixturePaths(runnerOpts.Paths)
+	if err != nil {
+		return err
+	}
+	paths := make([]string, len(runnerOpts.Paths))
+	for i, path := range runnerOpts.Paths {
+		paths[i], err = filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("resolve fixture %q: %w", path, err)
+		}
+	}
 	runner, err := fixtures.NewRunner(runnerOpts)
 	if err != nil {
 		return fmt.Errorf("failed to create fixture runner: %w", err)
@@ -193,10 +206,11 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	}
 	clickytask.SetLiveRenderer(fixtureLiveRenderer{})
 	defer clickytask.SetLiveRenderer(nil)
+	revision := snapshots.CaptureScope(cmd.Context(), runOpts.WorkDir, paths)
 	tree, runErr := runner.Run()
 	runErr = errors.Join(runErr, reporter.Stop())
 	if tree != nil {
-		if err := saveFixtureRun(finishedRun{Opts: runOpts, Started: started, Err: runErr}, runner, tree); err != nil {
+		if err := saveFixtureRun(finishedRun{Revision: revision, Opts: runOpts, Started: started, Err: runErr}, runner, tree); err != nil {
 			runErr = errors.Join(runErr, err)
 		}
 		if runner.BenchmarkReport() != nil && strings.EqualFold(runnerOpts.Format, "json") {

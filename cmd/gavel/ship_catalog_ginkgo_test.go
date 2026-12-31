@@ -58,10 +58,13 @@ func (s *capturingSandbox) RunRemote(ctx context.Context, in promptrun.Input, _ 
 	return promptrun.Result{}, nil
 }
 
-// bindShip renders ship.prompt for worktree and starts it through promptrun.Run with catalog as
+// bindLibraryPrompt renders a library prompt and starts it through promptrun.Run with catalog as
 // the host's gavel catalog, returning the tools captain bound from ship's mcp selection while the
 // run is live. The run ends, and must end cleanly, when the spec does.
 func bindShip(catalog *gavelToolCatalog, worktree string) boundRun {
+	return bindLibraryPrompt(catalog, "ship", map[string]any{"worktree": worktree, "branch": shipBranch, "base": "main", "land": "auto", "mergeMethod": "squash", "gavelExecutable": "/bin/gavel"})
+}
+func bindLibraryPrompt(catalog *gavelToolCatalog, name string, data map[string]any) boundRun {
 	GinkgoHelper()
 	handed, release, ran := make(chan boundRun, 1), make(chan struct{}), make(chan error, 1)
 	api.RegisterSandbox(api.SandboxSubstrate, func(api.SandboxConfig) (api.Sandbox, error) {
@@ -72,11 +75,9 @@ func bindShip(catalog *gavelToolCatalog, worktree string) boundRun {
 		Eventually(ran).WithTimeout(time.Minute).Should(Receive(BeNil()))
 		api.RegisterSandbox(api.SandboxSubstrate, substraterun.Substrate)
 	})
-	tpl, err := promptlib.LoadFS(library.FS, "ship.prompt")
+	tpl, err := promptlib.LoadFS(library.FS, name+".prompt")
 	Expect(err).NotTo(HaveOccurred())
-	spec, _, err := tpl.Render(promptlib.RenderOptions{Declared: true, Data: map[string]any{
-		"worktree": worktree, "branch": shipBranch, "base": "main", "land": "auto", "mergeMethod": "squash", "gavelExecutable": "/bin/gavel",
-	}})
+	spec, _, err := tpl.Render(promptlib.RenderOptions{Declared: true, Data: data})
 	Expect(err).NotTo(HaveOccurred())
 	go func() {
 		_, err := promptrun.Run(context.Background(), promptrun.Input{

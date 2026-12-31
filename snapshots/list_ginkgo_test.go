@@ -18,6 +18,23 @@ func TestSnapshotsGinkgo(t *testing.T) {
 	RunSpecs(t, "Snapshots")
 }
 
+var _ = Describe("PR gate history", func() {
+	It("applies the kind filter before limiting a page", func() {
+		dir := GinkgoT().TempDir()
+		for _, entry := range []struct {
+			snap    testui.Snapshot
+			started time.Time
+		}{
+			{testui.Snapshot{Lint: lintResults(1)}, tLint}, {testui.Snapshot{Tests: leafTests()}, tTestLint},
+		} {
+			_, err := SavePerRun(dir, &entry.snap, entry.started, "")
+			Expect(err).NotTo(HaveOccurred())
+		}
+		page, err := ListRuns(dir, ListRunsOptions{Limit: 1, Kind: RunKindLint})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page).To(ConsistOf(HaveField("Kind", RunKindLint)))
+	})
+})
 var _ = Describe("LastRun", func() {
 	It("summarizes only the snapshot referenced by .gavel/last.json", func() {
 		workDir := GinkgoT().TempDir()

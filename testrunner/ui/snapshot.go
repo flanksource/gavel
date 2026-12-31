@@ -48,10 +48,19 @@ type SnapshotMetadata struct {
 	Rerun *fixtures.RerunBase `json:"rerun,omitempty"`
 }
 
+type Revision struct {
+	SHA      string `json:"sha,omitempty"`
+	Tree     string `json:"tree,omitempty"`
+	HeadTree string `json:"headTree,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
 type SnapshotGit struct {
-	Repo string `json:"repo,omitempty"`
-	Root string `json:"root,omitempty"`
-	SHA  string `json:"sha,omitempty"`
+	Start *Revision `json:"start,omitempty"`
+	End   *Revision `json:"end,omitempty"`
+	Repo  string    `json:"repo,omitempty"`
+	Root  string    `json:"root,omitempty"`
+	SHA   string    `json:"sha,omitempty"`
 }
 
 type SnapshotStatus struct {

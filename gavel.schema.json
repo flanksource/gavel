@@ -140,6 +140,10 @@
           "minimum": 0,
           "type": "number"
         },
+        "maxResultTokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "maxTokens": {
           "minimum": 0,
           "type": "integer"
@@ -1224,6 +1228,9 @@
     "PromptMCP": {
       "additionalProperties": false,
       "properties": {
+        "maxResultTokens": {
+          "type": "integer"
+        },
         "set": {
           "type": "object"
         },
@@ -2163,6 +2170,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -2726,6 +2738,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -2818,6 +2835,11 @@
                 "cost": {
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
+                },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
@@ -3028,6 +3050,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -3141,6 +3168,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -3236,6 +3268,11 @@
                 "cost": {
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
+                },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
@@ -3428,6 +3465,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -3579,6 +3621,11 @@
                 "cost": {
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
+                },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
@@ -4976,6 +5023,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -5065,6 +5117,11 @@
                 "cost": {
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
+                },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
@@ -5413,6 +5470,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -5499,6 +5561,11 @@
                   "cost": {
                     "description": "Maximum spend in USD; 0 = no ceiling.",
                     "type": "number"
+                  },
+                  "maxResultTokens": {
+                    "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "maxTokens": {
                     "description": "Cap on output tokens per model call; 0 = backend default.",
@@ -6334,6 +6401,11 @@
                 "cost": {
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
+                },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
@@ -7864,6 +7936,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -8308,6 +8385,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -8393,6 +8475,11 @@
                 "cost": {
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
+                },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
@@ -8498,6 +8585,11 @@
                 "cost": {
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
+                },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
@@ -8753,6 +8845,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -8851,6 +8948,11 @@
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
                 },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",
                   "type": "integer"
@@ -8948,6 +9050,11 @@
                 "cost": {
                   "description": "Maximum spend in USD; 0 = no ceiling.",
                   "type": "number"
+                },
+                "maxResultTokens": {
+                  "description": "Default estimated tokens per MCP tool result. Zero leaves the budget unset. Use celscript on supported tools to reduce oversized responses.",
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "maxTokens": {
                   "description": "Cap on output tokens per model call; 0 = backend default.",

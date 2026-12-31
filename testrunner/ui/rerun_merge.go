@@ -140,6 +140,9 @@ func mergeTestNode(existing, incoming parsers.Test) parsers.Test {
 	merged.Pending = false
 	merged.TimedOut = false
 
+	merged.Inherited = incoming.Inherited || reusedFixtureStep(incoming.Detail)
+	merged.Cached = incoming.Cached
+	merged.BaselineFailed = incoming.BaselineFailed
 	merged.Passed = incoming.Passed
 	merged.Failed = incoming.Failed
 	merged.Skipped = incoming.Skipped
