@@ -93,7 +93,7 @@ func For(names []string, opts Options) ([]api.ToolDefinition, error) {
 // tool, or todo_ask, which puts its own question to the run's broker.
 func NeedsApprovals(defs []api.ToolDefinition) bool {
 	return slices.ContainsFunc(defs, func(def api.ToolDefinition) bool {
-		return def.DefaultPermission == api.ToolPolicyAsk || def.Name == AskToolName
+		return def.DefaultPermission == api.ToolPolicyAsk || def.AsksUser
 	})
 }
 

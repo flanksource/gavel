@@ -97,6 +97,7 @@ var _ = Describe("todo tools on the native runtime", Ordered, func() {
 		Expect(tools.NeedsApprovals([]api.ToolDefinition{defs["todo_update"], defs["todo_get"]})).To(BeFalse())
 		Expect(tools.NeedsApprovals([]api.ToolDefinition{defs["todo_get"], defs["todo_close"]})).To(BeTrue())
 		Expect(tools.NeedsApprovals([]api.ToolDefinition{defs[tools.AskToolName]})).To(BeTrue(), "todo_ask raises its own question")
+		Expect(defs[tools.AskToolName].AsksUser).To(BeTrue(), "captain names this tool as the way to ask")
 	})
 
 	// The claude CLI refuses an MCP tool in plan mode unless it is read-only, and

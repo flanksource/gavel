@@ -30,8 +30,11 @@ func askTool() api.ToolDefinition {
 		// The tool itself runs without approval: what it does is raise its own
 		// question request through the run's broker.
 		DefaultPermission: api.ToolPolicyAllow,
-		Handler:           ask,
-		ReadOnlyHint:      workspaceReadOnly(),
+		// Captain tells the agent to ask through the tool marked here; without it
+		// the agent is told that nobody can answer.
+		AsksUser:     true,
+		Handler:      ask,
+		ReadOnlyHint: workspaceReadOnly(),
 	}
 }
 
