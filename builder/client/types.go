@@ -68,6 +68,9 @@ type Builder struct {
 	// Version is the API's, and empty over SSH.
 	Version  string             `json:"version"`
 	Capacity workspace.Capacity `json:"capacity"`
+	// Jobs are the user's in every repository that have not ended, oldest first. Nil is a builder that does not tell them:
+	// one over SSH, or older than this field.
+	Jobs []Job `json:"jobs"`
 }
 
 // Workspace is one session: a prepared checkout that jobs run in snapshots of.
@@ -91,14 +94,17 @@ type CreateWorkspace struct {
 	// Queue waits for the job slot that the preparation needs. Otherwise a full builder refuses the workspace with
 	// workspace.ErrBusy.
 	Queue bool `json:"queue,omitempty"`
+	// OnQueue is called with the place in line while the workspace waits for that slot, and with Over once it has it.
+	OnQueue func(workspace.Queue) `json:"-"`
 }
 
 // POST /api/v1/workspace takes a CreateWorkspace and answers with an event stream, because preparing a workspace
-// can take minutes: any number of EventProgress, then either one EventWorkspace or one EventError. A request that
+// can take minutes: any number of EventProgress and EventQueue, then either one EventWorkspace or one EventError. A request that
 // is refused before there is any progress gets an HTTP status and a Failure instead. Closing the connection before
 // EventWorkspace abandons the workspace.
 const (
 	EventProgress  = "progress"  // Data is one line of the preparation's output
+	EventQueue     = "queue"     // Data is a workspace.Queue
 	EventWorkspace = "workspace" // Data is a Workspace
 	EventError     = "error"     // Data is a Failure
 )
@@ -127,6 +133,8 @@ type Job struct {
 	Command     string `json:"command,omitempty"`
 	Description string `json:"description,omitempty"`
 	State       string `json:"state"`
+	// Queue is the place in line of a job in StateQueued, once the builder has told it. Each change is another EventState.
+	Queue *workspace.Queue `json:"queue,omitempty"`
 	// Reason is for people. FailureCode says why a job is StateFailed without an ExitCode, as the Code of a Failure:
 	// workspace.ReasonBadCommand if its command could not be started, CodeInternal if the builder failed, and otherwise
 	// what the builder refused. A job that ended in any other way has none, since State says it, and neither has one

@@ -15,14 +15,14 @@ var gavelJob = []string{"gavel", "__run-job", "--stdio"}
 // CommandLine is Job.Command: the arguments, without what looks like a secret.
 func (r CreateJob) CommandLine() string { return shown(strings.Join(r.Argv, " ")) }
 
-// Describe is Job.Description. A gavel job that nobody can read is described by its command, which refuses it.
+// Describe is Job.Description.
 func (r CreateJob) Describe() string {
 	if slices.Equal(r.Argv, gavelJob) {
 		if text, err := workspace.DescribeGavelJob(r.Stdin); err == nil {
 			return shown(text)
 		}
 	}
-	return r.CommandLine()
+	return shown(workspace.DescribeCommand(r.Argv))
 }
 
 func shown(text string) string {

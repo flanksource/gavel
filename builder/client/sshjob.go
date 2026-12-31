@@ -239,7 +239,7 @@ func (j *sshJob) run(ctx context.Context, req workspace.Request) {
 		first = StatePreparing
 	}
 	code, err := j.client.do(ctx, req, workspace.Streams{Stdin: j.input, Stdout: stdout, Stderr: stderr,
-		OnJob: func(id string) { j.register(id, first) }, OnState: j.advance})
+		OnJob: func(id string) { j.register(id, first) }, OnState: j.advance, OnQueue: j.queued})
 	stdout.flush()
 	stderr.flush()
 	j.finish(context.Cause(ctx), code, err)
@@ -270,6 +270,17 @@ func (j *sshJob) record(event string) {
 	j.log.append(event, data)
 }
 
+// queued notes the job's place in line.
+func (j *sshJob) queued(place workspace.Queue) {
+	if place.Over {
+		return // its next state says so
+	}
+	j.mu.Lock()
+	j.info.Queue = &place
+	j.mu.Unlock()
+	j.record(EventState)
+}
+
 // advance moves the job on to a workspace.Frame's State.
 func (j *sshJob) advance(state string) {
 	j.mu.Lock()
@@ -282,6 +293,7 @@ func (j *sshJob) advance(state string) {
 	default:
 		j.cancel(Failure{Code: CodeInternal, Message: fmt.Sprintf("the builder reported an unknown state %.80q of job %s", state, j.info.ID)})
 	}
+	j.info.Queue = nil
 	changed := j.info.State != previous
 	j.mu.Unlock()
 	if changed {
@@ -305,7 +317,7 @@ func (j *sshJob) finish(cause error, code int, err error) {
 	}
 	now := time.Now().UTC()
 	j.mu.Lock()
-	j.info.Finished = &now
+	j.info.Finished, j.info.Queue = &now, nil
 	j.info.State, j.info.Reason, j.info.ExitCode = outcome(cause, code, err)
 	if j.info.State == StateFailed && j.info.ExitCode == nil {
 		j.info.FailureCode = CodeOf(err)
