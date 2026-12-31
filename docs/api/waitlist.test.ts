@@ -8,10 +8,10 @@ vi.mock("@vercel/kv", () => ({
 }));
 
 vi.mock("resend", () => ({
-  Resend: vi.fn().mockImplementation(() => ({
-    contacts: { create: vi.fn().mockResolvedValue({ data: { id: "c_1" } }) },
-    emails: { send: vi.fn().mockResolvedValue({ data: { id: "e_1" } }) },
-  })),
+  Resend: vi.fn(class {
+    contacts = { create: vi.fn().mockResolvedValue({ data: { id: "c_1" } }) };
+    emails = { send: vi.fn().mockResolvedValue({ data: { id: "e_1" } }) };
+  }),
 }));
 
 import handler from "./waitlist";
@@ -95,11 +95,7 @@ describe("api/waitlist handler", () => {
     );
     expect(kv.sadd).toHaveBeenCalledWith("waitlist:emails", "dev@example.com");
 
-    const ResendMock = Resend as unknown as ReturnType<typeof vi.fn>;
-    const instance = ResendMock.mock.results[0]!.value as {
-      contacts: { create: ReturnType<typeof vi.fn> };
-      emails: { send: ReturnType<typeof vi.fn> };
-    };
+    const instance = vi.mocked(Resend).mock.instances[0]!;
     expect(instance.contacts.create).toHaveBeenCalledWith(
       expect.objectContaining({ audienceId: "aud_123", email: "dev@example.com" }),
     );

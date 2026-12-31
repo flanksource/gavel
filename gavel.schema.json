@@ -381,8 +381,14 @@
         "configMapKeyRef": {
           "$ref": "#/$defs/ConfigMapKeySelector"
         },
+        "connection": {
+          "type": "string"
+        },
         "helmRef": {
           "$ref": "#/$defs/HelmRefKeySelector"
+        },
+        "oidc": {
+          "$ref": "#/$defs/OIDCSource"
         },
         "onePassword": {
           "type": "string"
@@ -829,6 +835,173 @@
         "$ref": "#/$defs/Model"
       },
       "type": "array"
+    },
+    "OIDCAzureIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "clientID": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCAzureTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "authority": {
+          "type": "string"
+        },
+        "clientID": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "tenantID": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCEC2Instance": {
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCEKSPodIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCExchange": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "type": "string"
+        },
+        "clientID": {
+          "type": "string"
+        },
+        "clientSecretRef": {
+          "$ref": "#/$defs/SecretKeySelector"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tokenURL": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCGCPIdentity": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "OIDCGCPTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "serviceAccount": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "type": "string"
+        },
+        "azure": {
+          "$ref": "#/$defs/OIDCAzureIdentity"
+        },
+        "ec2Instance": {
+          "$ref": "#/$defs/OIDCEC2Instance"
+        },
+        "eksPodIdentity": {
+          "$ref": "#/$defs/OIDCEKSPodIdentity"
+        },
+        "gcp": {
+          "$ref": "#/$defs/OIDCGCPIdentity"
+        },
+        "serviceAccount": {
+          "$ref": "#/$defs/OIDCServiceAccount"
+        },
+        "spiffe": {
+          "$ref": "#/$defs/OIDCSPIFFE"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCSPIFFE": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "socket": {
+          "type": "string"
+        },
+        "tokenFile": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCServiceAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "tokenFile": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCSource": {
+      "additionalProperties": false,
+      "properties": {
+        "azure": {
+          "$ref": "#/$defs/OIDCAzureTarget"
+        },
+        "exchange": {
+          "$ref": "#/$defs/OIDCExchange"
+        },
+        "gcp": {
+          "$ref": "#/$defs/OIDCGCPTarget"
+        },
+        "identity": {
+          "$ref": "#/$defs/OIDCIdentity"
+        }
+      },
+      "type": "object"
     },
     "OpenSearchConnection": {
       "additionalProperties": false,
@@ -6282,6 +6455,10 @@
                       },
                       "type": "object"
                     },
+                    "connection": {
+                      "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -6293,6 +6470,187 @@
                         "name": {
                           "description": "Name of the object.",
                           "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "oidc": {
+                      "additionalProperties": false,
+                      "description": "An access token given in exchange for the identity this workload already has. Set exactly one of exchange, gcp and azure.",
+                      "properties": {
+                        "azure": {
+                          "additionalProperties": false,
+                          "description": "A Microsoft Entra access token.",
+                          "properties": {
+                            "authority": {
+                              "description": "Authority of a sovereign cloud.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client ID of that application.",
+                              "type": "string"
+                            },
+                            "scope": {
+                              "description": "Scope of the access token, e.g. https://vault.azure.net/.default.",
+                              "type": "string"
+                            },
+                            "tenantID": {
+                              "description": "Tenant of the application with the federated credential. Only the azure identity can go without.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "exchange": {
+                          "additionalProperties": false,
+                          "description": "Any provider that has OAuth 2.0 token exchange (RFC 8693). Set exactly one of issuer and tokenURL.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the access token.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client to ask as.",
+                              "type": "string"
+                            },
+                            "clientSecretRef": {
+                              "additionalProperties": false,
+                              "description": "Secret that proves the client, for a provider that wants more than the token.",
+                              "properties": {
+                                "key": {
+                                  "description": "Key within it.",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "description": "Name of the secret.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "issuer": {
+                              "description": "Issuer whose configuration says where it gives tokens.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "tokenURL": {
+                              "description": "Endpoint that gives tokens.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "gcp": {
+                          "additionalProperties": false,
+                          "description": "A Google access token.",
+                          "properties": {
+                            "provider": {
+                              "description": "projects/\u003cnumber\u003e/locations/global/workloadIdentityPools/\u003cpool\u003e/providers/\u003cprovider\u003e. Only the gcp identity can go without.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token; https://www.googleapis.com/auth/cloud-platform when there are none.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "serviceAccount": {
+                              "description": "Email of the service account to act as.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "identity": {
+                          "additionalProperties": false,
+                          "description": "Who the token to exchange is about. Set exactly one kind of identity.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the token to exchange. gcp and azure have a default, and a token file has its own.",
+                              "type": "string"
+                            },
+                            "azure": {
+                              "additionalProperties": false,
+                              "description": "The workload identity of this AKS pod, or else its managed identity.",
+                              "properties": {
+                                "clientID": {
+                                  "description": "Client ID; AZURE_CLIENT_ID when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "ec2Instance": {
+                              "additionalProperties": false,
+                              "description": "The AWS role of this instance.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty, or else that of the instance.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "eksPodIdentity": {
+                              "additionalProperties": false,
+                              "description": "The AWS role that EKS Pod Identity gives this pod.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "gcp": {
+                              "additionalProperties": false,
+                              "description": "The service account of this GKE pod or virtual machine.",
+                              "properties": {},
+                              "type": "object"
+                            },
+                            "serviceAccount": {
+                              "additionalProperties": false,
+                              "description": "A Kubernetes service account. Set exactly one of name and tokenFile.",
+                              "properties": {
+                                "name": {
+                                  "description": "Service account in gavel's namespace.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "Projected token of this pod.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "spiffe": {
+                              "additionalProperties": false,
+                              "description": "A workload that has a JWT-SVID, read from a file or else from the Workload API.",
+                              "properties": {
+                                "id": {
+                                  "description": "Which of the workload's SPIFFE IDs to use; its default one when empty.",
+                                  "type": "string"
+                                },
+                                "socket": {
+                                  "description": "Socket of the Workload API; SPIFFE_ENDPOINT_SOCKET when empty.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "File that holds the JWT-SVID.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -6376,6 +6734,10 @@
                       },
                       "type": "object"
                     },
+                    "connection": {
+                      "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -6387,6 +6749,187 @@
                         "name": {
                           "description": "Name of the object.",
                           "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "oidc": {
+                      "additionalProperties": false,
+                      "description": "An access token given in exchange for the identity this workload already has. Set exactly one of exchange, gcp and azure.",
+                      "properties": {
+                        "azure": {
+                          "additionalProperties": false,
+                          "description": "A Microsoft Entra access token.",
+                          "properties": {
+                            "authority": {
+                              "description": "Authority of a sovereign cloud.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client ID of that application.",
+                              "type": "string"
+                            },
+                            "scope": {
+                              "description": "Scope of the access token, e.g. https://vault.azure.net/.default.",
+                              "type": "string"
+                            },
+                            "tenantID": {
+                              "description": "Tenant of the application with the federated credential. Only the azure identity can go without.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "exchange": {
+                          "additionalProperties": false,
+                          "description": "Any provider that has OAuth 2.0 token exchange (RFC 8693). Set exactly one of issuer and tokenURL.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the access token.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client to ask as.",
+                              "type": "string"
+                            },
+                            "clientSecretRef": {
+                              "additionalProperties": false,
+                              "description": "Secret that proves the client, for a provider that wants more than the token.",
+                              "properties": {
+                                "key": {
+                                  "description": "Key within it.",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "description": "Name of the secret.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "issuer": {
+                              "description": "Issuer whose configuration says where it gives tokens.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "tokenURL": {
+                              "description": "Endpoint that gives tokens.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "gcp": {
+                          "additionalProperties": false,
+                          "description": "A Google access token.",
+                          "properties": {
+                            "provider": {
+                              "description": "projects/\u003cnumber\u003e/locations/global/workloadIdentityPools/\u003cpool\u003e/providers/\u003cprovider\u003e. Only the gcp identity can go without.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token; https://www.googleapis.com/auth/cloud-platform when there are none.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "serviceAccount": {
+                              "description": "Email of the service account to act as.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "identity": {
+                          "additionalProperties": false,
+                          "description": "Who the token to exchange is about. Set exactly one kind of identity.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the token to exchange. gcp and azure have a default, and a token file has its own.",
+                              "type": "string"
+                            },
+                            "azure": {
+                              "additionalProperties": false,
+                              "description": "The workload identity of this AKS pod, or else its managed identity.",
+                              "properties": {
+                                "clientID": {
+                                  "description": "Client ID; AZURE_CLIENT_ID when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "ec2Instance": {
+                              "additionalProperties": false,
+                              "description": "The AWS role of this instance.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty, or else that of the instance.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "eksPodIdentity": {
+                              "additionalProperties": false,
+                              "description": "The AWS role that EKS Pod Identity gives this pod.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "gcp": {
+                              "additionalProperties": false,
+                              "description": "The service account of this GKE pod or virtual machine.",
+                              "properties": {},
+                              "type": "object"
+                            },
+                            "serviceAccount": {
+                              "additionalProperties": false,
+                              "description": "A Kubernetes service account. Set exactly one of name and tokenFile.",
+                              "properties": {
+                                "name": {
+                                  "description": "Service account in gavel's namespace.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "Projected token of this pod.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "spiffe": {
+                              "additionalProperties": false,
+                              "description": "A workload that has a JWT-SVID, read from a file or else from the Workload API.",
+                              "properties": {
+                                "id": {
+                                  "description": "Which of the workload's SPIFFE IDs to use; its default one when empty.",
+                                  "type": "string"
+                                },
+                                "socket": {
+                                  "description": "Socket of the Workload API; SPIFFE_ENDPOINT_SOCKET when empty.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "File that holds the JWT-SVID.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -6459,6 +7002,10 @@
                       },
                       "type": "object"
                     },
+                    "connection": {
+                      "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -6470,6 +7017,187 @@
                         "name": {
                           "description": "Name of the object.",
                           "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "oidc": {
+                      "additionalProperties": false,
+                      "description": "An access token given in exchange for the identity this workload already has. Set exactly one of exchange, gcp and azure.",
+                      "properties": {
+                        "azure": {
+                          "additionalProperties": false,
+                          "description": "A Microsoft Entra access token.",
+                          "properties": {
+                            "authority": {
+                              "description": "Authority of a sovereign cloud.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client ID of that application.",
+                              "type": "string"
+                            },
+                            "scope": {
+                              "description": "Scope of the access token, e.g. https://vault.azure.net/.default.",
+                              "type": "string"
+                            },
+                            "tenantID": {
+                              "description": "Tenant of the application with the federated credential. Only the azure identity can go without.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "exchange": {
+                          "additionalProperties": false,
+                          "description": "Any provider that has OAuth 2.0 token exchange (RFC 8693). Set exactly one of issuer and tokenURL.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the access token.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client to ask as.",
+                              "type": "string"
+                            },
+                            "clientSecretRef": {
+                              "additionalProperties": false,
+                              "description": "Secret that proves the client, for a provider that wants more than the token.",
+                              "properties": {
+                                "key": {
+                                  "description": "Key within it.",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "description": "Name of the secret.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "issuer": {
+                              "description": "Issuer whose configuration says where it gives tokens.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "tokenURL": {
+                              "description": "Endpoint that gives tokens.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "gcp": {
+                          "additionalProperties": false,
+                          "description": "A Google access token.",
+                          "properties": {
+                            "provider": {
+                              "description": "projects/\u003cnumber\u003e/locations/global/workloadIdentityPools/\u003cpool\u003e/providers/\u003cprovider\u003e. Only the gcp identity can go without.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token; https://www.googleapis.com/auth/cloud-platform when there are none.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "serviceAccount": {
+                              "description": "Email of the service account to act as.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "identity": {
+                          "additionalProperties": false,
+                          "description": "Who the token to exchange is about. Set exactly one kind of identity.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the token to exchange. gcp and azure have a default, and a token file has its own.",
+                              "type": "string"
+                            },
+                            "azure": {
+                              "additionalProperties": false,
+                              "description": "The workload identity of this AKS pod, or else its managed identity.",
+                              "properties": {
+                                "clientID": {
+                                  "description": "Client ID; AZURE_CLIENT_ID when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "ec2Instance": {
+                              "additionalProperties": false,
+                              "description": "The AWS role of this instance.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty, or else that of the instance.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "eksPodIdentity": {
+                              "additionalProperties": false,
+                              "description": "The AWS role that EKS Pod Identity gives this pod.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "gcp": {
+                              "additionalProperties": false,
+                              "description": "The service account of this GKE pod or virtual machine.",
+                              "properties": {},
+                              "type": "object"
+                            },
+                            "serviceAccount": {
+                              "additionalProperties": false,
+                              "description": "A Kubernetes service account. Set exactly one of name and tokenFile.",
+                              "properties": {
+                                "name": {
+                                  "description": "Service account in gavel's namespace.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "Projected token of this pod.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "spiffe": {
+                              "additionalProperties": false,
+                              "description": "A workload that has a JWT-SVID, read from a file or else from the Workload API.",
+                              "properties": {
+                                "id": {
+                                  "description": "Which of the workload's SPIFFE IDs to use; its default one when empty.",
+                                  "type": "string"
+                                },
+                                "socket": {
+                                  "description": "Socket of the Workload API; SPIFFE_ENDPOINT_SOCKET when empty.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "File that holds the JWT-SVID.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
                         }
                       },
                       "type": "object"

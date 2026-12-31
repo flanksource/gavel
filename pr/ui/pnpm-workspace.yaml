@@ -21,10 +21,7 @@ catalog:
   # `prepare` (a full source build whose icon generator fetches
   # api.iconify.design), which CI rate-limits to HTTP 429 and then fails the
   # bundle on the icons that never downloaded. The npm tarball ships dist/.
-  # WORKAROUND(unreleased): the built preview package of clicky-ui#204, pinned by commit.
-  # Correct fix: the clicky-ui release that contains it.
-  # Ref: https://github.com/flanksource/clicky-ui/pull/204
-  '@flanksource/clicky-ui': https://pkg.pr.new/@flanksource/clicky-ui@8951d20051c4870a9df2803e645b899c3dbcb128
+  '@flanksource/clicky-ui': 0.3.140
   # testrunner/ui (a member of this workspace) renders runtime prompt forms with it.
   '@flanksource/page-runtime': ^0.1.8
   "@floating-ui/react": ^0.27.19
@@ -75,7 +72,7 @@ catalog:
   clsx: ^2.1.1
   cmdk: ^1.0.4
   country-flag-icons: ^1.6.20
-  dompurify: ^3.4.7
+  dompurify: ^3.5.0
   jotai: ^2.20.1
   jsonc-parser: 3.3.1
   jsdom: ^26.0.0
@@ -98,9 +95,9 @@ catalog:
   tailwindcss: ^4.3.3
   tsrs: 7.1.0
   typescript: ^5.7.2
-  vite: ^8.3.5
+  vite: ^8.3.7
   vite-plugin-dts: ^4.3.0
-  vitest: ^5.0.5
+  vitest: ^5.1.2
   yaml: ^2.8.3
   '@clerk/react': 6.17.3
   '@tailwindcss/vite': ^4.3.3
