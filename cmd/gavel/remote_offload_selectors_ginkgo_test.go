@@ -29,11 +29,16 @@ var _ = Describe("remote offload selectors", func() {
 			"--cell=DB=a,partition=api": {Cell: "DB=a,partition=api"},
 			"--shard=1/2":               {Shard: "1/2"},
 			"--no-matrix":               {NoMatrix: true},
+			"--recursive=false":         {},
 		} {
 			opts.WorkDir, opts.Dirs.GitRoot = root, root
 			test, _, err := testOffloadJobs(opts)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(job.SelectorArgs(test)).To(ContainElement(flag))
+			opts.Recursive = true
+			test, _, err = testOffloadJobs(opts)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(job.SelectorArgs(test)).NotTo(ContainElement("--recursive=false"))
 		}
 	})
 

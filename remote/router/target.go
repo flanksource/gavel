@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// unknownWait is how long a slot is expected to take to come free when only
-// other processes hold them.
+// unknownWait is how long a slot is first expected to take to come free when only
+// other processes hold them. The longer that lasts, the longer it is expected to go on.
 const unknownWait = 10 * time.Second
 
 type targetState int
@@ -37,6 +37,7 @@ type target struct {
 	away            bool // its last Load failed with ErrAway
 
 	loadedAt, openedAt, retryAt time.Time
+	takenAt                     time.Time // since when only other processes hold its slots, zero when they do not
 	backoff                     time.Duration
 }
 
@@ -83,6 +84,12 @@ func (t *target) held() int {
 func (t *target) setRoom(room Load) {
 	t.room, t.slots, t.loadedAt, t.away = room, room.Slots, time.Now(), false
 	t.free = max(0, min(room.Free-t.pushed, room.Slots-t.held()))
+	switch {
+	case t.free > 0 || len(t.running) > 0:
+		t.takenAt = time.Time{}
+	case t.takenAt.IsZero():
+		t.takenAt = t.loadedAt
+	}
 	if t.state == untouched {
 		t.state = contacted
 	}
@@ -138,7 +145,11 @@ func (t *target) slotTimes(now time.Time) []time.Duration {
 		}
 	}
 	if len(times) == 0 {
-		times = append(times, max(lead, unknownWait))
+		wait := unknownWait
+		if !t.takenAt.IsZero() {
+			wait += now.Sub(t.takenAt)
+		}
+		times = append(times, max(lead, wait))
 	}
 	return times
 }
