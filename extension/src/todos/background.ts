@@ -15,8 +15,9 @@ async function handle(request: BackgroundRequest, todos: TodoSync): Promise<unkn
   if (request.type === "todo-refresh") return todos.refresh(server, request.dir);
   if (request.type === "todo-runtime-refresh") return todos.refreshRun(server, request.dir, request.status);
   if (request.type === "todo-run-choice") return todos.rememberRun(server, request.dir, request.run);
+  if (request.type === "todo-discard") return todos.discard(server, request.id);
   if (request.type === "todo-capture") {
-    const saved = await todos.capture(server, request.capture);
+    const saved = await todos.capture(server, request.capture, request.replaceId);
     // The caller only waits for durable storage. Delivery outlives its dialog.
     void todos.sync().catch(cause => console.error("Todo sync failed", cause));
     return saved;

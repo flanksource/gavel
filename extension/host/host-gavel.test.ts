@@ -86,6 +86,7 @@ describe("Screenshot to gavel todo", () => {
     actions.screenshotTodo(context());
     await settle();
     expect(openModal.mock.calls[0]![0].attachment).toBeUndefined();
+    expect(new URL(openModal.mock.calls[0]![0].target).searchParams.get("screenshotError")).toBe("failed");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("[gavel]"), expect.stringContaining("failed"));
   });
 });

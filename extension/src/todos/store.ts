@@ -39,6 +39,30 @@ export class TodoStore {
     this.queueChanged?.();
   }
 
+  async updateQueued(server: string, id: string, change: (row: QueuedTodo) => QueuedTodo | undefined): Promise<void> {
+    const database = await this.database;
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction("queue", "readwrite");
+      const store = tx.objectStore("queue");
+      const request = store.get(id);
+      request.onsuccess = () => {
+        try {
+          const row = request.result as QueuedTodo | undefined;
+          if (!row || row.server !== server) throw new Error("No matching rejected or interrupted capture on this server");
+          const next = change(row);
+          if (next?.id !== id) store.delete(id);
+          if (next) store.put(next);
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("Capture update aborted"));
+    });
+    this.queueChanged?.();
+  }
+
   async queue(server?: string): Promise<QueuedTodo[]> {
     const records = await this.transaction("queue", "readonly", store => store.getAll()) as QueuedTodo[];
     return records.filter(record => !server || record.server === server).sort((a, b) => a.createdAt - b.createdAt);
