@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
@@ -22,10 +23,10 @@ var _ = Describe("PR list stream without a GitHub token", func() {
 		useStreamInterval(&prStreamInterval, idleStreamCadence)
 
 		server := &Server{}
-		search := func(time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+		search := func(context.Context, time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 			return github.SearchPRs(github.Options{}, github.PRSearchOptions{})
 		}
-		NewPoller(server, search, time.Minute).fetchFull()
+		NewPoller(server, search, time.Minute).fetchFull(GinkgoT().Context())
 
 		frame := nextStreamFrame(serveStream(server.handleSSE, "/api/prs/stream"), time.Second)
 		var payload map[string]any

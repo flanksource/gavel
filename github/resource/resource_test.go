@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/gavel/listcache"
 
 	"github.com/flanksource/gavel/tenant"
@@ -25,6 +27,26 @@ var _ = Describe("Resource reads", func() {
 	BeforeEach(func() {
 		req = Request{Name: "example", Scope: tenant.LocalOrgID.String() + ":identity:", ID: uuid.NewString(), TTL: time.Minute}
 	})
+	It("backs off nested scheduled loads while allowing a foreground retry", func(ctx SpecContext) {
+		req.Name = "scheduled-retry"
+		scheduled := limit.WithPriority(ctx, limit.Scheduled)
+		calls := 0
+		failure := errors.New("source unavailable")
+		load := func(LoadContext) (string, error) {
+			calls++
+			return "", failure
+		}
+		_, err := Read(scheduled, req, load)
+		Expect(err).To(MatchError(failure))
+		_, err = Read(scheduled, req, load)
+		_, deferred := errors.AsType[*collection.RefreshDeferred](err)
+		Expect(deferred).To(BeTrue())
+		Expect(calls).To(Equal(1))
+		Expect(Read(ctx, req, func(LoadContext) (string, error) { return "recovered", nil })).To(Equal("recovered"))
+		req.Refresh = true
+		Expect(Read(scheduled, req, func(LoadContext) (string, error) { return "confirmed", nil })).To(Equal("confirmed"))
+	})
+
 	It("returns isolated snapshots and only calls the loader for cold and forced reads", func(ctx SpecContext) {
 		calls := 0
 		load := func(LoadContext) ([]int, error) { calls++; return []int{calls}, nil }

@@ -64,7 +64,8 @@ func postGraphQL(ctx context.Context, token, endpoint, kind, query string, varia
 		return nil, rl, &graphQLHTTPError{
 			status:      resp.StatusCode,
 			body:        respBody,
-			rateLimited: resp.StatusCode == http.StatusForbidden && (rl != nil && rl.Remaining == 0 || resp.Header.Get("Retry-After") != ""),
+			retryAt:     retryDeadline(resp.Header),
+			rateLimited: resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden && (rl != nil && rl.Remaining == 0 || resp.Header.Get("Retry-After") != ""),
 		}
 	}
 
@@ -84,6 +85,7 @@ func postGraphQL(ctx context.Context, token, endpoint, kind, query string, varia
 type graphQLHTTPError struct {
 	status      int
 	body        string
+	retryAt     time.Time
 	rateLimited bool
 }
 

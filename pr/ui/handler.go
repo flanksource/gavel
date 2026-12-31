@@ -62,9 +62,8 @@ type Server struct {
 	interval  time.Duration
 	err       error
 	paused    bool
-	// rateLimits are the GitHub budgets last seen, by installation; the local
-	// dashboard's are under 0.
-	rateLimits map[int64][]github.RateLimit
+	// Budgets are grouped by installation or named Git connection.
+	rateLimits map[string][]github.RateLimit
 	updated    sse.Notifier
 	refreshCh  chan struct{}
 	ghOpts     github.Options

@@ -92,6 +92,7 @@ var _ = Describe("GitHub rate limits", func() {
 		_, err := FetchRunJobs(opts, 101, RunLogOptions{})
 		Expect(err).To(MatchError(ContainSubstring("rate limit reached")))
 		Expect(err).NotTo(MatchError(ContainSubstring("request ID")), "a refusal reads the same each time")
+		Expect(RetryAt(err)).To(BeTemporally("==", reset))
 		var first string
 		for range 5 {
 			_, err = FetchRunJobs(opts, 101, RunLogOptions{Revalidate: true})
@@ -107,6 +108,41 @@ var _ = Describe("GitHub rate limits", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(count("/artifacts")).To(Equal(1))
 	})
+
+	It("keeps the first GraphQL Retry-After deadline", func() {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", reset.UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		DeferCleanup(api.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
+		_, _, err := readGraphQL(loading(opts.Context), opts.Token, graphqlEndpoint(), "search", "{ viewer { login } }", nil)
+		Expect(RetryAt(err)).To(BeTemporally("==", reset))
+	})
+
+	It("shares an installation budget across rotating tokens", func() {
+		opts.installationID = 42
+		opts.TokenSource = func() (string, error) { return "first", nil }
+		exhaust("/runs/101")
+		_, err := FetchRunJobs(opts, 101, RunLogOptions{})
+		Expect(err).To(HaveOccurred())
+		opts.TokenSource = func() (string, error) { return "second", nil }
+		Expect(RateLimits(opts)).To(HaveLen(1))
+		_, err = FetchRunJobs(opts, 101, RunLogOptions{})
+		Expect(RetryAt(err)).To(BeTemporally("==", reset))
+		Expect(count("/runs/101")).To(Equal(1))
+		opts.installationID++
+		Expect(RateLimits(opts)).To(BeEmpty())
+	})
+
+	DescribeTable("reports only on-demand reserve blocks", func(remaining int, blocked bool) {
+		counters["/runs/101"] = remaining
+		_, err := FetchRunJobs(opts, 101, RunLogOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		budgets, err := RateLimits(opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(budgets[0].BlockedUntil == reset.Unix()).To(Equal(blocked))
+	}, Entry("foreground", 100, true), Entry("scheduled only", 500, false))
 
 	It("serves the last run as stale while its counter is spent", func() {
 		_, err := FetchRunJobs(opts, 101, RunLogOptions{})

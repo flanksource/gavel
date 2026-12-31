@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 )
 
 type Poller struct {
 	srv         *Server
-	searchFn    func(since time.Time) (github.PRSearchResults, *github.RateLimit, error)
+	searchFn    func(ctx context.Context, since time.Time) (github.PRSearchResults, *github.RateLimit, error)
 	interval    time.Duration
 	fullRefresh time.Duration
 	known       map[string]github.PRListItem
@@ -19,7 +20,7 @@ type Poller struct {
 	lastFull    time.Time
 }
 
-func NewPoller(srv *Server, searchFn func(since time.Time) (github.PRSearchResults, *github.RateLimit, error), interval time.Duration) *Poller {
+func NewPoller(srv *Server, searchFn func(ctx context.Context, since time.Time) (github.PRSearchResults, *github.RateLimit, error), interval time.Duration) *Poller {
 	return &Poller{
 		srv:         srv,
 		searchFn:    searchFn,
@@ -40,7 +41,8 @@ func (p *Poller) Start(ctx context.Context) {
 
 // Run polls until ctx ends. A fetch in flight when ctx ends finishes first.
 func (p *Poller) Run(ctx context.Context) {
-	p.fetchFull()
+	scheduled := limit.WithPriority(ctx, limit.Scheduled)
+	p.fetchFull(scheduled)
 
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
@@ -50,25 +52,27 @@ func (p *Poller) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-p.srv.RefreshCh():
-			p.fetchFull()
+			p.fetchFull(ctx)
 		case <-ticker.C:
 			if p.srv.IsPaused() {
 				continue
 			}
 			if time.Since(p.lastFull) >= p.fullRefresh {
-				p.fetchFull()
+				p.fetchFull(scheduled)
 			} else {
-				p.fetchIncremental()
+				p.fetchIncremental(scheduled)
 			}
 		}
 	}
 }
 
-func (p *Poller) fetchFull() {
+func (p *Poller) fetchFull(ctx context.Context) {
 	logger.Debugf("pr poller: full fetch")
 	started := time.Now()
-	results, rl, err := p.searchFn(time.Time{})
-	p.srv.noteRateLimits(p.srv.ghOpts, rl)
+	results, rl, err := p.searchFn(ctx, time.Time{})
+	if !p.srv.hosted {
+		p.srv.noteRateLimits(p.srv.ghOpts, rl)
+	}
 	if err != nil {
 		logger.Warnf("pr poller: full fetch failed: %v", err)
 		p.srv.SetError(err)
@@ -84,17 +88,19 @@ func (p *Poller) fetchFull() {
 	p.srv.notifyDetailSyncer()
 }
 
-func (p *Poller) fetchIncremental() {
+func (p *Poller) fetchIncremental(ctx context.Context) {
 	if p.lastFetch.IsZero() {
-		p.fetchFull()
+		p.fetchFull(ctx)
 		return
 	}
 	since := p.lastFetch.Add(-30 * time.Second)
 	logger.Debugf("pr poller: incremental fetch since %s", since.Format(time.RFC3339))
 
 	started := time.Now()
-	results, rl, err := p.searchFn(since)
-	p.srv.noteRateLimits(p.srv.ghOpts, rl)
+	results, rl, err := p.searchFn(ctx, since)
+	if !p.srv.hosted {
+		p.srv.noteRateLimits(p.srv.ghOpts, rl)
+	}
 	if err != nil {
 		logger.Warnf("pr poller: incremental fetch failed: %v", err)
 		p.srv.SetError(err)

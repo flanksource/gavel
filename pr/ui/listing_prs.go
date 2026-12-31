@@ -20,11 +20,21 @@ import (
 	"github.com/flanksource/gavel/listcache"
 )
 
+func retryDelay(state collection.RefreshContext, at time.Time) time.Duration {
+	if !at.After(state.Now) {
+		return 0
+	}
+	if state.LastRefreshedAt.IsZero() {
+		return at.Sub(state.Now)
+	}
+	return at.Sub(state.LastRefreshedAt)
+}
+
 func (r PRRow) RefreshAfter(state collection.RefreshContext) time.Duration {
 	if r.UpdatedAt.Before(state.Now.Add(-PRWatchWindow)) || !r.active() {
 		return 0
 	}
-	if wait := r.RetryAt.Sub(state.Now); wait > 0 {
+	if wait := retryDelay(state, r.RetryAt); wait > 0 {
 		return wait
 	}
 	if prViewing(state) {
@@ -41,6 +51,20 @@ func (r PRRow) active() bool {
 		r.CheckStatus != nil && r.CheckStatus.Pending+r.CheckStatus.Running > 0
 }
 
+func prSourceMiddleware() []collection.SourceMiddleware {
+	return []collection.SourceMiddleware{limit.Backoff(limit.DefaultBackoff), deferRateLimitedRefresh}
+}
+
+func deferRateLimitedRefresh(ctx context.Context, call collection.SourceCall, next func(context.Context) error) error {
+	err := next(ctx)
+	if call.Reason == collection.LoadScheduled {
+		if wait := time.Until(github.RetryAt(err)); wait > 0 {
+			return &collection.RefreshDeferred{After: wait}
+		}
+	}
+	return err
+}
+
 // openPRListing opens the "prs" listing: every organization's pull requests as
 // its dashboard's poller last listed them.
 func openPRListing(ctx context.Context, store *listcache.Store, l *Listings) (*listcache.Listing[PRRow], error) {
@@ -52,7 +76,7 @@ func openPRListing(ctx context.Context, store *listcache.Store, l *Listings) (*l
 		Source: func(ctx context.Context, org uuid.UUID, id string) (PRRow, error) {
 			return loadPRSummary(ctx, l, org, id)
 		},
-		Middleware: []collection.SourceMiddleware{limit.Backoff(limit.DefaultBackoff)},
+		Middleware: prSourceMiddleware(),
 		Indexes:    prIndexes(),
 		Prewarm:    collection.Prewarm{All: true, Batch: github.PRActivityBatch},
 		Visibility: func(ctx context.Context) (func(PRRow) bool, string, error) {
@@ -271,7 +295,7 @@ func applyPRDiscovery(org uuid.UUID, previous PRRow, pr github.PRListItem) PRRow
 		return previous
 	}
 	if pr.HeadSHA == "" || pr.HeadSHA == previous.HeadSHA {
-		row.ActiveRuns, row.RefreshError = previous.ActiveRuns, previous.RefreshError
+		row.ActiveRuns, row.RefreshError, row.RetryAt = previous.ActiveRuns, previous.RefreshError, previous.RetryAt
 	}
 	row.Refresh = previous.Refresh || pr.HeadSHA != previous.HeadSHA || pr.State != previous.State ||
 		pr.UpdatedAt.After(previous.UpdatedAt) || !reflect.DeepEqual(pr.CheckStatus, previous.CheckStatus)

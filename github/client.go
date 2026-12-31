@@ -65,10 +65,14 @@ type Options struct {
 }
 
 func (o Options) context() context.Context {
-	if o.Context != nil {
-		return o.Context
+	ctx := o.Context
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	return context.Background()
+	if id := o.InstallationID(); id > 0 {
+		ctx = context.WithValue(ctx, installationKey{}, id)
+	}
+	return ctx
 }
 
 func (o Options) cacheStore() *cache.Store {

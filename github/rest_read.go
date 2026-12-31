@@ -57,6 +57,7 @@ type restStatusError struct {
 	status      int
 	path        string
 	message     string
+	retryAt     time.Time
 	rateLimited bool
 }
 
@@ -193,7 +194,7 @@ func readREST(ctx resource.LoadContext, read restRequest, consume func(io.Reader
 		rateLimited := resp.StatusCode == http.StatusTooManyRequests ||
 			(resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" ||
 				resp.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(string(message)), "secondary rate limit")))
-		return "", &restStatusError{status: resp.StatusCode, path: path, message: string(message), rateLimited: rateLimited}
+		return "", &restStatusError{status: resp.StatusCode, path: path, message: string(message), rateLimited: rateLimited, retryAt: retryDeadline(resp.Header)}
 	}
 	size, err := consume(resp.Body)
 	entry.SizeBytes = int(size)

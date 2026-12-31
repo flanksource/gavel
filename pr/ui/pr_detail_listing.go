@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/cache/collection"
-	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/listcache"
@@ -47,7 +46,7 @@ type PRDetailRow struct {
 
 func (r PRDetailRow) RefreshAfter(state collection.RefreshContext) time.Duration {
 	if (r.Opened || r.UpdatedAt.Before(state.Now.Add(-PRWatchWindow))) && r.active() && prViewing(state) {
-		return max(prDetailViewRefresh, r.RetryAt.Sub(state.Now))
+		return max(prDetailViewRefresh, retryDelay(state, r.RetryAt))
 	}
 	return 0
 }
@@ -82,7 +81,7 @@ func openPRDetails(ctx context.Context, store *listcache.Store, l *Listings) (*l
 		ID:         func(row PRDetailRow) string { return prKey(row.PRListItem) },
 		Org:        func(row PRDetailRow) uuid.UUID { return row.Org },
 		TTL:        PRWatchWindow,
-		Middleware: []collection.SourceMiddleware{limit.Backoff(limit.DefaultBackoff)},
+		Middleware: prSourceMiddleware(),
 		Ref:        collection.Ref(func(row PRDetailRow) time.Time { return row.ResidentFrom }),
 		Prewarm:    collection.Prewarm{Since: prDetailResidency, ExplicitTouches: true, Batch: github.PRActivityBatch},
 		Visibility: func(ctx context.Context) (func(PRDetailRow) bool, string, error) {
@@ -223,6 +222,9 @@ func (s *Server) loadPRDetailRow(ctx context.Context, key collection.Key) (PRDet
 		if errors.Is(detail.sourceError, github.ErrPRUnavailable) {
 			return PRDetailRow{}, fmt.Errorf("%w: %w", collection.ErrNotFound, detail.sourceError)
 		}
+		if detail.sourceError != nil {
+			return PRDetailRow{}, detail.sourceError
+		}
 		return PRDetailRow{}, errors.New(detail.Error)
 	}
 	if progress != nil {
@@ -232,6 +234,7 @@ func (s *Server) loadPRDetailRow(ctx context.Context, key collection.Key) (PRDet
 		return PRDetailRow{}, err
 	}
 	previous.Detail, previous.Refresh, previous.Complete, previous.RefreshError = detail, false, true, ""
+	previous.RetryAt = detail.RunsRetryAt
 	previous.InstallationID = opts.InstallationID()
 	projectActivity(&previous.PRListItem, detail.PR, previous.CheckStatus)
 	return previous, nil
@@ -329,7 +332,7 @@ func (s *Server) projectPRDetailSummary(ctx context.Context, key collection.Key,
 		}
 		before := *row
 		projectActivity(&row.PRListItem, detail.PR, row.CheckStatus)
-		row.ActiveRuns, row.Refresh, row.RefreshError = runs, false, ""
+		row.ActiveRuns, row.Refresh, row.RefreshError, row.RetryAt = runs, false, "", detail.RunsRetryAt
 		if reflect.DeepEqual(*row, before) {
 			return errPRDetailUnchanged
 		}
