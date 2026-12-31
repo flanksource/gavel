@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AgentIdentityProvider } from '@flanksource/clicky-ui/chat';
 import { CommentCapture, CommentThread, DEFAULT_COMMENT_STATUSES, type CommentConfig } from '@flanksource/clicky-ui/comments';
 import { commentAgentAssignmentItems, commentCaptureOf, projectNative, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
@@ -28,9 +28,13 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   const transition = phase === 'active' ? 'resolve' : 'reopen';
   const run = content?.agentRun;
   const canInspect = local || (!capabilities.isPlaceholderData && has('inspect-agent-run'));
+  const cache = useQueryClient();
   const stop = useMutation({
     mutationFn: (session: string) => mutationJSON<void>({ url: `/api/v1/sessions/${encodeURIComponent(session)}/stop-comment`, method: 'POST', context: 'Stop comment run' }),
-    onSettled: async () => { await refresh(); },
+    onSettled: () => Promise.all([
+      refresh(),
+      cache.invalidateQueries({ queryKey: capabilitiesQuery(id, version).queryKey }),
+    ]),
   });
   // A delivered thread, queued or sent, can be redelivered to another session
   // or a new agent; the new delivery replaces its agentRun.

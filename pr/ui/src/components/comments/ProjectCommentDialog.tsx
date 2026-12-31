@@ -74,7 +74,7 @@ export function ProjectCommentDialog({ project, path, folder, onClose }: {
     </div>}>
     <div className="space-y-4 text-sm">
       <Field label="Comment">
-        <textarea aria-label="Comment" autoFocus className={`${inputClass} min-h-24`} value={body} disabled={send.isPending} onChange={event => setBody(event.currentTarget.value)} />
+        <textarea aria-label="Comment" className={`${inputClass} min-h-24`} value={body} disabled={send.isPending} onChange={event => setBody(event.currentTarget.value)} />
       </Field>
       <fieldset disabled={send.isPending} className="space-y-3">
         <legend className="font-medium">Send to</legend>

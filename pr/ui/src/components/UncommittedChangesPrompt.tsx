@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, SegmentedControl, type SegmentedOption } from '@flanksource/clicky-ui/components';
 import { useTaskRun } from '@flanksource/clicky-ui/hooks';
 import { UiEyeClosed, UiGitCommit, UiMinus } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { projectApiUrl } from './projectApiUrl';
 import { ProjectGitLockPrompt, useProjectGitLockRequest } from './ProjectGitLockPrompt';
-import { projectDiffQueryKey } from './projectMutations';
+import { invalidateProjectData } from './projectMutations';
 import type { ProjectFileStatus, ProjectStatusResponse } from './ProjectStatusView';
 
 /** What happens to one uncommitted file before landing. */
@@ -63,7 +63,6 @@ export function UncommittedChangesPrompt({ projectName, worktree, branch, intent
   const client = useQueryClient();
   const gitLock = useProjectGitLockRequest();
   const [choices, setChoices] = useState<Record<string, UncommittedChoice>>({});
-  const [commitRun, setCommitRun] = useState('');
   const status = useQuery({
     queryKey: queryKeys.projectStatus(projectName, false, worktree),
     queryFn: ({ signal }) => fetchJSON<ProjectStatusResponse>({
@@ -72,16 +71,6 @@ export function UncommittedChangesPrompt({ projectName, worktree, branch, intent
       context: `Load the uncommitted files of ${branch}`,
     }),
   });
-  const run = useTaskRun({ id: commitRun, basePath: '/api/v1', enabled: commitRun !== '' });
-  const committing = commitRun !== '' && !run.isComplete;
-  const commitFailed = commitRun !== '' && run.isComplete && run.snapshots.find(snapshot => snapshot.type === 'group')?.status !== 'success';
-  const refresh = () => Promise.all([
-    client.invalidateQueries({ queryKey: queryKeys.projectStatusScope(projectName) }),
-    client.invalidateQueries({ queryKey: queryKeys.projectGit(projectName) }),
-    client.invalidateQueries({ queryKey: queryKeys.projectGitSummary() }),
-    client.invalidateQueries({ queryKey: queryKeys.agentSessions() }),
-    client.invalidateQueries({ queryKey: projectDiffQueryKey(projectName) }),
-  ]);
   const files = status.data?.files ?? [];
   const plan = uncommittedPlan({ files, choices, intent });
   const apply = useMutation({
@@ -101,14 +90,16 @@ export function UncommittedChangesPrompt({ projectName, worktree, branch, intent
       if (!queued.runId) throw new Error(`Could not queue the commit of ${branch}: the response has no run id`);
       return queued.runId;
     },
-    onSuccess: runId => setCommitRun(runId),
-    onSettled: refresh,
+    onSettled: () => invalidateWorktree(client, projectName),
   });
-  // A finished commit changes the worktree: refetch so the prompt sees what is left.
+  const commitRun = apply.data ?? '';
+  const run = useTaskRun({ id: commitRun, basePath: '/api/v1', enabled: commitRun !== '' });
+  const committing = commitRun !== '' && !run.isComplete;
+  const commitFailed = commitRun !== '' && run.isComplete && run.snapshots.find(snapshot => snapshot.type === 'group')?.status !== 'success';
+  // The queue responds before the commit finishes. Refresh again when the task stream completes.
   useEffect(() => {
-    if (commitRun !== '' && run.isComplete) void refresh();
-    // react-doctor-disable-next-line react-hooks/exhaustive-deps -- refresh is rebuilt every render; this runs once per finished commit run
-  }, [commitRun, run.isComplete]);
+    if (commitRun !== '' && run.isComplete) void invalidateWorktree(client, projectName);
+  }, [commitRun, run.isComplete, client, projectName]);
   const leftOnly = files.length > 0 && plan.ignore.length === 0 && plan.commit.length === 0;
   const clean = status.isSuccess && files.length === 0;
   const busy = apply.isPending || committing;
@@ -170,6 +161,15 @@ export function UncommittedChangesPrompt({ projectName, worktree, branch, intent
       <ProjectGitLockPrompt owner={gitLock.owner} enabled={busy} />
     </>
   );
+}
+
+function invalidateWorktree(client: QueryClient, projectName: string) {
+  return Promise.all([
+    invalidateProjectData(client, projectName),
+    client.invalidateQueries({ queryKey: queryKeys.projectGit(projectName) }),
+    client.invalidateQueries({ queryKey: queryKeys.projectGitSummary() }),
+    client.invalidateQueries({ queryKey: queryKeys.agentSessions() }),
+  ]);
 }
 
 function applyLabel(plan: { ignore: string[]; commit: string[] }): string {

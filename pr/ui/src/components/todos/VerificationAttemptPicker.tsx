@@ -39,9 +39,9 @@ export function VerificationAttemptPicker({ attempts, shown, loading, onSelect }
           Session
         </Button>
       )}
-      {sessionId && sessionOpen && (
-        <Modal open onClose={() => setSessionOpen(false)} title={`Session of attempt #${shown?.attempt.ordinal}`} size="2xl">
-          <VerificationAttemptSession sessionId={sessionId} />
+      {shown && sessionId && sessionOpen && (
+        <Modal open onClose={() => setSessionOpen(false)} title={`Session of attempt #${shown.attempt.ordinal}`} size="2xl">
+          <VerificationAttemptSession attempt={shown.attempt} />
         </Modal>
       )}
     </>
