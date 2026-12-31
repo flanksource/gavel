@@ -23,7 +23,7 @@ require (
 	github.com/flanksource/clicky v1.21.143-0.20261231102147-64e6dbe450a3
 	github.com/flanksource/clicky/aichat v1.21.142
 	github.com/flanksource/clicky/valkey v1.21.142
-	github.com/flanksource/commons v1.68.2
+	github.com/flanksource/commons v1.69.1
 	github.com/flanksource/commons-db v0.1.190
 	github.com/flanksource/commons-db/cmd/query v0.1.190
 	github.com/flanksource/commons-db/plugin v0.1.190

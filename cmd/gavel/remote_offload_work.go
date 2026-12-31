@@ -30,7 +30,13 @@ type remoteStatus struct {
 	// measured is whether its job told what it used in all.
 	measured bool
 	meterID  string // of its AI use, in the run's meter
+	// saidPreparing is when a line of the log last told what its machine prepares.
+	saidPreparing time.Time
 }
+
+// sayPreparingEvery keeps the log short while a machine prepares for long, such
+// as for an image that it downloads.
+const sayPreparingEvery = 30 * time.Second
 
 func (s *remoteStatus) phase(phase remote.Phase) {
 	s.mu.Lock()
@@ -52,7 +58,13 @@ func (s *remoteStatus) phase(phase remote.Phase) {
 	} else {
 		s.task.SetDescription(sentence)
 	}
-	sayRemote(sentence, s.about)
+	if phase.Name != remote.PhasePrepare {
+		s.saidPreparing = time.Time{}
+		sayRemote(sentence, s.about)
+	} else if time.Since(s.saidPreparing) >= sayPreparingEvery {
+		s.saidPreparing = time.Now()
+		sayRemote(sentence, s.about)
+	}
 	s.offload.setWork(s.work)
 }
 

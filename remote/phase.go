@@ -23,7 +23,7 @@ const (
 	PhasePush      = "push"      // push the job's commit to its offload ref
 	PhaseSync      = "sync"      // sync the workspace to a runner; Detail is its syncer
 	PhaseQueue     = "queue"     // wait for a job slot
-	PhasePrepare   = "prepare"   // prepare the workspace on the runner
+	PhasePrepare   = "prepare"   // prepare the workspace on the runner; Detail is what it does, if it says so
 	PhaseRunning   = "running"   // the job runs on the runner
 	PhaseResult    = "result"    // the result arrived; Detail is its compressed size
 	PhaseShutdown  = "shutdown"  // the runner was told to stop the job
@@ -59,7 +59,11 @@ func (p Phase) describe(runner string) (state, sentence string) {
 	case PhaseQueue:
 		return testui.RemoteQueued, p.waiting(runner)
 	case PhasePrepare:
-		return testui.RemotePreparing, "Preparing the workspace on " + runner
+		sentence = "Preparing the workspace on " + runner
+		if p.Detail != "" {
+			sentence += ": " + p.Detail
+		}
+		return testui.RemotePreparing, sentence
 	case PhaseRunning, PhaseResult, PhaseShutdown:
 		return testui.RemoteRunning, "Running on " + runner
 	case PhaseDone:
