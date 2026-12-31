@@ -323,19 +323,21 @@ tasks:
     cmds:
       - go build -mod=readonly ./...
 
-  sdk:release-tag:
-    desc: Print the SDK tag for the current commit without creating it
+  module:release-tag:
+    desc: "Print a nested module's tag for the current commit without creating it: `task module:release-tag MODULE=sdk`"
     silent: true
+    requires:
+      vars: [MODULE]
     cmds:
       - |
         set -eu
-        pattern='sdk/v*'
-        sdk_tree=$(git rev-parse --verify HEAD:sdk)
+        pattern='{{.MODULE}}/v*'
+        module_tree=$(git rev-parse --verify HEAD:{{.MODULE}})
         reachable=$(git tag --merged HEAD --list "$pattern")
         if [ -n "$reachable" ]; then
-          previous=$(svu current --tag.mode current --tag.pattern "$pattern" --tag.prefix sdk/v)
-          previous_tree=$(git rev-parse --verify "refs/tags/$previous:sdk")
-          if [ "$sdk_tree" = "$previous_tree" ]; then
+          previous=$(svu current --tag.mode current --tag.pattern "$pattern" --tag.prefix {{.MODULE}}/v)
+          previous_tree=$(git rev-parse --verify "refs/tags/$previous:{{.MODULE}}")
+          if [ "$module_tree" = "$previous_tree" ]; then
             printf '%s\n' "$previous"
             exit 0
           fi
@@ -343,9 +345,9 @@ tasks:
 
         tags=$(git tag --list "$pattern")
         if [ -n "$tags" ]; then
-          svu patch --tag.mode all --tag.pattern "$pattern" --tag.prefix sdk/v
+          svu patch --tag.mode all --tag.pattern "$pattern" --tag.prefix {{.MODULE}}/v
         else
-          printf '%s\n' 'sdk/v0.1.0'
+          printf '%s\n' '{{.MODULE}}/v0.1.0'
         fi
 
   build:cross:

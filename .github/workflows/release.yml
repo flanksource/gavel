@@ -110,17 +110,18 @@ jobs:
           deps serve fetch .bin/web-assets-pin.json --dir .bin/verified-web-assets
 
           # Tag the release's source commit so the next main build can find it.
-          # A retry after publishing the SDK reuses that tag if its tree matches.
-          sdk_tag=$(task sdk:release-tag)
-          existing_sdk_tag=$(git tag --list "$sdk_tag")
-          if [ -z "$existing_sdk_tag" ]; then
-            git tag "$sdk_tag" "$source_commit"
-            git push origin "refs/tags/$sdk_tag"
-          fi
-
-          sdk_module=github.com/flanksource/gavel/sdk
-          go mod edit -dropreplace="$sdk_module" -require="$sdk_module@${sdk_tag#sdk/}"
-          go mod download "$sdk_module"
+          # A retry after publishing a nested module reuses its tag if its tree matches.
+          for module in sdk builder; do
+            module_tag=$(task module:release-tag MODULE="$module")
+            existing_module_tag=$(git tag --list "$module_tag")
+            if [ -z "$existing_module_tag" ]; then
+              git tag "$module_tag" "$source_commit"
+              git push origin "refs/tags/$module_tag"
+            fi
+            module_path="github.com/flanksource/gavel/$module"
+            go mod edit -dropreplace="$module_path" -require="$module_path@${module_tag#"$module"/}"
+            go mod download "$module_path"
+          done
           task build:module
 
           git config user.name "github-actions[bot]"
