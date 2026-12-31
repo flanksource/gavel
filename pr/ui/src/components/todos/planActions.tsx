@@ -231,6 +231,7 @@ export function usePlanActions(dir: string) {
 export function PlanApproveButtons({
   dir,
   busy,
+  runDisabled,
   onApprove,
   onReject,
   onRequestChanges,
@@ -238,6 +239,7 @@ export function PlanApproveButtons({
 }: {
   dir: string;
   busy?: boolean;
+  runDisabled?: boolean;
   onApprove: (run: boolean, options?: TodoRunOptions) => void;
   onReject?: () => void;
   onRequestChanges?: () => void;
@@ -252,7 +254,7 @@ export function PlanApproveButtons({
         scope="approval"
         label="Approve & Run"
         title="Approve the plan and start the implementing run"
-        disabled={busy}
+        disabled={busy || runDisabled}
         loading={busy}
         onRun={options => onApprove(true, options)}
         onAdvanced={() => setAdvancedOpen(true)}
@@ -361,6 +363,7 @@ export function QuestionsPanel({
 export function TodoReviewBanner({
   todo,
   dir,
+  invalidStep,
   onChanged,
   onLaunch,
 }: {
@@ -368,6 +371,7 @@ export function TodoReviewBanner({
   dir: string;
   onChanged: (todo: TodoItem) => void;
   onLaunch?: () => void;
+  invalidStep?: boolean;
 }) {
   const { busy, error, reset, approve, answer, reject, revise } = usePlanActions(dir);
   const [answerText, setAnswerText] = useState('');
@@ -387,11 +391,12 @@ export function TodoReviewBanner({
 
   const onApprove = useCallback(
     async (run: boolean, options?: TodoRunOptions) => {
+      if (run && invalidStep) return;
       if (run) onLaunch?.();
       const result = await approve(todo.ref, { run, options: run ? options ?? loadLastTodoRunOptions('run') : undefined });
       if (result) onChanged(result.todo);
     },
-    [approve, todo.ref, onChanged, onLaunch],
+    [approve, todo.ref, onChanged, onLaunch, invalidStep],
   );
 
   const onReject = useCallback(async () => {
@@ -400,6 +405,7 @@ export function TodoReviewBanner({
   }, [reject, todo.ref, onChanged]);
 
   const onRevise = useCallback(async () => {
+    if (invalidStep) return;
     if (changesText.trim()) onLaunch?.();
     const result = await revise(todo.ref, changesText, reviseOptions);
     if (result) {
@@ -408,9 +414,10 @@ export function TodoReviewBanner({
       setReviseOptions(undefined);
       onChanged(result.todo);
     }
-  }, [revise, todo.ref, changesText, reviseOptions, onChanged, onLaunch]);
+  }, [revise, todo.ref, changesText, reviseOptions, onChanged, onLaunch, invalidStep]);
 
   const onAnswer = useCallback(async () => {
+    if (invalidStep) return;
     if (todo.sessionId?.trim() && (answerText.trim() || Object.values(questionSelections).some(Boolean))) onLaunch?.();
     const result = await answer(todo.ref, {
       ...buildTodoAnswerInput(todo.questions ?? [], questionSelections, answerText),
@@ -421,7 +428,7 @@ export function TodoReviewBanner({
       setQuestionSelections({});
       onChanged(result.todo);
     }
-  }, [answer, todo.ref, todo.sessionId, todo.questions, questionSelections, answerText, onChanged, onLaunch]);
+  }, [answer, todo.ref, todo.sessionId, todo.questions, questionSelections, answerText, onChanged, onLaunch, invalidStep]);
 
   if (todo.status === 'review') {
     return (
@@ -435,6 +442,7 @@ export function TodoReviewBanner({
             key={`${dir}:${todo.ref}`}
             dir={dir}
             busy={busy}
+            runDisabled={invalidStep}
             onApprove={(run, options) => void onApprove(run, options)}
             onReject={() => void onReject()}
             onRequestChanges={() => setShowChanges(v => !v)}
@@ -445,6 +453,7 @@ export function TodoReviewBanner({
             value={changesText}
             onChange={setChangesText}
             onSubmit={() => void onRevise()}
+            canSubmit={!invalidStep && !!changesText.trim()}
             busy={busy}
             label="Send changes & re-plan"
             placeholder="Describe what to change in the plan… (Cmd/Ctrl+Enter to send)"
@@ -479,7 +488,7 @@ export function TodoReviewBanner({
           onChange={setAnswerText}
           onSubmit={() => void onAnswer()}
           busy={busy}
-          canSubmit={answerText.trim().length > 0 || Object.values(questionSelections).some(value => value.trim().length > 0)}
+          canSubmit={!invalidStep && (answerText.trim().length > 0 || Object.values(questionSelections).some(value => value.trim().length > 0))}
         />
         {error && <div className="text-xs text-red-600">{error}</div>}
       </div>

@@ -37,6 +37,25 @@ it('refreshes once and retires the preview when hosted history reports a complet
   expect(screen.queryByText('Start review')).toBeNull();
 });
 
+it('replaces a pending context request when history reports a completed run', async () => {
+  setAuthMode('clerk');
+  const completed = { runs: [{ id: 'external', state: 'completed', specProfile: 'review' }], actions: [] };
+  const snapshot = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ runs: [], actions: [] }))
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(Response.json(completed));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('history=1') ? Response.json(completed) : snapshot()));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><PRLifecycleActions pr={{ repo: 'acme/cli', number: 7 } as PRItem} projects={[]} /></QueryClientProvider>);
+  fireEvent.click(screen.getByText('Lifecycle actions'));
+  const refresh = await screen.findByRole('button', { name: 'Refresh lifecycle context' });
+  await waitFor(() => expect(refresh).toHaveProperty('disabled', false));
+  fireEvent.click(refresh);
+  await waitFor(() => expect(snapshot).toHaveBeenCalledTimes(2));
+  void client.refetchQueries({ queryKey: ['pr-lifecycle-history'] });
+  await waitFor(() => expect(client.getQueriesData({ queryKey: ['pr-lifecycle'] })[0]?.[1]).toEqual(completed));
+});
+
 it('loads only when opened and carries the preview identity into manual kickoff', async () => {
   const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
