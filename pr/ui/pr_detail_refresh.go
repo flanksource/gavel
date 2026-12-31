@@ -113,6 +113,9 @@ func (ds *DetailSyncer) refreshSummary(opts github.Options, row *PRRow, detail *
 		row.ActiveRuns = nil
 	}
 	projectActivity(&row.PRListItem, activity.PR, activity.Checks)
+	if previous.State != row.State {
+		ds.srv.observeLinkedPR(opts.Context, row.URL, row.State)
+	}
 	row.Refresh = false
 	if detail != nil {
 		if err := ds.refreshHotDetail(opts, row, detail, activity); !errors.Is(err, errPRDetailUnchanged) {
@@ -286,7 +289,7 @@ func refreshProblem(err error) string {
 
 func (ds *DetailSyncer) refreshRow(opts github.Options, row *PRDetailRow, activity *github.PRActivity) error {
 	current, previous := activity.PR, row.Detail.PR
-	if !row.Complete || row.Refresh || !ds.srv.prDetailScopeMatches(*row, opts) || previous == nil || previous.HeadRefOID != current.HeadRefOID || prBaseChanged(previous, current) || current.UpdatedAt.After(previous.UpdatedAt) {
+	if !row.Complete || row.Refresh || !ds.srv.prDetailScopeMatches(*row, opts) || previous == nil || previous.HeadRefOID != current.HeadRefOID || previous.BaseRefName != current.BaseRefName || prBaseChanged(previous, current) || current.UpdatedAt.After(previous.UpdatedAt) {
 		detail := ds.srv.fetchFullPRDetail(opts, row.Number, prDetailFetch{})
 		if detail.Error != "" {
 			if errors.Is(detail.sourceError, github.ErrPRUnavailable) {
@@ -314,6 +317,7 @@ func refreshPRRuns(opts github.Options, detail prDetail, current *model.PRInfo) 
 	previous.Title, previous.State, previous.IsDraft = current.Title, current.State, current.IsDraft
 	previous.Mergeable, previous.MergeState, previous.ReviewDecision = current.Mergeable, current.MergeState, current.ReviewDecision
 	previous.UpdatedAt, previous.StatusCheckRollup = current.UpdatedAt, current.StatusCheckRollup
+	loadMergeRules(opts, &previous)
 	detail.PR = &previous
 	var fetch []int64
 	runs := map[int64]*model.WorkflowRun{}

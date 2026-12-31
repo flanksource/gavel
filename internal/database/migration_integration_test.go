@@ -31,6 +31,7 @@ func TestHCLMigrationFromExistingGitHubSchema(t *testing.T) {
 		&legacyTestRunCache{},
 		&legacyTestRunCursor{},
 	))
+	createLocalOrg(t, legacy)
 	require.NoError(t, legacy.Create(&legacyHTTPCacheEntry{URL: "https://example.test", Method: "GET", StatusCode: 200}).Error)
 	require.NoError(t, legacy.Exec(`INSERT INTO workflow_run_caches (run_id, status, payload) VALUES (7, 'completed', ?)`, []byte(`{"name":"legacy"}`)).Error)
 	require.NoError(t, legacy.Create(&legacyWorkflowDefCache{Repo: "owner/repo", WorkflowID: 11, SHA: "abc", Path: "ci.yml", YAML: "name: legacy"}).Error)

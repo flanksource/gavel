@@ -91,7 +91,7 @@ const prFragment = `fragment prFields on PullRequest {
                 conclusion
                 detailsUrl
                 checkSuite {
-                  app { slug }
+                  app { slug databaseId }
                   workflowRun {
                     workflow {
                       name
@@ -349,7 +349,8 @@ type graphQLCheckNode struct {
 
 type graphQLCheckSuite struct {
 	App *struct {
-		Slug string `json:"slug"`
+		Slug       string `json:"slug"`
+		DatabaseID int64  `json:"databaseId"`
 	} `json:"app"`
 	WorkflowRun *graphQLWorkflowRun `json:"workflowRun"`
 }
@@ -523,6 +524,7 @@ func (n graphQLCheckNode) checkRunToStatusCheck() model.StatusCheck {
 	}
 	if n.CheckSuite != nil && n.CheckSuite.App != nil {
 		sc.AppSlug = n.CheckSuite.App.Slug
+		sc.AppID = n.CheckSuite.App.DatabaseID
 	}
 	if n.CheckSuite != nil && n.CheckSuite.WorkflowRun != nil {
 		sc.WorkflowName = n.CheckSuite.WorkflowRun.Workflow.Name

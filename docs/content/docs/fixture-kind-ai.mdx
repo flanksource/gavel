@@ -59,6 +59,19 @@ Configure an available AI runtime and grader through project `ai` and `todos.ver
 
 `prompt`, `description`, `criteria`, and `checklist` supply the review contract.
 
+`prompt` is text, or a prompt from the library by name: a `.prompt` file in the repository's `.captain/prompts` or your own `~/.config/captain/prompts`, or one that ships with Gavel. A file of yours takes the place of a shipped prompt with the same name, so keep a prompt in the repository when everyone must run the same one.
+
+```yaml
+- id: summary
+  kind: ai
+  prompt:
+    name: summarize
+    args: {path: docs/README.md}
+  cel: output.data.title != ""
+```
+
+`args` are the inputs the prompt's schema declares. The step uses the prompt's instructions and, without a checklist, its output schema, so CEL can read the reply as `output.data`. The prompt's other settings, such as its model, permissions and setup, do not apply: set those with `model` or `spec`.
+
 ## Results and lifetime
 
 With a nonempty `criteria` or `checklist`, the step runs acceptance grading and exposes `passed` and checklist evidence. An AI check executes a grader and can consume its configured budget; it should have concrete criteria rather than an unexplained assertion that it passed.

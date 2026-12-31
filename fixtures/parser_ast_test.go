@@ -26,7 +26,7 @@ var _ = Describe("Parser AST", func() {
 			"```bash\n"+
 			"echo two\n"+
 			"```\n")
-		tree, err := ParseMarkdownFixturesWithTree(path)
+		tree, err := ParseMarkdownFixturesWithTree(path, ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		var origins []FixtureOrigin
 		tree.Walk(func(n *FixtureNode) {

@@ -60,20 +60,25 @@ func listedWhileAsked(dir, document string, queries ...string) []schemaform.Look
 	prompter := &fakePrompter{answer: func(ctx context.Context, p prompt.Prompt) (prompt.Answer, error) {
 		var schema struct {
 			Properties map[string]struct {
-				Lookup schemaform.LookupSpec `json:"x-clicky-lookup"`
+				Default string                `json:"default"`
+				Lookup  schemaform.LookupSpec `json:"x-clicky-lookup"`
 			} `json:"properties"`
 		}
 		if listErr = json.Unmarshal(p.Schema, &schema); listErr != nil {
 			return prompt.Answer{Cancelled: true}, nil
 		}
 		var spec schemaform.LookupSpec
-		for _, property := range schema.Properties {
+		values := map[string]any{}
+		for name, property := range schema.Properties {
+			if property.Default != "" {
+				values[name] = property.Default
+			}
 			if property.Lookup.URL != "" {
 				spec = property.Lookup
 			}
 		}
 		for _, query := range queries {
-			result, err := form.TerminalLookup(dir, dbconn.Options{})(ctx, schemaform.LookupRequest{Spec: spec, Query: query})
+			result, err := form.TerminalLookup(dir, dbconn.Options{})(ctx, schemaform.LookupRequest{Spec: spec, Query: query, Values: values})
 			if listErr = err; err != nil {
 				break
 			}
@@ -83,7 +88,7 @@ func listedWhileAsked(dir, document string, queries ...string) []schemaform.Look
 	}}
 	path := filepath.Join(dir, "lookup.fixture.yaml")
 	Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	_, _, err = fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, fixtures.RunOptions{WorkDir: dir, Prompter: prompter})
 	Expect(err).NotTo(HaveOccurred())
@@ -111,6 +116,16 @@ var _ = Describe("x-query with a stored profile", func() {
 		Expect(options).To(Equal([][]schemaform.Option{{alpha, bravo}, {alpha}, {bravo}, {}}))
 	})
 
+	It("filters profile rows by a sibling before searching labels", func() {
+		dir := profileDir(execRowsProfile)
+		doc := profileLookupDocument(`{profile: p, filterBy: name, columns: {value: name, label: title}}`)
+		doc = strings.Replace(doc, "    table:", "    name: {type: string, default: b}\n    table:", 1)
+		listed := listedWhileAsked(dir, doc, "", "alp")
+		Expect(listed).To(HaveLen(2))
+		Expect(listed[0].Options).To(Equal([]schemaform.Option{{Value: "b", Label: "Bravo"}}))
+		Expect(listed[1].Options).To(BeEmpty())
+	})
+
 	It("ships an exec-backed picker example that needs no connection", func() {
 		examples := filepath.Join("..", "..", "..", "examples")
 		dir := profileDir(readExample(filepath.Join(examples, ".profiles", "exec-environments.yaml")))
@@ -119,7 +134,7 @@ var _ = Describe("x-query with a stored profile", func() {
 		listed := listedWhileAsked(dir, document, "stag")
 
 		Expect(listed[0].Options).To(Equal([]schemaform.Option{{Value: "staging", Label: "Staging"}}))
-		file, err := fixtures.ParseFixtureFile(filepath.Join(dir, "lookup.fixture.yaml"))
+		file, err := fixtures.ParseFixtureFile(filepath.Join(dir, "lookup.fixture.yaml"), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file},
 			fixtures.RunOptions{WorkDir: dir, Prompter: answering(map[string]any{"environment": "staging"}, false)})

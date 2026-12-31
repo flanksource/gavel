@@ -12,7 +12,7 @@ import (
 
 var _ = Describe("services kind: database configuration", func() {
 	DescribeTable("validates database selection before execution", func(steps, message string) {
-		_, err := fixtures.ParseFixtureDocuments("database.fixture.yaml", []byte("kind: Fixture\nsteps:\n"+steps))
+		_, err := fixtures.ParseFixtureDocuments("database.fixture.yaml", []byte("kind: Fixture\nsteps:\n"+steps), fixtures.ParseOptions{})
 		if message == "" {
 			Expect(err).NotTo(HaveOccurred())
 		} else {
@@ -39,7 +39,7 @@ steps:
     kind: services
     services: {db: {dbtest: {}}}
 `
-		tree, err := fixtures.ParseFixtureDocuments("database.fixture.yaml", []byte(data))
+		tree, err := fixtures.ParseFixtureDocuments("database.fixture.yaml", []byte(data), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(tree.Children[1].Test.Step.Config)).To(ContainSubstring(`"default":true`))
 	})

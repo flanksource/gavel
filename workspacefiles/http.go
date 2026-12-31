@@ -32,6 +32,15 @@ func (s *Service) Handler() http.Handler {
 		entries, err := s.Entries(r.Context(), input)
 		respond(w, entries, err)
 	})
+	mux.HandleFunc("POST /api/workspace/files", func(w http.ResponseWriter, r *http.Request) {
+		var input FilesRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		files, err := s.Files(r.Context(), input)
+		respond(w, files, err)
+	})
+	mux.HandleFunc("GET /api/workspace/events", s.events)
 	mux.HandleFunc("GET /api/workspace/file", func(w http.ResponseWriter, r *http.Request) {
 		file, err := s.Read(r.Context(), fileQuery(r))
 		respond(w, file, err)

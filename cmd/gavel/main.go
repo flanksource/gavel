@@ -15,11 +15,13 @@ import (
 	"github.com/flanksource/clicky/formatters"
 	"github.com/flanksource/clicky/mcp"
 	"github.com/flanksource/clicky/shutdown"
+	"github.com/flanksource/commons-db/connection/awssdk"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/internal/database"
 	ui "github.com/flanksource/gavel/pr/ui"
+	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/workspace"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
@@ -157,7 +159,7 @@ func init() {
 }
 
 func newGavelMCPCommand() *cobra.Command {
-	return gavelMCPBuilder().Command()
+	return markServingMCP(gavelMCPBuilder().Command())
 }
 
 // gavelMCPBuilder is `gavel mcp`'s configuration over rootCmd: the exclusions
@@ -167,7 +169,8 @@ func gavelMCPBuilder() *mcp.Builder {
 	cfg.Name = "gavel"
 	cfg.Description = "Gavel CLI as an MCP server - lint, test, commit, pr, fixtures, status, and repository workflows"
 	cfg.Version = version
-	cfg.Security.TimeoutSeconds = 600
+	// Past the 20 minutes a test run gives itself, so the run reports its own timeout.
+	cfg.Security.TimeoutSeconds = 25 * 60
 	cfg.Security.RequireConfirmation = false
 
 	server := mcp.NewMcpServer(rootCmd).
@@ -187,6 +190,7 @@ func gavelMCPIgnoredParams() []mcp.IgnoredParamRule {
 	return []mcp.IgnoredParamRule{
 		{ToolGlob: "*", Params: gavelMCPGlobalIgnoredParams()},
 		{ToolGlob: "test", Params: gavelMCPTestIgnoredParams()},
+		{ToolGlob: "verify", Params: append(gavelMCPTestIgnoredParams(), refConflicts...)},
 		{ToolGlob: "commit", Params: gavelMCPCommitIgnoredParams()},
 		{ToolGlob: "pr create", Params: []string{"base"}},
 		{ToolGlob: "pr list", Params: gavelMCPPRListIgnoredParams()},
@@ -248,10 +252,10 @@ func gavelMCPExcludedCommands() []string {
 
 // inProcessExcludedCommands are excluded from the in-process catalog on top of
 // gavelMCPExcludedCommands. Plain test and lint run in the serving process and
-// write its exit code; a call uses git_worktree_test and git_worktree_lint, which run
-// them as subprocesses. `gavel mcp` is its own process and keeps them.
+// write its exit code, as does verify, which is both; a call uses git_worktree_test and
+// git_worktree_lint, which run them as subprocesses. `gavel mcp` is its own process and keeps them.
 func inProcessExcludedCommands() []string {
-	return append(gavelMCPExcludedCommands(), "^test$", "^lint$")
+	return append(gavelMCPExcludedCommands(), "^test$", "^lint$", "^verify$")
 }
 
 func gavelMCPGlobalIgnoredParams() []string {
@@ -337,6 +341,17 @@ func gavelMCPFormatIgnoredParams() []string {
 }
 
 func main() {
+	if served, err := slots.ServeDaemonFromEnv(); served {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	// AWS connections without static keys (shared profiles, SSO,
+	// credential_process) resolve through the SDK chain, in the CLI and in the
+	// fixture worker alike.
+	awssdk.Install()
 	if len(os.Args) >= 2 && len(os.Args) <= 3 && os.Args[1] == fixtures.WorkerCommand {
 		wio, err := fixtureWorkerIO(os.Args[2:])
 		if err == nil {

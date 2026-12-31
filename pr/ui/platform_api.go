@@ -99,7 +99,7 @@ func (p *PlatformAPI) Handler() http.Handler {
 // platformAdminsOnly answers 403, saying how to become one, to a caller who isn't a platform admin.
 func platformAdminsOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !tenant.FromContext(r.Context()).PlatformAdmin {
+		if !tenant.Current(r.Context()).PlatformAdmin {
 			writeAuthFailure(w, authFailure{status: http.StatusForbidden, code: "not_platform_admin",
 				message: `the platform dashboard is for platform admins: set "gavel_role": "platform_admin" in your Clerk user's public metadata; gavel picks it up when it next reads your Clerk profile`})
 			return

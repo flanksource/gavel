@@ -151,7 +151,7 @@ steps:
     args: [dbtest]
     cel: json.database == steps.primary.app.database
 `, dbClientBin)
-		tree, err := fixtures.ParseFixtureDocuments("database.fixture.yaml", []byte(data))
+		tree, err := fixtures.ParseFixtureDocuments("database.fixture.yaml", []byte(data), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), tree.Children, fixtures.RunOptions{})
 		Expect(err).NotTo(HaveOccurred())
@@ -194,7 +194,7 @@ steps:
         GOWORK: 'off'
         EXPECTED_DATABASE: '{{.steps.resources.db.database}}'
 `
-		tree, err := fixtures.ParseFixtureDocuments("database.fixture.yaml", []byte(data))
+		tree, err := fixtures.ParseFixtureDocuments("database.fixture.yaml", []byte(data), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), tree.Children, fixtures.RunOptions{})
 		Expect(err).NotTo(HaveOccurred())

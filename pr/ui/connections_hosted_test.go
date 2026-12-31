@@ -16,6 +16,7 @@ import (
 )
 
 func TestAHostedOrgKeepsItsGitConnections(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))

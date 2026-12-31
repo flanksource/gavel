@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"time"
@@ -220,7 +220,8 @@ func (w workspaces) remove(ctx context.Context, repo, name string) error {
 	return w.removeWorkspace(ctx, repo, dir, false)
 }
 
-// list is every stable workspace, or repo's when it is set.
+// list is every stable workspace, or repo's when it is set, leaving out one
+// removed meanwhile.
 func (w workspaces) list(repo string) ([]WorkspaceInfo, error) {
 	if repo != "" {
 		var err error
@@ -235,6 +236,9 @@ func (w workspaces) list(repo string) ([]WorkspaceInfo, error) {
 	infos := make([]WorkspaceInfo, 0, len(dirs))
 	for _, dir := range dirs {
 		info, err := workspaceInfo(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -243,9 +247,10 @@ func (w workspaces) list(repo string) ([]WorkspaceInfo, error) {
 	return infos, nil
 }
 
+// workspaceInfo describes the workspace in dir, failing with fs.ErrNotExist
+// once it is removed.
 func workspaceInfo(dir string) (WorkspaceInfo, error) {
-	repo, _ := workspaceRepo(dir)
-	marker, err := os.Stat(filepath.Join(dir, workspaceMarker))
+	repo, used, err := readMarker(dir)
 	if err != nil {
 		return WorkspaceInfo{}, err
 	}
@@ -255,7 +260,7 @@ func workspaceInfo(dir string) (WorkspaceInfo, error) {
 	}
 	src := filepath.Join(dir, "src")
 	return WorkspaceInfo{
-		Repo: repo, Name: filepath.Base(dir), Path: src, LastUsed: marker.ModTime().UTC().Truncate(time.Second),
+		Repo: repo, Name: filepath.Base(dir), Path: src, LastUsed: used,
 		Busy: busy, Synced: isWorktree(src),
 	}, nil
 }

@@ -3,11 +3,20 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import type { CacheResourceParams } from '@flanksource/clicky-ui/hooks';
 import {
   createGavelCommentsClient, inboxItems, matchesFacet, projectScope,
-  type InboxFilters, type InboxListing, type NativeListItem,
+  type InboxFilters, type InboxItem, type InboxListing, type NativeListItem,
 } from '@flanksource/clicky-ui/comments/gavel';
 import { filterIn, filterNotIn, invalidateListing, useListing } from '../../cacheListings';
 import { dashboardFetch, fetchJSON } from '../../query';
 import type { Project } from '../../types';
+
+export function linkedTodo({ thread }: InboxItem) {
+  return (thread as InboxItem['thread'] & { todoId?: string }).todoId;
+}
+
+export function canSendToTodo({ thread }: InboxItem) {
+  const state = thread.content?.agentRun?.state;
+  return thread.phase === 'active' && state !== 'queued' && state !== 'sent';
+}
 
 export function commentClient(scope: string, signal?: AbortSignal) {
   return createGavelCommentsClient({ baseUrl: '', scope, fetch: (url, init) => dashboardFetch(url, signal ? { ...init, signal } : init) });

@@ -106,6 +106,9 @@ var _ = g.Describe("fixture document schema", func() {
 			branch := raw.(map[string]any)
 			branches[branch["title"].(string)] = branch["properties"].(map[string]any)
 		}
+		for _, kind := range []string{"test", "lint"} {
+			o.Expect(branches[kind]["cwd"]).To(o.HaveKeyWithValue("description", o.ContainSubstring("relative to the fixture file")), kind)
+		}
 		for _, kind := range fixtures.DefaultKinds.Names() {
 			o.Expect(branches).To(o.HaveKey(kind))
 			o.Expect(branches[kind]["kind"]).To(o.Equal(map[string]any{"const": kind}))
@@ -116,7 +119,20 @@ var _ = g.Describe("fixture document schema", func() {
 		o.Expect(branches["test"]).To(o.HaveKey("paths"))
 		o.Expect(branches["lint"]).To(o.HaveKey("linters"))
 		o.Expect(branches["exec"]).To(o.HaveKey("script"))
-		o.Expect(schema["properties"].(map[string]any)["kind"]).To(o.Equal(map[string]any{"const": "Fixture"}))
+		o.Expect(schema["properties"].(map[string]any)["kind"]).To(o.Equal(map[string]any{"enum": []any{"Fixture", "FixturePartial"}}))
+
+		traces := schema["properties"].(map[string]any)["traces"].(map[string]any)["anyOf"].([]any)[1].(map[string]any)["items"].(map[string]any)["anyOf"].([]any)[1].(map[string]any)
+		kind := traces["properties"].(map[string]any)["kind"].(map[string]any)
+		o.Expect(kind["x-enum-labels"]).To(o.HaveKeyWithValue("http_proxy", "HTTP proxy traffic"))
+		o.Expect(kind["x-run-kinds"]).To(o.ConsistOf("goprof", "stacks"))
+		for _, name := range kind["enum"].([]any) {
+			if name != "goprof" && name != "stacks" {
+				o.Expect(kind["x-enum-descriptions"]).To(o.HaveKey(name))
+			}
+		}
+
+		setup := schema["properties"].(map[string]any)["setup"].(map[string]any)["properties"].(map[string]any)
+		o.Expect(setup["checkout"].(map[string]any)["properties"]).To(o.HaveKey("worktree"))
 	})
 })
 

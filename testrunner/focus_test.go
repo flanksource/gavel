@@ -160,6 +160,13 @@ var _ = Describe("build tags", func() {
 })
 
 var _ = Describe("--failed", func() {
+	applyFailedFilter := func(packages map[Framework][]string, root, failed string, remote []Framework) (map[Framework][]string, map[Framework][]string, error) {
+		failures, source, err := failedTestsByFramework(root, failed)
+		if err != nil {
+			return nil, nil, err
+		}
+		return (RunOptions{scope: cellScope{failures: failures, source: source}}).filterFailedPackages(packages, remote)
+	}
 	writeSnapshot := func(tests ...parsers.Test) string {
 		data, err := json.Marshal(testui.Snapshot{Tests: tests})
 		Expect(err).NotTo(HaveOccurred())

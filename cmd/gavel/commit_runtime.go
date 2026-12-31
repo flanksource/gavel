@@ -16,6 +16,8 @@ func registerCommitCommand(parent *cobra.Command, run func(context.Context, Comm
 	var cmd *cobra.Command
 	cmd = clicky.AddNamedCommandWithContext("commit", parent, CommitOptions{}, func(ctx context.Context, opts CommitOptions) (any, error) {
 		opts.ModelFlags = modelFlagsFromCommand(opts.ModelFlags, cmd)
+		opts.addMetadataSet = cmd.Flags().Changed("add-metadata")
+		opts.noAutosquashSet = cmd.Flags().Changed("no-autosquash")
 		if cmd.Flags().Changed("group-model") {
 			opts.groupModelFields = api.FieldPresence{"/model": true}
 		}

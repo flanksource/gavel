@@ -130,6 +130,18 @@ func workspaceRepo(dir string) (repo string, ok bool) {
 	return string(data), err == nil
 }
 
+// readMarker is the repository dir's marker records and when dir was last
+// used, to the second.
+func readMarker(dir string) (repo string, used time.Time, err error) {
+	marker := filepath.Join(dir, workspaceMarker)
+	info, err := os.Stat(marker)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	data, err := os.ReadFile(marker)
+	return string(data), info.ModTime().UTC().Truncate(time.Second), err
+}
+
 // isWorktree reports whether src is a checked-out worktree.
 func isWorktree(src string) bool {
 	info, err := os.Lstat(filepath.Join(src, ".git"))

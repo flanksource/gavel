@@ -94,6 +94,7 @@ Use the printed server URL. The live UI streams changes and supports rerunning s
 | --- | --- |
 | `GET /api/tests` | Current JSON snapshot |
 | `GET /api/tests/stream` | Server-sent events with test updates |
+| `GET /api/tests/detail/<id>` | A step detail left out of a snapshot requested with `?details=deferred` |
 | `/query/` | The run's trace store, served by the commons-db query explorer (see below) |
 | `POST /api/rerun` | Request selected tests or frameworks in an execution-capable server |
 | `GET /api/rerun/stream` | Rerun updates |
@@ -104,6 +105,8 @@ Use the printed server URL. The live UI streams changes and supports rerunning s
 curl -fsS http://localhost:8080/api/tests | jq '.tests[] | select(.failed) | .name'
 curl -N http://localhost:8080/api/tests/stream
 ```
+
+A fixture step can return a large result, such as a query with thousands of rows. Add `?details=deferred` to either snapshot endpoint to leave values over 64 KiB out of each `detail`. The test or attempt then carries `detail_deferred` with the `id` to read the whole detail by and its size in `bytes`. An id is valid until a later snapshot changes that detail. The test UI reads its snapshots this way.
 
 ### Traces
 

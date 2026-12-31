@@ -32,7 +32,7 @@ var _ = Describe("linked PR definition of done", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(front).NotTo(BeNil())
 		Expect(fixture).To(ContainSubstring("FIXTURE_MODE: offline"))
-		root, err := fixtures.ParseMarkdownDocument("linked-pr", fixture, GinkgoT().TempDir())
+		root, err := fixtures.ParseMarkdownDocument("linked-pr", fixture, GinkgoT().TempDir(), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		var gate *fixtures.FixtureTest
 		root.Walk(func(node *fixtures.FixtureNode) {

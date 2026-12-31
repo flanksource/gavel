@@ -29,6 +29,7 @@ func newEd25519Line(t *testing.T) string {
 }
 
 func TestSSHKeyRoutes(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	users := map[string]uuid.UUID{}
 	for _, name := range []string{"ada", "bob"} {

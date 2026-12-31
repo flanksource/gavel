@@ -25,7 +25,7 @@ func (s *Server) budgetsFor(w http.ResponseWriter, r *http.Request, admin bool) 
 	if !s.sandboxRunsAvailable(w, r) {
 		return tenant.Scope{}, budget.Store{}, false
 	}
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if admin && !scope.IsAdmin() {
 		writeJSONError(w, http.StatusForbidden, errors.New("only an organization admin can change its budgets"))
 		return scope, budget.Store{}, false

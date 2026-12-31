@@ -57,7 +57,7 @@ func (s *Server) serveHostedRuntimeCatalog(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) hostedModels(ctx context.Context, provider string) ([]ai.ModelInfo, error) {
 	models := []ai.ModelInfo{}
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	if s.orgDB == nil || scope.UserID == nil || scope.OrgID != s.orgID() {
 		return models, nil
 	}

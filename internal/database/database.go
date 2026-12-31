@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"os"
@@ -33,7 +32,7 @@ const (
 
 	// migrationAdvisoryLockID is the ASCII encoding of "GavelDBM". A stable
 	// PostgreSQL session lock serializes independently started Gavel processes
-	// across the complete Captain-then-Gavel migration lifecycle.
+	// across the complete migration lifecycle.
 	migrationAdvisoryLockID int64 = 0x476176656c44424d
 	migrationUnlockTimeout        = 5 * time.Second
 )
@@ -45,9 +44,6 @@ var databaseURL string
 func BindDatabaseURLFlag(flags *pflag.FlagSet) {
 	flags.StringVar(&databaseURL, databaseURLFlag, "", "PostgreSQL database URL (overrides environment and db.json)")
 }
-
-//go:embed schema/*.hcl schema/*.sql
-var schemaFS embed.FS
 
 // DB owns one application database pool and the metadata used by status views.
 // A disabled DB is a valid handle with no underlying connection.
@@ -149,13 +145,8 @@ func Migrate(ctx context.Context, dsn string) error { return migrateDatabase(ctx
 
 func migrateDatabase(ctx context.Context, dsn string) error {
 	return withMigrationAdvisoryLock(ctx, dsn, func() error {
-		// Captain owns its schema and must migrate before Gavel's projection
-		// functions (which read Captain tables) exist and before Gavel registers
-		// its delete guards through Captain's API. Gavel installs no DDL on
-		// Captain's tables. All of it runs under one cross-process lifecycle lock.
-		if err := captaindb.Migrate(ctx, dsn); err != nil {
-			return err
-		}
+		// All of it runs under one cross-process lifecycle lock. The artifact
+		// store has its own schema, and Gavel's adds a foreign key to its table.
 		if err := artifactschema.Migrate(ctx, dsn, migrate.WithExclude("artifacts.artifacts_tenant_fk")); err != nil {
 			return fmt.Errorf("migrate artifact store: %w", err)
 		}
@@ -163,7 +154,7 @@ func migrateDatabase(ctx context.Context, dsn string) error {
 		if err := moveInlineJobLogs(ctx, dsn); err != nil {
 			return err
 		}
-		if err := applyGavelSchema(ctx, dsn); err != nil {
+		if err := applySchema(ctx, dsn); err != nil {
 			return err
 		}
 		if err := registerCaptainDeleteGuards(ctx, dsn); err != nil {
@@ -171,52 +162,6 @@ func migrateDatabase(ctx context.Context, dsn string) error {
 		}
 		return sweepOwnershipOrphans(ctx, dsn)
 	})
-}
-
-// schemaExclusions are objects Atlas must not inspect: Captain's tables, and
-// constraints and views installed by the SQL scripts instead of the HCL.
-var schemaExclusions = []string{
-	"captain_*",
-	"artifacts", // Managed by commons-db/artifact/schema.
-	// Installed by 151_tenancy_local_org.sql.
-	"todo_workspaces.todo_workspaces_org_id_fkey",
-	"todo_labels.todo_labels_org_id_fkey",
-	"session_owners.session_owners_org_id_fkey",
-	"api_token_owners.api_token_owners_org_id_fkey",
-	"runtime_profile_owners.runtime_profile_owners_org_id_fkey",
-	"runtime_preset_owners.runtime_preset_owners_org_id_fkey",
-	"git_agent_task_owners.git_agent_task_owners_org_id_fkey",
-	"http_cache_entries", // Retired response cache. Leave existing installations untouched.
-	"workflow_run_caches.workflow_run_caches_org_id_fkey",
-	"job_log_caches.job_log_caches_org_id_fkey",
-	"workflow_def_caches.workflow_def_caches_org_id_fkey",
-	"seen_prs.seen_prs_org_id_fkey",
-	"pull_requests.pull_requests_org_id_fkey",
-	"test_run_caches.test_run_caches_org_id_fkey",
-	"test_run_cursors.test_run_cursors_org_id_fkey",
-	"file_scans.file_scans_org_id_fkey",
-	"violations.violations_org_id_fkey",
-	"linter_executions.linter_executions_org_id_fkey",
-	"debounce_metadata.debounce_metadata_org_id_fkey",
-	"task_run_history.task_run_history_org_id_fkey",
-	"git_repos.git_repos_org_id_fkey",
-	"todo_issue_plan_revision_details",
-	"todo_issue_runtime",
-	// Installed by 170_git_worktree_overview.sql and 171_git_repo_overview.sql.
-	"git_repo_generation_seq",
-	"git_repo_overview",
-	"git_worktree_overview",
-}
-
-func applyGavelSchema(ctx context.Context, dsn string) error {
-	if err := migrate.Apply(ctx, dsn, schemaFS,
-		migrate.WithDir("schema"),
-		migrate.WithName("gavel"),
-		migrate.WithExclude(schemaExclusions...),
-	); err != nil {
-		return fmt.Errorf("migrate gavel database: %w", err)
-	}
-	return nil
 }
 
 // captainDeleteGuards are the Gavel link columns that hold Captain row ids.
@@ -369,20 +314,10 @@ func resolveDSN() (string, string, error) {
 	}
 }
 
+// resolveEmbeddedDSN starts Gavel's embedded cluster or reuses the running one
+// through commons-db, which also saves and loads its performance diagnostics
+// settings. A reused server's closer is a no-op, so the hook never stops it.
 func resolveEmbeddedDSN() (string, string, error) {
-	if running, err := service.FindRunningEmbeddedPostgres(); err != nil {
-		logger.V(1).Infof("probe running embedded postgres: %v", err)
-	} else if running != nil {
-		logger.Debugf("reusing embedded postgres (pid=%d, port=%d)", running.PID, running.Port)
-		dsn := service.EmbeddedDSN(running.Port)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := commonsdb.EnsurePerformanceDiagnostics(ctx, dsn); err != nil {
-			return "", "", fmt.Errorf("validate reused Gavel embedded PostgreSQL: %w", err)
-		}
-		return dsn, "db.json (embedded, reused)", nil
-	}
-
 	embeddedConfig, err := service.EmbeddedPostgresConfig()
 	if err != nil {
 		return "", "", err

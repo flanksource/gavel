@@ -46,7 +46,7 @@ func (o *TestOrchestrator) buildCommand(runner runners.Runner, pkg string, opts 
 		return nil, err
 	}
 	run.Process.WithTimeout(timeout)
-	run.Slots = runtime.Slots
+	run.Slots = runtime.Slots.ForTool(run.Process.Cmd)
 	return run, nil
 }
 
@@ -92,6 +92,9 @@ func (o *TestOrchestrator) runtimeFor(framework parsers.Framework, pkg string) (
 	runtime, args, err := o.configuredRuntime(config, framework)
 	if err != nil {
 		return runtime, runners.TestOptions{}, err
+	}
+	if o.outsideWorkspace && goFamily(framework) {
+		runtime = withoutWorkspace(runtime)
 	}
 	opts, err := o.configuredTestOptions(framework, args)
 	return runtime, opts, err

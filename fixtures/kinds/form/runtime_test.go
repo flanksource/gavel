@@ -30,7 +30,7 @@ func runPageDocument(document string, sources map[string]string, opts fixtures.R
 	}
 	path := filepath.Join(dir, "page.fixture.yaml")
 	Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).ToNot(HaveOccurred())
 	opts.WorkDir = dir
 	results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, opts)

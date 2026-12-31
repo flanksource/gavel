@@ -26,9 +26,10 @@ func (t *Tracker) Tracked(dir string) (uuid.UUID, bool) {
 	return repo.id, true
 }
 
-// State returns the stored git state of the repository containing dir.
+// State returns the stored git state of the repository containing dir, read from
+// the store every time: actions and scan times need the latest.
 func (t *Tracker) State(ctx context.Context, dir string) (State, error) {
-	states, errs := t.States(ctx, []string{dir})
+	states, errs := t.states(ctx, []string{dir}, t.store.Load)
 	if err := errs[dir]; err != nil {
 		return State{}, err
 	}
@@ -37,8 +38,15 @@ func (t *Tracker) State(ctx context.Context, dir string) (State, error) {
 
 // States returns the stored git state of the repository containing each of
 // dirs, keyed by dir. A dir whose repository cannot be tracked has an entry in
-// the error map instead and never fails the others.
+// the error map instead and never fails the others. While a change feed runs
+// (StartSnapshots), a repository is read again only once it changed.
 func (t *Tracker) States(ctx context.Context, dirs []string) (map[string]State, map[string]error) {
+	return t.states(ctx, dirs, t.loadSnapshots)
+}
+
+type stateLoader func(context.Context, []uuid.UUID) (map[uuid.UUID]State, error)
+
+func (t *Tracker) states(ctx context.Context, dirs []string, load stateLoader) (map[string]State, map[string]error) {
 	defer observeSince(readDuration.WithLabelValues("states"), time.Now())
 	ids := make(map[string]uuid.UUID, len(dirs))
 	errs := map[string]error{}
@@ -68,7 +76,7 @@ func (t *Tracker) States(ctx context.Context, dirs []string) (map[string]State, 
 			unique = append(unique, id)
 		}
 	}
-	loaded, err := t.store.Load(ctx, unique)
+	loaded, err := load(ctx, unique)
 	states := make(map[string]State, len(ids))
 	for dir, id := range ids {
 		switch state, ok := loaded[id]; {

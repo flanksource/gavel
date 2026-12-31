@@ -24,6 +24,43 @@ import (
 var _ = Describe("remote offload selectors", func() {
 	const root = "/work/app"
 
+	It("carries matrix selectors into the remote child", func() {
+		for flag, opts := range map[string]testrunner.RunOptions{
+			"--cell=DB=a,partition=api": {Cell: "DB=a,partition=api"},
+			"--shard=1/2":               {Shard: "1/2"},
+			"--no-matrix":               {NoMatrix: true},
+		} {
+			opts.WorkDir, opts.Dirs.GitRoot = root, root
+			test, _, err := testOffloadJobs(opts)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(job.SelectorArgs(test)).To(ContainElement(flag))
+		}
+	})
+
+	It("reports empty local cells even when other frameworks run remotely", func() {
+		repo := newRefRepo()
+		config := "test: {partitions: [{name: api, framework: [go]}]}\n"
+		Expect(os.WriteFile(filepath.Join(repo.clone, ".gavel.yaml"), []byte(config), 0o600)).To(Succeed())
+		plan := remoteOffload{frameworks: []string{"playwright"}, localFrameworks: []string{"go test"}}
+		_, err := plan.runLocalTests(testrunner.RunOptions{WorkDir: repo.clone, Focus: "TestMissingFromSuite"})
+		Expect(errors.Is(err, testrunner.ErrNoTestsExecuted)).To(BeTrue(), "%v", err)
+	})
+
+	It("keeps a remote Go assignment in its tagged partition without running the browser partition", func() {
+		repo := newRefRepo()
+		config := "test: {partitions: [{name: browser, paths: [./web], framework: [playwright]}, {name: api, framework: [go], tags: [integration], env: {MODE: slow}}]}\n"
+		Expect(os.WriteFile(filepath.Join(repo.clone, ".gavel.yaml"), []byte(config), 0o600)).To(Succeed())
+		Expect(os.Mkdir(filepath.Join(repo.clone, "web"), 0o755)).To(Succeed())
+		source := "//go:build integration\n\npackage refs\nimport (\"testing\"; \"os\")\nfunc TestIntegration(t *testing.T) { if os.Getenv(\"MODE\") != \"slow\" { t.Fatal() } }\n"
+		Expect(os.WriteFile(filepath.Join(repo.clone, "integration_test.go"), []byte(source), 0o600)).To(Succeed())
+		test, _, err := testOffloadJobs(testrunner.RunOptions{WorkDir: repo.clone})
+		Expect(err).NotTo(HaveOccurred())
+		test.Frameworks = []string{"go test"}
+		out, stderr, code := repo.run(nil, append([]string{"test", "--no-remote", "--format=json"}, job.SelectorArgs(test)...)...)
+		Expect(code).To(Equal(0), out+stderr)
+		Expect(out).To(And(ContainSubstring("TestIntegration"), ContainSubstring("partition=api"), Not(ContainSubstring("partition=browser"))))
+	})
+
 	DescribeTable("carries paths as git-root-relative paths",
 		func(dir string, paths, want []string) {
 			got, err := offloadRelPaths(root, dir, paths)

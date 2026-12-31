@@ -49,7 +49,7 @@ func TestBillingSubscriptionReadsAnOrganizationsPlans(t *testing.T) {
 }
 
 // webhookSecret is a Clerk webhook signing secret: whsec_ and a base64 key.
-const webhookSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+const webhookSecret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" // betterleaks:allow (made-up test value)
 
 // signedWebhook is a request delivering payload as Clerk does, signed with secret at sent.
 func signedWebhook(t *testing.T, secret string, sent time.Time, payload string) *http.Request {

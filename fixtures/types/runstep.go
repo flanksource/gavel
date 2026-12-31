@@ -2,7 +2,10 @@ package types
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"strings"
 	"time"
 
@@ -56,6 +59,9 @@ func RunTestStep(fixture fixtures.FixtureTest, opts fixtures.RunOptions) fixture
 	// A fixture test step is headless: never launch the dashboard or recurse
 	// back into fixture discovery (fixture → test → fixture).
 	ro.UI = false
+	if opts.TestCell != "" {
+		ro.NoMatrix = true
+	}
 	ro.Context = opts.Context
 	runtime, err := fixtureStepRuntime(opts)
 	if err != nil {
@@ -64,8 +70,8 @@ func RunTestStep(fixture fixtures.FixtureTest, opts fixtures.RunOptions) fixture
 	ro.Runtime = runtime.Merge(ro.Runtime)
 	ro.Fixtures = false
 	ro.OutputTee = nil
-	if ro.WorkDir == "" {
-		ro.WorkDir = resolveStepWorkDir(fixture, opts)
+	if ro.WorkDir, err = stepWorkDir(fixture, opts, ro.WorkDir); err != nil {
+		return result.Errorf(err, "test step directory")
 	}
 	// A verification scoped to the change under review narrows the run to the
 	// packages those files affect, on top of whatever selector the step declares.
@@ -125,7 +131,7 @@ func RunTestStep(fixture fixtures.FixtureTest, opts fixtures.RunOptions) fixture
 		return result.Errorf(progressErr, "report test progress")
 	}
 
-	if runErr != nil && summary.Total == 0 {
+	if runErr != nil {
 		return result.Errorf(runErr, "test run failed")
 	}
 	applyStepVerdict(&result, *result.Summary, "tests")
@@ -155,8 +161,8 @@ func RunLintStep(fixture fixtures.FixtureTest, opts fixtures.RunOptions) fixture
 
 	lo.UI = false
 	lo.OutputTee = nil
-	if lo.WorkDir == "" {
-		lo.WorkDir = resolveStepWorkDir(fixture, opts)
+	if lo.WorkDir, err = stepWorkDir(fixture, opts, lo.WorkDir); err != nil {
+		return result.Errorf(err, "lint step directory")
 	}
 	// A step that names its own files has already scoped itself; otherwise the
 	// change under review is the scope.
@@ -220,19 +226,61 @@ func applyLintResults(result *fixtures.FixtureResult, results []*linters.LinterR
 	applyStepVerdict(result, *result.Summary, "lint results")
 }
 
+// stepDirs are the two ways a runner step names its directory: `cwd`, resolved
+// as a command step's is, and the engine's own `work-dir`, passed on as written.
+type stepDirs struct {
+	Cwd     string `yaml:"cwd"`
+	WorkDir string `yaml:"-"`
+}
+
+func stepWorkDir(fixture fixtures.FixtureTest, opts fixtures.RunOptions, workDir string) (string, error) {
+	dirs := stepDirs{}
+	if err := yaml.Unmarshal([]byte(fixture.RunnerStep.Config), &dirs); err != nil {
+		return "", fmt.Errorf("read cwd: %w", err)
+	}
+	dirs.WorkDir = workDir
+	return resolveStepWorkDir(fixture, opts, dirs)
+}
+
 // resolveStepWorkDir defaults a runner step to the git root of the fixture, so
 // paths in the YAML body are repo-root-relative and consistent with the
 // daemon:/build: front-matter and `gavel test` / `gavel lint`. Falls back to the
 // fixture's own directory (then opts.WorkDir) when it is not inside a git repo.
-func resolveStepWorkDir(fixture fixtures.FixtureTest, opts fixtures.RunOptions) string {
+func resolveStepWorkDir(fixture fixtures.FixtureTest, opts fixtures.RunOptions, dirs stepDirs) (string, error) {
+	switch {
+	case dirs.Cwd != "" && dirs.WorkDir != "":
+		return "", errors.New("cwd and work-dir both name the step's directory: set one")
+	case dirs.WorkDir != "":
+		return dirs.WorkDir, nil
+	case dirs.Cwd != "":
+		return resolveStepCwd(fixture, opts, dirs.Cwd)
+	}
 	dir := fixture.SourceDir
 	if dir == "" {
 		dir = opts.WorkDir
 	}
 	if root := repomap.FindGitRoot(dir); root != "" {
-		return root
+		return root, nil
 	}
-	return dir
+	return dir, nil
+}
+
+func resolveStepCwd(fixture fixtures.FixtureTest, opts fixtures.RunOptions, cwd string) (string, error) {
+	fixture.TemplateVars = maps.Clone(fixture.TemplateVars)
+	base := setExecTemplateVars(&fixture, opts)
+	templated, err := templateString(cwd, fixture.AsMap())
+	if err != nil {
+		return "", fmt.Errorf("template cwd %q: %w", cwd, err)
+	}
+	dir := ResolveWorkDirFromCWD(templated, base, opts)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("cwd %q: %w", cwd, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("cwd %q: %s is not a directory", cwd, dir)
+	}
+	return dir, nil
 }
 
 // runnerStepChildren maps the engine's leaf results onto child nodes that keep

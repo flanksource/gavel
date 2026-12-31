@@ -184,7 +184,7 @@ var _ = Describe("remote fixture steps", func() {
 	run := func(fixture string, local, remote string) []fixtures.FixtureResult {
 		file := filepath.Join(local, "remote.fixture.yaml")
 		Expect(os.WriteFile(file, []byte(fixture), 0o600)).To(Succeed())
-		tree, err := fixtures.ParseFixtureFile(file)
+		tree, err := fixtures.ParseFixtureFile(file, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{tree},
 			fixtures.RunOptions{WorkDir: local, Runners: oneRunner{copyRunner{root: remote}}, Params: map[string]any{"region": region}})
@@ -294,7 +294,9 @@ steps:
 		for _, result := range results {
 			Expect(result.Status).To(Equal(task.StatusPASS), result.Name+": "+result.Error)
 		}
-		Expect(results[1].Metadata["runsOn"]).To(Equal(fixtures.RunsOnReport{Runner: "box", Syncer: "copy"}))
+		report := results[1].Metadata["runsOn"].(fixtures.RunsOnReport)
+		Expect([]string{report.Runner, report.Syncer}).To(Equal([]string{"box", "copy"}))
+		Expect(report.Phases).To(ContainElement(HaveField("Name", "Downloading results")))
 		Expect(results[2].Stdout).To(Equal("on-box/hello"))
 		Expect(filepath.Join(local, ".runner")).NotTo(BeAnExistingFile())
 	})

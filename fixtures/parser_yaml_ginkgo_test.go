@@ -61,7 +61,7 @@ steps:
     url: |
       http://z
 `)
-		file, err := ParseFixtureFile(path)
+		file, err := ParseFixtureFile(path, ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		var spans [][2]int
 		file.Walk(func(n *FixtureNode) {
@@ -95,7 +95,7 @@ name: second
 steps:
   - { kind: probe, url: http://x }
 `)
-		file, err := ParseFixtureFile(path)
+		file, err := ParseFixtureFile(path, ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(file.Type).To(Equal(FileNode))
@@ -125,7 +125,7 @@ steps:
 		Expect(err).ToNot(HaveOccurred())
 		Expect(filepath.IsAbs(relative)).To(BeFalse())
 
-		file, err := ParseFixtureFile(relative)
+		file, err := ParseFixtureFile(relative, ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(testsOf(file)[0].SourceDir).To(Equal(filepath.Dir(path)))
 	})
@@ -144,7 +144,7 @@ steps:
       aimock: { exec: mock }
       gavel: { exec: serve }
 `)
-		file, err := ParseFixtureFile(path)
+		file, err := ParseFixtureFile(path, ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(string(testsOf(file)[0].Step.Config)).To(Equal(
 			`{"zeta":1,"alpha":{"y":1,"x":[{"b":2,"a":1}]},"services":{"postgres":{"deps":"postgres"},"aimock":{"exec":"mock"},"gavel":{"exec":"serve"}}}`))
@@ -153,14 +153,14 @@ steps:
 	It("keeps the key order of a JSON document's step config", func() {
 		useKind(fakeKind{name: "ordered", execute: passing(nil, nil)})
 		path := writeDocument("order.fixture.json", `{"kind":"Fixture","steps":[{"kind":"ordered","z":1,"a":{"d":1,"c":2}}]}`)
-		file, err := ParseFixtureFile(path)
+		file, err := ParseFixtureFile(path, ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(string(testsOf(file)[0].Step.Config)).To(Equal(`{"z":1,"a":{"d":1,"c":2}}`))
 	})
 
 	It("parses a JSON document the same way", func() {
 		path := writeDocument("one.fixture.json", `{"kind":"Fixture","steps":[{"id":"a","kind":"probe","url":"http://x","cel":"true"}]}`)
-		file, err := ParseFixtureFile(path)
+		file, err := ParseFixtureFile(path, ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		tests := testsOf(file)
 		Expect(tests).To(HaveLen(1))
@@ -171,7 +171,7 @@ steps:
 	DescribeTable("rejects an invalid document, naming the file and step",
 		func(body, message string) {
 			path := writeDocument("bad.fixture.yaml", body)
-			_, err := ParseFixtureFile(path)
+			_, err := ParseFixtureFile(path, ParseOptions{})
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(path))
 			Expect(err.Error()).To(ContainSubstring(message))
@@ -198,7 +198,7 @@ steps:
 
 	It("allows an export collision the later step marks override", func() {
 		path := writeDocument("ok.fixture.yaml", "kind: Fixture\nsteps:\n  - { id: a, kind: probe, url: x, export: { URL: x } }\n  - { id: b, kind: probe, url: y, override: true, export: { URL: y } }\n")
-		_, err := ParseFixtureFile(path)
+		_, err := ParseFixtureFile(path, ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 	})
 

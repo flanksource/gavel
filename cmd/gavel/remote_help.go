@@ -111,7 +111,7 @@ func (RemoteAddOptions) Help() api.Textable {
 		Append(" creates ~/.ssh/id_ed25519 with NO passphrase; add one afterwards with ").Append("ssh-keygen -p -f ~/.ssh/id_ed25519", remoteHelpCommand).
 		Append(" and load it with ").Append("ssh-add", remoteHelpCommand).Append(". An existing ~/.ssh/id_ed25519 is never overwritten.").NewLine()
 	return doc.NewLine().Append("The service is user-level (launchd / systemd --user) by default; ", remoteHelpMuted).
-		Append("--system", remoteHelpValue).Append(" installs a root systemd unit via sudo.", remoteHelpMuted)
+		Append("--system", remoteHelpValue).Append(" installs a systemd unit or macOS LaunchDaemon that starts at boot, via sudo.", remoteHelpMuted)
 }
 
 const remoteAddExample = `gavel remote add                                       # on a terminal: a form

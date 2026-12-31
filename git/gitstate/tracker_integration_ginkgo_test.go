@@ -12,6 +12,7 @@ import (
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/git/gitstate"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gorm.io/gorm"
@@ -56,11 +57,11 @@ func commit(dir, file, content, message string) string {
 
 func newTrackedRepo(ctx context.Context, opts gitstate.Options) *trackedRepo {
 	GinkgoHelper()
-	handle := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_gitstate"})
+	handle := dbtest.ForGinkgo(databasetest.Migrated("gavel_gitstate"))
 	GinkgoT().Setenv(database.EnvDSN, handle.DSN())
 	GinkgoT().Setenv(database.EnvDisable, "")
 	GinkgoT().Setenv(database.LegacyEnvDisable, "")
-	opened, err := database.Open(ctx, database.WithMigrations())
+	opened, err := database.Open(ctx)
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 

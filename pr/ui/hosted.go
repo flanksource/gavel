@@ -67,6 +67,7 @@ var hostedPassThrough = []string{
 	// The organization's CI runs, as its repositories' GitHub Actions jobs upload them (see ci_runs.go).
 	"GET /api/projects/{name}/ci-runs", "GET /api/projects/{name}/ci-runs/{run}",
 
+	"POST /api/todos/from-comments",
 	"GET /api/todos/changes", "GET /api/projects", "/api/todos", "POST /api/todos/labels/batch", "POST /api/todos/new", "GET /api/todos/new/steps", "/api/todos/item", "/api/todos/labels", "/api/todos/links",
 	"/api/todos/pr-links", "POST /api/todos/criteria", "/api/todos/attachments", "GET /api/todos/attachments/{id}",
 	// Runs execute in sandbox jobs (see agent_runs.go).
@@ -276,11 +277,38 @@ type bufferedResponse struct {
 	header http.Header
 	status int
 	body   bytes.Buffer
+	// tail keeps only about the last tail bytes of the body, or up to twice as many; 0 keeps it whole.
+	tail int
+	// dropped counts the lines that ended in what tail left out.
+	dropped   int
+	truncated bool
 }
 
-func (b *bufferedResponse) Header() http.Header         { return b.header }
-func (b *bufferedResponse) Write(p []byte) (int, error) { return b.body.Write(p) }
-func (b *bufferedResponse) WriteHeader(status int)      { b.status = status }
+func (b *bufferedResponse) Header() http.Header    { return b.header }
+func (b *bufferedResponse) WriteHeader(status int) { b.status = status }
+
+func (b *bufferedResponse) Write(p []byte) (int, error) {
+	written := len(p)
+	if left := len(p) - b.tail; b.tail > 0 && left > 0 {
+		b.truncated = true
+		b.dropped += bytes.Count(b.body.Bytes(), []byte("\n")) + bytes.Count(p[:left], []byte("\n"))
+		b.body.Reset()
+		p = p[left:]
+	}
+	b.body.Write(p)
+	if b.tail > 0 && b.body.Len() > 2*b.tail {
+		b.trim()
+	}
+	return written, nil
+}
+
+// trim drops all but the last tail bytes.
+func (b *bufferedResponse) trim() {
+	if left := b.body.Len() - b.tail; left > 0 {
+		b.truncated = true
+		b.dropped += bytes.Count(b.body.Next(left), []byte("\n"))
+	}
+}
 
 // mustRegisterHostedRoutes panics unless every allowlist entry names a pattern mux
 // registers. A mistyped entry would otherwise turn its route off without a trace.

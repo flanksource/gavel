@@ -11,6 +11,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/github/checks"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
@@ -33,11 +34,12 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return runLint(ctx, opts)
+		return isolated(ctx, lintCmd, opts.Files, func() (any, error) { return runLintCommand(ctx, lintCmd, opts) })
 	})
 	lintCmd.Use = "lint [flags] [path...] [-- linter args...]"
 	lintCmd.Short = "Discover and run project linters"
 	bindLintSourceFlags(lintCmd)
+	bindCheckFlags(lintCmd)
 	registerLintLinterSubcommands(lintCmd)
 	registerLintShimCommands(lintCmd)
 	registerLintPromptCommand(lintCmd)
@@ -46,6 +48,33 @@ func init() {
 		f.Usage = "Path to previous results JSON; re-run only linters/files that had violations. Pass without a value to use .gavel/last.json."
 	}
 	allowBareRemote(lintCmd)
+}
+
+// runLintCommand lints the working tree, or --ref.
+func runLintCommand(ctx context.Context, cmd *cobra.Command, opts LintOptions) (any, error) {
+	ctx = context.WithValue(ctx, checkCommandKey{}, cmd)
+	if opts.Ref == "" {
+		return runLint(ctx, opts)
+	}
+	paths, through, err := splitAtDash(cmd, opts.Files)
+	if err != nil {
+		return nil, err
+	}
+	return runOnRef(ctx, refRun{
+		Command: "lint", Ref: opts.Ref, WorkDir: opts.WorkDir, Paths: paths,
+		Conflicts: conflictsWithRef(map[string]bool{
+			"changed": opts.Changed, "since": opts.Since != "", "changed-files": len(opts.ChangedFiles) > 0, "failed": opts.Failed != "",
+			"pr": opts.PR != "", "ui": opts.UI, "fix": opts.Fix, "ai-fix": resolveAIFix(opts), "triage": opts.Triage, "remote": opts.Remote != "",
+		}),
+		Run: func(ctx context.Context, dir string, paths []string) (any, error) {
+			opts.WorkDir, opts.Files = dir, append(paths, through...)
+			if !cmd.Flags().Changed("prepare") {
+				opts.Prepare = true
+			}
+			opts.OptionFields = withoutRefConflicts(opts.OptionFields)
+			return runLint(ctx, opts)
+		},
+	})
 }
 
 // splitLintPassThroughArgs moves the arguments after -- from Files to the
@@ -131,14 +160,28 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		}
 		return nil, nil
 	}
-	// Narrow --failed before planning the offload, so the selection reaches the
-	// runner as explicit linters and files.
+	// Resolve --failed to explicit linters and files before planning the offload.
 	if opts.Failed != "" {
 		opts, err = lint.NarrowToFailed(opts)
 		if err != nil {
 			return nil, err
 		}
 	}
+	check, err := startCommandCheck(ctx, opts.WorkDir, "", "", opts.Baseline, opts.ResultFD)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if runErr != nil {
+			runErr = errors.Join(runErr, check.Finish(stop, nil, runErr))
+		}
+	}()
+	return executeLintCommand(lintResultOptions{Check: check, Options: opts, Started: runStarted, ResultPipe: resultPipe, Stop: stop}, cancelRun)
+}
+
+func executeLintCommand(finished lintResultOptions, cancelRun context.CancelFunc) (value any, runErr error) {
+	opts := finished.Options
+	runCtx, runStarted := opts.Context, finished.Started
 	offload, err := planLintOffload(opts)
 	if err != nil {
 		return nil, err
@@ -180,12 +223,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		}
 	}
 
-	// Establish the effective git root the same way lint.Run does
-	// internally, so the post-run triage and snapshot blocks below operate
-	// on the git root of the (narrowed) first file.
-	// runOpts keeps the full (un-collapsed) file set so lint.Run fans out
-	// across every git root; opts collapses to the first group for the log line
-	// and the post-run bookkeeping.
+	// Run across all roots. Use the first group for logging, triage and snapshots.
 	runOpts := opts
 	groups := lint.GroupFilesByGitRoot(opts)
 	opts.WorkDir = groups[0].GitRoot
@@ -195,7 +233,13 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	}
 	logger.Infof("Running linters %s", opts.Pretty().ANSI())
 
-	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop, Trace: trace, Offload: offload}
+	finished.Server, finished.Options, finished.Files = uiServer, opts, lintScope(groups)
+	finished.Trace, finished.Offload = trace, offload
+	return runLintSelection(runOpts, finished)
+}
+
+func runLintSelection(runOpts LintOptions, finished lintResultOptions) (any, error) {
+	opts, offload, runCtx := finished.Options, finished.Offload, runOpts.Context
 	if runOpts.Prepare {
 		runOpts.Preparation = preparationSession(runnerStderr(opts.ResultFD))
 	}
@@ -211,7 +255,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		// document, so `--format json=FILE` never silently produces nothing.
 		return nil, testRunFailureValue(
 			testrunner.RunOptions{WorkDir: opts.WorkDir, Lint: true},
-			nil, nil, runStarted, err,
+			nil, nil, finished.Started, err,
 		)
 	}
 
@@ -374,6 +418,7 @@ func finishLintUIRun(srv *testui.Server, persist func(*testui.Snapshot) error, r
 // files and folders it was limited to (nil for the whole tree). ResultPipe is
 // the --result-fd pipe the finished run is also written to (nil when unset).
 type lintResultOptions struct {
+	Check      *checks.Run
 	Server     *testui.Server
 	Options    LintOptions
 	Files      []string
@@ -412,6 +457,9 @@ func finishLint(run lintResultOptions) (any, error) {
 	if _, err := lint.SaveSnapshot(opts.Dirs.StateRoot, snap); err != nil {
 		return nil, err
 	}
+	if err := run.Check.Finish(run.Stop, snap, nil); err != nil {
+		return nil, err
+	}
 	if err := emitResult(run.ResultPipe, snap, run.Server); err != nil {
 		return nil, err
 	}
@@ -428,6 +476,7 @@ func finishLint(run lintResultOptions) (any, error) {
 func recordLintError(run lintResultOptions, runErr error) error {
 	snap := lintSnapshot(run)
 	snap.Error = runErr.Error()
+	runErr = errors.Join(runErr, run.Check.Finish(run.Stop, snap, runErr))
 	path, err := snapshots.SavePerRun(run.Options.Dirs.StateRoot, snap, run.Started, "")
 	if err != nil {
 		return errors.Join(emitFailure(run.ResultPipe, snap, run.Server, runErr), fmt.Errorf("persist failed lint run: %w", err))

@@ -76,6 +76,9 @@ func (c GavelConfig) RuntimeFor(category, name string, caller processruntime.Opt
 	if err != nil {
 		return runtime, nil, err
 	}
+	if category == "lint" {
+		runtime.Slots = runtime.Slots.ForLinter(name)
+	}
 	return runtime, args, runtime.Validate()
 }
 
@@ -102,7 +105,20 @@ func frameworkKey(name string) string {
 	return name
 }
 
+func (c CommitConfig) validatePreferences() error {
+	if c.Stage != "" && !slices.Contains(commitStages, c.Stage) {
+		return fmt.Errorf("invalid commit.stage %q, expected one of %v", c.Stage, commitStages)
+	}
+	if c.MergeType != "" && !slices.Contains(commitMergeTypes, c.MergeType) {
+		return fmt.Errorf("invalid commit.mergeType %q, expected one of %v", c.MergeType, commitMergeTypes)
+	}
+	return nil
+}
+
 func (c GavelConfig) validateRuntime() error {
+	if err := c.Commit.validatePreferences(); err != nil {
+		return err
+	}
 	if err := c.Slots.Validate(runtime.NumCPU()); err != nil {
 		return err
 	}
@@ -111,6 +127,9 @@ func (c GavelConfig) validateRuntime() error {
 	}
 	if err := runconfig.Validate(c.Test.Options, false); err != nil {
 		return fmt.Errorf("test.options: %w", err)
+	}
+	if err := c.Test.validateCells(); err != nil {
+		return err
 	}
 	if n := c.Commit.Lint.AIFixMaxIterations; n != nil && *n < 1 {
 		return fmt.Errorf("commit.lint.aiFixMaxIterations must be positive")

@@ -1,10 +1,13 @@
 package testrunner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/testrunner/runners"
 	. "github.com/onsi/ginkgo/v2"
@@ -324,4 +327,103 @@ var _ = Describe("unified Go runner", func() {
 		Entry("keeps a configured Go selector", ", -run, ^$", "", "-run=^$"),
 		Entry("uses a pass-through selector ahead of configuration", ", -run=^$", "-test.run=^TestSample$", "-run=^TestSample$"),
 	)
+})
+
+var _ = Describe("a go test batch killed before it finished", func() {
+	DescribeTable("names why go test never started a package",
+		func(stop goBatchStop, want string) { Expect(stop.notRunReason()).To(Equal(want)) },
+		Entry("the run's --timeout", goBatchStop{Supervised: true, RunTimedOut: true}, "not run: the run timed out before go test started this package"),
+		Entry("the run stopped", goBatchStop{Supervised: true}, "not run: the run was stopped before go test started this package"),
+		Entry("a package past its --test-timeout with no binary to kill", goBatchStop{DeadlineKill: true}, "not run: go test was killed when a package exceeded its --test-timeout, before it started this package"),
+		Entry("a batch that ran to the end", goBatchStop{}, ""),
+	)
+
+	It("reports a package go test never started as not run, not failed, with no output", func() {
+		suites := notRunSuites("example.com/acme/queued", "not run: the run timed out before go test started this package")
+		Expect(suites.All()).To(HaveExactElements(SatisfyAll(
+			HaveField("Name", "Go test execution"), HaveField("Package", "example.com/acme/queued"),
+			HaveField("Skipped", true), HaveField("Failed", false), HaveField("Stdout", ""),
+			HaveField("Message", "not run: the run timed out before go test started this package"),
+		)))
+	})
+
+	const marker = "killed by gavel test-timeout supervisor after 1m55s"
+
+	It("leaves a package whose tests all finished as it was, adding no timeout entry", func() {
+		suites := parsers.TestSuiteResults{{Framework: parsers.GoTest, Tests: parsers.Tests{
+			{Name: "TestA", Passed: true}, {Name: "TestB", Failed: true, Message: "want 2, got 3"},
+		}}}
+		Expect(markGoPackageTimedOut(suites, marker)).To(BeFalse())
+		Expect(suites[0].Tests).To(Equal(parsers.Tests{{Name: "TestA", Passed: true}, {Name: "TestB", Failed: true, Message: "want 2, got 3"}}))
+	})
+
+	It("fails a batch stopped before any package started, so the run cannot pass", func() {
+		failure := goBatchStop{Supervised: true, RunTimedOut: true}.batchFailure(&exec.ExecResult{ExitCode: 1})
+		Expect(failure.Tests).To(HaveExactElements(SatisfyAll(HaveField("Failed", true), HaveField("TimedOut", true))))
+	})
+
+	It("keeps the results of a package that finished before the stop, unfinished test and all", func() {
+		tests := parsers.Tests{{Name: "TestExits"}, {Name: parsers.PackageFailedTest, Failed: true, Message: "exit status 3"}}
+		suites := parsers.TestSuiteResults{{Framework: parsers.GoTest, Tests: slices.Clone(tests)}}
+		Expect(cutShort(suites, "example.com/acme", marker, false)).To(BeFalse())
+		Expect(suites[0].Tests).To(Equal(tests))
+	})
+
+	It("adds a timeout to a package stopped before its first test, as in TestMain", func() {
+		suites := parsers.TestSuiteResults{{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: parsers.PackageFailedTest, Failed: true}}}}
+		Expect(cutShort(suites, "example.com/acme", marker, true)).To(BeTrue())
+		Expect(suites[0].Tests).To(HaveExactElements(SatisfyAll(HaveField("Name", "go test Timeout"), HaveField("TimedOut", true), HaveField("Message", marker))))
+	})
+
+	It("keeps the captured package dump on an incomplete package timeout and its attempt", func() {
+		const pkg = "example.com/acme"
+		const dump = "SIGQUIT: quit\n\ngoroutine 7 [running]:\nexample.com/acme.TestMain()\n\t/src/acme/main_test.go:12 +0x1d\n"
+		stream := fmt.Sprintf("{\"Action\":\"start\",\"Package\":%q}\n{\"Action\":\"output\",\"Package\":%q,\"Output\":%q}\n", pkg, pkg, dump)
+		parsed, err := parsers.ParseGoTestBatch(strings.NewReader(stream), ".", nil)
+		Expect(err).NotTo(HaveOccurred())
+		suites := parsed[pkg]
+		Expect(cutShort(suites, pkg, marker, false)).To(BeTrue())
+		stampAttempts(suites, attemptStamp{})
+		Expect(suites.All()).To(HaveExactElements(SatisfyAll(
+			HaveField("Name", parsers.PackageIncompleteTest),
+			HaveField("TimedOut", true),
+			HaveField("Stdout", dump),
+		)))
+		Expect(timedOutStack(suites)).To(ContainSubstring("example.com/acme.TestMain()"))
+	})
+
+	It("drops the package failure go test reports for a package whose running test the kill cut short", func() {
+		suites := parsers.TestSuiteResults{
+			{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: "TestHung"}}},
+			{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: parsers.PackageFailedTest, Failed: true, Message: "go test reported package failure:\nFAIL\texample.com/acme\t46s"}}},
+		}
+		Expect(markGoPackageTimedOut(suites, marker)).To(BeTrue())
+		Expect(suites.All()).To(ConsistOf(parsers.Test{Name: "TestHung", Failed: true, TimedOut: true, Message: marker}))
+	})
+
+	It("marks a package go test was in when it was killed: its unfinished tests and its missing package result", func() {
+		suites := parsers.TestSuiteResults{
+			{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: "TestDone", Passed: true}, {Name: "TestHung"}}},
+			{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: parsers.PackageIncompleteTest, Failed: true, Message: "go test did not emit a terminal package event"}}},
+		}
+		Expect(markGoPackageTimedOut(suites, marker)).To(BeTrue())
+		Expect(suites.All()).To(ConsistOf(
+			parsers.Test{Name: "TestDone", Passed: true},
+			parsers.Test{Name: "TestHung", Failed: true, TimedOut: true, Message: marker},
+			parsers.Test{Name: parsers.PackageIncompleteTest, Failed: true, TimedOut: true, Message: marker},
+		))
+	})
+})
+
+var _ = Describe("undumpedPackagesWarning", func() {
+	It("names a few of a timed-out batch's packages that had no running test binary, and counts the rest", func() {
+		packages := []string{"./pkg/a", "./pkg/b", "./pkg/c", "./pkg/d", "./pkg/e", "./pkg/f", "./pkg/g"}
+		Expect(undumpedPackagesWarning(packages)).To(Equal(
+			"no goroutine dump of 7 timed-out packages: no go test binary of theirs was running (queued or finished): ./pkg/a, ./pkg/b, ./pkg/c, ./pkg/d, ./pkg/e and 2 more"))
+	})
+
+	It("names every package of a short list", func() {
+		Expect(undumpedPackagesWarning([]string{"./pkg/a"})).To(Equal(
+			"no goroutine dump of 1 timed-out package: no go test binary of theirs was running (queued or finished): ./pkg/a"))
+	})
 })

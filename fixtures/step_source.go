@@ -36,7 +36,7 @@ func (s *StepContext) resolveSource(ctx context.Context) *ResolvedSource {
 	// trailing whitespace so the lines still line up with the source.
 	body := strings.TrimSpace(snippet.Text)
 	start := strings.Index(snippet.Text, body)
-	rendered, err := renderGoTemplate(body, s.vars())
+	rendered, err := RenderGoTemplate(body, s.vars())
 	if err != nil {
 		return &ResolvedSource{Error: err.Error()}
 	}

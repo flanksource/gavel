@@ -82,7 +82,7 @@ Frontmatter establishes defaults for the document. `runsOn: <runner>` runs every
 
 A setup that reads `{{.params.…}}`, or computes a value with `{$cel: …}`, is prepared after the `params` form answers rather than before `build`, so a run can pick its own cluster or credentials. Its environment then reaches every later step, and its connection references resolve through the same catalog a `format: connection` picker lists: the host, then the shared and gavel layers, then the fixture directory's `.connections/`. Because it is prepared after `build`, such a setup cannot declare `checkout:` or `cwd:`, and a fixture without `params:` cannot read them.
 
-Under `connections:`, a string names that kind's connection, so `kubernetes: connection://acme` is `kubernetes: {connection: connection://acme}`. A picker commits exactly such a `connection://` reference. CEL is nil-safe, so a `$cel` reading an unanswered param is null, and a null connection is not configured at all. That is different from `kubernetes: {}`, which means the ambient cluster:
+`setup.connections` is a list of [connections to give every step](/docs/connections#give-a-command-its-connections), such as `[params.cluster]`, or configures them by kind. Under the by-kind form, a string names that kind's connection, so `kubernetes: connection://acme` is `kubernetes: {connection: connection://acme}`. A picker commits exactly such a `connection://` reference. CEL is nil-safe, so a `$cel` reading an unanswered param is null, and a null connection is not configured at all. That is different from `kubernetes: {}`, which means the ambient cluster:
 
 ```yaml
 kind: Fixture

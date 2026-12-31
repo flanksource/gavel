@@ -12,6 +12,76 @@ import (
 )
 
 var _ = Describe("commit runtime flag presence", func() {
+	DescribeTable("commit preferences", func(project string, args []string, stage, method string, autosquash bool) {
+		user, err := verify.ParseGavelConfig(".gavel.yaml", []byte("commit: {stage: staged, mergeType: merge, autosquash: false}"))
+		Expect(err).NotTo(HaveOccurred())
+		repo, err := verify.ParseGavelConfig(".gavel.yaml", []byte("commit: {"+project+"}"))
+		Expect(err).NotTo(HaveOccurred())
+		var captured CommitOptions
+		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(_ context.Context, opts CommitOptions) (any, error) {
+			captured = opts
+			return nil, nil
+		})
+		Expect(cmd.ParseFlags(args)).To(Succeed())
+		cmd.SetContext(context.Background())
+		Expect(cmd.RunE(cmd, nil)).To(Succeed())
+		got := buildCommitOptions(captured, "/repo", verify.MergeGavelConfig(user, repo), nil)
+		Expect(got.Stage).To(Equal(stage))
+		Expect(got.MergeType).To(Equal(method))
+		Expect(got.Autosquash).To(Equal(autosquash))
+		Expect(got.Push || got.AutoMerge || got.CommitAll).To(BeFalse())
+	},
+		Entry("inherits user preferences", "", []string{}, "staged", "merge", false),
+		Entry("uses project overrides", "stage: unstaged, mergeType: squash, autosquash: true", []string{}, "unstaged", "squash", true),
+		Entry("explicit built-in values win", "", []string{"--stage=session", "--merge-type=rebase", "--no-autosquash=false"}, "session", "rebase", true),
+		Entry("respects explicit staged snapshots", "stage: all, autosquash: true", []string{"--stage=staged", "--no-autosquash"}, "staged", "merge", false),
+	)
+
+	DescribeTable("rejects invalid commit preferences", func(setting string) {
+		_, err := verify.ParseGavelConfig(".gavel.yaml", []byte("commit: {"+setting+"}"))
+		Expect(err).To(HaveOccurred())
+	}, Entry("session IDs", "stage: abc123"), Entry("invalid merge method", "mergeType: fast-forward"))
+
+	It("preserves disabled commit metadata in merged JSON and YAML", func() {
+		cfg, err := verify.ParseGavelConfig(".gavel.yaml", []byte("commit:\n  addMetadata: false\n"))
+		Expect(err).NotTo(HaveOccurred())
+		result := ConfigResult{Merged: cfg}
+		Expect(result.MarshalJSON()).To(MatchJSON(`{"commit":{"addMetadata":false}}`))
+		Expect(result.MarshalYAML()).To(MatchYAML("commit:\n  addMetadata: false\n"))
+	})
+
+	DescribeTable("commit metadata precedence", func(user, project, flag string, want bool) {
+		parse := func(value string) verify.GavelConfig {
+			if value == "" {
+				return verify.GavelConfig{}
+			}
+			cfg, err := verify.ParseGavelConfig(".gavel.yaml", []byte("commit:\n  addMetadata: "+value+"\n"))
+			Expect(err).NotTo(HaveOccurred())
+			return cfg
+		}
+		cfg := verify.MergeGavelConfig(parse(user), parse(project))
+		var captured CommitOptions
+		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(_ context.Context, opts CommitOptions) (any, error) {
+			captured = opts
+			return nil, nil
+		})
+		var args []string
+		if flag != "" {
+			args = append(args, flag)
+		}
+		Expect(cmd.ParseFlags(args)).To(Succeed())
+		cmd.SetContext(context.Background())
+		Expect(cmd.RunE(cmd, nil)).To(Succeed())
+		Expect(buildCommitOptions(captured, "/repo", cfg, nil).AddMetadata).To(Equal(want))
+	},
+		Entry("defaults to enabled", "", "", "", true),
+		Entry("inherits disabled user setting", "false", "", "", false),
+		Entry("project disables user setting", "true", "false", "", false),
+		Entry("project enables user setting", "false", "true", "", true),
+		Entry("explicit flag enables metadata", "", "false", "--add-metadata", true),
+		Entry("explicit flag disables metadata", "", "true", "--add-metadata=false", false),
+	)
+
 	It("preserves an explicitly empty group model through the actual command binder", func() {
 		var captured CommitOptions
 		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(_ context.Context, opts CommitOptions) (any, error) {

@@ -31,26 +31,22 @@ type snapshot struct {
 	ID        string
 	Org       string
 	Value     json.RawMessage
-	FetchedAt time.Time
+	ExpiresAt time.Time
 }
 
-func newSnapshot(key collection.Key, body json.RawMessage) snapshot {
-	return snapshot{ID: key.ID, Org: key.Scope, Value: body, FetchedAt: time.Now()}
+func (req Request) newSnapshot(key collection.Key, body json.RawMessage) snapshot {
+	return snapshot{ID: key.ID, Org: key.Scope, Value: body, ExpiresAt: time.Now().Add(req.TTL)}
 }
 
 type sourceKey struct{}
-type source func(context.Context) (json.RawMessage, error)
+type source func(context.Context, collection.Key) (snapshot, error)
 
 func loadSnapshot(ctx context.Context, k collection.Key) (snapshot, error) {
 	load, ok := ctx.Value(sourceKey{}).(source)
 	if !ok {
 		return snapshot{}, fmt.Errorf("github collection %s has no loader", k.ID)
 	}
-	body, err := load(ctx)
-	if err != nil {
-		return snapshot{}, err
-	}
-	return newSnapshot(k, body), nil
+	return load(ctx, k)
 }
 
 func bind[T any](ctx context.Context, req Request) (*collection.Collection[snapshot], collection.Key, error) {
@@ -66,7 +62,7 @@ func bind[T any](ctx context.Context, req Request) (*collection.Collection[snaps
 	if err := tenant.CheckMembership(ctx); err != nil {
 		return nil, empty, err
 	}
-	caller := tenant.FromContext(ctx)
+	caller := tenant.Current(ctx)
 	if caller.OrgID != id && (!caller.IsLocal() || caller.UserID != nil) {
 		return nil, empty, fmt.Errorf("GitHub resource organization mismatch: %w", fs.ErrPermission)
 	}
@@ -93,12 +89,16 @@ func Read[T any](ctx context.Context, req Request, load func(context.Context) (T
 	if err != nil {
 		return zero, err
 	}
-	ctx = context.WithValue(ctx, sourceKey{}, source(func(ctx context.Context) (json.RawMessage, error) {
+	ctx = context.WithValue(ctx, sourceKey{}, source(func(ctx context.Context, k collection.Key) (snapshot, error) {
 		value, err := load(ctx)
 		if err != nil {
-			return nil, err
+			return snapshot{}, err
 		}
-		return json.Marshal(value)
+		body, err := json.Marshal(value)
+		if err != nil {
+			return snapshot{}, err
+		}
+		return req.newSnapshot(k, body), nil
 	}))
 	if req.Force {
 		if err := c.Refresh(ctx, key); err != nil {
@@ -145,7 +145,7 @@ func Put[T any](ctx context.Context, req Request, value T) error {
 	if err != nil {
 		return err
 	}
-	return c.Put(ctx, newSnapshot(key, body))
+	return c.Put(ctx, req.newSnapshot(key, body))
 }
 
 func Delete[T any](ctx context.Context, req Request) error {

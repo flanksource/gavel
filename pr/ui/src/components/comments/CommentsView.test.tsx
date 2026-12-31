@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INBOX_FILTERS, projectScope, type NativeListItem } from '@flanksource/clicky-ui/comments/gavel';
 import { CommentsDetailPane } from './CommentsView';
@@ -15,7 +15,7 @@ vi.mock('@flanksource/clicky-ui/ai', async importOriginal => ({
   SessionInspector: ({ src }: { src: string }) => <div data-testid="comment-session" data-src={src} />,
 }));
 
-const projects = [{ name: 'Acme UI', dir: '/work/ui', repos: [] }, { name: 'API', dir: '/work/api', repos: [] }];
+const projects = [{ name: 'Acme UI', dir: 'repo:acme', repos: [] }, { name: 'API', dir: '/work/api', repos: [] }];
 const uiScope = projectScope('Acme UI');
 const apiScope = projectScope('API');
 
@@ -43,7 +43,7 @@ function show({ local = false, selectedId = '', initialFilters = EMPTY_INBOX_FIL
     return <>
       <CommentsSidebar query={comments} projects={projects} projectsLoaded projectError=""
         filters={filters} selectedId={selection} onSelect={setSelection} onFiltersChange={setFilters} />
-      <CommentsDetailPane query={comments} selectedId={selection} local={local} projectsLoaded projectError="" />
+      <CommentsDetailPane query={comments} projects={projects} selectedId={selection} local={local} projectsLoaded projectError="" />
     </>;
   }
   return render(<QueryClientProvider client={query}><EventSourceProvider value={openEventStream}><DashboardComments /></EventSourceProvider></QueryClientProvider>);
@@ -52,6 +52,67 @@ function show({ local = false, selectedId = '', initialFilters = EMPTY_INBOX_FIL
 afterEach(() => vi.unstubAllGlobals());
 
 describe('dashboard comments', () => {
+  it('sends only matching unsent threads and blocks a selection across projects', async () => {
+    const sends: unknown[] = [];
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname === '/api/todos/from-comments') {
+        sends.push(JSON.parse(String(init?.body)));
+        return Response.json({ todoId: 'design', versions: { 'font-a': 8, 'font-b': 8 } });
+      }
+      if (url.pathname === '/api/me') return Response.json({ user: { id: 'ada' }, org: { role: 'org:member' } });
+      if (url.pathname === '/api/cache-data/todos') return listingResponse([
+        { id: 'design', ref: 'design', title: 'Layout', status: 'pending', createdBy: 'ada' },
+        { id: 'other', ref: 'other', title: 'Layout shared', status: 'pending', visibility: 'public', createdBy: 'grace' },
+        { id: 'done', ref: 'done', title: 'Layout done', status: 'completed', createdBy: 'ada' },
+      ]);
+      const linked = { ...thread('font-linked', uiScope), todoId: 'previous' };
+      return commentRows(url, { [uiScope]: [thread('font-a', uiScope), thread('font-b', uiScope), linked,
+        { ...thread('font-closed', uiScope), phase: 'final', status: 'closed' },
+        { ...thread('font-resolved', uiScope), phase: 'awaiting_outcome', status: 'resolved' },
+        { ...thread('font-busy', uiScope), content: { agentRun: { state: 'sent', sessionId: 'busy', requestedAt: '2026-11-01T10:00:00Z' } } },
+      ], [apiScope]: [thread('api', apiScope)] });
+    });
+    show();
+    const all = await screen.findByLabelText('Select all matching comments');
+    fireEvent.click(all);
+    expect(screen.getByText('3 selected')).toBeTruthy();
+    expect(screen.getByText(/Select comments from one project/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send to todo' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(all);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'font' } });
+    await waitFor(() => expect(screen.queryByLabelText('Select Review api')).toBeNull());
+    fireEvent.click(screen.getByLabelText('Select all matching comments'));
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send to todo' }));
+    fireEvent.click(screen.getByLabelText('Existing todo'));
+    const picker = await screen.findByRole('combobox', { name: 'Todo' });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: 'Layout' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Layout/ }));
+    expect(sends).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Add to todo' }));
+    expect((await screen.findByRole('link', { name: 'Open todo for Review font-a' })).getAttribute('href')).toBe('/todos/design');
+    expect(sends).toEqual([{ ids: ['font-a', 'font-b'], todoId: 'design', requestId: expect.any(String) }]);
+  });
+
+  it('keeps the resend dialog open after a conflict and preserves the original link', async () => {
+    vi.stubGlobal('fetch', (input: string) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
+      if (url.pathname === '/api/todos/from-comments') return Response.json({ error: 'A comment changed' }, { status: 409 });
+      const linked = { ...thread('linked', uiScope), todoId: 'previous' };
+      return commentRows(url, { [uiScope]: [linked] });
+    });
+    show({ selectedId: 'linked' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Send again' }));
+    fireEvent.change(screen.getByLabelText('Todo title'), { target: { value: 'Follow-up' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create todo' }));
+    expect(await screen.findByText('Send comments to todo: A comment changed')).toBeTruthy();
+    expect(screen.getByDisplayValue('Follow-up')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open todo for Review linked', hidden: true }).getAttribute('href')).toBe('/todos/previous');
+  });
+
   it('opens the selected thread in a separate pane and keeps it open when filtered out', async () => {
     vi.stubGlobal('fetch', (input: string) => {
       const url = new URL(input, 'http://localhost');
@@ -158,10 +219,13 @@ describe('dashboard comments', () => {
       return listingResponse([{ ...thread('later-page', uiScope), scopeUri: uiScope }, { ...thread('api', apiScope), scopeUri: apiScope }], { total });
     });
     vi.stubGlobal('fetch', fetcher);
-    show();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}><EventSourceProvider value={openEventStream}>{children}</EventSourceProvider></QueryClientProvider>;
+    const { result } = renderHook(() => useCommentListings({ projects, filters: EMPTY_INBOX_FILTERS, enabled: true }), { wrapper });
 
-    await screen.findByText('Review later-page');
-    expect(screen.getByText('Review api')).toBeTruthy();
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.errors).toEqual([]);
+    expect(result.current.listings.map(({ project, threads }) => [project, threads.length, threads.at(-1)!.id])).toEqual([['Acme UI', pageSize + 1, 'later-page'], ['API', 1, 'api']]);
     expect(fetcher.mock.calls.map(([input]) => listingParams(input).get('offset'))).toEqual(['0', String(pageSize)]);
     expect(new Set(fetcher.mock.calls.map(([input]) => listingParams(input).get('scopeUri'))).size).toBe(1);
   });

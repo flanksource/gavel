@@ -1,0 +1,24 @@
+# Exec steps with GitHub Actions file commands (via the gavel:github-actions
+# partial), masks and legacy commands.
+#   gavel fixtures fixtures/testdata/hooks/github-file-commands.fixture.yaml
+kind: Fixture
+name: github file commands
+include: [gavel:github-actions]
+steps:
+  - id: produce
+    kind: exec
+    script: |
+      echo '::add-mask::hunter2'
+      echo "password is hunter2"
+      echo "VERSION=1.2.3" >> "$GITHUB_ENV"
+      echo "/opt/tools/bin" >> "$GITHUB_PATH"
+      printf 'notes<<EOF\nline one\nline two\nEOF\n' >> "$GITHUB_OUTPUT"
+      echo "built" >> "$GITHUB_STEP_SUMMARY"
+    cel: stdout == "password is ***\n" && outputs.outputs.notes == "line one\nline two"
+
+  - id: consume
+    kind: exec
+    script: 'echo "version=$VERSION path=${PATH%%:*} again=hunter2"'
+    cel: >-
+      stdout == "version=1.2.3 path=/opt/tools/bin again=***\n"
+      && steps.produce.outputs.notes.contains('line two')

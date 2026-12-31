@@ -12,6 +12,21 @@ import (
 )
 
 var _ = Describe("Command slots", func() {
+	It("prefers the canonical linter over the binary and leaves unmatched tools on shared slots", func() {
+		limits, err := slots.Resolve(slots.Config{
+			Adaptive: true,
+			Linters:  map[string]slots.Value{"custom-check": "1"},
+			Tools:    map[string]slots.Value{"scanner": "2"},
+		}, slots.Config{}, 4)
+		Expect(err).NotTo(HaveOccurred())
+		command := func(name, executable string) slots.Limits {
+			return NewCommand(context.Background(), Options{Slots: limits.ForLinter(name)}, executable).slots
+		}
+		Expect(command("custom-check", "/bin/scanner").Pool).To(Equal("linters/custom-check"))
+		Expect(command("custom-check", "/bin/override").Pool).To(Equal("linters/custom-check"))
+		Expect(command("other", "/bin/scanner").Pool).To(Equal("tools/scanner"))
+		Expect(command("other", "/bin/override")).To(Equal(slots.Limits{Global: 4, Adaptive: true, CPUTarget: slots.DefaultCPUTarget}))
+	})
 	It("releases both pools after a command timeout", func() {
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
 		GinkgoT().Setenv("XDG_CACHE_HOME", GinkgoT().TempDir())

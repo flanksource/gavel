@@ -221,8 +221,10 @@ type hostedRuns struct {
 	db              *gorm.DB
 	workspace, base string
 	org, ada, grace uuid.UUID
-	executor        *inProcessExecutor
-	substrate       *inProcessSubstrate
+	// server is the organization's dashboard, which base serves as the member a request names.
+	server    *Server
+	executor  *inProcessExecutor
+	substrate *inProcessSubstrate
 	// logs is the store the dispatcher keeps the organization's run logs in.
 	logs blob.Store
 	// dataDir is serve's data directory, which keeps the runs' transcripts.
@@ -243,6 +245,7 @@ func newHostedRuns(t *testing.T, agent captainai.Provider) hostedRuns {
 // serveHostedRuns serves a hosted dashboard whose agent runs execute on the substrate backend, as
 // its options spell it; configure, when set, adjusts the dispatcher before serving.
 func serveHostedRuns(t *testing.T, backend map[string]any, configure func(*sandbox.Dispatcher)) hostedRuns {
+	useHostedTenancy(t)
 	t.Helper()
 	db, _, org := openOrgDB(t)
 	t.Setenv("HOME", t.TempDir())
@@ -274,6 +277,7 @@ func serveHostedRuns(t *testing.T, backend map[string]any, configure func(*sandb
 		Dispatcher: dispatcher, Sources: sources, Transcripts: RunTranscripts{DB: db, DataDir: dataDir},
 		Substrate: backend,
 	})
+	h.server = srv
 	h.base = serveActingAs(t, srv, org)
 	t.Cleanup(func() { settleRuns(t, db) })
 	return h
@@ -813,7 +817,7 @@ func TestHostedStepsRunOnTheDefaultModelOfTheirLLMToken(t *testing.T) {
 	_, created = hostedCall(t, h.base, http.MethodPost, "/api/todos", h.grace, "org:member", map[string]any{"dir": h.workspace, "title": "Fix the docs"})
 	status, previewed = hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.grace, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "plan"})
 	require.Equal(t, http.StatusOK, status, previewed)
-	assert.Equal(t, "claude-opus-5-5", previewed["model"], "grace's steps run on her own Claude subscription, which the organization's default doesn't govern")
+	assert.Equal(t, "claude-opus-5-6", previewed["model"], "grace's steps run on her own Claude subscription, which the organization's default doesn't govern")
 
 	runsPlanStep(t, h, "Fix the tests", 30*time.Second)
 	h.substrate.mu.Lock()
@@ -858,7 +862,7 @@ func TestHostedRunPreviewsResolveAsTheRunWould(t *testing.T) {
 	status, previewed := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", preview)
 	require.Equal(t, http.StatusOK, status, previewed)
 	assert.Equal(t, "plan", previewed["step"])
-	assert.Equal(t, "claude-opus-5-5", previewed["model"], "the repository's plan runtime")
+	assert.Equal(t, "claude-opus-5-6", previewed["model"], "the repository's plan runtime")
 
 	status, refused := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.grace, "org:member", preview)
 	assert.Equal(t, http.StatusForbidden, status, "only those who can run it preview a run: %v", refused)

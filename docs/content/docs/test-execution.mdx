@@ -119,6 +119,85 @@ gavel test --diagnostics --test-timeout 5m ./pkg/integration
 
 `--diagnostics` (or `--ui`) records the run's process tree, CPU/RSS samples and stack dumps into its trace store, so a hang can be inspected after the run with `gavel ui serve`; `--process-facets` adds each process's open files, sockets, ports and environment. See [Traces, profiling and benchmarks](/docs/traces-profiling-benchmarks) before increasing a deadline.
 
+## Test matrixes and partitions
+
+A repository can repeat its suite in several environments and split it into parts that run at the same time. Both go under `test` in `.gavel.yaml`:
+
+```yaml
+test:
+  matrix:
+    axes:
+      DB: [postgres, sqlite]
+      GOEXPERIMENT: ["", jsonv2]
+    exclude:
+      - {DB: sqlite, GOEXPERIMENT: jsonv2}
+  partitions:
+    - name: api
+      paths: [./api]
+      shards: 2
+    - name: browser
+      paths: [./web]
+      framework: [playwright]
+      env: {HEADLESS: "1"}
+    - name: rest
+```
+
+- **`matrix.axes`:** each axis is an environment variable of the test processes, and the matrix is every combination of their values. `exclude` drops the combinations that have all the values an entry lists, and `include` adds combinations. Quote values that look like numbers, so YAML keeps `"1.20"` as written.
+- **`partitions`:** each takes the packages and files under its `paths`, relative to the `.gavel.yaml`. One partition can leave `paths` out to take everything the others don't name. `framework`, `tags` and `env` apply to that partition only.
+- **`shards`:** splits a partition, or with `test.shards` the whole suite, into that many shares of its packages and fixture files.
+
+Every combination, partition and shard together is a cell, named like `DB=postgres,partition=api,shard=1/2`. A configuration can make at most 100.
+
+| Where | What runs |
+| --- | --- |
+| `gavel test` | Every matrix combination and partition in one run, `test.parallel` at a time (by default a quarter of the CPUs). Shards share one machine here, so they aren't split. |
+| `gavel test --cell <name>` | One cell |
+| `gavel test --shard 2/3` | One share of the suite, without any configuration |
+| `gavel test --no-matrix` | The suite once, as if nothing were configured |
+| Hosted gavel | A sandbox job per cell, in parallel within the organization's budgets, at most 50 for one request |
+
+Naming paths, or using `--failed`, `--pr` or `--framework`, skips the partitions, since the selection already says what to run; the matrix still applies.
+
+`gavel test cells --format json` lists the cells, for a CI matrix that gives each its own job:
+
+```yaml
+jobs:
+  cells:
+    runs-on: ubuntu-latest
+    outputs:
+      cells: ${{ steps.cells.outputs.cells }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: cells
+        run: echo "cells=$(gavel test cells --format json | jq -c '[.[].name]')" >> "$GITHUB_OUTPUT"
+  test:
+    needs: cells
+    strategy:
+      matrix:
+        cell: ${{ fromJSON(needs.cells.outputs.cells) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gavel test --cell "$CELL"
+        env:
+          CELL: ${{ matrix.cell }}
+```
+
+## Test a git ref
+
+`--ref` runs on a branch, tag, commit or `pull/<number>/head` in place of the working tree. `gavel verify` tests and lints one, and defaults to `HEAD`, so it answers whether what you committed is good without the uncommitted changes.
+
+```bash
+gavel verify
+gavel verify --ref origin/main
+gavel test --ref v1.4.0 ./pkg/parser
+gavel lint --ref pull/12/head
+```
+
+The commit is checked out beside the repository, prepared, tested with its own `.gavel.yaml`, and removed. A ref the repository doesn't have is fetched from `origin` without adding a ref. `--ref` can't be combined with options about the working tree, such as `--changed`, `--failed` or `--fix`.
+
+This runs the commit's code on your machine. Use it for refs you trust; hosted gavel runs them in a sandbox.
+
 ## Configure native execution
 
 Keep defaults in `.gavel.yaml`. `runtime` applies to all children, `test.runtime` specializes tests, and `test.frameworks.<name>` specializes one engine:
@@ -177,6 +256,10 @@ The server prints its URL. A detached UI continues in a child process and stops 
 |------|-------------|
 | `[paths...]` | Package paths to test (e.g. `./pkg/...`). If empty, all packages are discovered. |
 | `--lint` | Run linters in parallel with tests |
+| `--ref` | Test a branch, tag, commit or `pull/<number>/head` in a temporary checkout |
+| `--cell` | Run one cell of `test.matrix`, `test.partitions` and `test.shards` |
+| `--shard` | Run one share of the suite, such as `2/3` |
+| `--no-matrix` | Ignore `test.matrix`, `test.partitions` and `test.shards` |
 | `--ui` | Launch browser with real-time test progress dashboard |
 | `--addr` | Interface to bind the UI server (default: `0.0.0.0`, all interfaces; set `localhost` to restrict to this machine) |
 | `--cache` | Skip packages whose content fingerprint matches the last passing run |

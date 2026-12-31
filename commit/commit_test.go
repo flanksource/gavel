@@ -202,9 +202,9 @@ var _ = Describe("Options model resolution", func() {
 			Expect(resolved.Request.Name).To(Equal(expected))
 		},
 		Entry("flag wins", Options{Flags: modelFlags("api:gpt-5"), Config: msgSpecCfg("api:sonnet"), AI: aiBaseSpec("api:haiku")}, "gpt-5"),
-		Entry("message spec used when no flag", Options{Config: msgSpecCfg("api:sonnet"), AI: aiBaseSpec("api:haiku")}, "claude-sonnet-5-5"),
+		Entry("message spec used when no flag", Options{Config: msgSpecCfg("api:sonnet"), AI: aiBaseSpec("api:haiku")}, "claude-sonnet-5-6"),
 		Entry("ai base used when no flag or op spec", Options{AI: aiBaseSpec("api:haiku")}, "claude-haiku-5-5"),
-		Entry("ai base beats the run's model", Options{AI: aiBaseSpec("api:sonnet"), DefaultModel: "api:haiku"}, "claude-sonnet-5-5"),
+		Entry("ai base beats the run's model", Options{AI: aiBaseSpec("api:sonnet"), DefaultModel: "api:haiku"}, "claude-sonnet-5-6"),
 		Entry("the run's model when nothing else names one", Options{DefaultModel: "api:haiku"}, "claude-haiku-5-5"),
 		Entry("empty when nothing configures a model", Options{}, ""),
 	)
@@ -213,7 +213,7 @@ var _ = Describe("Options model resolution", func() {
 		opts := Options{DefaultModel: "api:haiku", Saved: &captainconfig.Config{AI: captainconfig.AIDefaults{DefaultModel: "api:sonnet"}}}
 		resolved, err := opts.resolvePrompt(commitPromptOptions{Prompt: opts.Config.Message, Name: "commit.message", Default: "Review"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resolved.Request.Name).To(Equal("claude-sonnet-5-5"))
+		Expect(resolved.Request.Name).To(Equal("claude-sonnet-5-6"))
 	})
 
 	DescribeTable("group runtime cascades --group-model -> --model -> commit.grouping.model -> ai.model",
@@ -234,7 +234,7 @@ var _ = Describe("Options model resolution", func() {
 		Entry("--model beats commit.grouping.model",
 			Options{Flags: modelFlags("api:gpt-5"), Config: msgGroupSpecCfg("api:haiku", "api:sonnet")}, "gpt-5"),
 		Entry("commit.grouping.model used when no flag",
-			Options{Config: msgGroupSpecCfg("api:haiku", "api:sonnet")}, "claude-sonnet-5-5"),
+			Options{Config: msgGroupSpecCfg("api:haiku", "api:sonnet")}, "claude-sonnet-5-6"),
 		Entry("ai base used when no flag or grouping spec",
 			Options{Config: msgSpecCfg("api:haiku"), AI: aiBaseSpec("api:gpt-5")}, "gpt-5"),
 		Entry("ignores commit.message.model and resolves to nothing",

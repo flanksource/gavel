@@ -3,6 +3,7 @@ package fixtures
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/flanksource/clicky/task"
@@ -24,38 +25,55 @@ type fileSetups struct {
 	deferred map[string]deferredSetup
 }
 
-// declaredSetup is the `setup:` one file declared, with the markdown path to
+// declaredSetup is the `setup:` one file declared, and what its `env:` reads
+// from elsewhere, with the markdown path to
 // key it on and the directory to anchor its relative paths against.
 type declaredSetup struct {
 	spec      *SetupSpec
 	mdPath    string
 	sourceDir string
+	// connections is the file's `connections:`, which the setup may use.
+	connections *ConnectionSet
+	fileEnv     map[string]any
 }
 
 // declaredSetups lists, in tree order, the setup each file under nodes
-// declared. Frontmatter is file-level, so it is reachable only through the
+// declared, or needs for an `env:` read from elsewhere. Frontmatter is file-level, so it is reachable only through the
 // tests that carry it; the first test of a file wins because every test in a
 // file shares the same parsed frontmatter.
 //
 // A file whose tests were all filtered out contributes no node to walk and so
 // gets no setup prepared: `--filter` should not clone a repo it has no tests for.
-func declaredSetups(nodes []*FixtureNode) []declaredSetup {
+func declaredSetups(nodes []*FixtureNode) ([]declaredSetup, error) {
 	var declared []declaredSetup
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, root := range nodes {
 		root.Walk(func(node *FixtureNode) {
-			if node.Test == nil || node.Test.Setup == nil {
+			if node.Test == nil {
 				return
 			}
 			file := nodeFile(node)
-			if seen[file] {
-				return
+			at, found := seen[file]
+			if !found {
+				at, seen[file] = len(declared), len(declared)
+				declared = append(declared, declaredSetup{mdPath: file, sourceDir: node.Test.SourceDir, fileEnv: EnvReferences(node.Test.FrontMatter.Env)})
 			}
-			seen[file] = true
-			declared = append(declared, declaredSetup{spec: node.Test.Setup, mdPath: file, sourceDir: node.Test.SourceDir})
+			if own := node.Test; own.Setup != nil && declared[at].spec == nil {
+				declared[at].spec, declared[at].sourceDir, declared[at].connections = own.Setup, own.SourceDir, own.Connections
+			}
 		})
 	}
-	return declared
+	for i := range declared {
+		if len(declared[i].fileEnv) == 0 {
+			continue
+		}
+		spec, err := declared[i].spec.withEnv(declared[i].fileEnv)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", declared[i].mdPath, err)
+		}
+		declared[i].spec = spec
+	}
+	return slices.DeleteFunc(declared, func(d declaredSetup) bool { return d.spec == nil }), nil
 }
 
 // nodeFile is the markdown file a node came from, empty when it never touched
@@ -72,8 +90,16 @@ func nodeFile(node *FixtureNode) string {
 // the run into a worktree, and a build that ran in the original repo would
 // build tree A while the tests exercise tree B — and pass.
 func (s *fileSetups) prepare(ctx flanksourceContext.Context, nodes []*FixtureNode) error {
-	for _, declared := range declaredSetups(nodes) {
-		if setupReadsParams(declared.spec) {
+	setups, err := declaredSetups(nodes)
+	if err != nil {
+		return err
+	}
+	for _, declared := range setups {
+		waits, err := declared.waitsForParams()
+		if err != nil {
+			return fmt.Errorf("%s: setup: %w", declared.mdPath, err)
+		}
+		if waits {
 			if err := s.deferSetup(nodes, declared); err != nil {
 				return err
 			}
@@ -83,6 +109,10 @@ func (s *fileSetups) prepare(ctx flanksourceContext.Context, nodes []*FixtureNod
 		if err != nil {
 			return err
 		}
+		if err := declared.connect(ctx, prepared, setupVars(nil), s.host); err != nil {
+			return errors.Join(err, prepared.Cleanup())
+		}
+		prepared.fileEnv = declared.fileEnv
 		s.store(declared.mdPath, prepared)
 	}
 	return nil
@@ -93,20 +123,30 @@ func (s *fileSetups) prepare(ctx flanksourceContext.Context, nodes []*FixtureNod
 // the run (a checkout or cwd): those must be prepared before `build:`, which
 // runs before any step can answer the form.
 func (s *fileSetups) deferSetup(nodes []*FixtureNode, declared declaredSetup) error {
-	hasParams := false
+	hasParams, before := false, ""
 	for _, root := range nodes {
 		root.Walk(func(node *FixtureNode) {
 			hasParams = hasParams || (nodeFile(node) == declared.mdPath && node.Test != nil && node.Test.Step != nil && node.Test.Step.ID == ParamsStepID)
+			if nodeFile(node) == declared.mdPath && node.Test != nil && declared.spec.uses != nil {
+				if node.Test.Build != "" {
+					before = "build"
+				} else if node.Test.FrontMatter.Daemon != "" {
+					before = "daemon"
+				}
+			}
 		})
 	}
 	if !hasParams {
 		return fmt.Errorf("%s: setup: reads {{.params…}} or a $cel value but the fixture declares no params step", declared.mdPath)
 	}
+	if before != "" {
+		return fmt.Errorf("%s: setup: connections reads params, and %s: starts before the form is answered", declared.mdPath, before)
+	}
 	relocates, err := declared.spec.declares("checkout", "cwd")
 	if err != nil {
 		return fmt.Errorf("%s: setup: %w", declared.mdPath, err)
 	}
-	if relocates {
+	if relocates || declared.spec.raw == nil && (declared.spec.Checkout != nil || declared.spec.Cwd != "") {
 		return fmt.Errorf("%s: setup: a setup that reads {{.params…}} or a $cel value is prepared after the params form, so it cannot declare checkout or cwd", declared.mdPath)
 	}
 	s.mu.Lock()
@@ -114,7 +154,7 @@ func (s *fileSetups) deferSetup(nodes []*FixtureNode, declared declaredSetup) er
 	if s.deferred == nil {
 		s.deferred = map[string]deferredSetup{}
 	}
-	s.deferred[declared.mdPath] = deferredSetup{spec: declared.spec, sourceDir: declared.sourceDir}
+	s.deferred[declared.mdPath] = deferredSetup{declared}
 	return nil
 }
 
@@ -156,8 +196,9 @@ func (s *fileSetups) afterParams(ctx flanksourceContext.Context, test FixtureTes
 	if !ok {
 		return result
 	}
-	prepared, err := prepareParamsSetup(ctx, file, deferred, scope, s.host, test.Connections)
+	prepared, err := prepareParamsSetup(ctx, deferred, scope, s.host)
 	if err == nil {
+		prepared.fileEnv = deferred.fileEnv
 		s.store(file, prepared)
 		err = exportSetupEnv(scope, prepared)
 	}

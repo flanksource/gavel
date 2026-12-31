@@ -9,19 +9,22 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
+	"slices"
 
 	"github.com/flanksource/commons-db/connection"
 	"github.com/flanksource/commons-db/connection/crd"
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/shell"
+
+	"github.com/flanksource/gavel/connectionuse"
 )
 
 // credentialEnv are the variables a prepared connection points at its
 // credential files with (commons-db connection.SetupConnection): a remote
 // step gets a copy of each file, and the variable rewritten to it.
+// The setup's `connections:` list says which its own are (PreparedSetup.pathVars).
 var credentialEnv = []string{"KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_CONFIG"}
 
 // materializeConnections makes the step's runsOn: local connections ready on
@@ -32,16 +35,32 @@ var credentialEnv = []string{"KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "GOOGL
 // declared, without its runsOn, for the runner's gavel to resolve. The
 // returned cleanup removes the copied credentials once the worker exited.
 func (r *remoteStep) materializeConnections(ctx context.Context, request *workerRequest) (func(context.Context) error, error) {
+	test := request.Nodes[0].Test
+	if r.step.Spec.Connections != nil || test.Connections != nil || test.Setup != nil || r.syncPrivate != "" || r.hasCredentialFiles(request.ScopeSeed) {
+		r.step.ReportPhase("Preparing connections")
+	}
 	if err := r.rejectLocalAzure(); err != nil {
 		return nil, err
 	}
-	test := request.Nodes[0].Test
-	connections, err := r.inlineConnections(ctx, test.Connections)
+	set, err := r.step.Connections()
 	if err != nil {
 		return nil, err
 	}
+	connections, err := r.inlineConnections(ctx, set)
+	if err != nil {
+		return nil, errors.Join(err, r.step.finish(ctx))
+	}
 	test.Connections = connections
-	return r.copyCredentials(ctx, request.ScopeSeed)
+	return r.copyCredentials(ctx, request)
+}
+
+func (r *remoteStep) hasCredentialFiles(seed *ScopeSeed) bool {
+	for _, name := range r.credentialVars() {
+		if filepath.IsAbs(seed.Env[name]) {
+			return true
+		}
+	}
+	return false
 }
 
 // rejectLocalAzure fails a remote step under a setup whose Azure connection
@@ -78,7 +97,8 @@ func (r *remoteStep) remoteSetup() (*SetupSpec, error) {
 // inlineConnections is set as the runner receives it: its runsOn: local
 // entries, named and list alike, resolved and hydrated here, each an inline
 // connection the runner decodes as is, and its runsOn: remote ones as
-// declared, without their runsOn: on the runner they are its own to resolve.
+// declared, without their runsOn: on the runner they are its own to resolve,
+// and to make any temporary credential of.
 func (r *remoteStep) inlineConnections(ctx context.Context, set *ConnectionSet) (*ConnectionSet, error) {
 	if set == nil {
 		return nil, nil
@@ -90,6 +110,12 @@ func (r *remoteStep) inlineConnections(ctx context.Context, set *ConnectionSet) 
 	}
 	for _, name := range set.NamedKeys() {
 		if set.RemoteResolved(name) {
+			if access, declared := set.Access[name]; declared {
+				if out.Access == nil {
+					out.Access = map[string]connectionuse.Access{}
+				}
+				out.Access[name] = access
+			}
 			continue
 		}
 		inline, err := resolve(name)
@@ -114,7 +140,7 @@ func (r *remoteStep) inlineConnections(ctx context.Context, set *ConnectionSet) 
 func inlineDefault(entry ConnectionDefault, resolve func(string) (map[string]any, error)) (ConnectionDefault, error) {
 	ref, isRef := entry.Connection.(string)
 	if entry.RemoteResolved() || !isRef {
-		return ConnectionDefault{Connection: entry.Connection}, nil
+		return ConnectionDefault{Connection: entry.Connection, Access: entry.Access}, nil
 	}
 	inline, err := resolve(ref)
 	if err != nil {
@@ -143,7 +169,7 @@ func (r *remoteStep) connectionCatalog(ctx context.Context, set *ConnectionSet) 
 	if StepConnectionCatalog == nil {
 		return dbcontext.Context{}, fmt.Errorf("connections: no step connection catalog is registered to resolve them on the host (import fixtures/kinds/dbconn)")
 	}
-	catalog, err := StepConnectionCatalog(ctx, r.step.WorkDir, r.step.Opts.Connections, set)
+	catalog, err := StepConnectionCatalog(ctx, CatalogRequest{WorkDir: r.step.WorkDir, Host: r.step.Opts.Connections, Set: set, Lease: r.step.Lease()})
 	if err != nil {
 		return dbcontext.Context{}, fmt.Errorf("connections: open the host's connection catalog: %w", err)
 	}
@@ -189,8 +215,8 @@ func inlineConnection(catalog dbcontext.Context, ref string) (map[string]any, er
 // variable of seed points at on the host to the runner, under
 // <SourceDir>/.gavel/creds/<run>/<variable>/, and points the variable there.
 // A path the host does not hold is left as is: it may be the runner's own.
-func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func(context.Context) error, error) {
-	noop := func(context.Context) error { return nil }
+func (r *remoteStep) copyCredentials(ctx context.Context, request *workerRequest) (func(context.Context) error, error) {
+	seed := request.ScopeSeed
 	run, err := credentialsRunID()
 	if err != nil {
 		return nil, err
@@ -199,22 +225,24 @@ func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func
 	if hosted, ok := r.runner.(interface{ PrivateDir() string }); ok {
 		dir = path.Join(hosted.PrivateDir(), run)
 	}
+	release := func(context.Context) error { return nil }
+	giveBack := func(ctx context.Context) error { return errors.Join(release(ctx), r.step.finish(ctx)) }
 	cleanup := func(ctx context.Context) error {
+		var removed error
 		if err := r.runner.RemoveAll(ctx, dir); err != nil {
-			return fmt.Errorf("remove credentials %s from runner %s: %w", dir, r.runner.Name(), err)
+			removed = fmt.Errorf("remove credentials %s from runner %s: %w", dir, r.runner.Name(), err)
 		}
-		return nil
+		return errors.Join(removed, giveBack(ctx))
 	}
 	copied := false
-	for _, name := range credentialEnv {
+	credentials := r.credentialVars()
+	slices.Sort(credentials)
+	for _, name := range slices.Compact(credentials) {
 		local := seed.Env[name]
-		if local == "" || !filepath.IsAbs(local) {
-			continue
-		}
-		if _, err := os.Stat(local); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
+		if here, err := isHostPath(local); err != nil {
 			return nil, errors.Join(cleanup(ctx), fmt.Errorf("%s (%s): %w", name, local, err))
+		} else if !here {
+			continue
 		}
 		remote := path.Join(dir, name, filepath.Base(local))
 		if err := r.copyPath(ctx, local, remote, false); err != nil {
@@ -232,9 +260,13 @@ func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func
 		}
 		seed.Env["GAVEL_SYNC_PRIVATE"], copied = private, true
 	}
-	if !copied {
-		return noop, nil
+	if release, err = r.sendConnections(ctx, request, dir); err != nil {
+		return nil, errors.Join(cleanup(context.WithoutCancel(ctx)), err)
 	}
+	if !copied && !r.copiedCredentials {
+		return giveBack, nil
+	}
+	r.copiedCredentials = true
 	return cleanup, nil
 }
 

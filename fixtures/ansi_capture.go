@@ -132,9 +132,8 @@ func CaptureANSI(opts CaptureOptions) (*Capture, error) {
 	if err := ValidatePTYInput(opts.Input); err != nil {
 		return nil, fmt.Errorf("ansi capture: %w", err)
 	}
-	interval := opts.SnapshotInterval
-	if interval <= 0 {
-		interval = 100 * time.Millisecond
+	if opts.SnapshotInterval <= 0 {
+		opts.SnapshotInterval = 100 * time.Millisecond
 	}
 
 	ctx := opts.Context
@@ -175,27 +174,45 @@ func CaptureANSI(opts CaptureOptions) (*Capture, error) {
 	// close its terminal then sleep; read returns while the process is still
 	// running, and the fixture timeout must still be able to kill it.
 	waitDone := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = cmd.Process.Signal(os.Interrupt)
-			// Closing the PTY releases the read loop so its sole cmd.Wait call can
-			// observe graceful exit or the force-kill below.
-			_ = ptmx.Close()
-		case <-waitDone:
-			return
+	go watchCapture(ctx, cmd, ptmx, waitDone)
+	opts.Context = ctx
+	return collectANSI(opts, ptmx, func() (int, error) {
+		exitCode := 0
+		werr := cmd.Wait()
+		close(waitDone)
+		if werr != nil {
+			ee, ok := werr.(*osExec.ExitError)
+			if !ok {
+				return 0, fmt.Errorf("ansi capture: wait for %q: %w", opts.Command[0], werr)
+			}
+			exitCode = ee.ExitCode()
 		}
+		return exitCode, nil
+	}, errTimeout)
+}
 
-		timer := time.NewTimer(captureCancelGrace)
-		defer timer.Stop()
-		select {
-		case <-waitDone:
-		case <-timer.C:
-			_ = cmd.Process.Kill()
-			<-waitDone
-		}
-	}()
+func watchCapture(ctx context.Context, cmd *osExec.Cmd, ptmx *os.File, waitDone <-chan struct{}) {
+	select {
+	case <-ctx.Done():
+		_ = cmd.Process.Signal(os.Interrupt)
+		// Closing the PTY releases the read loop so its sole cmd.Wait call can
+		// observe graceful exit or the force-kill below.
+		_ = ptmx.Close()
+	case <-waitDone:
+		return
+	}
 
+	timer := time.NewTimer(captureCancelGrace)
+	defer timer.Stop()
+	select {
+	case <-waitDone:
+	case <-timer.C:
+		_ = cmd.Process.Kill()
+		<-waitDone
+	}
+}
+
+func collectANSI(opts CaptureOptions, ptmx *os.File, wait func() (int, error), errTimeout error) (*Capture, error) {
 	var (
 		mu        sync.Mutex
 		viewport  = newANSIScreen(opts.Width, opts.Height)
@@ -212,7 +229,7 @@ func CaptureANSI(opts CaptureOptions) (*Capture, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ticker := time.NewTicker(interval)
+			ticker := time.NewTicker(opts.SnapshotInterval)
 			defer ticker.Stop()
 			for {
 				select {
@@ -235,6 +252,62 @@ func CaptureANSI(opts CaptureOptions) (*Capture, error) {
 		maxBytes = defaultCastBytes
 	}
 	var truncated bool
+	outputErr, inputDone, queryErr := readCapture(opts, ptmx, func(data []byte) {
+		mu.Lock()
+		// raw is never capped: it is the fixture's stdout, and silently
+		// dropping bytes an assertion is written against would be worse than
+		// a large artifact. The caps below bound only the timed event stream,
+		// and screen tracking sees every byte either way.
+		raw.Write(data)
+		if opts.Snapshots {
+			viewport.Write(data)
+			unwrapped.Write(data)
+		}
+		if int64(raw.Len()) > maxBytes || len(events) >= maxCastEvents {
+			truncated = true
+		} else {
+			events = append(events, Event{Time: time.Since(start).Seconds(), Data: string(data)})
+		}
+		mu.Unlock()
+	})
+	close(done)
+	wg.Wait()
+	exitCode, err := wait()
+	if err != nil {
+		return nil, err
+	}
+	if outputErr != nil {
+		return nil, fmt.Errorf("ansi capture: output: %w", outputErr)
+	}
+	if err := errors.Join(<-inputDone, queryErr); err != nil {
+		return nil, fmt.Errorf("ansi capture: %w", err)
+	}
+
+	elapsedMs := time.Since(start).Milliseconds()
+	capture := &Capture{
+		Version:    2,
+		Width:      opts.Width,
+		Height:     opts.Height,
+		Command:    opts.Command,
+		ExitCode:   exitCode,
+		DurationMs: elapsedMs,
+		Events:     events,
+		Truncated:  truncated,
+		raw:        raw.String(),
+	}
+	if cause := context.Cause(opts.Context); errors.Is(cause, errTimeout) {
+		capture.timeout = cause
+	}
+	if opts.Snapshots {
+		final := viewport.String()
+		capture.Snapshots = append(snaps, Snapshot{TMs: elapsedMs, Screen: final})
+		capture.maxLineWidth = unwrapped.MaxLineWidth()
+		capture.Final = FinalState{Screen: final, Duplicates: duplicateSettledLines(final)}
+	}
+	return capture, nil
+}
+
+func readCapture(opts CaptureOptions, ptmx *os.File, record func([]byte)) (error, <-chan error, error) {
 	// outputErr is the first write Output refused; the read loop goes on, so
 	// the command is never stalled, and the capture then fails.
 	var outputErr error
@@ -259,22 +332,7 @@ func CaptureANSI(opts CaptureOptions) (*Capture, error) {
 			if script != nil && queryErr == nil {
 				queryErr = script.feed(buf[:n])
 			}
-			mu.Lock()
-			// raw is never capped: it is the fixture's stdout, and silently
-			// dropping bytes an assertion is written against would be worse than
-			// a large artifact. The caps below bound only the timed event stream,
-			// and screen tracking sees every byte either way.
-			raw.Write(buf[:n])
-			if opts.Snapshots {
-				viewport.Write(buf[:n])
-				unwrapped.Write(buf[:n])
-			}
-			if int64(raw.Len()) > maxBytes || len(events) >= maxCastEvents {
-				truncated = true
-			} else {
-				events = append(events, Event{Time: time.Since(start).Seconds(), Data: string(buf[:n])})
-			}
-			mu.Unlock()
+			record(buf[:n])
 		}
 		if rerr != nil {
 			// EOF/EIO on the master once the child exits is expected.
@@ -284,48 +342,7 @@ func CaptureANSI(opts CaptureOptions) (*Capture, error) {
 	if script != nil {
 		script.close()
 	}
-	close(done)
-	wg.Wait()
-
-	exitCode := 0
-	werr := cmd.Wait()
-	close(waitDone)
-	if werr != nil {
-		ee, ok := werr.(*osExec.ExitError)
-		if !ok {
-			return nil, fmt.Errorf("ansi capture: wait for %q: %w", opts.Command[0], werr)
-		}
-		exitCode = ee.ExitCode()
-	}
-	if outputErr != nil {
-		return nil, fmt.Errorf("ansi capture: output: %w", outputErr)
-	}
-	if err := errors.Join(<-inputDone, queryErr); err != nil {
-		return nil, fmt.Errorf("ansi capture: %w", err)
-	}
-
-	elapsedMs := time.Since(start).Milliseconds()
-	capture := &Capture{
-		Version:    2,
-		Width:      opts.Width,
-		Height:     opts.Height,
-		Command:    opts.Command,
-		ExitCode:   exitCode,
-		DurationMs: elapsedMs,
-		Events:     events,
-		Truncated:  truncated,
-		raw:        raw.String(),
-	}
-	if cause := context.Cause(ctx); errors.Is(cause, errTimeout) {
-		capture.timeout = cause
-	}
-	if opts.Snapshots {
-		final := viewport.String()
-		capture.Snapshots = append(snaps, Snapshot{TMs: elapsedMs, Screen: final})
-		capture.maxLineWidth = unwrapped.MaxLineWidth()
-		capture.Final = FinalState{Screen: final, Duplicates: duplicateSettledLines(final)}
-	}
-	return capture, nil
+	return outputErr, inputDone, queryErr
 }
 
 func ensureEnv(env []string, key, val string) []string {

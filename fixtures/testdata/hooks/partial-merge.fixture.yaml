@@ -1,0 +1,18 @@
+# A local partial's hook, narrowed by name to one step.
+#   gavel fixtures fixtures/testdata/hooks/partial-merge.fixture.yaml
+kind: Fixture
+name: partial merge
+include: [./github.partial.yaml]
+hooks:
+  - name: file-commands
+    on: {steps: [selected]}
+steps:
+  - id: selected
+    kind: exec
+    script: echo "answer=42" >> "$GITHUB_OUTPUT"
+    cel: outputs.outputs.answer == '42'
+
+  - id: unselected
+    kind: exec
+    script: 'echo "GITHUB_OUTPUT=[${GITHUB_OUTPUT:-unset}]"'
+    cel: '!stdout.contains("filecmd-") && !has(outputs.outputs)'

@@ -37,7 +37,7 @@ function serve(snap: Snapshot, routes: Routes = {}) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
-    if (url === '/api/tests') return new Response(JSON.stringify(snap));
+    if (url === '/api/tests?details=deferred') return new Response(JSON.stringify(snap));
     const route = routes[`${init?.method ?? 'GET'} ${url}`];
     if (route) return route(init);
     throw new Error(`unexpected ${init?.method ?? 'GET'} ${url}`);
@@ -93,6 +93,24 @@ describe('App', () => {
     expect(await screen.findByText('Ok')).toBeTruthy();
   });
 
+  it('reads a deferred step detail only once its step is selected', async () => {
+    const step: Test = {
+      name: 'lint', framework: 'fixture', passed: true,
+      detail: { step: { id: 'lint', kind: 'query' } }, detail_deferred: { id: 'abc', bytes: 90_000 },
+    };
+    const detail = { step: { id: 'lint', kind: 'query' }, outputs: { marker: 'from-the-whole-detail' } };
+    const calls = serve(snapshot({ tests: [{ name: 'purge', framework: 'fixture', children: [step, { ...step, name: 'stage', detail_deferred: { id: 'def', bytes: 90_000 } }] }] }), {
+      'GET /api/tests/detail/abc': () => new Response(JSON.stringify(detail)),
+    });
+    open('/');
+
+    fireEvent.click(await screen.findByText('lint'));
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Outputs' }));
+    expect(await screen.findByText(/from-the-whole-detail/)).toBeTruthy();
+    expect(calls.map(call => call.url).filter(url => url.includes('/detail/'))).toEqual(['/api/tests/detail/abc']);
+  });
+
   it('adds a Lint tab for a run that linted, and switches to it with the URL', async () => {
     serve(snapshot({
       status: { running: false, lint_run: true },
@@ -127,6 +145,23 @@ describe('App', () => {
     expect(JSON.parse(rerun.init!.body as string)).toEqual({
       package_paths: ['./pkg'], work_dir: '/repo', test_name: 'TestParse', suite: [], framework: 'go test',
     });
+  });
+
+  it('reruns a test below a test cell in that cell', async () => {
+    const calls = serve(snapshot({ tests: [
+      { name: 'DB=a', cell: 'DB=a', children: [{ name: 'pkg/', framework: 'go test', children: [passing, { ...passing, name: 'TestToo' }] }] },
+      { name: 'DB=b', cell: 'DB=b', children: [
+        { name: 'pkg/', framework: 'go test', children: [failing, passing] },
+        { name: 'other/', framework: 'go test', children: [passing, { ...passing, name: 'TestToo' }] },
+      ] },
+    ] }), { 'POST /api/rerun': () => new Response(null, { status: 202 }) });
+    open('/tests/db-b/pkg/testparse');
+
+    fireEvent.click(within(await detailHeader()).getByRole('button', { name: /Rerun/ }));
+
+    await waitFor(() => expect(calls.some(call => call.url === '/api/rerun')).toBe(true));
+    const rerun = calls.find(call => call.url === '/api/rerun')!;
+    expect(JSON.parse(rerun.init!.body as string)).toMatchObject({ package_paths: ['./pkg'], test_name: 'TestParse', cell: 'DB=b' });
   });
 
   describe('retry from here', () => {
@@ -185,6 +220,19 @@ describe('App', () => {
 
       await waitFor(() => expect(screen.getByText(message)).toBeTruthy());
       expect(written).toEqual(copied);
+    });
+
+    it('names the test cell when it asks for a command', async () => {
+      const cells = (children: Test[]) => snapshot({ tests: ['DB=a', 'DB=b'].map(cell => ({ name: cell, cell, children: [{ name: 'purge.fixture.yaml', framework: 'fixture', file: fixtureFile, children }] })) });
+      const query = new URLSearchParams({ fixture: fixtureFile, from_step: 'stage', cell: 'DB=b' });
+      serve(cells([fixtureStep('seed'), fixtureStep('stage')]), { [`GET /api/rerun/command?${query}`]: () => new Response('no command reruns a fixture in its test cell\n', { status: 501 }) });
+      open('/');
+      fireEvent.click((await screen.findAllByText('stage'))[1]!);
+
+      fireEvent.click(within(await detailHeader()).getByRole('button', { name: /More ways to rerun/ }));
+      fireEvent.click(await screen.findByText('Copy rerun command'));
+
+      await waitFor(() => expect(screen.getByText(/Cannot copy the rerun command: no command reruns a fixture in its test cell/)).toBeTruthy());
     });
 
     it.each([

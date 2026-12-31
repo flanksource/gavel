@@ -91,7 +91,7 @@ func (emit detailEmitter) emitGavel(results []*GavelResultsSummary) {
 
 func (s *Server) prDetailReader(ctx context.Context, repo string, number int) (func(prDetailFetch) prDetail, error) {
 	if listed, ok := s.connectionPR(repo, number); ok {
-		if tenant.FromContext(ctx).OrgID != s.orgID() {
+		if tenant.Current(ctx).OrgID != s.orgID() {
 			return nil, collection.ErrNotFound
 		}
 		if err := tenant.CheckMembership(ctx); err != nil {
@@ -330,13 +330,14 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 	}
 	ctx, repo := opts.Context, opts.Repo
 
-	pr, err := github.FetchPR(opts, number)
+	pr, err := github.FetchPRWithRequirements(opts, number)
 	if err != nil {
 		if ctx.Err() == nil {
 			logger.Warnf("failed to fetch PR %s#%d: %v", repo, number, err)
 		}
 		return prDetail{Error: err.Error(), sourceError: err}
 	}
+	loadMergeRules(opts, pr)
 	detail := prDetail{PR: pr, Comments: prwatch.MergeAndFilter(pr.Comments, pr.ReviewThreads)}
 	emit("pr", prFrame(pr, detail.Comments))
 
@@ -370,15 +371,29 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 	emit.emitRuns(detail.Runs, detail.RunsError)
 
 	<-gavelDone
-	detail.GavelResults = append(detail.GavelResults, fetchGavelArtifacts(opts, unlinkedGavelArtifacts(artifacts, uploaded, runs))...)
+	chosen := prwatch.SelectArtifacts(pr.HeadRefOID, runs, artifacts, uploaded)
+	detail.GavelResults = append(detail.GavelResults, fetchGavelArtifacts(opts, unlinkedGavelArtifacts(artifacts, chosen, runs))...)
 	for _, summary := range detail.GavelResults {
-		summary.Outdated = !slices.Contains(runIDs, summary.RunID)
+		summary.Outdated = !slices.Contains(runIDs, summary.RunID) || !slices.ContainsFunc(chosen, func(a github.GavelArtifact) bool { return a.ArtifactID == summary.ArtifactID })
 		if !summary.Outdated && summary.Error != "" {
 			detail.artifactsIncomplete = true
 		}
 	}
 	emit.emitGavel(detail.GavelResults)
 	return detail
+}
+
+func loadMergeRules(opts github.Options, pr *model.PRInfo) {
+	pr.MergeRules, pr.MergeRulesError = nil, ""
+	if pr.State != "OPEN" {
+		return
+	}
+	rules, err := github.FetchBranchRules(opts, pr.BaseRefName)
+	if err != nil {
+		pr.MergeRulesError = err.Error()
+		return
+	}
+	pr.MergeRules = rules
 }
 
 // headRunIDs lists the workflow runs behind the checks of the PR's head commit.

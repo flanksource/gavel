@@ -177,6 +177,13 @@ func (t *markdownFixtureTree) fence(node *ast.FencedCodeBlock) error {
 		t.inCommandBlock = false
 		return t.addPullRequest(content, node)
 	}
+	if IsFixtureFence(info) {
+		if err := t.finishCommand(); err != nil {
+			return err
+		}
+		t.inCommandBlock = false
+		return t.addFixtureDocument(content, node)
+	}
 	if kind := runnerStepKind(info); kind != "" {
 		t.addRunnerStep(kind, content, node)
 		return nil

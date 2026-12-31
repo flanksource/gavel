@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/flanksource/gavel/projects"
 
@@ -71,7 +72,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sources := loadSessionProjectSources(r.Context(), tracker, projects)
+	sources := s.loadSessionProjectSources(r.Context(), tracker, projects)
 	captain := sessionCaptain(sources)
 	if captain == nil {
 		respondError(w, http.StatusServiceUnavailable, "captain session store unavailable: no configured project has a native todo provider")
@@ -82,7 +83,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	runs, err := sessionRuns(r.Context(), captain, overviews, sources, limit)
+	runs, err := sessionRuns(r.Context(), overviews, sources, limit)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -100,7 +101,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows := buildSessionRows(overviews, sessionProjects, runs, prs, strings.TrimSpace(r.URL.Query().Get("project")), limit)
-	subagents, err := sessionSubagentCandidates(r.Context(), captain, rows)
+	subagents, err := s.sessionSubagentCandidates(r.Context(), captain, rows)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -112,22 +113,26 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 // sessionSubagentCandidates reads every session active since the earliest
 // listed session started: a subagent runs inside its parent's lifetime, so
 // this window holds every subagent of a listed session.
-func sessionSubagentCandidates(ctx context.Context, captain *captaindb.DB, rows []sessionRow) ([]captaindb.SessionListSummary, error) {
+func (s *Server) sessionSubagentCandidates(ctx context.Context, captain *captaindb.DB, rows []sessionRow) ([]captaindb.SessionListSummary, error) {
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	from := rows[0].LastActivityAt
-	for _, row := range rows {
-		start := row.LastActivityAt
-		if row.StartedAt != nil {
-			start = *row.StartedAt
-		}
-		if start.Before(from) {
-			from = start
-		}
-	}
+	from := earliestStart(rows)
 	var candidates []captaindb.SessionListSummary
 	filter := captaindb.SessionListFilter{ExcludeInactiveEmpty: true, ActivityFrom: &from, Limit: sessionSummaryScan}
+	recent, before, err := s.cachedSessions(ctx, func(row captaindb.SessionCacheRow) bool {
+		return row.ParentRelation == captaindb.SessionParentRelationAgent && !row.Activity.Before(from)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if before != nil {
+		if !from.Before(*before) {
+			return recent, nil
+		}
+		candidates = recent
+		filter.ActivityBefore = before
+	}
 	for {
 		page, err := captain.ListSessionSummaries(ctx, filter)
 		if err != nil {
@@ -139,6 +144,21 @@ func sessionSubagentCandidates(ctx context.Context, captain *captaindb.DB, rows 
 		}
 		filter.Cursor = page.NextCursor
 	}
+}
+
+// earliestStart is when the first of rows, which has at least one, started.
+func earliestStart(rows []sessionRow) time.Time {
+	from := rows[0].LastActivityAt
+	for _, row := range rows {
+		start := row.LastActivityAt
+		if row.StartedAt != nil {
+			start = *row.StartedAt
+		}
+		if start.Before(from) {
+			from = start
+		}
+	}
+	return from
 }
 
 func sessionLimit(raw string) (int, error) {
@@ -155,7 +175,7 @@ func sessionLimit(raw string) (int, error) {
 // loadSessionProjectSources reads every project's stored git state in one
 // batch and each project's native todo provider concurrently. A project's
 // failure is recorded on its own entry and never fails the batch.
-func loadSessionProjectSources(ctx context.Context, tracker *gitstate.Tracker, projects []projects.Project) []sessionProjectSources {
+func (s *Server) loadSessionProjectSources(ctx context.Context, tracker *gitstate.Tracker, projects []projects.Project) []sessionProjectSources {
 	dirs := make([]string, len(projects))
 	for i, project := range projects {
 		dirs[i] = project.ResolvedDir()
@@ -174,7 +194,7 @@ func loadSessionProjectSources(ctx context.Context, tracker *gitstate.Tracker, p
 				state := states[dirs[i]]
 				source.project.Git = &state
 			}
-			if links, err := sessionLinksFor(ctx, project.ResolvedDir()); err != nil {
+			if links, err := s.sessionLinksFor(ctx, project.ResolvedDir()); err != nil {
 				errs = append(errs, fmt.Errorf("todo links: %w", err))
 			} else {
 				source.links = links
@@ -188,7 +208,13 @@ func loadSessionProjectSources(ctx context.Context, tracker *gitstate.Tracker, p
 	return sources
 }
 
-func sessionLinksFor(ctx context.Context, dir string) (sessionLinkSource, error) {
+// sessionLinksFor reads through the workspace the running dashboard already
+// resolved; opening a provider would check the schema and register the workspace
+// again on every request.
+func (s *Server) sessionLinksFor(ctx context.Context, dir string) (sessionLinkSource, error) {
+	if s.workspaceData != nil {
+		return s.workspaceReadProvider(ctx, dir)
+	}
 	provider, err := openTodoProvider(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -217,12 +243,8 @@ func sessionCaptain(sources []sessionProjectSources) *captaindb.DB {
 // sessions a person drives directly cost no lookup; and only those that can
 // reach the page — live or waiting on input, or among the `limit` most recent
 // top-level sessions — are looked up at all.
-func sessionRuns(ctx context.Context, captain *captaindb.DB, overviews []captaindb.SessionListSummary, sources []sessionProjectSources, limit int) (map[uuid.UUID]sessionRun, error) {
-	issueByRun, err := sessionRunIssues(ctx, sources)
-	if err != nil {
-		return nil, err
-	}
-	runs := map[uuid.UUID]sessionRun{}
+func sessionRuns(ctx context.Context, overviews []captaindb.SessionListSummary, sources []sessionProjectSources, limit int) (map[uuid.UUID]sessionRun, error) {
+	var selection native.SessionRunSelection
 	recent := 0
 	for _, overview := range overviews {
 		if !isTopLevelAgentSession(overview) {
@@ -233,66 +255,31 @@ func sessionRuns(ctx context.Context, captain *captaindb.DB, overviews []captain
 		if overview.ParentRelation != captaindb.SessionParentRelationTranscript || (recent > limit && !urgent) {
 			continue
 		}
-		id := overview.ID
-		promptRuns, err := captain.ListPromptRuns(ctx, captaindb.PromptRunFilter{ExecutionSessionID: &id})
-		if err != nil {
-			return nil, fmt.Errorf("prompt runs of session %s: %w", id, err)
-		}
-		run, ok := newestPromptRun(promptRuns)
-		if !ok {
-			continue
-		}
-		entry := sessionRun{}
-		if run.Workspace != nil {
-			entry.Worktree = run.Workspace.Worktree
-		}
-		if link, linked := issueByRun[run.ID]; linked {
-			issue, err := link.source.Repository().GetIssue(ctx, link.issueID)
-			if err != nil {
-				return nil, fmt.Errorf("todo %s of session %s: %w", link.issueID, id, err)
-			}
-			entry.Project = link.project
-			entry.Todo = &sessionTodo{ID: issue.ID.String(), Title: issue.Title, Status: string(issue.Status)}
-		}
-		runs[id] = entry
+		selection.SessionIDs = append(selection.SessionIDs, overview.ID)
 	}
-	return runs, nil
-}
-
-type sessionRunIssue struct {
-	issueID uuid.UUID
-	project string
-	source  sessionLinkSource
-}
-
-func sessionRunIssues(ctx context.Context, sources []sessionProjectSources) (map[uuid.UUID]sessionRunIssue, error) {
-	issues := map[uuid.UUID]sessionRunIssue{}
+	projects := map[uuid.UUID]string{}
+	var repository *native.Repository
 	for _, source := range sources {
 		if source.links == nil {
 			continue
 		}
-		links, err := source.links.Repository().ListPromptRunLinks(ctx, source.links.Workspace().ID)
-		if err != nil {
-			return nil, fmt.Errorf("prompt run links of project %s: %w", source.project.Project.Name, err)
-		}
-		for issueID, issueLinks := range links {
-			for _, link := range issueLinks {
-				issues[link.PromptRunID] = sessionRunIssue{issueID: issueID, project: source.project.Project.Name, source: source.links}
-			}
-		}
+		repository = source.links.Repository()
+		id := source.links.Workspace().ID
+		selection.WorkspaceIDs = append(selection.WorkspaceIDs, id)
+		projects[id] = source.project.Project.Name
 	}
-	return issues, nil
-}
-
-func newestPromptRun(runs []captaindb.PromptRun) (captaindb.PromptRun, bool) {
-	if len(runs) == 0 {
-		return captaindb.PromptRun{}, false
+	records, err := repository.ListSessionRuns(ctx, selection)
+	if err != nil {
+		return nil, err
 	}
-	newest := runs[0]
-	for _, run := range runs[1:] {
-		if run.CreatedAt.After(newest.CreatedAt) {
-			newest = run
+	runs := make(map[uuid.UUID]sessionRun, len(records))
+	for _, record := range records {
+		entry := sessionRun{Worktree: record.Worktree}
+		if record.IssueID != uuid.Nil {
+			entry.Project = projects[record.WorkspaceID]
+			entry.Todo = &sessionTodo{ID: record.IssueID.String(), Title: record.Title, Status: string(record.Status)}
 		}
+		runs[record.SessionID] = entry
 	}
-	return newest, true
+	return runs, nil
 }

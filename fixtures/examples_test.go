@@ -37,7 +37,7 @@ func TestExampleFixturesParse(t *testing.T) {
 	seen := map[string]bool{}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
-			tree, err := fixtures.ParseMarkdownFixturesWithTree(f)
+			tree, err := fixtures.ParseMarkdownFixturesWithTree(f, fixtures.ParseOptions{})
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}

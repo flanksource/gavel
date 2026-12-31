@@ -15,6 +15,7 @@ import (
 
 	"github.com/flanksource/clicky/prompt"
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons/logger"
 
 	"github.com/flanksource/gavel/fixtures"
 )
@@ -48,6 +49,7 @@ const configSchema = `{
 }`
 
 func (formKind) Name() string            { return fixtures.FormKind }
+func (formKind) Icon() string            { return "form" }
 func (formKind) Schema() json.RawMessage { return json.RawMessage(configSchema) }
 
 func (formKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {
@@ -142,6 +144,13 @@ func newForm(step *fixtures.StepContext, cfg config, low *lowering) (*form, erro
 	if err != nil {
 		return nil, fmt.Errorf("form %q: %w", id, err)
 	}
+	if err := low.expandNames(shape, given); err != nil {
+		return nil, fmt.Errorf("form %q: %w", id, err)
+	}
+	// What an earlier run answered may be gone: the form then asks again.
+	if err := low.expandNames(shape, values); err != nil {
+		logger.Debugf("form %q: %v", id, err)
+	}
 	return &form{step: step, cfg: cfg, id: id, schema: schema, shape: shape, given: given, values: values, low: low}, nil
 }
 
@@ -189,6 +198,10 @@ func (f *form) ask(ctx context.Context) (prompt.Answer, error) {
 		// show the pending form inline on that step.
 		Labels: map[string]string{"fixture": f.step.Test.SourceDir, "step": f.id, "node": f.step.Test.Name},
 	}
+	// file finds what earlier runs answered this form with.
+	if file := f.step.Opts.FixtureFile; file != "" {
+		p.Labels["file"] = file
+	}
 	if key := fixtures.ExecutionNodeKey(ctx); key != "" {
 		p.Labels["task_id"] = key
 	}
@@ -213,6 +226,9 @@ func (f *form) ask(ctx context.Context) (prompt.Answer, error) {
 		return prompt.Answer{}, fmt.Errorf("form %q: answer does not match its schema: missing required %s", f.id, strings.Join(missing, ", "))
 	}
 	answer.Values = f.shape.prune(f.shape.integers(maps.Clone(answer.Values)))
+	if err := f.low.expandNames(f.shape, answer.Values); err != nil {
+		return prompt.Answer{}, fmt.Errorf("form %q: %w", f.id, err)
+	}
 	return answer, nil
 }
 
@@ -228,6 +244,9 @@ func (f *form) outcome(start time.Time, answer prompt.Answer) fixtures.StepOutco
 		at = time.Now()
 	}
 	outputs := maps.Clone(values)
+	if f.id == fixtures.ParamsStepID && !answer.Cancelled {
+		f.connectionParams(outputs)
+	}
 	outputs["approved"] = !answer.Cancelled
 	outputs["values"] = values
 	outputs["answeredBy"] = answer.By

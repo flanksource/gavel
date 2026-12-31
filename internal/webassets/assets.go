@@ -4,16 +4,17 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/deps"
+	"github.com/flanksource/gavel/internal/vitedev"
 )
 
 //go:embed assets-release.json
@@ -53,13 +54,31 @@ func load() (Bundle, error) {
 		if opts.Tag != "" {
 			return Bundle{}, fmt.Errorf("choose GAVEL_WEB_ASSET_PIN or GAVEL_WEB_ASSET_TAG")
 		}
-		release, err = readPin(os.Getenv("GAVEL_WEB_ASSET_PIN"))
+		pin := os.Getenv("GAVEL_WEB_ASSET_PIN")
+		if info, statErr := os.Stat(pin); statErr == nil && info.IsDir() {
+			return pinnedBundleDir(pin, release)
+		}
+		release, err = readPin(pin)
 	case opts.Tag != "":
 		release = deps.AssetRelease{Asset: deps.AssetPackage{Name: packageName, Registry: registry}}
 	case release.Asset.Name == "":
-		_, source, _, _ := runtime.Caller(0)
+		root := vitedev.CheckoutRoot()
+		if root == "" {
+			// Without a checkout only deps' WEB_ASSETS_BASE can supply the bundle.
+			bundle, err := deps.OpenAssets(deps.AssetPackage{}, opts)
+			if err != nil {
+				return Bundle{}, fmt.Errorf("resolve Gavel checkout web assets: this build has no embedded assets and, built with -trimpath, cannot locate its checkout; set %s (e.g. /cache/{binary}/.bin/web-assets), GAVEL_WEB_ASSET_PIN to a checkout's .bin/web-assets, GAVEL_WEB_ASSET_DIR, or use --dev: %w", deps.WebAssetsBaseEnv, err)
+			}
+			return checkedBundle(bundle.Files, release)
+		}
+		dir := filepath.Join(root, ".bin/web-assets/dist")
+		if _, err := os.Stat(dir); err == nil {
+			return checkedBundle(os.DirFS(dir), release)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return Bundle{}, fmt.Errorf("inspect local web assets: %w", err)
+		}
 		opts.Checkout = &deps.AssetCheckoutOptions{
-			Module: "github.com/flanksource/gavel", SourceDirectory: filepath.Dir(source), Remote: "origin",
+			Module: "github.com/flanksource/gavel", SourceDirectory: filepath.Join(root, "internal", "webassets"), Remote: "origin",
 		}
 	}
 	if err != nil {
@@ -78,6 +97,22 @@ func load() (Bundle, error) {
 	release.Asset = bundle.Pin
 	logger.Infof("Gavel web assets %s (release source %s)", release.Asset.Version, release.SourceCommit)
 	return checkedBundle(bundle.Files, release)
+}
+
+// pinnedBundleDir serves a local bundle pin: a bundle directory holding dist
+// (a checkout's .bin/web-assets) or the dist directory itself.
+func pinnedBundleDir(dir string, release deps.AssetRelease) (Bundle, error) {
+	dist := filepath.Join(dir, "dist")
+	if info, err := os.Stat(dist); err == nil && info.IsDir() {
+		dir = dist
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Bundle{}, fmt.Errorf("inspect web asset pin %s: %w", dir, err)
+	}
+	bundle, err := checkedBundle(os.DirFS(dir), release)
+	if err != nil {
+		return Bundle{}, fmt.Errorf("web asset pin %s: %w", dir, err)
+	}
+	return bundle, nil
 }
 
 func readPin(path string) (deps.AssetRelease, error) {

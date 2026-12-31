@@ -25,7 +25,10 @@ func prepareNodeSetup(ctx context.Context, nodes []*FixtureNode, opts RunOptions
 	if opts.Setup != nil {
 		return nil, nil
 	}
-	declared := declaredSetups(nodes)
+	declared, err := declaredSetups(nodes)
+	if err != nil {
+		return nil, err
+	}
 	switch len(declared) {
 	case 0:
 		return nil, nil

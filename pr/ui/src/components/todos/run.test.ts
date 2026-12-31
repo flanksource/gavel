@@ -431,6 +431,8 @@ describe('todo run runtime adapter', () => {
     expect(shortTodoRunModelName('anthropic/claude-opus-4-8')).toBe('opus-4.8');
     expect(shortTodoRunModelName('Claude Opus 4.8')).toBe('opus-4.8');
     expect(shortTodoRunModelName('claude-sonnet-5')).toBe('sonnet-5');
+    expect(shortTodoRunModelName('claude-sonnet-4-5-20250929')).toBe('sonnet-4.5');
+    expect(shortTodoRunModelName('claude-haiku-4-5-20251001-thinking')).toBe('haiku-4.5-thinking');
     expect(shortTodoRunModelName('gpt-5.5')).toBe('gpt-5.5');
   });
 

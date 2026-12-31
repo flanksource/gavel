@@ -20,7 +20,7 @@ var _ = Describe("database progress examples", func() {
 		db := dbtest.ForGinkgo(dbtest.Options{Name: "progress_example"})
 		path, err := filepath.Abs("../../../examples/postgres-progress.fixture.yaml")
 		Expect(err).NotTo(HaveOccurred())
-		file, err := fixtures.ParseFixtureFile(path)
+		file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		var mu sync.Mutex
 		var progress []int

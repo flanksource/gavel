@@ -10,7 +10,9 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai/agent"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/todos/types"
 )
 
@@ -25,10 +27,39 @@ func (p *prExecution) PreRun(hc *agent.HookContext) error {
 	if snapshot == nil || snapshot.PR == nil {
 		return fmt.Errorf("linked PR provider returned no status before dispatch")
 	}
-	if snapshot.PR.State != "OPEN" || snapshot.PR.HeadRefOID != p.target.HeadSHA || snapshot.PR.HeadRefName != p.target.Branch || snapshot.PR.HeadRepositoryURL != p.target.RepositoryURL {
+	if snapshot.PR.State != "OPEN" || snapshot.PR.HeadRefName != p.target.Branch || snapshot.PR.HeadRepositoryURL != p.target.RepositoryURL {
 		return fmt.Errorf("linked PR source changed since the run was prepared; refresh before dispatch")
 	}
-	return p.target.FetchHead(hc.Context, p.workDir)
+	previous, err := p.target.Refresh(hc.Context, p.workDir)
+	if err != nil || previous == p.target.HeadSHA {
+		return err
+	}
+	// The checkout setup materialises next starts from the refreshed head.
+	if hc.Request == nil || hc.Request.Setup == nil {
+		return fmt.Errorf("PR run has no setup to start from the refreshed head %s", p.target.HeadSHA)
+	}
+	if setup := hc.Request.Setup; setup.Checkout != nil && setup.Checkout.Worktree != nil {
+		checkout, worktree := *setup.Checkout, *setup.Checkout.Worktree
+		worktree.Base = p.target.HeadSHA
+		checkout.Worktree = &worktree
+		setup.Checkout = &checkout
+	}
+	hc.Notify("PR #%d source branch moved from %s to %s since the run was prepared; the run starts from the new head.", p.number, previous, p.target.HeadSHA)
+	return nil
+}
+
+// refreshTurn moves the target to the PR's current head before the turn is pushed, replaying the
+// turn's commits onto it when someone else pushed meanwhile.
+func (p *prExecution) refreshTurn(hc *agent.HookContext, dir string) error {
+	previous, err := p.target.Refresh(hc.Context, dir)
+	if err != nil || previous == p.target.HeadSHA {
+		return err
+	}
+	if err := p.target.Replay(hc.Context, dir, previous); err != nil {
+		return err
+	}
+	hc.Notify("PR #%d source branch moved from %s to %s during the turn; the turn's commits are published on top of it.", p.number, previous, p.target.HeadSHA)
+	return nil
 }
 
 // turnEnvelope is the envelope a PR turn ended with, held to the step's events.
@@ -77,6 +108,11 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 		return fmt.Errorf("PR turn has no worktree")
 	}
 	dir := hc.Request.Setup.Cwd
+	if _, stopped, err := github.RebaseInProgress(dir); err != nil {
+		return err
+	} else if stopped {
+		return fmt.Errorf("PR turn reported success with a rebase in progress")
+	}
 	cmd := exec.CommandContext(hc.Context, "git", "status", "--porcelain", "--untracked-files=normal")
 	cmd.Dir = dir
 	status, err := cmd.CombinedOutput()
@@ -86,7 +122,14 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 	if strings.TrimSpace(string(status)) != "" {
 		return fmt.Errorf("PR turn has uncommitted changes; refusing to push or resolve threads: %s", status)
 	}
+	if err := p.refreshTurn(hc, dir); err != nil {
+		return err
+	}
+	base, published := p.target.RebaseBase, p.target.HeadSHA
 	head, err := p.target.PushHead(hc.Context, dir)
+	if errors.Is(err, provider.ErrPRAlreadyUpstream) {
+		return p.closeSuperseded(hc, published, base)
+	}
 	if err != nil {
 		return err
 	}
@@ -125,6 +168,23 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 		return err
 	}
 	hc.Notify("PR #%d pushed revision %s; addressed threads: %s. The fixture will verify the entire PR at this revision.", p.number, head, strings.Join(addressed, ", "))
+	return nil
+}
+
+// closeSuperseded closes a PR whose every commit already landed in its base:
+// there is nothing left to publish, and the run's TODO completes through the
+// lifecycle's run.superseded outcome.
+func (p *prExecution) closeSuperseded(hc *agent.HookContext, published, base string) error {
+	comment := fmt.Sprintf("Closing as superseded: every commit of %s is already in the base branch at %s, so rebasing leaves nothing to publish.", published, base)
+	if err := p.client.ClosePR(hc.Context, p.number, comment); err != nil {
+		return fmt.Errorf("close superseded PR #%d: %w", p.number, err)
+	}
+	if p.tools == nil {
+		return fmt.Errorf("PR #%d closed as superseded, but the run has no tool state to record it", p.number)
+	}
+	p.tools.TakeThreads()
+	p.tools.MarkPRSuperseded()
+	hc.Notify("PR #%d closed as superseded: every commit of %s is already in %s.", p.number, published, base)
 	return nil
 }
 

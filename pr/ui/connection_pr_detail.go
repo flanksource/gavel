@@ -82,9 +82,7 @@ func (s *Server) mergeConnectionPR(w http.ResponseWriter, r *http.Request, pr gi
 		writeJSONError(w, http.StatusBadGateway, fmt.Errorf("merge pull request %s#%d: %w", pr.Repo, pr.Number, err))
 		return
 	}
-	s.afterPRAction(r.Context(), pr.Repo, pr.Number)
-	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprint(w, `{"status":"ok"}`)
+	s.finishPRMerge(w, r, pr.URL, pr.Repo, pr.Number, input.Auto)
 }
 
 // approveConnectionPR approves pr through its remote as the connection's identity, leaving comment

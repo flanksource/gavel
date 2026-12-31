@@ -28,9 +28,11 @@ import (
 //     gavel's, not captain's, because a `gates: full` policy runs gavel's
 //     pre-commit gates and stamps the issue/session trailers (promptrun is told
 //     CallerOwnsCommits so it builds none of its own);
-//  2. the run environment, so a `gavel commit` the agent runs itself writes the
+//  2. the linked PR hook publishes the clean HEAD, including a completed
+//     rebase that left nothing for the commit pipeline to stage;
+//  3. the run environment, so a `gavel commit` the agent runs itself writes the
 //     same trailers;
-//  3. the run labels identifying the todo and workspace on the task row.
+//  4. the run labels identifying the todo and workspace on the task row.
 //
 // Recording the run — its start, the spec setup produced, its outcome — is
 // Captain's: promptrun appends its own recorder after setup.
@@ -153,7 +155,7 @@ func (r RunHooks) build(pr *prExecution) []any {
 	if len(r.Commits) > 0 {
 		options := commit.AgentHooksOptions{Commits: r.Commits, Meta: r.Meta, DefaultModel: r.CommitModel}
 		if pr != nil && pr.write {
-			options.PRTarget, options.ShouldCommit = pr.target, pr.completedTurn
+			options.ShouldCommit = pr.completedTurn
 		}
 		hooks = append(hooks, commit.AgentHooks(options)...)
 	}

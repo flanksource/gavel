@@ -13,13 +13,13 @@ import (
 	"github.com/flanksource/gavel/filters"
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/tenant"
-	"github.com/flanksource/gavel/todos"
+	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/flanksource/gavel/todos/types"
 )
 
 // orgTodoLister lists every workspace's todos from the database.
 type orgTodoLister interface {
-	ListOrg(ctx context.Context, filters todos.DiscoveryFilters, excludeRootPaths []string) (types.TODOS, error)
+	ListOrg(ctx context.Context, opts todoruntime.OrgListOptions) (types.TODOS, error)
 }
 
 // handleOrgTodosList reads only the database: no workspace is prepared and no git range
@@ -33,7 +33,7 @@ func (s *Server) handleOrgTodosList(w http.ResponseWriter, r *http.Request) {
 	}
 	if slices.Contains(r.URL.Query()["exclude"], filters.HiddenProjects) {
 		// A hosted caller's hidden owners hide their repositories' todos too.
-		byOwner, err := s.ownerHiddenWorkspaces(r.Context(), tenant.FromContext(r.Context()))
+		byOwner, err := s.ownerHiddenWorkspaces(r.Context(), tenant.Current(r.Context()))
 		if err != nil {
 			writeTodoError(w, http.StatusInternalServerError, err)
 			return
@@ -50,7 +50,7 @@ func (s *Server) handleOrgTodosList(w http.ResponseWriter, r *http.Request) {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
-	resp, err := s.orgTodoList(r.Context(), todoFilters, slices.Sorted(maps.Keys(excluded)))
+	resp, err := s.orgTodoList(r.Context(), todoruntime.OrgListOptions{Filters: todoFilters, ExcludeRootPaths: slices.Sorted(maps.Keys(excluded))})
 	if err != nil {
 		writeTodoError(w, http.StatusInternalServerError, err)
 		return
@@ -58,8 +58,10 @@ func (s *Server) handleOrgTodosList(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp) //nolint:errcheck
 }
 
-func (s *Server) orgTodoList(ctx context.Context, todoFilters todos.DiscoveryFilters, excluded []string) (todoListResponse, error) {
-	roots, err := s.excludedWorkspaceRoots(excluded)
+// orgTodoList lists the todos opts selects; its ExcludeRootPaths are workspace
+// filter values, repo:<id> in hosted mode.
+func (s *Server) orgTodoList(ctx context.Context, opts todoruntime.OrgListOptions) (todoListResponse, error) {
+	roots, err := s.excludedWorkspaceRoots(opts.ExcludeRootPaths)
 	if err != nil {
 		return todoListResponse{}, err
 	}
@@ -71,7 +73,8 @@ func (s *Server) orgTodoList(ctx context.Context, todoFilters todos.DiscoveryFil
 	if !ok {
 		return todoListResponse{}, fmt.Errorf("todo provider %T cannot list an organization's todos", global)
 	}
-	items, err := lister.ListOrg(ctx, todoFilters, roots)
+	opts.ExcludeRootPaths = roots
+	items, err := lister.ListOrg(ctx, opts)
 	if err != nil {
 		return todoListResponse{}, err
 	}

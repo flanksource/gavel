@@ -6,8 +6,8 @@
   "scripts": {
     "build": "tsx scripts/build.ts",
     "build:dev": "tsx scripts/build.ts --dev",
-    "check": "tsc --noEmit",
-    "check:dev": "tsc -p tsconfig.dev.json --noEmit",
+    "check": "tsrs --noEmit",
+    "check:dev": "tsrs -p tsconfig.dev.json --noEmit",
     "lint": "oxlint src host comments agents contracts scripts --deny-warnings",
     "test": "vitest run"
   },
@@ -38,11 +38,12 @@
     "fake-indexeddb": "^6.2.4",
     "jsdom": "^26.0.0",
     "oxlint": "^1.71.0",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.5",
     "tailwindcss": "^4.3.3",
+    "tsrs": "7.1.0",
     "tsx": "^4.21.0",
     "typescript": "^5.7.2",
-    "vite": "^8.3.5",
-    "vitest": "^5.0.5"
+    "vite": "^8.3.7",
+    "vitest": "^5.1.2"
   }
 }

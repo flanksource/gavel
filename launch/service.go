@@ -18,6 +18,7 @@ import (
 
 	"github.com/flanksource/gavel/resultstore"
 	"github.com/flanksource/gavel/todos/native"
+	"github.com/flanksource/gavel/workspaceaccess"
 	"github.com/flanksource/gavel/workspacefiles"
 	"github.com/google/uuid"
 )
@@ -57,7 +58,8 @@ func NewService(options ServiceOptions) (*Service, error) {
 	fileOptions := workspacefiles.Options{Roots: options.Workspaces.policy.LocalRoots, Authorize: options.Workspaces.allowed, IdleTimeout: options.Workspaces.policy.WatchIdleTimeout}
 	if access := options.Workspaces.policy.Access; access != nil {
 		fileOptions.WatchAccess = func(ctx context.Context, root string) error {
-			return access.Follow(ctx, func() error { _, err := access.Authorize(ctx, root); return err })
+			authorize := func() error { _, err := access.Authorize(ctx, root); return err }
+			return access.Follow(ctx, workspaceaccess.Follower{Changed: authorize, Idle: authorize})
 		}
 		fileOptions.EnabledRoots = func(ctx context.Context) ([]string, error) {
 			roots, err := access.Roots(ctx)

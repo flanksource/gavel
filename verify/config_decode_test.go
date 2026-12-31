@@ -17,6 +17,13 @@ func TestGavelConfigDecoding(t *testing.T) {
 }
 
 var _ = Describe("loading config fields", func() {
+	It("accepts boolean false for GitHub checks and retains comment preferences", func() {
+		cfg, err := ParseGavelConfig(".gavel.yaml", []byte("github: {checks: {enabled: false, max-findings: 7}, comments: {enabled: true}}"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.GitHub.Checks.Enabled).To(BeEquivalentTo("false"))
+		Expect(cfg.GitHub.Checks.MaxFindings).To(Equal(7))
+		Expect(cfg.GitHub.Comments.Enabled).To(BeTrue())
+	})
 	It("warns about unknown fields with their source and retains known settings", func() {
 		dir := GinkgoT().TempDir()
 		path := filepath.Join(dir, ".gavel.yaml")

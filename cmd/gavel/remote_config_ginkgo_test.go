@@ -55,6 +55,18 @@ var _ = Describe("remote add, edit and rm", func() {
 			verify.RemoteRunner{HTTPS: &verify.HTTPSRunner{URL: httpsURL}, Env: verify.RemoteEnv{Forward: []string{"CI"}}}),
 	)
 
+	It("changes a dashboard port only to a valid one, and keeps it when none is given", func() {
+		Expect(verify.UpsertRunner(path, "builder", verify.RemoteRunner{SSH: &verify.SSHRunner{URL: "ssh://builder.example:2222/acme/app", DashboardPort: 58817}})).To(Succeed())
+		port := func(n int) *int { return &n }
+		for _, refused := range []int{-1, 0, 65536} {
+			Expect(edit(RemoteAddOptions{Args: []string{"builder"}, DashboardPort: port(refused)})).To(MatchError(ContainSubstring("want a port from 1 to 65535")))
+		}
+		Expect(edit(RemoteAddOptions{Args: []string{"builder"}, Identity: "~/.ssh/ci"})).To(Succeed())
+		Expect(read("builder").SSH.DashboardPort).To(BeEquivalentTo(58817))
+		Expect(edit(RemoteAddOptions{Args: []string{"builder"}, DashboardPort: port(58818)})).To(Succeed())
+		Expect(read("builder").SSH.DashboardPort).To(BeEquivalentTo(58818))
+	})
+
 	It("refuses to add over an existing runner unless --force replaces it", func() {
 		Expect(add(RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker", Image: image, Network: "host"})).To(Succeed())
 		Expect(add(RemoteAddOptions{Args: []string{"linux"}, Runtime: "https", URL: httpsURL})).
@@ -84,6 +96,14 @@ var _ = Describe("remote add, edit and rm", func() {
 		Expect(read("builder")).To(Equal(ssh))
 	})
 
+	It("writes kubernetes tools from --tool and keeps them through an edit of another field", func() {
+		const tool = "acme-cli=registry.example:5000/acme/tool:v1#/usr/local/bin/acme-cli"
+		Expect(add(RemoteAddOptions{Args: []string{"pods"}, Runtime: "kubernetes", Image: image, Tool: []string{tool}})).To(Succeed())
+		Expect(edit(RemoteAddOptions{Args: []string{"pods"}, Namespace: "ci"})).To(Succeed())
+		Expect(read("pods").Kubernetes.Tools).To(Equal([]verify.KubernetesTool{
+			{Name: "acme-cli", Image: "registry.example:5000/acme/tool:v1", Path: "/usr/local/bin/acme-cli"}}))
+	})
+
 	DescribeTable("fails rather than asking or writing a flag the runtime ignores",
 		func(opts RemoteAddOptions, isEdit bool, wantErr string) {
 			var err error
@@ -106,6 +126,9 @@ var _ = Describe("remote add, edit and rm", func() {
 		Entry("docker flags for kubernetes", RemoteAddOptions{Args: []string{"pods"}, Runtime: "kubernetes", Image: image, Network: "host"}, false, "--network: not for kubernetes runners"),
 		Entry("start for https", RemoteAddOptions{Args: []string{"hosted"}, Runtime: "https", URL: httpsURL, Start: true}, false, "--start: not for https runners"),
 		Entry("an invalid value", RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker", Image: image, SyncMode: "scp"}, false, `sync.mode "scp"`),
+		Entry("a tool for docker", RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker", Image: image, Tool: []string{"x=img#/x"}}, false, "--tool: not for docker runners"),
+		Entry("a tool without a path", RemoteAddOptions{Args: []string{"pods"}, Runtime: "kubernetes", Image: image, Tool: []string{"x=img:1"}}, false,
+			`--tool: tool "x=img:1": want name=image#/absolute/path/in/image`),
 		Entry("both cluster flags", RemoteAddOptions{Args: []string{"pods"}, Context: "a", Connection: "connection://b"}, false, "set one of --context and --connection"),
 		Entry("editing a missing runner", RemoteAddOptions{Args: []string{"linux"}, Image: image}, true, "no remote runner linux in "),
 		Entry("force on edit", RemoteAddOptions{Args: []string{"linux"}, Force: true}, true, "--force is for add"),
@@ -164,12 +187,12 @@ var _ = Describe("remote verbs on each runner kind", func() {
 
 	It("lists every kind with where it runs, its work dir and sync", func() {
 		Expect(runnerRows(map[string]verify.RemoteRunner{
-			"builder": {SSH: &verify.SSHRunner{URL: "ssh://builder.example:2222/acme/app"}},
+			"builder": {SSH: &verify.SSHRunner{URL: "ssh://builder.example:2222/acme/app", DashboardPort: 58817}},
 			"hosted":  {HTTPS: &verify.HTTPSRunner{URL: "https://ci.example/gavel"}},
 			"linux":   {Docker: &verify.DockerRunner{Image: "golang:1.24"}, Sync: verify.RemoteRunnerSync{Mode: verify.SyncRsync}},
 			"pods":    {Kubernetes: &verify.KubernetesRunner{Image: "golang:1.25"}, WorkDir: "/w"},
 		})).To(Equal(RunnerRows{
-			{Name: "builder", Kind: "ssh", Where: "ssh://builder.example:2222/acme/app", Sync: "git"},
+			{Name: "builder", Kind: "ssh", Where: "ssh://builder.example:2222/acme/app", Sync: "git", DashboardPort: 58817},
 			{Name: "hosted", Kind: "https", Where: "https://ci.example/gavel"},
 			{Name: "linux", Kind: "docker", Where: "golang:1.24", WorkDir: "/workspace", Sync: "rsync"},
 			{Name: "pods", Kind: "kubernetes", Where: "golang:1.25", WorkDir: "/w", Sync: "auto"},

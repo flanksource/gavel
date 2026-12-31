@@ -92,8 +92,11 @@ func (r retrier) run(ctx context.Context, execute func(context.Context) (StepOut
 			base = *r.policy.Delay
 		}
 		delay := backoffDelay(base.Std(), r.policy.Backoff, spread, n-1, r.rand)
-		if err := r.clock.Sleep(ctx, delay); err != nil {
-			return failOutcome(outcome, fmt.Errorf("retry interrupted: %w", err)), reports
+		waited := task.ExpectWait(fmt.Sprintf("retry attempt %d after %s", n+1, delay), r.clock.Now().Add(delay))
+		sleepErr := r.clock.Sleep(ctx, delay)
+		waited()
+		if sleepErr != nil {
+			return failOutcome(outcome, fmt.Errorf("retry interrupted: %w", sleepErr)), reports
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/gavel/api/clerktest"
 	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,9 +73,9 @@ func TestPastDueIsAFailedPayment(t *testing.T) {
 
 func openDB(t *testing.T) (*gorm.DB, uuid.UUID) {
 	t.Helper()
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_billing"}).DSN())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_billing")).DSN())
 	t.Setenv(database.EnvDisable, "")
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	db := opened.Gorm()

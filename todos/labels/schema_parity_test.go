@@ -11,7 +11,7 @@ import (
 	"github.com/flanksource/gavel/todos/labels"
 )
 
-const schemaPath = "../../internal/database/schema/todos.hcl"
+const schemaPath = "../../internal/database/schema/tables/todos.hcl"
 
 // The todo_labels_color_check constraint enumerates the palette in SQL. If the
 // Go palette gains a hue and the constraint does not, every write of that hue

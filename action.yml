@@ -1,5 +1,5 @@
 name: Gavel
-description: Run gavel test/lint, upload JSON artifact, and post a sticky PR comment with a summary and artifact link.
+description: Run Gavel, publish a GitHub Check Run and upload complete results.
 author: Flanksource
 branding:
   icon: check-circle
@@ -37,10 +37,38 @@ inputs:
     description: Name of the uploaded artifact bundle.
     required: false
     default: "gavel-results"
-  comment:
-    description: Post / update a sticky PR comment with a summary and artifact link.
+  checks:
+    description: Publish native GitHub Check Runs (auto, required or false).
     required: false
-    default: "true"
+    default: "auto"
+  check-name:
+    description: Override the check name. Use a distinct name for each matrix shard.
+    required: false
+    default: ""
+  annotations:
+    description: Publish inline annotations.
+    required: false
+    default: ""
+  max-annotations:
+    description: Maximum inline findings per check (default 10).
+    required: false
+    default: ""
+  max-findings:
+    description: Maximum summary findings (default 10).
+    required: false
+    default: ""
+  max-per-file:
+    description: Maximum inline findings per file (default 3).
+    required: false
+    default: ""
+  max-message-length:
+    description: Maximum characters per diagnostic (default 500).
+    required: false
+    default: ""
+  comment:
+    description: Opt in to a sticky PR summary in addition to native checks.
+    required: false
+    default: "false"
   comment-header:
     description: |
       Unique marker that identifies the sticky comment across runs.
@@ -49,12 +77,12 @@ inputs:
     default: "gavel"
   github-token:
     description: >-
-      Token used to post the PR comment, and given to gavel to look up the versions of the tools it
+      Token used to publish checks and optional PR comments, and given to gavel to look up the versions of the tools it
       installs. Defaults to the workflow's GITHUB_TOKEN.
     required: false
     default: ${{ github.token }}
   fail-on-error:
-    description: Fail the action when gavel exits non-zero. Artifacts and the PR comment are still posted either way.
+    description: Fail the action when gavel exits non-zero. Results are still published either way.
     required: false
     default: "true"
   gavel-server:
@@ -135,12 +163,43 @@ runs:
         echo "$install_dir" >> "$GITHUB_PATH"
         "$install_dir/gavel" version || true
 
+    - name: Start Gavel check
+      id: check
+      if: inputs.checks != 'false'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        ARTIFACT: ${{ inputs.artifact-name }}
+        CHECK_NAME: ${{ inputs.check-name }}
+        MODE: ${{ inputs.checks }}
+        GAVEL_ARGS: ${{ inputs.args }}
+        GAVEL_CHECK_ANNOTATIONS: ${{ inputs.annotations }}
+        GAVEL_CHECK_MAX_ANNOTATIONS: ${{ inputs.max-annotations }}
+        GAVEL_CHECK_MAX_FINDINGS: ${{ inputs.max-findings }}
+        GAVEL_CHECK_MAX_PER_FILE: ${{ inputs.max-per-file }}
+        GAVEL_CHECK_MAX_MESSAGE_LENGTH: ${{ inputs.max-message-length }}
+        FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+      run: |
+        if [[ "$FORK" == true ]]; then
+          echo "::warning::Cannot publish checks with a fork's read-only token"
+          [[ "$MODE" != required ]]
+          exit
+        fi
+        id="$(gavel ci check --github-checks="$MODE" --sha="$HEAD_SHA" --artifact-name="$ARTIFACT" --check-name="$CHECK_NAME")"
+        if [[ -n "$id" ]]; then
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Run gavel
       id: run
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         GAVEL_ARGS: ${{ inputs.args }}
+        GAVEL_CHECK_OWNER: action
         GAVEL_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
         JSON_FILE: ${{ inputs.json-file }}
         HTML_FILE: ${{ inputs.html-file }}
@@ -199,6 +258,7 @@ runs:
         echo "gavel exited with $code"
 
     - name: Upload results to gavel
+      id: hosted
       if: always() && inputs.gavel-server != ''
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -219,14 +279,45 @@ runs:
     - name: Upload artifacts
       id: upload
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: ${{ inputs.artifact-name }}
+        overwrite: true
         path: |
           ${{ inputs.working-directory }}/${{ inputs.json-file }}
           ${{ inputs.working-directory }}/${{ inputs.html-file }}
           ${{ inputs.working-directory }}/gavel.log
         if-no-files-found: warn
+
+    - name: Complete Gavel check
+      if: always() && steps.check.outputs.id != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        ARTIFACT: ${{ inputs.artifact-name }}
+        CHECK_NAME: ${{ inputs.check-name }}
+        MODE: ${{ inputs.checks }}
+        GAVEL_ARGS: ${{ inputs.args }}
+        GAVEL_CHECK_ANNOTATIONS: ${{ inputs.annotations }}
+        GAVEL_CHECK_MAX_ANNOTATIONS: ${{ inputs.max-annotations }}
+        GAVEL_CHECK_MAX_FINDINGS: ${{ inputs.max-findings }}
+        GAVEL_CHECK_MAX_PER_FILE: ${{ inputs.max-per-file }}
+        GAVEL_CHECK_MAX_MESSAGE_LENGTH: ${{ inputs.max-message-length }}
+        CHECK_ID: ${{ steps.check.outputs.id }}
+        GAVEL_UPLOADED_RUN: ${{ steps.hosted.outputs.ci_run_id }}
+        GAVEL_CHECK_CANCELLED: ${{ steps.run.outcome == 'cancelled' }}
+        EXIT_CODE: ${{ steps.run.outputs.exit_code }}
+        JSON_FILE: ${{ inputs.json-file }}
+        ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+      run: |
+        link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        if [[ -n "$ARTIFACT_ID" ]]; then
+          link="$link/artifacts/$ARTIFACT_ID"
+        fi
+        gavel ci check --github-checks="$MODE" --sha="$HEAD_SHA" --artifact-name="$ARTIFACT" --check-name="$CHECK_NAME" \
+          --check-id="$CHECK_ID" --input="$JSON_FILE" --exit-code="${EXIT_CODE:-1}" --check-url="$link"
 
     - name: Write job summary
       if: always()
@@ -256,7 +347,7 @@ runs:
     - name: Post / update sticky PR comment
       if: >-
         always() &&
-        inputs.comment == 'true' &&
+        (inputs.comment == 'true' || steps.check.outputs.comment == 'true') &&
         github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository
       shell: bash

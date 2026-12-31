@@ -33,7 +33,7 @@ var hostedConnectionPolicy = shared.Policy{AllowedTypes: forge.GitTypes,
 // member to read and, when admin is set, an admin alone; ok is false once it has answered the
 // request with why it can't.
 func (s *Server) connectionCatalogAccess(w http.ResponseWriter, r *http.Request, admin bool) (*gorm.DB, tenant.Scope, bool) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if scope.OrgID != s.orgID() {
 		writeJSONError(w, http.StatusForbidden, fmt.Errorf("organization mismatch"))
 		return nil, scope, false

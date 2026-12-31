@@ -49,6 +49,26 @@ func seedThread(t *testing.T, db *gorm.DB, tenant, scope string) {
 	require.NoError(t, err)
 }
 
+// seedLegacyThread writes a replied-to, read thread in SQL, because the current
+// store needs tables a database provisioned before this schema doesn't have.
+func seedLegacyThread(t *testing.T, db *gorm.DB, tenant, scope string) {
+	t.Helper()
+	args := map[string]any{"tenant": tenant, "scope": scope}
+	for _, statement := range []string{
+		`INSERT INTO comments (id, tenant_id, scope_uri, target_uri, phase, version, request_id, request_hash, payload)
+			VALUES ('thread', @tenant, @scope, @scope, 'active', 2, 'seed', 'seed', '{"bodyMarkdown": "Review"}')`,
+		`INSERT INTO comment_messages (tenant_id, comment_id, id, sequence, payload)
+			VALUES (@tenant, 'thread', 'reply', 1, '{"bodyMarkdown": "Reviewed"}')`,
+		`INSERT INTO comment_events (tenant_id, sequence, comment_id, payload)
+			VALUES (@tenant, 1, 'thread', '{"kind": "created"}'), (@tenant, 2, 'thread', '{"kind": "reply"}')`,
+		`INSERT INTO comment_reads (tenant_id, comment_id, actor_kind, actor_id, version, read_at)
+			VALUES (@tenant, 'thread', 'user', 'reviewer', 2, now())`,
+		`INSERT INTO comment_sequences (tenant_id, sequence) VALUES (@tenant, 2)`,
+	} {
+		require.NoError(t, db.Exec(statement, args).Error)
+	}
+}
+
 func commentColumns(t *testing.T, db *gorm.DB) []string {
 	t.Helper()
 	var columns []string
@@ -79,8 +99,8 @@ func TestCommentsMigrateIntoGavelSchemaAndDropEditorTenant(t *testing.T) {
 	require.NoError(t, migrate.Apply(t.Context(), dsn, os.DirFS("testdata/legacy_comments"), migrate.WithDir("schema"), migrate.WithName("gavel-comments")))
 	db, err := commonsdb.NewGorm(dsn, commonsdb.DefaultGormConfig())
 	require.NoError(t, err)
-	seedThread(t, db, editorTenant, "gavel://edit/file/0123")
-	seedThread(t, db, localTenant, "gavel://project/demo")
+	seedLegacyThread(t, db, editorTenant, "gavel://edit/file/0123")
+	seedLegacyThread(t, db, localTenant, "gavel://project/demo")
 	before := commentColumns(t, db)
 
 	t.Setenv("HOME", t.TempDir())
@@ -100,6 +120,10 @@ func TestCommentsMigrateIntoGavelSchemaAndDropEditorTenant(t *testing.T) {
 		"comment_agent_sessions.session_id:text:NO",
 		"comment_agent_sessions.source:text:YES",
 		"comment_agent_sessions.tenant_id:text:NO",
+		"comment_todo_links.comment_id:text:NO",
+		"comment_todo_links.created_at:timestamp with time zone:NO",
+		"comment_todo_links.issue_id:uuid:NO",
+		"comment_todo_links.tenant_id:text:NO",
 	)
 	slices.Sort(expected)
 	require.Equal(t, expected, commentColumns(t, db))

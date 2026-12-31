@@ -49,6 +49,7 @@ func TestUsageRefusesAWindowItCantRead(t *testing.T) {
 }
 
 func TestUsageNeedsAHostedSandbox(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	srv := &Server{}
 	srv.SetOrg(org, db)

@@ -21,7 +21,7 @@ func tests(tree *fixtures.FixtureNode) []fixtures.FixtureTest {
 }
 
 func parseMarkdown(markdown string) []fixtures.FixtureTest {
-	tree, err := fixtures.ParseMarkdownDocument("traces.md", markdown, GinkgoT().TempDir())
+	tree, err := fixtures.ParseMarkdownDocument("traces.md", markdown, GinkgoT().TempDir(), fixtures.ParseOptions{})
 	Expect(err).ToNot(HaveOccurred())
 	return tests(tree)
 }
@@ -135,7 +135,7 @@ steps:
     kind: exec
     script: "true"
     traces: []
-`))
+`), fixtures.ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		found := tests(tree)
 		Expect(found).To(HaveLen(2))
@@ -164,7 +164,7 @@ traces:
 
 	DescribeTable("parses the repository's traced fixtures",
 		func(path, kind string) {
-			tree, err := fixtures.ParseFixtureFile(path)
+			tree, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 			Expect(err).ToNot(HaveOccurred())
 			found := tests(tree)
 			Expect(found).ToNot(BeEmpty())

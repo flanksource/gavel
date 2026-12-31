@@ -4,6 +4,9 @@ package tenant
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 )
@@ -32,12 +35,52 @@ func WithScope(ctx context.Context, s Scope) context.Context {
 	return context.WithValue(ctx, scopeKey{}, s)
 }
 
-// FromContext returns the scope on ctx, or Local() when there is none.
-func FromContext(ctx context.Context) Scope {
-	if s, ok := ctx.Value(scopeKey{}).(Scope); ok {
-		return s
+// Hosted mode is process-wide so even a detached context cannot regain local access.
+var hosted atomic.Bool
+
+// SetHosted selects the tenancy policy before opening the process database.
+func SetHosted(on bool) { hosted.Store(on) }
+
+func Hosted() bool { return hosted.Load() }
+
+var ErrMissingScope = errors.New("the request has no organization")
+
+// ForPartition scopes a hosted background read to its cache partition. Never
+// replace a request's identity or let it read another organization's partition.
+func ForPartition(ctx context.Context, org uuid.UUID) (context.Context, error) {
+	if !Hosted() {
+		return ctx, nil
 	}
-	return Local()
+	if _, ok := ctx.Value(scopeKey{}).(Scope); !ok {
+		ctx = WithScope(ctx, Scope{OrgID: org})
+	}
+	scope, err := FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if scope.OrgID != org {
+		return nil, fs.ErrPermission
+	}
+	return ctx, nil
+}
+
+// FromContext defaults to Local only for the CLI and unauthenticated server.
+func FromContext(ctx context.Context) (Scope, error) {
+	s, ok := ctx.Value(scopeKey{}).(Scope)
+	if Hosted() && (!ok || s.OrgID == uuid.Nil || s.IsLocal()) {
+		return Scope{}, ErrMissingScope
+	}
+	if !ok {
+		return Local(), nil
+	}
+	return s, nil
+}
+
+// Current reads optional attribution or a scope already checked at the request
+// boundary. It returns a zero scope, never local, for an unscoped hosted job.
+func Current(ctx context.Context) Scope {
+	s, _ := FromContext(ctx)
+	return s
 }
 
 // IsLocal reports whether s acts for the local organization.
@@ -54,9 +97,13 @@ func WithMembershipCheck(ctx context.Context, check func(context.Context, Scope)
 }
 
 func CheckMembership(ctx context.Context) error {
+	scope, err := FromContext(ctx)
+	if err != nil {
+		return err
+	}
 	check, ok := ctx.Value(membershipCheckKey{}).(func(context.Context, Scope) error)
 	if !ok {
 		return nil
 	}
-	return check(ctx, FromContext(ctx))
+	return check(ctx, scope)
 }

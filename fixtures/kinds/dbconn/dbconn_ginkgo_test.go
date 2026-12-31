@@ -39,7 +39,7 @@ var _ = Describe("Resolve", func() {
 	var step *fixtures.StepContext
 	BeforeEach(func() {
 		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
-		step = &fixtures.StepContext{WorkDir: GinkgoT().TempDir()}
+		step = &fixtures.StepContext{WorkDir: GinkgoT().TempDir(), Scope: fixtures.NewStepScope(nil)}
 	})
 
 	It("resolves a name from the fixture directory's .connections and answers its ref", func() {
@@ -91,7 +91,7 @@ var _ = Describe("fixture connections", func() {
 	var step *fixtures.StepContext
 	BeforeEach(func() {
 		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
-		step = &fixtures.StepContext{WorkDir: GinkgoT().TempDir()}
+		step = &fixtures.StepContext{WorkDir: GinkgoT().TempDir(), Scope: fixtures.NewStepScope(nil)}
 		writeConnection(step.WorkDir, "lab", "file:/data/lab.db")
 		writeConnection(step.WorkDir, "archive", "file:/data/archive.db")
 	})
@@ -134,7 +134,7 @@ var _ = Describe("fixture connections", func() {
 		sqlite, ok := conns.DefaultFor(models.ConnectionTypeSQLite)
 		Expect(ok).To(BeTrue())
 		Expect(sqlite.Ref).To(Equal("connection://lab"))
-		_, err = conns.SingleDefault()
+		_, err = conns.SingleDefault(models.ConnectionTypeSQLite, models.ConnectionTypePostgres)
 		Expect(err).To(MatchError(And(ContainSubstring(`"lab" (sqlite)`), ContainSubstring(`"warehouse" (postgres)`))))
 	})
 
@@ -153,7 +153,7 @@ var _ = Describe("fixture connections", func() {
 	It("has no single default when none is declared", func() {
 		conns, err := StepConnections(context.Background(), step, Options{})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = conns.SingleDefault()
+		_, err = conns.SingleDefault(models.ConnectionTypeSQLite)
 		Expect(err).To(MatchError(ContainSubstring("no default connection")))
 	})
 })

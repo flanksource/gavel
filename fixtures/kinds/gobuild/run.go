@@ -44,6 +44,7 @@ func (Kind) PrepareExecutable(ctx context.Context, step *fixtures.StepContext, r
 		return runner.RemoveAll(ctx, dir)
 	}
 	target := path.Join(dir, "program")
+	step.ReportPhase("Uploading executable")
 	if err := runner.CopyFile(ctx, binary, target, 0o755); err != nil {
 		return "", cleanup, fmt.Errorf("go step: transfer executable to %s: %w", runner.Name(), err)
 	}
@@ -78,7 +79,7 @@ func resolveRun(step *fixtures.StepContext) (runConfig, error) {
 func (cfg runConfig) stage(ctx context.Context, step *fixtures.StepContext, runner runnerapi.Runner, binary string) error {
 	// The Go tool calls cp with its temporary executable and the argument
 	// after the package. The fixture worker supplies the program arguments.
-	args := []string{"run", "-exec", "cp"}
+	args := []string{"run", "-v", "-exec", "cp"}
 	if len(cfg.Tags) > 0 {
 		args = append(args, "-tags", strings.Join(cfg.Tags, ","))
 	}
@@ -96,6 +97,7 @@ func (cfg runConfig) stage(ctx context.Context, step *fixtures.StepContext, runn
 			return fmt.Errorf("go step: runner %s has no target OS or architecture", runner.Name())
 		}
 		env["GOOS"], env["GOARCH"], env["CGO_ENABLED"] = platform.OS, platform.Arch, "0"
+		step.ReportPhase("Building Go executable (" + platform.OS + "/" + platform.Arch + ")")
 	}
 	step.SetCommand("go "+strings.Join(args, " "), cfg.CWD)
 	result := clickyExec.NewExec("go", args...).WithCwd(cfg.CWD).WithExactEnv(env).

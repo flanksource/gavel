@@ -69,12 +69,10 @@ func checkProjectionMigration(t *testing.T, db *gorm.DB) {
 		WHERE scope = 'gavel'
 		  AND path IN (
 		    '089_drop_captain_table_hooks.sql',
-		    '105_view_todo_plan_revisions.sql',
-		    '110_todo_projection_functions.sql',
-		    '112_view_todo_issue_runtime.sql'
+		    '115_backfill_todo_activity.sql'
 		  )
 	`).Scan(&scriptRows).Error)
-	assert.EqualValues(t, 4, scriptRows)
+	assert.EqualValues(t, 2, scriptRows)
 }
 
 func projectRunLifecycle(t *testing.T, db *gorm.DB, workspaceID uuid.UUID) {

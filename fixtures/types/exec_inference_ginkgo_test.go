@@ -16,7 +16,7 @@ import (
 var _ = Describe("inferred exec documents", func() {
 	DescribeTable("keeps parsing and the document schema consistent", func(step string, valid bool) {
 		body := fmt.Sprintf(`{"kind":"Fixture","steps":[%s]}`, step)
-		_, parseErr := fixtures.ParseFixtureDocuments("inference.fixture.json", []byte(body))
+		_, parseErr := fixtures.ParseFixtureDocuments("inference.fixture.json", []byte(body), fixtures.ParseOptions{})
 		schema, err := fixtures.DocumentSchema(nil)
 		Expect(err).NotTo(HaveOccurred())
 		compiler := jsonschema.NewCompiler()

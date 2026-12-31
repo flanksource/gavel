@@ -22,7 +22,6 @@ import (
 	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/testrunner/parsers"
-	"github.com/flanksource/gomplate/v4"
 )
 
 // FixtureTest represents a single test case parsed from a markdown table.
@@ -164,7 +163,7 @@ func (fixture FixtureTest) StepSpec() StepSpec {
 	if fixture.Step != nil {
 		return *fixture.Step
 	}
-	return StepSpec{Kind: fixture.KindName(), If: fixture.If}
+	return StepSpec{Kind: fixture.KindName(), If: fixture.If, Hooks: fixture.Hooks}
 }
 
 // RunnerStepKind identifies which engine a RunnerStep drives.
@@ -230,6 +229,8 @@ type ExecFixtureBase struct {
 	Exec string `yaml:"exec,omitempty" json:"exec,omitempty"`
 	// Args are the base arguments to pass to the command
 	Args []string `yaml:"args,omitempty" json:"args,omitempty"`
+	// LiteralArgs holds the positions of already resolved $file and $cel inputs.
+	LiteralArgs map[int]bool `yaml:"-" json:"-"`
 	// Env defines environment variables for the tests
 	Env map[string]any `yaml:"env,omitempty" json:"env,omitempty"`
 	// Working directory for executing tests
@@ -304,17 +305,17 @@ func (e ExecFixtureBase) Template(data map[string]any, env map[string]string) (E
 	copy(origArgs, e.Args)
 
 	e.Exec = ExpandVars(e.Exec, vars)
-	if e.Exec, err = gomplate.RunTemplate(data, gomplate.Template{Template: e.Exec, Strict: true}); err != nil {
+	if e.Exec, err = RenderGoTemplate(e.Exec, data); err != nil {
 		return ExecFixtureBase{}, err
 	}
 
 	e.Build = ExpandVars(e.Build, data)
-	if e.Build, err = gomplate.RunTemplate(data, gomplate.Template{Template: e.Build, Strict: true}); err != nil {
+	if e.Build, err = RenderGoTemplate(e.Build, data); err != nil {
 		return ExecFixtureBase{}, err
 	}
 
 	e.Daemon = ExpandVars(e.Daemon, data)
-	if e.Daemon, err = gomplate.RunTemplate(data, gomplate.Template{Template: e.Daemon, Strict: true}); err != nil {
+	if e.Daemon, err = RenderGoTemplate(e.Daemon, data); err != nil {
 		return ExecFixtureBase{}, err
 	}
 
@@ -326,6 +327,9 @@ func (e ExecFixtureBase) Template(data map[string]any, env map[string]string) (E
 	e.Args = args
 
 	for i := range e.Args {
+		if e.LiteralArgs[i] {
+			continue
+		}
 		// A `-c` script body is left to the shell: it may assign the variables
 		// it reads, which an expansion from the environment would pre-empt.
 		if i == 1 && e.Args[0] == "-c" {
@@ -333,7 +337,7 @@ func (e ExecFixtureBase) Template(data map[string]any, env map[string]string) (E
 		} else {
 			e.Args[i] = ExpandVars(e.Args[i], vars)
 		}
-		e.Args[i], err = gomplate.RunTemplate(data, gomplate.Template{Template: e.Args[i], Strict: true})
+		e.Args[i], err = RenderGoTemplate(e.Args[i], data)
 		if err != nil {
 			return ExecFixtureBase{}, err
 		}
@@ -393,7 +397,7 @@ func (e ExecFixtureBase) AsMap() map[string]string {
 	if e.Terminal != "" {
 		envMap["TERMINAL"] = e.Terminal
 	}
-	for k, v := range e.Env {
+	for k, v := range literalEnv(e.Env) {
 		envMap[k] = fmt.Sprintf("%v", v)
 	}
 	return envMap
@@ -419,6 +423,7 @@ func (e ExecFixtureBase) MergeInto(other ExecFixtureBase) ExecFixtureBase {
 	}
 	if len(other.Args) > 0 {
 		merged.Args = other.Args
+		merged.LiteralArgs = other.LiteralArgs
 	}
 	// A copy: e.Env is the file's (or document's) env, shared by every test in
 	// it, and the merged map is filled per test.
@@ -517,6 +522,18 @@ type FrontMatter struct {
 	// File-level only.
 	RunsOn string `yaml:"runsOn,omitempty" json:"runsOn,omitempty"`
 
+	// Include lists partials merged under this file's front matter (after
+	// ParseOptions.Includes). File-level only; consumed at parse.
+	Include []string `yaml:"include,omitempty" json:"include,omitempty"`
+
+	// Hooks are the step hooks of every row: the file's, merged by name over
+	// its includes', until parsing lowers each row's own selected hooks here.
+	Hooks []HookSpec `yaml:"hooks,omitempty" json:"hooks,omitempty"`
+
+	// Document is the YAML document the step belongs to as a node of its
+	// file's DAG (id, needs, if, outputs, group); nil when it declares none.
+	Document *DocumentSpec `yaml:"-" json:"document,omitempty"`
+
 	Metadata map[string]interface{} `yaml:",inline" json:"metadata,omitempty"`
 }
 
@@ -558,6 +575,8 @@ func (f *FrontMatter) CleanMetadata() {
 	delete(f.Metadata, "connections")
 	delete(f.Metadata, "records")
 	delete(f.Metadata, "runsOn")
+	delete(f.Metadata, "include")
+	delete(f.Metadata, "hooks")
 }
 
 // ShouldSkip returns a non-empty reason string if the fixture should be skipped

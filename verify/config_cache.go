@@ -28,6 +28,47 @@ type gavelConfigLayer struct {
 	exists bool
 }
 
+// Home files are shared by every project, including callers that need
+// individual sources and cannot use the merged directory cache.
+var homeConfigFiles sync.Map // absolute path -> *homeConfigFile
+
+type homeConfigFile struct {
+	sync.Mutex
+	data    []byte
+	encoded []byte
+	config  GavelConfig
+}
+
+func (layer gavelConfigLayer) decode(encoded []byte) (GavelConfig, []byte, error) {
+	var file *homeConfigFile
+	if layer.origin == originUserHome {
+		entry, ok := homeConfigFiles.Load(layer.path)
+		if !ok {
+			entry, _ = homeConfigFiles.LoadOrStore(layer.path, &homeConfigFile{})
+		}
+		file = entry.(*homeConfigFile)
+		file.Lock()
+		defer file.Unlock()
+		if file.encoded != nil && bytes.Equal(file.data, layer.data) {
+			cfg, err := cloneGavelConfig(file.config)
+			return cfg, file.encoded, err
+		}
+	}
+	if encoded == nil {
+		var err error
+		encoded, err = encodeConfigYAML(layer.path, layer.data)
+		if err != nil {
+			return GavelConfig{}, nil, err
+		}
+	}
+	cfg, err := decodeGavelConfig(layer.path, encoded)
+	if err == nil && file != nil {
+		file.data, file.encoded, file.config = layer.data, encoded, cfg
+		cfg, err = cloneGavelConfig(cfg)
+	}
+	return cfg, encoded, err
+}
+
 // readGavelConfigLayers reads, for each of dirs, its .gavel.yaml then its
 // snippets by name. The directory may come from a request, so each file is
 // read through an os.Root opened on its directory: only config file names are

@@ -60,7 +60,7 @@ func (r *Repository) CreateWorkspace(ctx context.Context, input CreateWorkspaceI
 				(id, org_id, user_id, repo_key, display_name, created_at, updated_at)
 			VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), now(), now())
 			ON CONFLICT DO NOTHING`,
-			id, r.org, tenant.FromContext(ctx).UserID, repoKey, strings.TrimSpace(input.DisplayName),
+			id, r.org, tenant.Current(ctx).UserID, repoKey, strings.TrimSpace(input.DisplayName),
 		)
 		if err := insertedOrConflict(result, ErrWorkspaceConflict, "workspace repo key %q", repoKey); err != nil {
 			return err

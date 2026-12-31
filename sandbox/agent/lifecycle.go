@@ -25,11 +25,15 @@ var active sync.Map
 // the server, not the HTTP request. Settle also covers failures before Captain
 // can start the prompt (for example, sandbox admission or checkout).
 func Start(request, server context.Context, input promptrun.Input, execute func(context.Context, promptrun.Input) (promptrun.Result, error)) (*captaindb.PromptRun, error) {
+	scope, err := tenant.FromContext(request)
+	if err != nil {
+		return nil, err
+	}
 	run, err := promptrun.Admit(request, input)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(tenant.WithScope(server, tenant.FromContext(request)))
+	ctx, cancel := context.WithCancel(tenant.WithScope(server, scope))
 	c := &control{cancel: cancel, done: make(chan struct{})}
 	active.Store(run.ID, c)
 	go watchStop(ctx, input.Record.DB, run.ID, cancel)

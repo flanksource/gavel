@@ -3,12 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -111,9 +109,7 @@ func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase stri
 		}
 		logger.Infof("===== %s: %s =====", phase, name)
 		err := reportStep(phase, name, step.Run, os.Stderr, func(out io.Writer) error {
-			cmd := exec.Command("sh", "-c", step.Run)
-			cmd.Dir, cmd.Stdout, cmd.Stderr = workDir, out, out
-			return cmd.Run()
+			return verify.RunHookStep(workDir, name, step, out)
 		})
 		if err != nil {
 			return fmt.Errorf("%s hook %q failed: %w", phase, name, err)
@@ -150,22 +146,16 @@ func printTestRunDetails(tests []parsers.Test, showStdout, showStderr testrunner
 	timedOut := collectLeaves(tests, func(t parsers.Test) bool { return t.TimedOut })
 	skipped := collectLeaves(tests, func(t parsers.Test) bool { return t.Skipped })
 
-	printSection := func(title, style string, items []parsers.Test, applyOutputMask bool) {
-		if len(items) == 0 {
-			return
-		}
-		fmt.Println(clicky.MustFormat(clicky.Text(fmt.Sprintf("%s (%d)", title, len(items)), "bold "+style)))
-		for _, t := range items {
-			if applyOutputMask {
-				if !showStdout.ShouldShow(true) {
-					t.Stdout = ""
-				}
-				if !showStderr.ShouldShow(true) {
-					t.Stderr = ""
-				}
+	mask := func(items []parsers.Test) []parsers.Test {
+		for i := range items {
+			if !showStdout.ShouldShow(true) {
+				items[i].Stdout = ""
 			}
-			fmt.Println(clicky.MustFormat(t.Pretty()))
+			if !showStderr.ShouldShow(true) {
+				items[i].Stderr = ""
+			}
 		}
+		return items
 	}
 
 	// --show-passed surfaces passing leaves in the terminal. The runner now
@@ -173,12 +163,12 @@ func printTestRunDetails(tests []parsers.Test, showStdout, showStderr testrunner
 	// remain quiet. stdout/stderr for passes follow the same --show-stdout /
 	// --show-stderr gates (failed=false), matching the failure sections.
 	if showPassed {
-		printSection("Passed tests", "text-green-600", passingLeavesForDisplay(tests, showStdout, showStderr), false)
+		printTestSection("Passed tests", "text-green-600", passingLeavesForDisplay(tests, showStdout, showStderr))
 	}
 
-	printSection("Test failures", "text-red-600", failed, true)
-	printSection("Test timeouts", "text-amber-600", timedOut, true)
-	printSection("Skipped tests", "text-yellow-500", skipped, false)
+	printTestSection("Test failures", "text-red-600", mask(failed))
+	printTestSection("Test timeouts", "text-amber-600", mask(timedOut))
+	printTestSection("Skipped tests", "text-yellow-500", skipped)
 	if showStderr.ShouldShow(true) {
 		printPackageStderr(failedPackageStderr(tests, packageStderrTailLines))
 	}
@@ -286,11 +276,14 @@ func formatTestRunSummary(summary parsers.TestSummary, lintResults []*linters.Li
 // collectLeaves returns every leaf node (no children) that satisfies pred,
 // walking the tree depth-first. Container nodes are skipped; state surfaces
 // via their descendants so callers see individual test identities, not
-// suite-level rollups.
+// suite-level rollups. A leaf of a test cell names it.
 func collectLeaves(tests []parsers.Test, pred func(parsers.Test) bool) []parsers.Test {
 	var out []parsers.Test
-	var walk func(t parsers.Test)
-	walk = func(t parsers.Test) {
+	var walk func(t parsers.Test, cell string)
+	walk = func(t parsers.Test, cell string) {
+		if t.Cell == "" {
+			t.Cell = cell
+		}
 		if len(t.Children) == 0 {
 			if pred(t) {
 				out = append(out, t)
@@ -298,11 +291,11 @@ func collectLeaves(tests []parsers.Test, pred func(parsers.Test) bool) []parsers
 			return
 		}
 		for _, c := range t.Children {
-			walk(c)
+			walk(c, t.Cell)
 		}
 	}
 	for _, t := range tests {
-		walk(t)
+		walk(t, "")
 	}
 	return out
 }
@@ -391,9 +384,7 @@ func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := queryapp.Serve(srv); err != nil {
-		return nil, nil, errors.Join(err, listener.Close())
-	}
+	queryapp.Serve(srv)
 	return srv, listener, nil
 }
 
@@ -427,6 +418,11 @@ func prepareRerunOptions(base testrunner.RunOptions, req testui.RerunRequest, fi
 		rerunOpts.WorkDir = req.WorkDir
 	}
 	rerunOpts.StartingPaths = req.PackagePaths
+	rerunOpts.Rerun = testrunner.RerunSource{WorkDir: base.WorkDir, Cell: req.Cell}
+	if len(req.PackagePaths) > 0 || fixture.Resume != nil {
+		// The test was in the run's shard; dealt out alone, it may land in another.
+		rerunOpts.Shard = ""
+	}
 	rerunOpts.ExtraArgs = buildRerunArgs(req)
 	rerunOpts.FixtureResume = nil
 	rerunOpts.FixturePrefill = fixture.Prefill
@@ -457,6 +453,9 @@ type testCommandFlags struct {
 
 func finalizeTestCommandOptions(ctx context.Context, cmd *cobra.Command, opts testrunner.RunOptions, flags testCommandFlags) (testrunner.RunOptions, bool, error) {
 	opts.OptionFields = configuredFlagFields(cmd)
+	if opts.Ref != "" {
+		opts.OptionFields = withoutRefConflicts(opts.OptionFields)
+	}
 	dirs, err := commandDirs(ctx, opts.WorkDir)
 	if err != nil {
 		return opts, false, err
@@ -535,6 +534,7 @@ func applyConfiguredTimeouts(cmd *cobra.Command, opts *testrunner.RunOptions) er
 }
 
 func bindTestCommandFlags(cmd *cobra.Command, flags *testCommandFlags) {
+	bindCheckFlags(cmd)
 	cmd.Flags().SetInterspersed(true)
 	cmd.Flags().BoolVar(&flags.Detach, "detach", false,
 		"With --ui, fork a detached UI server and exit. The child serves until --auto-stop (default 30m) or --idle-timeout (default 5m) fires.")
@@ -570,15 +570,44 @@ func splitTestPassThroughArgs(cmd *cobra.Command, opts *testrunner.RunOptions) e
 	return nil
 }
 
-func init() {
-	var flags testCommandFlags
-	testCmd = clicky.AddNamedCommandWithContext("test", rootCmd, testrunner.RunOptions{}, func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
+// runTestCommand runs a command with `gavel test`'s flags on the working tree, or on --ref.
+func runTestCommand(ctx context.Context, cmd *cobra.Command, opts testrunner.RunOptions, flags testCommandFlags) (any, error) {
+	ctx = context.WithValue(ctx, checkCommandKey{}, cmd)
+	run := func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
 		opts.Context = ctx
-		opts, detach, err := finalizeTestCommandOptions(ctx, testCmd, opts, flags)
+		opts, detach, err := finalizeTestCommandOptions(ctx, cmd, opts, flags)
 		if err != nil {
 			return nil, err
 		}
 		return runTests(opts, detach)
+	}
+	if opts.Ref == "" {
+		return run(ctx, opts)
+	}
+	paths, through, err := splitAtDash(cmd, opts.StartingPaths)
+	if err != nil {
+		return nil, err
+	}
+	return runOnRef(ctx, refRun{
+		Command: cmd.Name(), Ref: opts.Ref, WorkDir: opts.WorkDir, Paths: paths,
+		Conflicts: conflictsWithRef(map[string]bool{
+			"changed": opts.Changed, "since": opts.Since != "", "changed-files": len(opts.ChangedFiles) > 0, "failed": opts.Failed != "",
+			"pr": opts.PR != "", "ui": opts.UI, "detach": flags.Detach, "uir-export": opts.UIRExport != "", "remote": opts.Remote != "",
+		}),
+		Run: func(ctx context.Context, dir string, paths []string) (any, error) {
+			opts.WorkDir, opts.StartingPaths = dir, append(paths, through...)
+			if !cmd.Flags().Changed("prepare") {
+				opts.Prepare = true
+			}
+			return run(ctx, opts)
+		},
+	})
+}
+
+func init() {
+	var flags testCommandFlags
+	testCmd = clicky.AddNamedCommandWithContext("test", rootCmd, testrunner.RunOptions{}, func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
+		return isolated(ctx, testCmd, opts.StartingPaths, func() (any, error) { return runTestCommand(ctx, testCmd, opts, flags) })
 	})
 	testCmd.Use = "test [flags] [path...] [-- runner args...]"
 	testCmd.Short = "Discover and run project tests"

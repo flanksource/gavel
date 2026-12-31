@@ -69,7 +69,7 @@ ai:
 
 func parseDocument(markdown string) []*fixtures.FixtureNode {
 	GinkgoHelper()
-	tree, err := fixtures.ParseMarkdownDocument("verification", markdown, GinkgoT().TempDir())
+	tree, err := fixtures.ParseMarkdownDocument("verification", markdown, GinkgoT().TempDir(), fixtures.ParseOptions{})
 	Expect(err).ToNot(HaveOccurred())
 	return tree.Children
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Comment } from "@flanksource/clicky-ui";
 import { ownLayerOf } from "@flanksource/clicky-ui/comments/gavel";
 import type { CommentAgentPatch } from "../comments/gavel-delivery";
@@ -147,7 +147,9 @@ export function useRuntimeCatalog(server: string): { catalog: RuntimeCatalog | u
 
 /** Reads the page's effective comment agent rule and patches only the settings the user changes. */
 export function useCommentAgent(options: { client: GavelClient; page: PageRef | undefined }) {
-  const { client, page } = options;
+  const { client } = options;
+  const { url, title } = options.page ?? {};
+  const page = useMemo(() => url === undefined || title === undefined ? undefined : { url, title }, [url, title]);
   const prefix = page ? pageTargetUri(client.scope, page) : undefined;
   const [loaded, setLoaded] = useState<{ settings: CommentAgentSettings; prefix: string }>();
   const [error, setError] = useState<string | null>(null);
@@ -173,7 +175,7 @@ export function useCommentAgent(options: { client: GavelClient; page: PageRef | 
       }
     });
     return () => { generation.current++; controller.abort(); };
-  }, [client, prefix]);
+  }, [client, page, prefix]);
 
   const save = (patch: CommentAgentPatch) => {
     if (!page || !prefix || !current) throw new Error("The page's comment agent settings have not loaded");

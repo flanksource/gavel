@@ -96,7 +96,7 @@ var _ = Describe("Gavel's hold on Captain's tables", Ordered, func() {
 		Expect(triggerFunctions).To(BeZero())
 		var runtimeRows int64
 		Expect(db.Raw(`SELECT count(*) FROM todo_issue_runtime`).Scan(&runtimeRows).Error).
-			To(Succeed(), "090 re-ran and dropped the runtime view; 110 and 112 must have recreated it")
+			To(Succeed(), "090 re-ran and dropped the runtime view; the schema step must have recreated it")
 		Expect(deleteGuards(db)).To(Equal(wantDeleteGuards))
 	})
 })

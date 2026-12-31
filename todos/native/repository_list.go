@@ -62,7 +62,7 @@ func (r *Repository) CountIssuesByStatus(ctx context.Context, workspaceIDs []uui
 //     the rare case; most verification happens as phase='verify' INSIDE a
 //     step_kind='run' run, which is why the second arm of the UNION re-emits
 //     those runs as verify. gavel_todo_issue_execution_state already folds the
-//     same two sources (110_todo_projection_functions.sql), and a verify column
+//     same two sources (schema/definitions/gavel_resync_todo_activity.sql), and a verify column
 //     that skipped this would read empty for almost every todo.
 //   - It reads captain_prompt_run_overview rather than captain_prompt_runs. The
 //     view already computes duration, iteration counts and cost that
@@ -164,8 +164,11 @@ func (r *Repository) ListIssues(ctx context.Context, workspaceID uuid.UUID) ([]I
 
 // IssueSelection selects the issues ListWorkspaceIssues returns.
 type IssueSelection struct {
+	// IssueID, when set, keeps only that issue.
+	IssueID      *uuid.UUID
 	WorkspaceIDs []uuid.UUID
-	// UpdatedSince, when set, keeps only issues updated at or after it.
+	// UpdatedSince, when set, keeps only issues updated, or whose active run
+	// last moved (todo_issue_overview.run_at), at or after it.
 	UpdatedSince time.Time
 	Visibility   Visibility
 	CreatedBy    string
@@ -176,6 +179,10 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSel
 	visible, visibleArgs := visibleIssue(ctx, "issue")
 	query := `SELECT ` + issueColumns + ` FROM ` + issueFrom + ` WHERE issue.workspace_id IN ? AND ` + inOrgWorkspace("issue.workspace_id") + ` AND ` + visible
 	args := append([]any{selection.WorkspaceIDs, r.org}, visibleArgs...)
+	if selection.IssueID != nil {
+		query += " AND issue.id = ?"
+		args = append(args, *selection.IssueID)
+	}
 	if selection.Visibility != "" {
 		query += " AND issue.visibility = ?"
 		args = append(args, selection.Visibility)
@@ -185,8 +192,11 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSel
 		args = append(args, selection.CreatedBy)
 	}
 	if !selection.UpdatedSince.IsZero() {
-		query += ` AND issue.updated_at >= ?`
-		args = append(args, selection.UpdatedSince)
+		query += ` AND (issue.updated_at >= ? OR EXISTS (
+			SELECT 1 FROM captain_prompt_runs AS run
+			WHERE run.id = issue.active_prompt_run_id
+			  AND COALESCE(run.finished_at, run.started_at, run.queued_at) >= ?))`
+		args = append(args, selection.UpdatedSince, selection.UpdatedSince)
 	}
 	result := r.db.WithContext(ctx).Raw(query+` ORDER BY issue.updated_at DESC, issue.id`, args...).Scan(&records)
 	if result.Error != nil {
@@ -199,15 +209,26 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSel
 	return issues, nil
 }
 
-// ListOrgWorkspaces returns the organization's workspaces whose primary path is
-// not one of excludeRootPaths, so a caller can list every workspace's issues with
-// ListWorkspaceIssues without naming them.
-func (r *Repository) ListOrgWorkspaces(ctx context.Context, excludeRootPaths []string) ([]Workspace, error) {
+// WorkspaceSelection selects the workspaces ListOrgWorkspaces returns.
+type WorkspaceSelection struct {
+	// IDs, when set, keeps only these workspaces.
+	IDs []uuid.UUID
+	// ExcludeRootPaths drops the workspaces whose primary path is one of these.
+	ExcludeRootPaths []string
+}
+
+// ListOrgWorkspaces returns the organization's selected workspaces, so a caller
+// can list every workspace's issues with ListWorkspaceIssues without naming them.
+func (r *Repository) ListOrgWorkspaces(ctx context.Context, selection WorkspaceSelection) ([]Workspace, error) {
 	query := `SELECT ` + workspaceColumns + ` FROM ` + workspaceFrom + ` WHERE workspace.org_id = ?`
 	args := []any{r.org}
-	if len(excludeRootPaths) > 0 {
-		excluded := make([]string, 0, len(excludeRootPaths))
-		for _, path := range excludeRootPaths {
+	if len(selection.IDs) > 0 {
+		query += ` AND workspace.id IN ?`
+		args = append(args, selection.IDs)
+	}
+	if len(selection.ExcludeRootPaths) > 0 {
+		excluded := make([]string, 0, len(selection.ExcludeRootPaths))
+		for _, path := range selection.ExcludeRootPaths {
 			excluded = append(excluded, normalizeWorkspacePath(path))
 		}
 		query += ` AND COALESCE(primary_path.path, '') NOT IN ?`

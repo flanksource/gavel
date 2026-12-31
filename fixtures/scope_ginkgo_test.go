@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/flanksource/gavel/fixtures/records"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -34,9 +36,46 @@ var _ = Describe("StepContext rendering", func() {
 		Expect(err).To(MatchError(ContainSubstring("MISSING_PORT, ALSO_MISSING")))
 	})
 
-	It("fails a template that references a value that is not set", func() {
-		_, err := step.Template(`{{.env.NOPE}}`)
-		Expect(err).To(MatchError(ContainSubstring("not set")))
+	Describe("references that resolve to nothing", func() {
+		BeforeEach(func() {
+			Expect(step.Scope.SetOutputs("row", map[string]any{"EntityRef": nil, "XmlBytes": int64(10946006), "Name": "P001"}, nil)).To(Succeed())
+			Expect(step.Scope.SetOutputs("lint", map[string]any{"records": records.Absent{Step: "lint", RowCount: 3, Threshold: 100}}, nil)).To(Succeed())
+		})
+
+		It("renders a present nil value, such as a SQL NULL column, as empty text", func() {
+			out, err := step.Template(`[{{.row.EntityRef}}] {{.row.Name}}`)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(out).To(Equal(`[] P001`))
+		})
+
+		It("renders a whole-number int64 without an exponent", func() {
+			out, err := step.Template(`{{.row.XmlBytes}} bytes`)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(out).To(Equal(`10946006 bytes`))
+		})
+
+		It("fails a missing key naming the reference and what its parent holds", func() {
+			_, err := step.Template(`{{.row.EntityRf}}`)
+			Expect(err).To(MatchError(And(
+				ContainSubstring(".row.EntityRf is not set"),
+				ContainSubstring(".row holds EntityRef, Name, XmlBytes"),
+			)))
+		})
+
+		It("fails a missing root listing the roots", func() {
+			_, err := step.Template(`{{.nope.x}}`)
+			Expect(err).To(MatchError(And(ContainSubstring(".nope is not set"), ContainSubstring("roots: "), ContainSubstring("env"))))
+		})
+
+		It("fails an unset env variable", func() {
+			_, err := step.Template(`{{.env.NOPE}}`)
+			Expect(err).To(MatchError(And(ContainSubstring(".env.NOPE is not set"), ContainSubstring(".env holds HOST, PORT"))))
+		})
+
+		It("explains a records reference on a step that kept its rows in memory", func() {
+			_, err := step.Template(`{{.lint.records.stream}}`)
+			Expect(err).To(MatchError(ContainSubstring(`step "lint" kept its 3 rows in memory`)))
+		})
 	})
 
 	Describe("config rendering", func() {

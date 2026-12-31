@@ -1,15 +1,12 @@
-// Tests the upgrade from main's single-tenant schema to the organization-scoped schema.
-// Existing rows must land in the local organization, and keys must allow per-org duplicates.
+// Tests the organization-scoped schema: rows written without an organization belong to
+// the local one, and keys allow per-org duplicates.
 package database_test
 
 import (
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
-	"os"
 	"testing"
 
-	captaindb "github.com/flanksource/captain/pkg/database"
 	commonsdb "github.com/flanksource/commons-db/db"
-	"github.com/flanksource/commons-db/migrate"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/internal/database/dbtest"
 	"github.com/flanksource/gavel/tenant"
@@ -27,35 +24,46 @@ var tenantTables = []string{
 	"git_repos", "repos", "github_installations", "sandbox_runs", "org_memberships",
 }
 
-func TestTenancyMigrationFromMainSchema(t *testing.T) {
+func TestTenancyMigrationModes(t *testing.T) {
+	for _, mode := range []string{"hosted", "local"} {
+		t.Run(mode, func(t *testing.T) {
+			dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_tenancy_modes"}).DSN()
+			tenant.SetHosted(mode == "hosted")
+			t.Cleanup(func() { tenant.SetHosted(false) })
+			require.NoError(t, database.Migrate(t.Context(), dsn))
+			db, err := commonsdb.NewGorm(dsn, commonsdb.DefaultGormConfig())
+			require.NoError(t, err)
+			pool, err := db.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, pool.Close()) })
+
+			var seeded bool
+			require.NoError(t, db.Raw(`SELECT EXISTS (SELECT 1 FROM orgs WHERE id = ?)`, tenant.LocalOrgID).Scan(&seeded).Error)
+			require.Equal(t, mode == "local", seeded)
+			if mode == "local" {
+				require.NoError(t, db.Exec(`INSERT INTO todo_workspaces (repo_key) VALUES ('legacy')`).Error)
+				tenant.SetHosted(true)
+				require.NoError(t, database.Migrate(t.Context(), dsn))
+				var owner uuid.UUID
+				require.NoError(t, pool.QueryRowContext(t.Context(), `SELECT org_id FROM todo_workspaces WHERE repo_key = 'legacy'`).Scan(&owner))
+				require.Equal(t, tenant.LocalOrgID, owner)
+			}
+			var defaults []string
+			require.NoError(t, db.Raw(`SELECT table_name FROM information_schema.columns
+				WHERE table_schema = 'public' AND column_name = 'org_id' AND column_default LIKE ?`, "%"+tenant.LocalOrgID.String()+"%").Scan(&defaults).Error)
+			require.Empty(t, defaults)
+			require.ErrorContains(t, db.Exec(`INSERT INTO todo_workspaces (repo_key) VALUES ('missing')`).Error, "23502")
+			org := uuid.New()
+			require.ErrorContains(t, db.Exec(`INSERT INTO todo_workspaces (org_id, repo_key) VALUES (?, 'unknown')`, org).Error, "23503")
+			require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id) VALUES (?, 'issuer', 'team')`, org).Error)
+			require.NoError(t, db.Exec(`INSERT INTO todo_workspaces (org_id, repo_key) VALUES (?, 'owned')`, org).Error)
+		})
+	}
+}
+
+func TestTenancySchemaScopesRowsToOrganizations(t *testing.T) {
 	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_tenancy"}).DSN()
 	ctx := t.Context()
-
-	// The schema as main's binary leaves it: testdata/schema_main is a snapshot of
-	// main's internal/database/schema, applied with main's exclusions.
-	require.NoError(t, captaindb.Migrate(ctx, dsn))
-	require.NoError(t, migrate.Apply(ctx, dsn, os.DirFS("testdata"),
-		migrate.WithDir("schema_main"),
-		migrate.WithName("gavel"),
-		migrate.WithExclude(
-			"captain_*",
-			"todo_issue_plan_revision_details",
-			"todo_issue_runtime",
-		),
-	))
-	legacy, err := commonsdb.NewGorm(dsn, commonsdb.DefaultGormConfig())
-	require.NoError(t, err)
-	require.NoError(t, legacy.Exec(`
-		INSERT INTO seen_prs (repo, number, seen_at) VALUES ('a/b', 1, now());
-		INSERT INTO pull_requests (provider, repo, number, url, title, synced_at) VALUES ('github', 'a/b', 1, 'https://github.com/a/b/pull/1', 'Fix', now());
-		INSERT INTO file_scans (file_path, last_scan_time, file_mod_time, file_hash) VALUES ('/src/x.go', 1, 1, 'hash');
-		INSERT INTO violations (file_path, line, "column", source, severity, fixable, fix_applicability) VALUES ('/src/x.go', 1, 1, 'lint', 'error', false, '');
-		INSERT INTO todo_workspaces (repo_key) VALUES ('github.com/a/b');
-		INSERT INTO git_repos (root_dir, common_dir) VALUES ('/src/repo', '/src/repo/.git');
-	`).Error)
-	legacySQL, err := legacy.DB()
-	require.NoError(t, err)
-	require.NoError(t, legacySQL.Close())
 
 	t.Setenv(database.EnvDSN, dsn)
 	t.Setenv(database.EnvDisable, "")
@@ -66,6 +74,14 @@ func TestTenancyMigrationFromMainSchema(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	gdb := db.Gorm()
+	require.NoError(t, gdb.Exec(`
+		INSERT INTO seen_prs (repo, number, seen_at) VALUES ('a/b', 1, now());
+		INSERT INTO pull_requests (provider, repo, number, url, title, synced_at) VALUES ('github', 'a/b', 1, 'https://github.com/a/b/pull/1', 'Fix', now());
+		INSERT INTO file_scans (file_path, last_scan_time, file_mod_time, file_hash) VALUES ('/src/x.go', 1, 1, 'hash');
+		INSERT INTO violations (file_path, line, "column", source, severity, fixable, fix_applicability) VALUES ('/src/x.go', 1, 1, 'lint', 'error', false, '');
+		INSERT INTO todo_workspaces (repo_key) VALUES ('github.com/a/b');
+		INSERT INTO git_repos (root_dir, common_dir) VALUES ('/src/repo', '/src/repo/.git');
+	`).Error)
 
 	var local struct{ Issuer, ClerkOrgID, Slug, Name string }
 	require.NoError(t, gdb.Raw(`SELECT issuer, clerk_org_id, slug, name FROM orgs WHERE id = ?`, tenant.LocalOrgID).Scan(&local).Error)
@@ -77,7 +93,7 @@ func TestTenancyMigrationFromMainSchema(t *testing.T) {
 	for _, table := range []string{"seen_prs", "pull_requests", "file_scans", "violations", "todo_workspaces", "git_repos"} {
 		var orgs []uuid.UUID
 		require.NoError(t, gdb.Raw(`SELECT org_id FROM `+table).Scan(&orgs).Error, table)
-		require.Equal(t, []uuid.UUID{tenant.LocalOrgID}, orgs, "existing %s rows belong to the local org", table)
+		require.Equal(t, []uuid.UUID{tenant.LocalOrgID}, orgs, "%s rows belong to the local org", table)
 	}
 
 	for _, table := range tenantTables {

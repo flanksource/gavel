@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { SessionTail, SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
+import { SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
+import { SessionTailDialog } from './sessions/SessionTailDialog';
 import { Button, InputField, Modal, SegmentedControl, SplitButton, type SegmentedOption } from '@flanksource/clicky-ui/components';
 import { UiGitBranch, UiGitCommit, UiGitMerge, UiGitPr, UiSparkles } from '@flanksource/clicky-ui/icons';
 import { useProjectGit } from '../projectGitQueries';
@@ -214,7 +215,7 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
         {aiActive && (
           <div className="flex items-center gap-2 text-xs">
             {ai.state.status === 'running' && ai.state.sessionId
-              ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" />
+              ? <SessionTailDialog sessionId={ai.state.sessionId} />
               : <span className="min-w-0 flex-1 text-muted-foreground">Starting the AI merge…</span>}
             {ai.state.status === 'running' && (
               <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { void ai.stop(); }}>Stop</Button>

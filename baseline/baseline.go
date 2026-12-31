@@ -12,9 +12,14 @@ import (
 
 // TestKey uniquely identifies a test across runs.
 type TestKey struct {
+	Cell        string
 	Framework   string
 	PackagePath string
 	FullName    string
+}
+
+func testKey(t parsers.Test) TestKey {
+	return TestKey{Cell: t.Cell, Framework: string(t.Framework), PackagePath: t.PackagePath, FullName: t.FullName()}
 }
 
 // ViolationKey uniquely identifies a lint violation across runs.
@@ -35,15 +40,11 @@ func LoadSnapshot(path string) (*testui.Snapshot, error) {
 
 func ExtractFailedTestKeys(tests []parsers.Test) map[TestKey]bool {
 	keys := make(map[TestKey]bool)
-	walkTests(tests, func(t parsers.Test) {
+	walkTests(tests, "", func(t parsers.Test) {
 		if !t.Failed {
 			return
 		}
-		keys[TestKey{
-			Framework:   string(t.Framework),
-			PackagePath: t.PackagePath,
-			FullName:    t.FullName(),
-		}] = true
+		keys[testKey(t)] = true
 	})
 	return keys
 }
@@ -78,7 +79,7 @@ func ExtractViolationKeys(results []*linters.LinterResult) map[ViolationKey]bool
 // FailedTestPackages returns framework → packagePath → failed test names.
 func ExtractFailedTestPackages(tests []parsers.Test) map[parsers.Framework]map[string][]string {
 	result := make(map[parsers.Framework]map[string][]string)
-	walkTests(tests, func(t parsers.Test) {
+	walkTests(tests, "", func(t parsers.Test) {
 		if !t.Failed || t.Framework == "" {
 			return
 		}
@@ -128,13 +129,16 @@ func ExtractFailedLintTargets(results []*linters.LinterResult) (linterNames []st
 }
 
 // walkTests recursively visits leaf test nodes (nodes with a status set).
-func walkTests(tests []parsers.Test, fn func(t parsers.Test)) {
+func walkTests(tests []parsers.Test, cell string, fn func(t parsers.Test)) {
 	for _, t := range tests {
+		if t.Cell == "" {
+			t.Cell = cell
+		}
 		if t.Failed || t.Passed || t.Skipped {
 			fn(t)
 		}
 		if len(t.Children) > 0 {
-			walkTests(t.Children, fn)
+			walkTests(t.Children, t.Cell, fn)
 		}
 	}
 }

@@ -81,9 +81,12 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   const page = bridge.state ? { url: bridge.state.url, title: bridge.state.title } : undefined;
   const comments = useGavelComments({ client, page, streams });
   // Comments go to the global session or to this page's own, whichever the site's target names, or are routed by Gavel when it is automatic; the panel can change all three.
-  const [sessionTarget, setSessionTarget] = useState(target.sessionTarget);
-  const [pageSession, setPageSession] = useState(target.pageSession);
-  const [globalSession, setGlobalSession] = useState(target.globalSession);
+  const [choices, setChoices] = useState<{
+    sessionTarget?: SessionTarget;
+    pageSession?: string | undefined;
+    globalSession?: string | undefined;
+  }>({});
+  const { sessionTarget, pageSession, globalSession } = { ...target, ...choices };
   // The session target comments are pinned to; AI delivery and automatic routing choose one themselves.
   const pinned: PinnedTarget | undefined = sessionTarget === "global" || sessionTarget === "page" ? sessionTarget : undefined;
   const agentSession = pinned && (pinned === "global" ? globalSession : pageSession);
@@ -91,7 +94,8 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   const { sessions, error: sessionsError, unsupported: agentsOff, refresh: refreshSessions } = useAgentSessions(client);
   const identities = useMemo(() => Object.fromEntries((sessions ?? []).map(session => [session.id, { sessionName: session.title, ...(session.model ? { model: session.model } : {}) }])), [sessions]);
   // The runtime for new sessions starts as the one the grabber was opened with; changing it here applies to this panel until it is closed.
-  const [runtime, setRuntime] = useState(target.runtime);
+  const [selectedRuntime, setRuntime] = useState<PanelTarget["runtime"]>();
+  const runtime = selectedRuntime ?? target.runtime;
   const { catalog, error: catalogError } = useRuntimeCatalog(target.server);
   const runDelivery = page ? client.runTarget({ page, grouping: target.grouping, ...(runtime ? { runtime } : {}) }) : undefined;
   const aiDelivery = useMemo(() => client.aiTarget(runtime), [client, runtime]);
@@ -138,15 +142,15 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   const writeSession = (forTarget: PinnedTarget, session: string | undefined) => serialize(async () => {
     if (forTarget === "global") {
       await requestBackground({ type: "global-session", session: session ?? null });
-      setGlobalSession(session);
+      setChoices(current => ({ ...current, globalSession: session }));
     } else {
       await saveHostSession(session);
-      setPageSession(session);
+      setChoices(current => ({ ...current, pageSession: session }));
     }
   });
   const chooseTarget = (next: SessionTarget) => serialize(async () => {
     await saveHostTarget(next);
-    setSessionTarget(next);
+    setChoices(current => ({ ...current, sessionTarget: next }));
   });
   // AI delivery and automatic routing have no session of their own to set, and must keep the one the site remembers.
   const chooseSession = (session: string | undefined) => {
@@ -509,7 +513,7 @@ function RailContents({ state, comments, config, draftConfig, clearDraftTarget, 
     if (snapshot.claim(state.selection)) return;
     ctx.focusAnchor(state.selection.anchor);
     host.send({ type: "draft", active: true, anchor: state.selection.anchor });
-  }, [state.selection, ctx.focusAnchor, host]);
+  }, [state.selection, ctx.focusAnchor, host, snapshot]);
   useEffect(() => {
     if (focus) { ctx.focusAnchor(focus); chooseTab("comments"); }
   }, [focus, ctx.focusAnchor]);

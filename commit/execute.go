@@ -1,6 +1,7 @@
 package commit
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -14,6 +15,11 @@ import (
 // configured default never forces grouping onto a plain commit; Run applies the
 // hardcoded default when both are unset.
 func (o Options) WithGavelConfig(cfg verify.GavelConfig) Options {
+	o.Stage = cmp.Or(o.Stage, cfg.Commit.Stage)
+	o.MergeType = cmp.Or(o.MergeType, cfg.Commit.MergeType, "rebase")
+	if cfg.Commit.AddMetadata != nil {
+		o.AddMetadata = *cfg.Commit.AddMetadata
+	}
 	if o.MaxCommits == 0 && o.CommitAll {
 		o.MaxCommits = cfg.Commit.MaxCommits
 	}

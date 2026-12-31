@@ -4,7 +4,6 @@ package ui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -50,11 +49,11 @@ func NewOrgServers(factory OrgServerFactory, idleTTL time.Duration) *OrgServers 
 // Handler serves each request with its organization's Server.
 func (o *OrgServers) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		scope := tenant.FromContext(r.Context())
-		if scope.IsLocal() {
+		scope, err := tenant.FromContext(r.Context())
+		if err != nil || scope.IsLocal() || scope.OrgID == uuid.Nil {
 			// The auth middleware always sets a scope; without one the request
 			// would be served the host's own data.
-			writeJSONError(w, http.StatusInternalServerError, errors.New("the request has no organization"))
+			writeJSONError(w, http.StatusInternalServerError, tenant.ErrMissingScope)
 			return
 		}
 		entry, err := o.acquire(scope)
@@ -73,7 +72,8 @@ func (o *OrgServers) acquire(scope tenant.Scope) (*orgEntry, error) {
 	defer o.mu.Unlock()
 	entry, ok := o.servers[scope.OrgID]
 	if !ok {
-		ctx, cancel := context.WithCancel(context.Background())
+		// Background work belongs to the org, not the member who opened it first.
+		ctx, cancel := context.WithCancel(tenant.WithScope(context.Background(), tenant.Scope{OrgID: scope.OrgID}))
 		srv, err := o.factory(ctx, scope)
 		if err != nil {
 			cancel()

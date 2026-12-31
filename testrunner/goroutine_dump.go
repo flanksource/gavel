@@ -118,24 +118,25 @@ func processAlive(pid int) bool {
 // trace on its Go test binary's key, the goroutine dump the timed-out package
 // pkgPath printed, as the attempts carry it. Without a process trace the
 // attempts are the record. A dump that cannot be recorded is logged: the
-// run's verdict stands.
-func (o *TestOrchestrator) checkpointTimeoutDump(pkgPath string, suites parsers.TestSuiteResults, dumped []goTestBinary) {
+// run's verdict stands. It reports false for a package with no running Go test
+// binary to have dumped, which the caller warns about once for its batch
+// (undumpedPackagesWarning).
+func (o *TestOrchestrator) checkpointTimeoutDump(pkgPath string, suites parsers.TestSuiteResults, dumped []goTestBinary) bool {
 	if o.ProcessTrace == nil {
-		return
+		return true
 	}
 	binary, ok := binaryOf(o.WorkDir, pkgPath, dumped)
 	if !ok {
-		logger.Warnf("record the goroutine dump of %s: no go test binary of it was running when it timed out", pkgPath)
-		return
+		return false
 	}
 	text := timedOutStack(suites)
 	switch {
 	case binary.Err != nil:
 		logger.Warnf("record the goroutine dump of %s: %v", pkgPath, binary.Err)
-		return
+		return true
 	case text == "":
 		logger.Warnf("record the goroutine dump of %s: go test binary %d printed no goroutine dump within %s of SIGQUIT", pkgPath, binary.PID, goroutineDumpWait)
-		return
+		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -146,6 +147,23 @@ func (o *TestOrchestrator) checkpointTimeoutDump(pkgPath string, suites parsers.
 	if err != nil {
 		logger.Warnf("record the goroutine dump of %s (pid %d) on the process trace: %v", pkgPath, binary.PID, err)
 	}
+	return true
+}
+
+// undumpedPackagesWarning is the one warning for a timed-out batch's packages
+// that had no running Go test binary to dump: those still queued behind the
+// one that hung, or already finished.
+func undumpedPackagesWarning(packages []string) string {
+	const named = 5
+	noun := "packages"
+	if len(packages) == 1 {
+		noun = "package"
+	}
+	list := strings.Join(packages[:min(named, len(packages))], ", ")
+	if more := len(packages) - named; more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	return fmt.Sprintf("no goroutine dump of %d timed-out %s: no go test binary of theirs was running (queued or finished): %s", len(packages), noun, list)
 }
 
 // binaryOf is the dumped Go test binary of package pkgPath: the one running

@@ -2,21 +2,50 @@ package slots
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/load"
 	"golang.org/x/sys/unix"
 )
 
 func EffectiveCPUs() (int, error) { return runtime.NumCPU(), nil }
 
-func sampleHost(ctx context.Context) (pressureSample, error) {
+// macOS reserves the memory-pressure sysctls for unsandboxed processes, so
+// every client samples through one persistent daemon and starts it on first use.
+func hostSampler(slotsDir string) func(context.Context) (pressureSample, error) {
+	return daemonClient{cache: filepath.Dir(slotsDir), command: selfCommand}.sample
+}
+
+func (c daemonClient) sample(ctx context.Context) (pressureSample, error) {
+	sample, err := c.ask(ctx)
+	if errors.Is(err, errDaemonProtocol) {
+		if _, err := StopDaemon(ctx, c.cache); err != nil {
+			return pressureSample{}, fmt.Errorf("replace slots daemon: %w", err)
+		}
+		sample, err = c.ask(ctx)
+	}
+	return sample, err
+}
+
+func (c daemonClient) ask(ctx context.Context) (pressureSample, error) {
+	conn, err := c.connect(ctx)
+	if err != nil {
+		return pressureSample{}, err
+	}
+	response, err := request(ctx, conn)
+	if err = errors.Join(err, conn.Close()); err != nil {
+		return pressureSample{}, err
+	}
+	return *response.Sample, nil
+}
+
+func probeHost(ctx context.Context) (pressureSample, error) {
 	boot, err := unix.Sysctl("kern.bootsessionuuid")
 	if err != nil {
 		return pressureSample{}, fmt.Errorf("kern.bootsessionuuid: %w", err)
@@ -25,7 +54,8 @@ func sampleHost(ctx context.Context) (pressureSample, error) {
 	if err != nil {
 		return pressureSample{}, fmt.Errorf("kern.memorystatus_vm_pressure_level: %w", err)
 	}
-	if level != 1 && level != 2 && level != 4 {
+	levels := map[uint32]string{1: memoryNormal, 2: memoryWarning, 4: memoryCritical}
+	if levels[level] == "" {
 		return pressureSample{}, fmt.Errorf("unexpected memory pressure level %d", level)
 	}
 	data, err := exec.CommandContext(ctx, "/usr/bin/vm_stat").Output()
@@ -36,22 +66,9 @@ func sampleHost(ctx context.Context) (pressureSample, error) {
 	if err != nil {
 		return pressureSample{}, err
 	}
-	times, err := cpu.TimesWithContext(ctx, false)
-	if err != nil {
-		return pressureSample{}, fmt.Errorf("host CPU times: %w", err)
-	}
-	if len(times) != 1 {
-		return pressureSample{}, fmt.Errorf("expected one aggregate CPU time, got %d", len(times))
-	}
-	average, err := load.AvgWithContext(ctx)
-	if err != nil {
-		return pressureSample{}, fmt.Errorf("host CPU load: %w", err)
-	}
-	total := times[0].User + times[0].System + times[0].Nice + times[0].Idle
 	return pressureSample{
-		Boot: boot, PageSize: uint64(os.Getpagesize()), SwapIn: in, SwapOut: out, MemoryWarning: level != 1,
-		CPULoad: average.Load1 / float64(runtime.NumCPU()), CPUTotal: total, CPUUsed: total - times[0].Idle,
-	}, nil
+		Boot: boot, PageSize: uint64(os.Getpagesize()), SwapIn: in, SwapOut: out, MemoryLevel: levels[level],
+	}.withCPU(ctx)
 }
 
 func parseDarwinSwap(data string) (uint64, uint64, error) {

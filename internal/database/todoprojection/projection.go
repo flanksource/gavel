@@ -5,7 +5,7 @@
 // triggers. Captain instead notifies captain_row_change after every committed
 // change to a session, prompt run, turn request or iteration; the Projection
 // LISTENs there and re-runs the gavel-owned projection functions of
-// schema/110_todo_projection_functions.sql, which read Captain rows and write
+// schema/definitions, which read Captain rows and write
 // only todo_issues. The watermark is therefore eventually consistent: it
 // advances shortly after Captain commits, not inside Captain's transaction.
 // Execution state is unaffected — todo_issue_runtime derives it at read time.

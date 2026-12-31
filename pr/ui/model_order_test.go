@@ -55,7 +55,7 @@ func TestModelsOrderByNameThenNewestVersion(t *testing.T) {
 }
 
 // opusOrder is the catalog's Opus models in the order a menu lists them.
-var opusOrder = []string{"claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-opus-4-5-20251101"}
+var opusOrder = []string{"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-opus-4-5-20251101"}
 
 // only keeps the ids that start with prefix, in order.
 func only(ids []string, prefix string) []string {
@@ -73,8 +73,8 @@ func TestTheModelsABudgetCanNameAreOrderedByNameThenNewestVersion(t *testing.T) 
 		ids = append(ids, m.ID)
 	}
 	assert.Equal(t, opusOrder, only(ids, "claude-opus-"))
-	assert.Less(t, slices.Index(ids, "claude-haiku-5-5"), slices.Index(ids, "claude-opus-5-5"), "Haiku before Opus")
-	assert.Less(t, slices.Index(ids, "claude-opus-4-5-20251101"), slices.Index(ids, "claude-sonnet-5-5"), "every Opus before Sonnet")
+	assert.Less(t, slices.Index(ids, "claude-haiku-5-5"), slices.Index(ids, "claude-opus-5-6"), "Haiku before Opus")
+	assert.Less(t, slices.Index(ids, "claude-opus-4-5-20251101"), slices.Index(ids, "claude-sonnet-5-6"), "every Opus before Sonnet")
 }
 
 func TestTheHostedModelMenuIsOrderedByNameThenNewestVersion(t *testing.T) {
@@ -95,5 +95,5 @@ func TestTheHostedModelMenuIsOrderedByNameThenNewestVersion(t *testing.T) {
 		ids = append(ids, m.Runtime.Model)
 	}
 	// The menu offers each family's preferred model; by release date Sonnet 5.5 would come before Opus 5.5.
-	assert.Equal(t, []string{"claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"}, ids)
+	assert.Equal(t, []string{"claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6"}, ids)
 }

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -28,7 +29,7 @@ var verbatimKeys = map[string]bool{"export": true, "git": true}
 // `.services.<name>.*` of the entries already started and `.port`, a free
 // port allocated when the entry references it. A reference to an entry that
 // has not started yet is an error, not an empty string.
-func renderEntry(step *fixtures.StepContext, raw rawEntry, started map[string]any) (Entry, int, error) {
+func renderEntry(ctx context.Context, step *fixtures.StepContext, raw rawEntry, started map[string]any) (Entry, int, error) {
 	scanned := map[string]any{}
 	for k, v := range raw.body {
 		if k != "git" {
@@ -65,8 +66,33 @@ func renderEntry(step *fixtures.StepContext, raw rawEntry, started map[string]an
 			return Entry{}, 0, fmt.Errorf("entry %q: %s: %w", raw.name, k, err)
 		}
 	}
+	env, _ := body["env"].(map[string]any)
+	references := fixtures.EnvReferences(env)
+	for name := range references {
+		env[name] = ""
+	}
 	entry, err := decodeEntry(raw.name, body)
-	return entry, port, err
+	if err != nil {
+		return entry, port, err
+	}
+	resolved, err := step.ResolveEnv(ctx, references)
+	if err != nil {
+		return entry, port, fmt.Errorf("entry %q: %w", raw.name, err)
+	}
+	entry.secretEnv = map[string]bool{}
+	for name, value := range resolved {
+		entry.Env[name], entry.secretEnv[name] = value, true
+	}
+	return entry, port, nil
+}
+
+// reportedEnv is the entry's env as its outputs show it.
+func (e Entry) reportedEnv() map[string]any {
+	reported := stringMap(e.Env)
+	for name := range e.secretEnv {
+		delete(reported, name)
+	}
+	return reported
 }
 
 func renderValue(step *fixtures.StepContext, vars map[string]any, value any, expand bool) (any, error) {

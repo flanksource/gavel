@@ -28,7 +28,7 @@ var _ = Describe("Fixture YAML source diagnostics", func() {
 	It("points at cleanup in scaleDown in the second document and retains the schema cause", func() {
 		useKind(strictKind{fakeKind{name: "probe", execute: passing(nil, nil)}})
 		path := writeDocument("purge.fixture.yaml", "kind: Fixture\nsteps:\n  - {id: first, kind: probe, url: ok}\n---\nkind: Fixture\nsteps:\n  - id: scaleDown\n    kind: probe\n    url: ok\n    cleanup: true\n")
-		_, err := ParseFixtureFile(path)
+		_, err := ParseFixtureFile(path, ParseOptions{})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring(path + ":10:5"))
 		Expect(err.Error()).To(ContainSubstring(`step "scaleDown"`))

@@ -14,7 +14,6 @@ import (
 	"github.com/flanksource/gavel/ai"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/prompts/library"
-	"github.com/flanksource/repomap"
 )
 
 // checklistResponse is the ai-step's structured output: one verdict per
@@ -113,11 +112,8 @@ func decodeChecklistResponse(resp *api.Response, target *checklistResponse) erro
 }
 
 func fixtureRepoPath(fixture fixtures.FixtureTest, opts fixtures.RunOptions) string {
-	if repoPath := repomap.FindGitRoot(fixture.SourceDir); repoPath != "" {
-		return repoPath
-	}
-	if fixture.SourceDir != "" {
-		return fixture.SourceDir
+	if dir := PromptDirectory(fixture.SourceDir); dir != "" {
+		return dir
 	}
 	return opts.WorkDir
 }

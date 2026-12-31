@@ -179,6 +179,7 @@ tasks:
       GO_TAGS: '{{.GO_TAGS | default ""}}'
       LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}
     cmds:
+      - task: build:go-tool
       - |
         tags="{{.GO_TAGS}}"
         if [ -n "$tags" ]; then
@@ -187,14 +188,89 @@ tasks:
           go build -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
         fi
 
+  build:go-tool:
+    platforms: [darwin, linux]
+    desc: Build the Go compiler and linker slot wrapper
+    cmds:
+      - go build -o .bin/gavel-go-tool ./cmd/gavel-go-tool
+
   ui:bundle:
     desc: Prepare Gavel's web asset bundle from published dependencies with per-frontend reuse
     vars:
       UI_PROFILE: '{{.UI_PROFILE | default "production"}}'
       UI_PREVIOUS: '{{.UI_PREVIOUS | default ""}}'
       UI_OUT: '{{if eq .UI_PROFILE "debug"}}.bin/web-assets-debug{{else}}.bin/web-assets{{end}}'
+      UI_LOCAL_CLICKY: '{{.UI_LOCAL_CLICKY | default ""}}'
     cmds:
-      - go run ./internal/webassets/prepare --out '{{.UI_OUT}}' --profile {{.UI_PROFILE}} --previous '{{.UI_PREVIOUS}}'
+      - go run ./internal/webassets/prepare --out '{{.UI_OUT}}' --profile {{.UI_PROFILE}} --previous '{{.UI_PREVIOUS}}' --local-clicky '{{.UI_LOCAL_CLICKY}}'
+
+  ui:local:
+    desc: |
+      Refresh .bin/web-assets, the bundle a checkout build serves, when a
+      frontend's sources changed or the bundle is missing, empty or incomplete.
+      ui:bundle then rebuilds only the frontends whose inputs changed. A
+      clicky-ui sibling checkout (outside CI) is built and bundled in place of
+      the published package.
+    deps:
+      - clicky-ui:build
+    vars:
+      UI_LOCAL_CLICKY:
+        sh: if [ "${CI:-}" != true ] && [ -d ../clicky-ui/packages/ui/src ]; then echo ../clicky-ui/packages/ui; fi
+    sources:
+      - Taskfile.yaml
+      - ../clicky-ui/packages/ui/src/**/*
+      - ../clicky-ui/packages/ui/package.json
+      - ../clicky-ui/packages/ui/dist/**/*.css
+      - testrunner/ui/src/**/*
+      - testrunner/ui/index.html
+      - testrunner/ui/package.json
+      - testrunner/ui/pnpm-lock.yaml
+      - testrunner/ui/pnpm-workspace.yaml
+      - testrunner/ui/tailwind.config.js
+      - testrunner/ui/tsconfig.json
+      - testrunner/ui/vite.config.ts
+      - testrunner/ui/vite.clicky.ts
+      - pr/ui/src/**/*
+      - pr/ui/index.html
+      - pr/ui/package.json
+      - pr/ui/pnpm-lock.yaml
+      - pr/ui/pnpm-workspace.yaml
+      - pr/ui/tailwind.config.js
+      - pr/ui/tsconfig.json
+      - pr/ui/vite.config.ts
+      - editor/ui/src/**/*
+      - editor/ui/index.html
+      - editor/ui/package.json
+      - editor/ui/pnpm-lock.yaml
+      - editor/ui/pnpm-workspace.yaml
+      - editor/ui/runtime-assets.ts
+      - editor/ui/tailwind.config.js
+      - editor/ui/tsconfig.json
+      - editor/ui/vite.config.ts
+    generates:
+      - .bin/web-assets/inputs.json
+      - .bin/web-assets/dist/pr/prui.js
+      - .bin/web-assets/dist/pr/prui.css
+      - .bin/web-assets/dist/testrunner/testui.js
+      - .bin/web-assets/dist/editor/index.html
+      - .bin/web-assets/dist/editor/page-runtime/sw.js
+    cmds:
+      # ui:bundle refuses a directory without inputs.json and reuses frontends
+      # from the existing tree, so a partial tree is rebuilt from scratch.
+      - cmd: |
+          out=.bin/web-assets
+          for file in inputs.json dist/pr/prui.js dist/pr/prui.css dist/testrunner/testui.js dist/editor/index.html dist/editor/page-runtime/sw.js; do
+            if [ ! -f "$out/$file" ]; then
+              if [ -e "$out" ]; then
+                echo "Rebuilding incomplete web asset bundle $out (missing $file)"
+                rm -rf "$out"
+              fi
+              break
+            fi
+          done
+      - task: ui:bundle
+        vars:
+          UI_LOCAL_CLICKY: '{{.UI_LOCAL_CLICKY}}'
 
   ui:embed:
     desc: Stage a verified web bundle for the release build tag
@@ -314,6 +390,7 @@ tasks:
     internal: false
     deps:
       - menu-bar
+      - build:go-tool
     cmds:
       - |
         gobin=$(go env GOBIN)
@@ -323,6 +400,9 @@ tasks:
         mkdir -p "$gobin"
         if ! cmp -s "{{.BINARY_NAME}}" "$gobin/gavel"; then
           install -m 0755 "{{.BINARY_NAME}}" "$gobin/"
+        fi
+        if [ "{{OS}}" = darwin ] || [ "{{OS}}" = linux ]; then
+          install -m 0755 .bin/gavel-go-tool "$gobin/"
         fi
         if [ "{{OS}}" = darwin ] && ! cmp -s .bin/gavel-menu-bar "$gobin/gavel-menu-bar"; then
           install -m 0755 .bin/gavel-menu-bar "$gobin/"
@@ -373,7 +453,7 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - rm -f {{.BINARY_NAME}} .bin/gavel-menu-bar
+      - rm -f {{.BINARY_NAME}} .bin/gavel-menu-bar .bin/gavel-go-tool
       - rm -f coverage.out coverage.html
       - rm -rf dist/
       - go clean -cache

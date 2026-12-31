@@ -7,13 +7,13 @@ import (
 
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/tenant"
-	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/native"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/flanksource/gavel/todos/types"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gorm.io/gorm"
 )
 
 var _ = Describe("TODO overview batches", func() {
@@ -30,6 +30,36 @@ var _ = Describe("TODO overview batches", func() {
 			Expect(row.Actual).To(Equal(row.Expected), state)
 		}
 	})
+	It("counts active runs like the list without loading transcript overviews", func(ctx SpecContext) {
+		db := openMigratedDatabase()
+		fixture := newActiveRunFixture(db, time.Now().UTC())
+		repository, err := native.NewRepository(db)
+		Expect(err).NotTo(HaveOccurred())
+		issue, err := repository.GetIssue(ctx, fixture.issueID)
+		Expect(err).NotTo(HaveOccurred())
+		workspaces := []uuid.UUID{issue.WorkspaceID}
+		rows, err := repository.ListWorkspaceIssues(ctx, native.IssueSelection{WorkspaceIDs: workspaces})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0].Overview.OverviewRunID).To(HaveValue(Equal(fixture.runID)))
+		Expect(rows[0].Overview.StepKind).To(Equal(native.StepKind("run")))
+
+		var queries []string
+		callback := db.Callback().Row()
+		Expect(callback.Before("gorm:row").Register("record_counts", func(tx *gorm.DB) {
+			queries = append(queries, tx.Statement.SQL.String())
+		})).To(Succeed())
+		DeferCleanup(func() { Expect(callback.Remove("record_counts")).To(Succeed()) })
+		counts, err := repository.CountIssuesByStatus(ctx, workspaces)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(counts).To(Equal([]native.IssueStatusCount{{
+			WorkspaceID: issue.WorkspaceID, Status: issue.Status, ExecutionState: issue.ExecutionState,
+			StepKind: issue.Overview.StepKind, ApprovalState: issue.Overview.ApprovalState, Count: 1,
+		}}))
+		Expect(queries).To(HaveLen(1))
+		Expect(queries[0]).NotTo(ContainSubstring("todo_issue_overview"))
+	})
+
 	It("combines global and workspace labels with visible usage counts", func() {
 		db := openMigratedDatabase()
 		repository, err := native.NewRepository(db)
@@ -52,7 +82,7 @@ var _ = Describe("TODO overview batches", func() {
 		global, err := todoruntime.NewGlobal(db)
 		Expect(err).NotTo(HaveOccurred())
 		tracked := len(task.RunsRaw(task.RunFilter{}))
-		listed, err := global.ListOrg(ctx, todos.DiscoveryFilters{}, nil)
+		listed, err := global.ListOrg(ctx, todoruntime.OrgListOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(task.RunsRaw(task.RunFilter{})).To(HaveLen(tracked), "routine workspace reads must not register background tasks")
 		Expect(listedTodos(listed)).To(Equal([]listedTodo{{Title: "Counted", CWD: "/work/second", Labels: "bug=red"}}))
@@ -79,9 +109,11 @@ var _ = Describe("TODO overview batches", func() {
 		asCreator := tenant.WithScope(ctx, tenant.Scope{OrgID: tenant.LocalOrgID, UserID: &creator})
 		asMember := tenant.WithScope(ctx, tenant.Scope{OrgID: tenant.LocalOrgID, UserID: &member})
 		roots := map[string]string{"alpha": "/work/alpha", "beta": "/work/beta", "hidden": "/work/hidden"}
+		ids := map[string]uuid.UUID{}
 		for name, root := range roots {
 			workspace, err := repository.CreateWorkspace(ctx, native.CreateWorkspaceInput{RootPath: root, DisplayName: name})
 			Expect(err).NotTo(HaveOccurred())
+			ids[name] = workspace.ID
 			for _, visibility := range []native.Visibility{native.VisibilityPublic, native.VisibilityPrivate} {
 				_, err = repository.CreateIssue(asCreator, native.CreateIssueInput{WorkspaceID: workspace.ID, Title: name + " " + string(visibility), Visibility: visibility})
 				Expect(err).NotTo(HaveOccurred())
@@ -90,7 +122,19 @@ var _ = Describe("TODO overview batches", func() {
 		global, err := todoruntime.NewGlobal(db)
 		Expect(err).NotTo(HaveOccurred())
 
-		listed, err := global.ListOrg(asMember, todos.DiscoveryFilters{}, []string{roots["hidden"] + "/"})
+		selected, err := global.ListOrg(asMember, todoruntime.OrgListOptions{WorkspaceIDs: []uuid.UUID{ids["alpha"], ids["hidden"]}, ExcludeRootPaths: []string{roots["hidden"]}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listedTodos(selected)).To(Equal([]listedTodo{{Title: "alpha public", CWD: roots["alpha"]}}))
+		private, err := repository.ListWorkspaceIssues(asCreator, native.IssueSelection{WorkspaceIDs: []uuid.UUID{ids["alpha"]}, Visibility: native.VisibilityPrivate})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(private).To(HaveLen(1))
+		one := todoruntime.OrgListOptions{IssueID: &private[0].ID, WorkspaceIDs: []uuid.UUID{ids["alpha"]}}
+		asOwner, err := global.ListOrg(asCreator, one)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listedTodos(asOwner)).To(Equal([]listedTodo{{Title: "alpha private", CWD: roots["alpha"]}}))
+		Expect(global.ListOrg(asMember, one)).To(BeEmpty(), "naming a private todo does not show it to another member")
+
+		listed, err := global.ListOrg(asMember, todoruntime.OrgListOptions{ExcludeRootPaths: []string{roots["hidden"] + "/"}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(listedTodos(listed)).To(Equal([]listedTodo{

@@ -12,6 +12,8 @@ import (
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/models"
 	"github.com/flanksource/commons-db/query"
+
+	"github.com/flanksource/gavel/fixtures"
 )
 
 // Catalog is gavel's layered connection store as a fixture in workDir sees
@@ -31,7 +33,8 @@ func Catalog(workDir string, opts Options) (*store.Store, error) {
 
 // Service is the commons-db connection service over Catalog(workDir): its
 // List scopes by type and redacts every credential, and Create saves to
-// workDir's `.connections` unless the body names another writable layer.
+// workDir's `.connections` unless the body names another writable layer. It
+// lists the connections of plugins too, which it cannot change.
 func Service(ctx context.Context, workDir string, opts Options) (*connections.Service, error) {
 	catalog, err := Catalog(workDir, opts)
 	if err != nil {
@@ -41,13 +44,15 @@ func Service(ctx context.Context, workDir string, opts Options) (*connections.Se
 	if err != nil {
 		return nil, err
 	}
-	dbctx := catalog.Attach(dbcontext.NewContext(ctx))
+	plugins := fixtures.PluginRegistry()
+	dbctx := plugins.Attach(catalog.Attach(dbcontext.NewContext(ctx)))
 	return connections.New(connections.Options{
 		Virtual:    provider,
 		Context:    func() dbcontext.Context { return dbctx },
 		DecodeBody: func(_ context.Context, body map[string]any) (map[string]any, error) { return body, nil },
 		Profiles:   func(context.Context) ([]query.Profile, error) { return nil, nil },
 		Secrets:    opts.Secrets,
+		Plugins:    plugins,
 	})
 }
 

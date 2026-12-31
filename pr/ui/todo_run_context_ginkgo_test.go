@@ -108,6 +108,25 @@ var _ = Describe("todo run context catalog", func() {
 		Expect(context.DefaultProvider).To(Equal("anthropic"))
 	})
 
+	It("serves the saved Captain config's substrate backends as workspaces", func() {
+		runCaptainWhoami = func(captaincli.WhoamiOptions) (any, error) {
+			return captaincli.WhoamiResult{Adapters: []captaincli.AdapterStatus{{Provider: "anthropic", Mode: "agent"}}}, nil
+		}
+		home, err := os.UserHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(home, ".captain.yaml"),
+			[]byte("sandbox:\n  backends:\n    beta:\n      kind: substrate\n"), 0o600)).To(Succeed())
+
+		context, err := todoRunContext(context.Background(), GinkgoT().TempDir())
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(context.Sandboxes).NotTo(BeNil())
+		Expect(context.Sandboxes.Kinds).To(ContainElement(SatisfyAll(
+			HaveField("Kind", "substrate"),
+			HaveField("Backends", HaveExactElements(SatisfyAll(HaveField("Name", "beta"), HaveField("Kind", "substrate")))),
+		)))
+	})
+
 	It("does not synthesize a model when Captain returns an empty adapter catalog", func() {
 		runCaptainWhoami = func(captaincli.WhoamiOptions) (any, error) {
 			return captaincli.WhoamiResult{

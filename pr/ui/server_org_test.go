@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -26,9 +27,9 @@ import (
 // openOrgDB migrates a fresh database and returns it, its GitHub cache, and a second org's ID.
 func openOrgDB(t *testing.T) (*gorm.DB, *ghcache.Store, uuid.UUID) {
 	t.Helper()
-	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_prui_org"}).DSN()
+	dsn := commonsdbtest.ForT(t, databasetest.Migrated("gavel_prui_org")).DSN()
 	t.Setenv(database.EnvDSN, dsn)
-	db, err := database.Open(t.Context(), database.WithMigrations())
+	db, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	org := uuid.New()

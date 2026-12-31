@@ -33,7 +33,7 @@ steps:
 		workDir := GinkgoT().TempDir()
 		path := filepath.Join(workDir, "greet.fixture.yaml")
 		Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
-		file, err := fixtures.ParseFixtureFile(path)
+		file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		var last fixtures.ExecutionSnapshot
 		sink := func(_ context.Context, snapshot fixtures.ExecutionSnapshot) error {

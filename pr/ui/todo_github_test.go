@@ -18,6 +18,7 @@ import (
 )
 
 func TestHostedTodosPushThroughTheOrgsApp(t *testing.T) {
+	useHostedTenancy(t)
 	creator, member := uuid.New(), uuid.New()
 	todo := &types.TODO{ID: uuid.NewString(), CreatedBy: creator.String()}
 	firstInstallation := func() (string, error) { return "ghs_first", nil }

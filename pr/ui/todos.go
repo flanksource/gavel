@@ -267,11 +267,15 @@ func (s *Server) todoProviderContext(ctx context.Context, source todoSource) (to
 		return s.todoReadProviderContext(ctx, source)
 	}
 	if s.workspaces != nil {
+		scope, err := tenant.FromContext(ctx)
+		if err != nil {
+			return nil, todoSource{}, err
+		}
 		workspace, err := s.workspaces.Resolve(ctx, s.orgID(), source.Dir)
 		if err != nil {
 			return nil, todoSource{}, err
 		}
-		provider, err := todoruntime.NewForOrg(ctx, s.orgDB, workspace.Options, tenant.FromContext(ctx))
+		provider, err := todoruntime.NewForOrg(ctx, s.orgDB, workspace.Options, scope)
 		if err != nil {
 			return nil, todoSource{}, err
 		}

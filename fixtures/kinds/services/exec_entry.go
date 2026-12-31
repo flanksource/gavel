@@ -65,7 +65,7 @@ func startExec(ctx context.Context, step *fixtures.StepContext, entry Entry, por
 	}
 
 	outputs := map[string]any{
-		"type": "exec", "pid": svc.cmd.Process.Pid, "log": svc.logPath, "ready": true, "env": stringMap(entry.Env), "wait": readiness,
+		"type": "exec", "pid": svc.cmd.Process.Pid, "log": svc.logPath, "ready": true, "env": entry.reportedEnv(), "wait": readiness,
 	}
 	if port != 0 {
 		outputs["port"] = port
@@ -95,7 +95,7 @@ func launch(step *fixtures.StepContext, entry Entry) (*execService, error) {
 	if err := step.Opts.ProcessRuntime.Apply(process); err != nil {
 		return nil, err
 	}
-	cmd, err := process.WithEnv(entry.Env).PrepareCommand()
+	cmd, err := process.WithEnv(entry.Env).WithEnv(step.Opts.HookEnv()).PrepareCommand()
 	if err != nil {
 		return nil, err
 	}

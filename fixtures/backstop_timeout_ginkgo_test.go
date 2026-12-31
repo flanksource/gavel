@@ -36,9 +36,10 @@ type fixtureVerdict struct {
 
 const cutOffError = `hang exceeded its backstop deadline: task "hang" timed out after 200ms: context deadline exceeded`
 
-// runBackstopDocuments runs each document as its own fixture file with a 150ms
-// backstop grace, and returns the run error, every node's verdict and the stats.
-func runBackstopDocuments(documents map[string]string) (error, []fixtureVerdict, Stats) {
+// runBackstopDocuments runs each document as its own fixture file, workers steps
+// at a time, with a 150ms backstop grace, and returns the run error, every
+// node's verdict and the stats.
+func runBackstopDocuments(workers int, documents map[string]string) (error, []fixtureVerdict, Stats) {
 	DeferCleanup(DefaultKinds.Replace(stubbornKind{name: "backstop-hang", hold: time.Second}))
 	DeferCleanup(DefaultKinds.Replace(stubbornKind{name: "backstop-pass"}))
 	dir := GinkgoT().TempDir()
@@ -48,7 +49,7 @@ func runBackstopDocuments(documents map[string]string) (error, []fixtureVerdict,
 		Expect(os.WriteFile(path, []byte(body), 0o600)).To(Succeed())
 		paths = append(paths, path)
 	}
-	runner, err := NewRunner(RunnerOptions{Paths: paths, WorkDir: dir})
+	runner, err := NewRunner(RunnerOptions{Paths: paths, WorkDir: dir, MaxWorkers: workers})
 	Expect(err).NotTo(HaveOccurred())
 	runner.backstopGrace = 150 * time.Millisecond
 
@@ -64,7 +65,7 @@ func runBackstopDocuments(documents map[string]string) (error, []fixtureVerdict,
 
 var _ = Describe("a fixture cut off by its backstop deadline", func() {
 	It("fails that fixture as timed out and keeps every other fixture's result", func() {
-		runErr, verdicts, stats := runBackstopDocuments(map[string]string{
+		runErr, verdicts, stats := runBackstopDocuments(1, map[string]string{
 			"hang.fixture.yaml": "kind: Fixture\nsteps:\n  - { id: hang, kind: backstop-hang, timeout: 50ms }\n",
 			"pass.fixture.yaml": "kind: Fixture\nsteps:\n  - { id: pass, kind: backstop-pass }\n",
 		})
@@ -78,7 +79,7 @@ var _ = Describe("a fixture cut off by its backstop deadline", func() {
 	})
 
 	It("skips the steps after it, naming the cut-off step, and counts them", func() {
-		runErr, verdicts, stats := runBackstopDocuments(map[string]string{
+		runErr, verdicts, stats := runBackstopDocuments(1, map[string]string{
 			"chain.fixture.yaml": "kind: Fixture\nsteps:\n  - { id: hang, kind: backstop-hang, timeout: 50ms }\n  - { id: after, kind: backstop-pass }\n",
 		})
 

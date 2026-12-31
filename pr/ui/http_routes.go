@@ -75,7 +75,7 @@ func (s *Server) Handler() http.Handler {
 	hubOptions := sse.HubOptions{Build: s.uiBuild()}
 	if s.hosted {
 		hubOptions.Identity = func(r *http.Request) string {
-			scope := tenant.FromContext(r.Context())
+			scope := tenant.Current(r.Context())
 			if scope.OrgID != s.orgID() || scope.UserID == nil {
 				return ""
 			}
@@ -160,6 +160,7 @@ func (s *Server) registerDashboardRoutes(mux *http.ServeMux) {
 
 func (s *Server) registerTodoRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/todos", s.handleTodos)
+	mux.HandleFunc("POST /api/todos/from-comments", s.handleCommentTodo)
 	mux.HandleFunc("POST /api/todos/labels/batch", s.handleTodoLabelsBatch)
 	mux.HandleFunc("POST /api/todos/new", s.handleTodoNew)
 	mux.HandleFunc("POST /todos/new", s.handleTodoNew)

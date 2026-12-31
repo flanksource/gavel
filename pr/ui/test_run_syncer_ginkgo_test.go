@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -25,9 +26,9 @@ var _ = Describe("TestRunSyncer", Ordered, func() {
 	)
 
 	BeforeAll(func() {
-		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(dbtest.Options{Name: "gavel_prui_test_run_syncer"}).DSN())
+		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(databasetest.Migrated("gavel_prui_test_run_syncer")).DSN())
 		GinkgoT().Setenv(database.EnvDisable, "")
-		opened, err := database.Open(ctx, database.WithMigrations())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		db = opened.Gorm()

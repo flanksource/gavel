@@ -3,6 +3,7 @@ package fixtures
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/flanksource/captain/pkg/api"
 	dbcontext "github.com/flanksource/commons-db/context"
@@ -15,28 +16,40 @@ import (
 // ChildEnv is the environment every process a fixture starts inherits: the
 // fixture scope's Env (process, trace exports of file- and run-scope traces,
 // setup, front matter, step exports), with the fixture's test-scope trace
-// exports over every variable no step exported. Every kind that launches a
-// child builds its environment here, so an armed trace observes it.
+// exports over every variable no step exported, the step's own `connections:`
+// over all of them, and the running attempt's hook env last. Every kind that
+// launches a child builds its environment here, so an armed trace observes it
+// and a hook's files reach it.
 func (o RunOptions) ChildEnv() (map[string]string, error) {
 	if o.Scope == nil {
 		return nil, fmt.Errorf("fixtures: no fixture scope to build a child environment from")
 	}
-	return childEnv(o.Scope, o.Traces), nil
+	return childEnv(o.Scope, o), nil
 }
 
-func childEnv(scope *StepScope, armed *FixtureTraces) map[string]string {
+// HookEnv is the running attempt's merged hook env. A kind that layers its own
+// env over ChildEnv (exec's `env:`, step exports) sets it last, so hook env
+// wins there too.
+func (o RunOptions) HookEnv() map[string]string { return maps.Clone(o.hookEnv) }
+
+// childEnv layers the attempt's hook env last: a CI runner's own variables
+// (GITHUB_OUTPUT) must never reach a step a hook provides them for.
+func childEnv(scope *StepScope, opts RunOptions) map[string]string {
 	env := scope.Env.Map()
-	for key, value := range armed.Env() {
+	for key, value := range opts.Traces.Env() {
 		if scope.Env.Origin(key) == "" {
 			env[key] = value
 		}
 	}
+	maps.Copy(env, opts.ConnectionEnv)
+	maps.Copy(env, opts.hookEnv)
 	return env
 }
 
 // RunOptions provides configuration options for executing fixture tests.
 // It controls execution behavior including working directory, verbosity, and caching.
 type RunOptions struct {
+	TestCell       string
 	ProcessRuntime processruntime.Options
 	Args           []string
 	Context        context.Context `json:"-" yaml:"-"`
@@ -95,6 +108,9 @@ type RunOptions struct {
 	// Prompter answers `form` steps, including the form a fixture's `params:`
 	// lowers to. Nil means no interactive surface: a form that must ask fails.
 	Prompter Prompter `json:"-" yaml:"-"`
+	// FixtureFile is the absolute path of the fixture file the node came from,
+	// empty for a node run without one. Its form prompts are labelled with it.
+	FixtureFile string `json:"fixtureFile,omitempty"`
 	// RunID is the Owner of the prompts this run's form steps raise.
 	RunID string
 	// Params are values supplied up front (--param/--params, a UI start
@@ -109,6 +125,12 @@ type RunOptions struct {
 	// Connections resolves connection references ahead of gavel's layered
 	// connection store, so a host (oipa-cli serve) can supply its catalog.
 	Connections dbcontext.ConnectionResolver `json:"-" yaml:"-"`
+	// ConnectionEnv is what the step's own `connections:` set, for its
+	// processes alone: no expression or template sees it.
+	ConnectionEnv map[string]string `json:"-" yaml:"-"`
+	// SentConnections are the connections a remote step's host resolved, as
+	// the environment of the step or of each of its foreach items.
+	SentConnections []map[string]string `json:"-" yaml:"-"`
 	// Profiles is the host's query-profile store, layered under the
 	// fixture directory's `.profiles/` and the user's gavel profiles.
 	Profiles profilestore.Store `json:"-" yaml:"-"`
@@ -127,6 +149,10 @@ type RunOptions struct {
 	// Runners resolves the remote runners steps name in runsOn; nil fails
 	// every remote step. A worker never receives it: it runs its steps itself.
 	Runners runnerapi.Resolver `json:"-" yaml:"-"`
+
+	// hookEnv is the running attempt's merged hook env (runHooked), set on the
+	// attempt's own StepContext so concurrent foreach items never share it.
+	hookEnv map[string]string
 }
 
 // OutputMode controls when captured command output is shown in rendered

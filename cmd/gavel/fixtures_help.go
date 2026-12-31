@@ -13,7 +13,10 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(fixtureHelpHeading("USAGE")).
 		Add(fixtureHelpCode("  gavel fixtures [flags] <fixture-file-or-glob> [fixture-file-or-glob...]")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --ui checks.fixture.md")).Add(fixtureHelpDim("  # stream the typed execution tree in the test UI")).NewLine().
+		Add(fixtureHelpCode("  gavel fixtures --ui --edit fixtures")).Add(fixtureHelpDim("  # edit and run the fixtures under a directory in the browser")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --from-step deploy checks.fixture.yaml")).Add(fixtureHelpDim("  # rerun from a step, reusing the newest run's earlier results")).NewLine().
+		Add(fixtureHelpCode("  gavel fixtures --remote eks purge.fixture.yaml --param db=prod")).Add(fixtureHelpDim("  # run on a docker/kubernetes runner, detached; its UI forwarded here")).NewLine().
+		Add(fixtureHelpCode("  gavel fixtures --remote eks --list | --attach[=<run-id>] | --stop <run-id>")).Add(fixtureHelpDim("  # manage detached runs (gavel remote stop|update kills them)")).NewLine().
 		Add(fixtureHelpHeading("ARGUMENTS")).
 		Add(fixtureHelpOption("fixture-files", "One or more YAML, JSON, or Markdown files or doublestar glob patterns.")).
 		Append("    ").Add(fixtureHelpDim("Quote globs so Gavel expands them. --schema takes no fixture files.")).NewLine().
@@ -325,7 +328,7 @@ func fixturesSetupHelp(t api.Text) api.Text {
 		Add(fixtureHelpOption("envVars", "Explicit name/value (or valueFrom) environment entries")).
 		Add(fixtureHelpOption("checkout", "Git checkout: mode none|local|remote, url, ref, path, connection, since")).
 		Add(fixtureHelpOption("checkout.worktree", "Disposable worktree: mode none|new|existing, base, uncommitted, ignored, prefix, keep")).
-		Add(fixtureHelpOption("connections", "Named cloud/Kubernetes connections; connection:// refs need a database")).NewLine().
+		Add(fixtureHelpOption("connections", "Connections every step is given: a list of them, or cloud/Kubernetes ones by kind")).NewLine().
 		Add(fixtureHelpSubheading("Guarantees")).
 		Append("    * ", "text-muted").Append("The source repository is never mutated — nothing is stashed, moved, or restored.").NewLine().
 		Append("    * ", "text-muted").Append("Ordering is setup → build → daemon → tests → daemon stop → setup cleanup, so").NewLine().

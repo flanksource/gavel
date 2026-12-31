@@ -26,7 +26,7 @@ import {
   WORKSPACE_TAB,
   TAGS_TAB,
   CONNECTIONS_TAB,
-  SECTION_TITLES,
+  settingsPanels,
   decorateSchema,
   usesPromptPicker,
 } from "./schema";
@@ -105,7 +105,7 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
   const schemaResult = useQuery(settingsSchemaQuery());
   const promptsResult = useQuery(settingsPromptsQuery());
   const runContextResult = useQuery(settingsRunContextQuery());
-  const traceResult = useQuery(settingsTraceQuery(traceScopeQuery));
+  const traceResult = useQuery({ ...settingsTraceQuery(traceScopeQuery), enabled: hasProject });
   const configResult = useQuery(settingsConfigQuery(query));
   const saveSettings = useSaveSettingsMutation(query);
   const schema = useMemo(
@@ -114,7 +114,7 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
   );
   const registry = promptsResult.data ?? null;
   const runContext = runContextResult.data ?? null;
-  const trace: GavelTrace | null = traceResult.data ?? null;
+  const trace: GavelTrace | null = hasProject ? traceResult.data ?? null : null;
 
   const promptModels = useMemo(
     () => runContext ? promptModelCatalog(runContext) : [],
@@ -136,7 +136,10 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
   // Sections present in the schema, in tab order.
   const activeSections = useMemo(
     () =>
-      schema ? sectionTab.sections.filter((s) => schema.properties?.[s]) : [],
+      sectionTab.sections.flatMap(section => {
+        const node = schema?.properties?.[section];
+        return node ? settingsPanels(section, node).map(panel => ({ section, ...panel })) : [];
+      }),
     [schema, sectionTab]
   );
 
@@ -204,12 +207,13 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
   // renderSectionForm renders one section's fields. Object sections use their
   // inner schema as the form root (no duplicate heading — the SectionCard owns
   // it); array/scalar sections (pre/post hooks) fall back to a titleless wrapper.
-  function renderSectionForm(section: string) {
-    const node = schema!.properties![section] as JsonSchemaProperty;
+  function renderSectionForm(section: string, node: JsonSchemaProperty) {
     const common = {
       pre,
       post,
       size: "sm" as const,
+      layout: { mode: "inline", labelWidth: "min(32%, 13rem)", valueMaxWidth: "1fr", help: "inline" } as const,
+      applyDefaults: false,
       showPreferencesMenu: false,
       persistPreferences: false,
     };
@@ -225,7 +229,7 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
     }
     const wrapper: JsonSchemaObject = {
       type: "object",
-      properties: { [section]: { ...node, title: "" } },
+      properties: { [section]: { ...node, title: "", description: undefined } },
       "x-order": [section],
     };
     return (
@@ -244,7 +248,7 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
   const queryFailure = schemaResult.error
     ?? promptsResult.error
     ?? runContextResult.error
-    ?? traceResult.error
+    ?? (hasProject ? traceResult.error : null)
     ?? configResult.error;
   const errorMessage = error || (queryFailure instanceof Error ? queryFailure.message : "");
   const loading = configResult.isPending || schemaResult.isPending || promptsResult.isPending;
@@ -290,12 +294,7 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
             {hasProject ? `${project.name} settings` : "Settings"}
           </h1>
           <div className="flex-1" />
-          <LayerSwitch
-            layer={layer}
-            onChange={setLayer}
-            hasProject={hasProject}
-            path={path}
-          />
+          {hasProject && <LayerSwitch layer={layer} onChange={setLayer} path={path} />}
           <Button
             variant="ghost"
             size="icon"
@@ -348,9 +347,11 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
           ) : (
             <>
               <header className="mb-density-4 border-b border-border pb-density-3">
-                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
-                  {layerLabel}
-                </p>
+                {hasProject && (
+                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                    {layerLabel}
+                  </p>
+                )}
                 <div className="mt-1 flex flex-wrap items-center gap-density-3">
                   <h2 className="text-lg font-bold tracking-tight text-foreground">
                     {sectionTab.label}
@@ -370,23 +371,16 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
                   </div>
                 }
               >
-                {activeSections.map((sec, i) => {
-                  const node = schema.properties?.[sec] as
-                    | JsonSchemaProperty
-                    | undefined;
-                  const hint =
-                    typeof node?.description === "string"
-                      ? node.description
-                      : undefined;
+                {activeSections.map(({ section, title, node }, i) => {
                   return (
                     <SettingsSectionCard
-                      key={sec}
-                      icon={sectionIcon[sec]}
-                      title={SECTION_TITLES[sec] ?? sec}
+                      key={section + title}
+                      icon={sectionIcon[section]}
+                      title={title}
                       number={pad2(i + 1)}
-                      hint={hint}
+                      hint={node.description}
                     >
-                      {renderSectionForm(sec)}
+                      {renderSectionForm(section, node)}
                     </SettingsSectionCard>
                   );
                 })}

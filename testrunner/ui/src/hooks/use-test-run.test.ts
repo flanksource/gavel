@@ -80,6 +80,13 @@ describe('useTestRun (SSE transport)', () => {
     expect(fetch).toHaveBeenCalledWith('/results/x/api/tests', expect.anything());
   });
 
+  it('defers large details in both the initial snapshot and the stream', async () => {
+    renderHook(() => useTestRun({ baseUrl: '/results/x', deferDetails: true }));
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    expect(FakeEventSource.last().url).toBe('/results/x/api/tests/stream?details=deferred');
+    expect(fetch).toHaveBeenCalledWith('/results/x/api/tests?details=deferred', expect.anything());
+  });
+
   it('scopes the stream under <baseUrl>/<runId> when runId is set', async () => {
     renderHook(() => useTestRun({ baseUrl: '/live', runId: 'run a/b' }));
     await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
@@ -147,6 +154,28 @@ describe('useTestRun (SSE transport)', () => {
         body: JSON.stringify({ package_paths: ['./pkg'], framework: 'go' }),
       }),
     );
+  });
+
+  it('follows a rerun whose stream ends before the server has started it', async () => {
+    let finish = (_: unknown) => {};
+    vi.stubGlobal('fetch', vi.fn((url: string) => (url.endsWith('/api/rerun')
+      ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true, json: async () => doneSnap }))));
+    const { result } = renderHook(() => useTestRun({ baseUrl: '' }));
+    await waitFor(() => expect(result.current.done).toBe(true));
+    let rerun: Promise<unknown> = Promise.resolve();
+    act(() => { rerun = result.current.rerun({ fixture: '/w/a.fixture.yaml' }); });
+    const early = FakeEventSource.last();
+    act(() => early.emit('done'));
+    await waitFor(() => expect(FakeEventSource.last()).not.toBe(early));
+    act(() => FakeEventSource.last().emit('message', runningSnap));
+    expect(result.current.done).toBe(false);
+
+    finish({ ok: true, status: 202 });
+    await act(async () => { await rerun; });
+    const opened = FakeEventSource.instances.length;
+    act(() => FakeEventSource.last().emit('message', doneSnap));
+    await new Promise(resolve => setTimeout(resolve, 700));
+    expect([result.current.done, FakeEventSource.instances.length]).toEqual([true, opened]);
   });
 
   it('stop() with a taskId scopes to that task, without one scopes global', async () => {

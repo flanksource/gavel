@@ -2,6 +2,16 @@ allowBuilds:
   "@flanksource/clicky-ui": true
   esbuild: true
   sharp: true
+packageExtensions:
+  # @flanksource/page-runtime ships TypeScript sources that import react but
+  # declares no dependency on @types/react, so the global virtual store does not
+  # link it and they have no types.
+  "@flanksource/page-runtime":
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
 minimumReleaseAgeExclude:
   - '@flanksource/clicky-ui@0.3.60 || 0.3.75 || 0.3.80 || 0.3.95 || 0.3.98'
   - '@flanksource/page-runtime@0.1.1 || 0.1.22'

@@ -90,6 +90,10 @@ type Options struct {
 	// Workspace names the stable workspace WorkDir syncs to (--workspace);
 	// empty derives it from the current branch (ResolveWorkspaceKey).
 	Workspace string
+	// Reload, when set, re-reads the runner config before each resolution:
+	// a runner reconfigured since (gavel remote add --force) is resolved
+	// again from its new config rather than its cached resolution.
+	Reload func() (verify.RemoteConfig, error)
 }
 
 // Open returns the driver for the named runner without touching it.

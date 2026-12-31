@@ -33,8 +33,6 @@ func NewDB(db *gorm.DB) (*DB, error) {
 	return &DB{db: db}, nil
 }
 
-func tenantOf(ctx context.Context) string { return tenant.FromContext(ctx).OrgID.String() }
-
 // row is one gavel_settings row.
 type row struct {
 	ProjectID *uuid.UUID
@@ -45,14 +43,19 @@ type row struct {
 }
 
 func (d *DB) Resolve(ctx context.Context, target Target) (Resolved, error) {
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return Resolved{}, err
+	}
+	tenantID := scope.OrgID.String()
 	positions, files, err := diskChain(target)
 	if err != nil {
 		return Resolved{}, err
 	}
-	if err := d.sync(ctx, target, positions, files); err != nil {
+	if err := d.sync(ctx, tenantID, target, positions, files); err != nil {
 		return Resolved{}, err
 	}
-	authored, err := d.authored(ctx, target, positions)
+	authored, err := d.authored(ctx, tenantID, target, positions)
 	if err != nil {
 		return Resolved{}, err
 	}
@@ -72,6 +75,10 @@ func (d *DB) Resolve(ctx context.Context, target Target) (Resolved, error) {
 }
 
 func (d *DB) Save(ctx context.Context, target Target, ref Ref, edit func(*verify.GavelConfig) error) error {
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return err
+	}
 	positions, _, err := diskChain(target)
 	if err != nil {
 		return err
@@ -97,7 +104,7 @@ func (d *DB) Save(ctx context.Context, target Target, ref Ref, edit func(*verify
 	if err != nil {
 		return err
 	}
-	tenantID := tenantOf(ctx)
+	tenantID := scope.OrgID.String()
 	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing []row
 		if err := tx.Raw(`SELECT payload FROM gavel_settings WHERE tenant_id = ? AND project_id IS NOT DISTINCT FROM ? AND path IS NOT DISTINCT FROM ? AND file IS NULL FOR UPDATE`, tenantID, projectID, path).Scan(&existing).Error; err != nil {
@@ -119,8 +126,7 @@ func (d *DB) Save(ctx context.Context, target Target, ref Ref, edit func(*verify
 // sync makes the file rows of target's positions match its files: each file's
 // row is written when its config changed (recording the HEAD it was read at),
 // and a row whose file is gone is deleted.
-func (d *DB) sync(ctx context.Context, target Target, positions []Position, files []Layer) error {
-	tenantID := tenantOf(ctx)
+func (d *DB) sync(ctx context.Context, tenantID string, target Target, positions []Position, files []Layer) error {
 	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		heads := map[string]string{}
 		for _, position := range positions {
@@ -160,10 +166,10 @@ func (d *DB) sync(ctx context.Context, target Target, positions []Position, file
 }
 
 // authored is the database layers of target's positions, by position.
-func (d *DB) authored(ctx context.Context, target Target, positions []Position) (map[string]Layer, error) {
+func (d *DB) authored(ctx context.Context, tenantID string, target Target, positions []Position) (map[string]Layer, error) {
 	var rows []row
 	query := `SELECT project_id, path, payload FROM gavel_settings WHERE tenant_id = ? AND file IS NULL AND (project_id IS NULL AND path IS NULL`
-	args := []any{tenantOf(ctx)}
+	args := []any{tenantID}
 	if target.Project != nil {
 		query += ` OR project_id = ?`
 		args = append(args, target.Project.ID)

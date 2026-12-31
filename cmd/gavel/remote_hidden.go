@@ -86,6 +86,10 @@ func newRunnerResolver(workDir string) (*runner.Resolver, error) {
 	}
 	return runner.NewResolver(cfg, runner.Options{
 		ConfigDir: dir, WorkDir: root, Executable: self, KubeClient: kubeClientFor(root),
+		Reload: func() (verify.RemoteConfig, error) {
+			loaded, err := verify.LoadGavelConfig(dir)
+			return loaded.Remote, err
+		},
 		Binary: provision.BinaryOptions{LocalVersion: version, CacheDir: cache,
 			BaseURL: provision.DefaultReleaseBaseURL, HTTPClient: http.DefaultClient, Runner: provision.ExecRunner{}},
 	}), nil

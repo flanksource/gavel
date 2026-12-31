@@ -48,6 +48,8 @@ Save it as `purge.fixture.yaml` and run `gavel fixtures purge.fixture.yaml --ui 
 
 `title` and `description` are templates over the run's roots. `schema` is an object JSON Schema, and `default` pre-fills it. The answer is validated against the schema: an invalid one is refused and the form stays pending.
 
+To start from the values of an earlier run, pick it under **Reuse values from an earlier run** above the form. The list holds the last 10 distinct answers to this form that runs in the same workspace recorded, named by their start time and the values that differ. Picking one only fills the form: review it, change what you need and submit. Values of properties the form no longer declares are left out.
+
 Rerunning from the `--ui` run view asks each form again, pre-filled with what the previous run answered or was supplied, over `default`. You can still change any value before you submit. An earlier answer to a property the form no longer declares, or no longer of its type, is dropped. A rejected or unanswered form starts from `default` again.
 
 Outputs:
@@ -114,7 +116,7 @@ table:
 ```
 
 - Give exactly one of `sql` and `profile`; both, or neither, fail the form.
-- `connection` is optional with a profile. Without it the profile runs on its own `provider.connection`, or, for a provider that reads no SQL database such as `exec`, on none at all. The fixture's declared default connection is not forced on it, so a fixture needs no `connections:` for an exec-backed picker. A profile with no `provider.type` is read through the connection like SQL is. The profile can still reference `connection://…` in its options.
+- `connection` is optional with a profile. Without it the profile runs on its own `provider.connection`, or on the one the fixture declares of a type its provider reads. A provider that reads no SQL database, such as `exec`, can run on none at all, so a fixture needs no `connections:` for an exec-backed picker. A profile with no `provider.type` is read through the connection like SQL is. The profile can still reference `connection://…` in its options.
 - `params` are bound to the profile's params, beside `q`, the text typed into the field (`q` itself cannot be set). They need `profile`.
 - The profile need not template `q`: the options are always narrowed to those whose value or label contains the typed text, case-insensitively. A profile lookup reads up to 5000 rows before narrowing, then shows at most 200 options.
 
@@ -196,7 +198,11 @@ connections:
   scratch: {type: sqlite, url: ./scratch.db}
 ```
 
-Named connections resolve by name ahead of the host and the catalog, so `connection: scratch` reaches the inline one. Their credentials stay on the server: a picker lists them without the URL's password. The older single `connection:` key still works as `connections: [<value>]` with a deprecation warning. Declaring both is an error.
+Named connections resolve by name ahead of the host and the catalog, so `connection: scratch` reaches the inline one. Their credentials stay on the server: a picker lists them without the URL's password.
+
+A value may read the answered params: `db: params.db`, `db: params.context.db` for a connection that one of a [plugin](/docs/connections#connection-plugins) offers, a template such as `"connection://{{.params.env}}-db"`, or `{$cel: …}`. Such an entry is ready once the form is answered, and one that turns out empty or wrong fails only the step that uses it. `{connection: <ref>, access: temporary}` makes a [temporary credential](/docs/connections#temporary-credentials) for each step that uses it. A declaration sets nothing in a command's environment: [list it on the step](/docs/connections#give-a-command-its-connections) for that.
+
+ The older single `connection:` key still works as `connections: [<value>]` with a deprecation warning. Declaring both is an error.
 
 ## if: and step-id roots
 

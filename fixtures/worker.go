@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
@@ -30,11 +31,12 @@ type workerSpec struct {
 }
 
 type workerRequest struct {
-	SlotLimits  slots.Limits
-	Options     RunnerOptions
-	Spec        *workerSpec
-	Nodes       []*FixtureNode
-	NodeOptions *RunOptions
+	StreamOutput bool `json:",omitempty"`
+	SlotLimits   slots.Limits
+	Options      RunnerOptions
+	Spec         *workerSpec
+	Nodes        []*FixtureNode
+	NodeOptions  *RunOptions
 	// Prompts reports that the parent has a Prompter: the worker's form steps
 	// relay their prompts to it. NodeParams and NodePrefill are
 	// NodeOptions.Params and Prefill, which RunOptions does not serialize.
@@ -47,9 +49,16 @@ type workerRequest struct {
 	// ScopeSeed is the parent's fixture scope a remote step runs in: the
 	// worker runs the nodes in a scope holding it and returns what they added.
 	ScopeSeed *ScopeSeed
+	// Connections is RunOptions.SentConnections, which it does not serialize.
+	Connections []map[string]string `json:",omitempty"`
 	// Traces are the test-scope traces the parent armed for a remote step:
 	// the worker arms them on its own trace host and returns their rows.
 	Traces *remoteTraceRequest
+	// Deadline is the parent run's deadline: the worker's own context ends
+	// then, so a step it cuts short reports the run timed out rather than
+	// that the worker was stopped. Only a local worker gets one: a remote gavel
+	// may be older and refuses a field it does not know.
+	Deadline *time.Time `json:",omitempty"`
 }
 
 // workerProtocolVersion is the version every worker event and answer carries;
@@ -167,6 +176,11 @@ func RunWorker(wio WorkerIO) error {
 	if !wio.Stdio && wio.AllowPRMutations {
 		ctx = prmutation.Authorize(ctx)
 	}
+	if request.Deadline != nil {
+		var cancelDeadline context.CancelFunc
+		ctx, cancelDeadline = context.WithDeadline(ctx, *request.Deadline)
+		defer cancelDeadline()
+	}
 	request.Options.Context = ctx
 	request.Options.Runners = wio.Runners
 	if request.NodeOptions != nil {
@@ -209,6 +223,9 @@ func RunWorker(wio WorkerIO) error {
 	runner, err := NewRunner(request.Options)
 	if err != nil {
 		return err
+	}
+	if request.StreamOutput {
+		runner.output = newOutputRelay(send, "")
 	}
 	tree, runErr := runner.Run()
 	relay.stopLookups()
@@ -256,6 +273,7 @@ func runWorkerNodes(ctx context.Context, request workerRequest, send func(worker
 	opts.PageExporter = request.Options.PageExporter
 	opts.Params = request.NodeParams
 	opts.Prefill = request.NodePrefill
+	opts.SentConnections = request.Connections
 	if request.ScopeSeed == nil {
 		results, snapshot, runErr := RunNodes(WithProgressSink(ctx, request.Options.ProgressSink), request.Nodes, opts)
 		event := workerEvent{Version: workerProtocolVersion, Kind: "result", Results: results, Snapshot: snapshot}
@@ -266,7 +284,11 @@ func runWorkerNodes(ctx context.Context, request workerRequest, send func(worker
 }
 
 func (r *Runner) runIsolated() (*FixtureNode, error) {
-	result, err := r.runWorkerRequest(workerRequest{Options: r.options})
+	stream := r.options.Stdout != nil || r.options.Stderr != nil
+	if stream {
+		r.workerHooks = &workerHooks{event: r.writeOutput}
+	}
+	result, err := r.runWorkerRequest(workerRequest{Options: r.options, StreamOutput: stream})
 	if result == nil {
 		return nil, err
 	}
@@ -284,6 +306,9 @@ func (r *Runner) runWorkerRequest(request workerRequest) (*workerEvent, error) {
 	ctx := r.options.Context
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		request.Deadline = &deadline
 	}
 	input, err := r.workerInput(ctx, request)
 	if err != nil {
@@ -304,7 +329,7 @@ func (r *Runner) runWorker(ctx context.Context, input []byte, transport workerTr
 		return nil, fmt.Errorf("fixture worker protocol pipe: %w", err)
 	}
 	defer reader.Close()
-	answerReader, answerWriter, err := os.Pipe()
+	answerWriter, err := transport.openAnswers()
 	if err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("fixture worker answer pipe: %w", err)
@@ -313,7 +338,6 @@ func (r *Runner) runWorker(ctx context.Context, input []byte, transport workerTr
 	// answered, and a transport that waits for its input to end may return.
 	var closeAnswers sync.Once
 	finish := func() { closeAnswers.Do(func() { _ = answerWriter.Close() }) }
-	defer finish()
 	done := make(chan error, 1)
 	var result *workerEvent
 	relay := newPromptRelay(ctx, answerWriter, relayHost{Prompter: r.options.Prompter, PageExporter: r.options.PageExporter})
@@ -323,8 +347,9 @@ func (r *Runner) runWorker(ctx context.Context, input []byte, transport workerTr
 	go func() {
 		done <- r.readWorkerEvents(ctx, reader, &result, workerEvents{kill: transport.kill, finish: finish}, relay)
 	}()
-	runErr := transport.run(ctx, workerWire{input: input, events: writer, answers: answerReader})
-	closeErr := errors.Join(writer.Close(), answerReader.Close())
+	runErr := transport.run(ctx, workerWire{input: input, events: writer})
+	finish()
+	closeErr := writer.Close()
 	protocolErr := <-done
 	relayErr := relay.close()
 	if runErr != nil || protocolErr != nil || closeErr != nil || relayErr != nil {

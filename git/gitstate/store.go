@@ -107,7 +107,7 @@ func (s *Store) EnsureRepo(ctx context.Context, rootDir, commonDir string) (uuid
 	err := s.db.WithContext(ctx).Raw(`
 		INSERT INTO git_repos (org_id, user_id, root_dir, common_dir) VALUES (?, ?, ?, ?)
 		ON CONFLICT (org_id, root_dir) DO UPDATE SET common_dir = EXCLUDED.common_dir
-		RETURNING id`, s.org, tenant.FromContext(ctx).UserID, rootDir, commonDir).Scan(&row).Error
+		RETURNING id`, s.org, tenant.Current(ctx).UserID, rootDir, commonDir).Scan(&row).Error
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("register git repo %s: %w", rootDir, err)
 	}

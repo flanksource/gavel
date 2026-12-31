@@ -20,7 +20,6 @@ import (
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/slots"
-	"github.com/flanksource/gomplate/v4"
 	"github.com/flanksource/repomap"
 )
 
@@ -60,7 +59,7 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	// The child starts from the fixture's ChildEnv — the process environment,
 	// the armed traces' exports, front matter and the setup — and the rest is
 	// set over it. Precedence, highest first: the fixture's own `env:` >
-	// variables earlier steps exported into the fixture Env > the setup's
+	// its `connections:` > variables earlier steps exported into the fixture Env > the setup's
 	// environment > the auto-injected roots > ChildEnv.
 	childEnv, err := opts.ChildEnv()
 	if err != nil {
@@ -69,10 +68,21 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	// `$VAR` in exec and args expands to what the child will see: its
 	// environment, then the fixture's own `env:`, under the template variables.
 	expandEnv := maps.Clone(childEnv)
-	for name, value := range fixture.ExecBase().Env {
+	base := fixture.ExecBase()
+	if base.Env, err = opts.ResolvedEnv(base.Env); err != nil {
+		return result.Errorf(err, "read env")
+	}
+	for name, value := range base.Env {
 		expandEnv[name] = fmt.Sprint(value)
 	}
-	exec, err := fixture.ExecBase().Template(templateData, expandEnv)
+	hookEnv := opts.HookEnv()
+	maps.Copy(expandEnv, hookEnv)
+	for name, value := range hookEnv {
+		if _, shadowed := templateData[name]; shadowed {
+			templateData[name] = value
+		}
+	}
+	exec, err := base.Template(templateData, expandEnv)
 	if err != nil {
 		return result.Errorf(err, "failed to template exec base")
 	}
@@ -81,6 +91,9 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 
 	result.CWD = workDir
 	setExecEnvironment(&exec, opts, templateData)
+	for k, v := range hookEnv {
+		exec.Env[k] = v
+	}
 	var profiles *preparedGoProfiles
 	if opts.Profile || opts.SQLProfile {
 		if opts.WorkDir == "" {
@@ -167,6 +180,11 @@ func setExecEnvironment(exec *fixtures.ExecFixtureBase, opts fixtures.RunOptions
 	if exec.Env == nil {
 		exec.Env = make(map[string]any)
 	}
+	for name, value := range opts.ConnectionEnv {
+		if _, ok := exec.Env[name]; !ok {
+			exec.Env[name] = value
+		}
+	}
 	for name := range opts.Scope.Env.Exported() {
 		if _, ok := exec.Env[name]; !ok {
 			exec.Env[name], _ = opts.Scope.Env.Get(name)
@@ -210,7 +228,7 @@ func (e *ExecFixture) execute(ctx context.Context, result fixtures.FixtureResult
 	if exec.Stdin != "" && (exec.Terminal == "pty" || terminalTrace != nil) {
 		return result.Errorf(fmt.Errorf("stdin cannot be combined with a pty or an armed terminal trace"), "prepare stdin")
 	}
-	lease, err := slots.Acquire(ctx, slots.Request{Limits: opts.ProcessRuntime.Slots, WorkDir: workDir, Command: strings.Join(append([]string{exec.Exec}, exec.Args...), " ")})
+	lease, err := slots.Acquire(ctx, slots.Request{Limits: opts.ProcessRuntime.Slots.ForTool(exec.Exec), WorkDir: workDir, Command: strings.Join(append([]string{exec.Exec}, exec.Args...), " ")})
 	if err != nil {
 		return result.Errorf(err, "fixture slots")
 	}
@@ -247,7 +265,8 @@ func (e *ExecFixture) execute(ctx context.Context, result fixtures.FixtureResult
 	result.Actual = p
 	pid := 0
 	if p != nil {
-		p.Stdout, p.Stderr = fixtures.StripWorkflowCommands(p.Stdout), fixtures.StripWorkflowCommands(p.Stderr)
+		p.Stdout = opts.Scope.Mask(fixtures.StripWorkflowCommands(p.Stdout))
+		p.Stderr = opts.Scope.Mask(fixtures.StripWorkflowCommands(p.Stderr))
 		if e.RecordStdout {
 			p.Stdout = ""
 		}
@@ -521,7 +540,7 @@ func ResolveWorkDirFromCWD(cwd, baseDir string, opts fixtures.RunOptions) string
 
 func templateString(value string, data map[string]any) (string, error) {
 	value = fixtures.ExpandVars(value, data)
-	return gomplate.RunTemplate(data, gomplate.Template{Template: value, Strict: true})
+	return fixtures.RenderGoTemplate(value, data)
 }
 
 func findGoModRoot(path string) string {

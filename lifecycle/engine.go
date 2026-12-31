@@ -42,6 +42,9 @@ type RunFacts struct {
 	StopReason string
 	Iterations int
 	CostUSD    float64
+	// Superseded is a run whose PR was already in its base and was closed
+	// instead of pushed: the work is done upstream.
+	Superseded bool
 }
 
 // Envelope is the structured result the prompt returned. Extra is the raw
@@ -290,6 +293,7 @@ func (e *Engine) outcomeVars(c Context, result StepResult) (map[string]any, erro
 	vars[VarRun] = map[string]any{
 		"state": result.Run.State, "error": result.Run.Error, "stop_reason": result.Run.StopReason,
 		"iterations": result.Run.Iterations, "cost_usd": result.Run.CostUSD,
+		"superseded": result.Run.Superseded,
 	}
 	vars[VarVerify] = verifyVars
 	vars[VarEnvelope] = result.Envelope.vars()

@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/slots"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -244,6 +247,112 @@ var _ = Describe("gavel __workspace", func() {
 			WorkspaceInfo{Repo: repo, Name: "feat-x-1a2b3c", Path: open, LastUsed: at},
 			WorkspaceInfo{Repo: repo, Name: name, Path: synced, Busy: true, Synced: true},
 		))
+	})
+
+	It("reports the machine, its disk, workspaces and which jobs are running", func() {
+		synced, err := w.sync(context.Background(), workspaceSync{Repo: repo, Name: name, Ref: push()})
+		Expect(err).NotTo(HaveOccurred())
+		running, src, err := w.job(context.Background(), workspaceJob{Repo: repo, Ref: push()})
+		Expect(err).NotTo(HaveOccurred())
+		release, err := holdWorkspace(filepath.Dir(src), time.Now(), 0)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(release)
+		finished, idle, err := w.job(context.Background(), workspaceJob{Repo: repo, Ref: push()})
+		Expect(err).NotTo(HaveOccurred())
+
+		out, err := command("status")
+		Expect(err).NotTo(HaveOccurred())
+		var status RunnerStatus
+		Expect(json.Unmarshal([]byte(out), &status)).To(Succeed())
+		Expect(status.Disk.Used).To(And(BeNumerically(">", 0), BeNumerically("<=", status.Disk.Capacity)))
+		Expect(status.Disk.Available).To(And(BeNumerically(">", 0), BeNumerically("<", status.Disk.Capacity)))
+		Expect(status.Workspaces).To(ConsistOf(HaveField("Path", synced)))
+		for i, job := range status.Jobs {
+			Expect(job.Started).To(BeTemporally("~", time.Now(), time.Minute))
+			status.Jobs[i].Started = time.Time{}
+		}
+		Expect(status.Jobs).To(ConsistOf(RunnerJob{ID: running, Repo: repo, Running: true}, RunnerJob{ID: finished, Repo: repo}))
+		Expect(workspaceLockPath(filepath.Dir(idle), execLock)).NotTo(BeAnExistingFile(), "looking at a job must not leave a lock behind")
+	})
+
+	It("never takes a concurrent probe for a running command", func() {
+		_, src, err := w.job(context.Background(), workspaceJob{Repo: repo, Ref: push()})
+		Expect(err).NotTo(HaveOccurred())
+		dir := filepath.Dir(src)
+		release, err := holdWorkspace(dir, time.Now(), 0)
+		Expect(err).NotTo(HaveOccurred())
+		release()
+
+		type probe struct {
+			busy bool
+			err  error
+		}
+		probes := make(chan probe)
+		for range 8 {
+			go func() {
+				var seen probe
+				for range 200 {
+					busy, err := workspaceBusy(dir)
+					seen = probe{busy: seen.busy || busy, err: errors.Join(seen.err, err)}
+				}
+				probes <- seen
+			}()
+		}
+		for range 8 {
+			Expect(<-probes).To(Equal(probe{}))
+		}
+	})
+
+	It("does not bring back the lock of a job released before it is probed", func() {
+		id, src, err := w.job(context.Background(), workspaceJob{Repo: repo, Ref: push()})
+		Expect(err).NotTo(HaveOccurred())
+		dir := filepath.Dir(src)
+		release, err := holdWorkspace(dir, time.Now(), 0)
+		Expect(err).NotTo(HaveOccurred())
+		release()
+		Expect(w.release(context.Background(), repo, id)).To(Succeed())
+
+		Expect(workspaceBusy(dir)).To(BeFalse())
+		Expect(workspaceLockPath(dir, execLock)).NotTo(BeAnExistingFile())
+	})
+
+	It("lists the other workspaces and jobs while some are removed", func() {
+		src, err := w.open(repo, name)
+		Expect(err).NotTo(HaveOccurred())
+		churned, work := make(chan error), safefs.RemoveContext{AllowedRoot: w.workRoot}
+		go func() {
+			var errs []error
+			for range 300 {
+				_, err := w.open(repo, "short-lived")
+				job := w.jobDir(repo, "short-lived")
+				errs = append(errs, err, markWorkspace(job, repo, time.Now()),
+					safefs.SafeRemove(w.workspaceDir(repo, "short-lived"), work), safefs.SafeRemove(job, work))
+			}
+			churned <- errors.Join(errs...)
+		}()
+		for {
+			select {
+			case err := <-churned:
+				Expect(err).NotTo(HaveOccurred())
+				return
+			default:
+			}
+			Expect(w.list("")).To(ContainElement(HaveField("Path", src)))
+			Expect(w.jobs()).Error().NotTo(HaveOccurred())
+		}
+	})
+
+	It("reports CPU and memory, or why it cannot measure them", func() {
+		percent := 37.5
+		Expect(usageStatus(slots.Usage{CPUs: 4, CPUPercent: percent, Memory: 8, MemoryUsed: 3}, nil)).
+			To(Equal(RunnerStatus{CPUs: 4, CPUPercent: &percent, Memory: &Capacity{Capacity: 8, Used: 3, Available: 5}}))
+		Expect(usageStatus(slots.Usage{}, errors.New("no cgroup v2 mount"))).To(Equal(RunnerStatus{UsageError: "no cgroup v2 mount"}))
+	})
+
+	It("reports an unused runner with empty lists", func() {
+		w.workRoot = filepath.Join(w.workRoot, "new")
+		Expect(os.Mkdir(w.workRoot, 0o755)).To(Succeed())
+		Expect(command("status")).To(ContainSubstring(`"workspaces":[],"jobs":[]`))
 	})
 
 	It("removes a workspace and its worktree, but not while it is busy, keeping its locks outside it for a later sync", func() {

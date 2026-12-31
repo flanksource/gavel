@@ -21,6 +21,7 @@ import (
 //	gavel __workspace release <repo> <job-id>
 //	gavel __workspace list [<repo>]                                       prints one WorkspaceInfo JSON per line
 //	gavel __workspace rm <repo> <name>
+//	gavel __workspace status                                              prints one RunnerStatus JSON
 //
 // A <link> is job.Link's "<path>=<repo>@<sha>": the stored snapshot sha of
 // repo, checked out at <path> relative to src (checkoutLinks).
@@ -29,7 +30,7 @@ import (
 const WorkspaceCommand = "__workspace"
 
 const workspaceUsage = "usage: gavel " + WorkspaceCommand + " open <repo> <name> | sync <repo> <name> <ref> [--base <sha> [--main <sha>]] [--link <path>=<repo>@<sha>]... | " +
-	"job <repo> <ref> [--base <sha> [--main <sha>]] [--link <path>=<repo>@<sha>]... [--target <framework|linter>]... [--toolchain <name>]... | release <repo> <job-id> | list [<repo>] | rm <repo> <name>"
+	"job <repo> <ref> [--base <sha> [--main <sha>]] [--link <path>=<repo>@<sha>]... [--target <framework|linter>]... [--toolchain <name>]... | release <repo> <job-id> | list [<repo>] | rm <repo> <name> | status"
 
 // RunWorkspaceCommand is WorkspaceCommand: args follow it.
 func RunWorkspaceCommand(ctx context.Context, args []string, stdout io.Writer) error {
@@ -58,6 +59,12 @@ func RunWorkspaceCommand(ctx context.Context, args []string, stdout io.Writer) e
 		return w.printList(stdout, strings.Join(p, ""))
 	case a.verb == "rm" && n == 2 && plain:
 		return w.remove(ctx, p[0], p[1])
+	case a.verb == "status" && n == 0 && plain:
+		status, err := w.status(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(status)
 	}
 	return fmt.Errorf("%s (got %q)", workspaceUsage, args)
 }

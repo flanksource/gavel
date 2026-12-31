@@ -2,7 +2,14 @@
 // the schema gorm AutoMigrate created before the HCL bundle and organization keys existed.
 package database_test
 
-import "time"
+import (
+	"testing"
+	"time"
+
+	"github.com/flanksource/gavel/tenant"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
 
 type legacyHTTPCacheEntry struct {
 	URL          string `gorm:"primaryKey;size:1024"`
@@ -90,3 +97,12 @@ type legacyTestRunCursor struct {
 }
 
 func (legacyTestRunCursor) TableName() string { return "test_run_cursors" }
+
+// createLocalOrg adds the organization that existing rows are given to. Every
+// database migrated since organizations were introduced already holds it.
+func createLocalOrg(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.Exec(`
+		CREATE TABLE orgs (id uuid PRIMARY KEY, issuer text NOT NULL, clerk_org_id text NOT NULL, slug text, name text NOT NULL);
+		INSERT INTO orgs (id, issuer, clerk_org_id, slug, name) VALUES ('`+tenant.LocalOrgID.String()+`', 'local', 'local', 'local', 'Local')`).Error)
+}

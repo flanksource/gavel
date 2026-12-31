@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/flanksource/gavel/pr/model"
@@ -54,6 +55,7 @@ type Revision struct {
 }
 
 type PullRequest struct {
+	Mergeable  string   `json:"mergeable"`
 	Number     int      `json:"number"`
 	URL        string   `json:"url"`
 	State      string   `json:"state"`
@@ -91,7 +93,12 @@ type Base struct {
 	Unavailable string `json:"unavailable"`
 }
 
+type Comment struct {
+	Actionable bool `json:"actionable"`
+}
+
 type Status struct {
+	Comments  map[string]Comment   `json:"comments"`
 	PR        PullRequest          `json:"pr"`
 	Git       Revision             `json:"git"`
 	Base      Base                 `json:"base"`
@@ -107,13 +114,20 @@ type Status struct {
 func Evaluate(in Input) Status {
 	p := in.Snapshot.PR
 	out := Status{
-		PR:        PullRequest{Number: p.Number, URL: p.URL, State: p.State, Draft: p.IsDraft, Reasons: []string{}},
+		PR:        PullRequest{Number: p.Number, URL: p.URL, State: p.State, Mergeable: p.Mergeable, Draft: p.IsDraft, Reasons: []string{}},
+		Comments:  map[string]Comment{},
 		Git:       Revision{p.HeadRefOID, p.HeadRefName, p.HeadRepositoryURL},
 		Base:      Base{Revision: Revision{SHA: p.BaseRefOID, Branch: p.BaseRefName}},
 		Target:    Revision{cmp.Or(in.Expected, p.HeadRefOID), p.HeadRefName, p.HeadRepositoryURL},
 		AutoMerge: p.AutoMerge, Evidence: in.Evidence,
 		Checks: evaluateChecks(in), Threads: classifyThreads(p, in.Threads),
 		Conflicts: Conflicts{Present: p.IsConflicting() || p.MergeState == "DIRTY", Files: []string{}},
+	}
+	for _, c := range p.Comments {
+		out.Comments[strconv.FormatInt(c.ID, 10)] = Comment{}
+	}
+	for _, c := range p.ReviewThreads {
+		out.Comments[strconv.FormatInt(c.ID, 10)] = Comment{Actionable: c.IsUnresolved()}
 	}
 	if out.Tests.Failures == nil {
 		out.Tests.Failures = []string{}

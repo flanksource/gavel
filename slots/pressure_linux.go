@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"runtime"
@@ -20,37 +21,53 @@ func EffectiveCPUs() (int, error) {
 	}
 	cores := runtime.NumCPU()
 	for _, group := range groups {
-		name := path.Join(group, "cpu.max")
-		data, err := fs.ReadFile(root, name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		quota, limited, err := readCPUQuota(root, group)
 		if err != nil {
 			return 0, err
 		}
-		values := strings.Fields(string(data))
-		if len(values) != 2 {
-			return 0, fmt.Errorf("%s: expected CPU quota and period", name)
+		if limited {
+			cores = int(math.Ceil(min(float64(cores), quota)))
 		}
-		if values[0] == "max" {
-			continue
-		}
-		quota, quotaErr := strconv.ParseUint(values[0], 10, 64)
-		period, periodErr := strconv.ParseUint(values[1], 10, 64)
-		if quotaErr != nil || periodErr != nil || quota == 0 || period == 0 {
-			return 0, fmt.Errorf("%s: invalid CPU quota %q", name, strings.TrimSpace(string(data)))
-		}
-		rounded := 1 + (quota-1)/period
-		cores = int(min(uint64(cores), rounded))
 	}
 	return cores, nil
 }
 
-func sampleHost(ctx context.Context) (pressureSample, error) {
+// readCPUQuota is how many CPUs, in fractions, a cgroup may use; limited is false without a quota.
+func readCPUQuota(root fs.FS, group string) (cpus float64, limited bool, err error) {
+	name := path.Join(group, "cpu.max")
+	data, err := fs.ReadFile(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	values := strings.Fields(string(data))
+	if len(values) != 2 {
+		return 0, false, fmt.Errorf("%s: expected CPU quota and period", name)
+	}
+	if values[0] == "max" {
+		return 0, false, nil
+	}
+	quota, quotaErr := strconv.ParseUint(values[0], 10, 64)
+	period, periodErr := strconv.ParseUint(values[1], 10, 64)
+	if quotaErr != nil || periodErr != nil || quota == 0 || period == 0 {
+		return 0, false, fmt.Errorf("%s: invalid CPU quota %q", name, strings.TrimSpace(string(data)))
+	}
+	return float64(quota) / float64(period), true, nil
+}
+
+func hostSampler(string) func(context.Context) (pressureSample, error) { return timedProbe }
+
+func probeHost(ctx context.Context) (pressureSample, error) {
 	if err := ctx.Err(); err != nil {
 		return pressureSample{}, err
 	}
-	return readLinuxPressure(os.DirFS("/"), uint64(os.Getpagesize()))
+	sample, err := readLinuxPressure(os.DirFS("/"), uint64(os.Getpagesize()))
+	if err != nil {
+		return pressureSample{}, err
+	}
+	return sample.withCPU(ctx)
 }
 
 func readLinuxPressure(root fs.FS, pageSize uint64) (pressureSample, error) {
@@ -120,7 +137,26 @@ func (sample *pressureSample) readCgroups(root fs.FS) error {
 }
 
 func cgroupHeadroom(root fs.FS, group string) (float64, error) {
-	var ceiling uint64
+	memory, err := readCgroupMemory(root, group)
+	switch {
+	case err != nil:
+		return 0, err
+	case !memory.limited:
+		return 1, nil
+	case memory.limit == 0:
+		return 0, nil
+	}
+	return float64(memory.limit-min(memory.limit, memory.used)) / float64(memory.limit), nil
+}
+
+// cgroupMemory is a cgroup's lowest memory limit and what it uses, leaving out reclaimable file cache.
+type cgroupMemory struct {
+	limited     bool
+	limit, used uint64
+}
+
+func readCgroupMemory(root fs.FS, group string) (cgroupMemory, error) {
+	var memory cgroupMemory
 	for _, key := range []string{"memory.high", "memory.max"} {
 		name := path.Join(group, key)
 		data, err := fs.ReadFile(root, name)
@@ -128,38 +164,35 @@ func cgroupHeadroom(root fs.FS, group string) (float64, error) {
 			continue
 		}
 		if err != nil {
-			return 0, err
+			return memory, err
 		}
 		if raw := strings.TrimSpace(string(data)); raw != "max" {
 			limit, err := strconv.ParseUint(raw, 10, 64)
 			if err != nil {
-				return 0, fmt.Errorf("%s: %w", name, err)
+				return memory, fmt.Errorf("%s: %w", name, err)
 			}
-			if limit == 0 {
-				return 0, nil
-			}
-			if ceiling == 0 || limit < ceiling {
-				ceiling = limit
+			if !memory.limited || limit < memory.limit {
+				memory.limited, memory.limit = true, limit
 			}
 		}
 	}
-	if ceiling == 0 {
-		return 1, nil
+	if memory.limit == 0 {
+		return memory, nil
 	}
 	data, err := fs.ReadFile(root, path.Join(group, "memory.current"))
 	if err != nil {
-		return 0, err
+		return memory, err
 	}
 	current, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("%s/memory.current: %w", group, err)
+		return memory, fmt.Errorf("%s/memory.current: %w", group, err)
 	}
 	reclaimable, err := readCounters(root, path.Join(group, "memory.stat"), "inactive_file")
 	if err != nil {
-		return 0, err
+		return memory, err
 	}
-	used := current - min(current, reclaimable["inactive_file"])
-	return float64(ceiling-min(ceiling, used)) / float64(ceiling), nil
+	memory.used = current - min(current, reclaimable["inactive_file"])
+	return memory, nil
 }
 
 func readCounters(root fs.FS, file string, keys ...string) (map[string]uint64, error) {

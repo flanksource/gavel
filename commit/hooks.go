@@ -36,10 +36,13 @@ func RunHooks(ctx context.Context, workDir string, hooks []verify.CommitHook, st
 
 		err = runMaintenanceTask(ctx, "Commit hook: "+hook.Name, func(ctx context.Context) error {
 			logger.Infof("Running commit hook: %s", hook.Name)
-			cmd := exec.CommandContext(ctx, "sh", "-c", hook.Run)
-			cmd.Dir, cmd.Env = workDir, gitIndexEnv(workDir)
-			cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-			return cmd.Run()
+			uses := verify.HookUses{Hook: hook.Name, WorkDir: workDir, Uses: hook.Connections}
+			return verify.WithHookConnections(ctx, uses, func(env []string) error {
+				cmd := exec.CommandContext(ctx, "sh", "-c", hook.Run)
+				cmd.Dir, cmd.Env = workDir, append(gitIndexEnv(workDir), env...)
+				cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+				return cmd.Run()
+			})
 		})
 
 		result := HookResult{Name: hook.Name}

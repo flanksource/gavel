@@ -25,7 +25,7 @@ The editor uses `@flanksource/clicky-ui` from the sibling `../clicky-ui/packages
 
 Use `make build` for the Go binary. Run `go run ./cmd/gavel serve --dev` or `go run ./cmd/gavel edit --dev` to start a frontend from source. Deps prepares the Node and pnpm workspace when it starts Vite.
 
-Use `task ui:bundle` to build or reuse the local static assets. Set `GAVEL_WEB_ASSET_DIR=.bin/web-assets/dist` to serve this tree. `task ui:bundle UI_PROFILE=debug` includes source maps and writes to `.bin/web-assets-debug`.
+Use `task ui:bundle` to build or refresh the local static assets. A plain `make build` binary automatically serves `.bin/web-assets/dist` from the Gavel checkout when present. If the directory is absent, Gavel resolves the checkout’s release bundle. Set `GAVEL_WEB_ASSET_DIR` to select another directory, such as `.bin/web-assets-debug/dist` after running `task ui:bundle UI_PROFILE=debug`.
 
 For frontend-only checks after Clicky UI has been built:
 
@@ -108,7 +108,17 @@ env -u COMMONS_DB_URL -u COMMONS_DB_CREATE go test ./todos/native -run '^TestNat
 
 For an external disposable test server, set `COMMONS_DB_URL` to its PostgreSQL connection URL and leave `COMMONS_DB_CREATE` unset or set it to `true`. The account must be able to create and drop test databases. Never use `COMMONS_DB_CREATE=false` for this suite: its migration tests intentionally alter schemas, and that setting uses the supplied database directly. The server must contain only disposable test data.
 
+Each migration also compares functions, views and triggers in a temporary shadow PostgreSQL. By default it downloads and starts one, which is slow and fails as root. To speed up a test run, or to run as root, set `SHADOW_SERVER_URL` to a server with the same PostgreSQL major version as the test server (17 for the default one), as a `postgres://` URL without a database, and run the tests with `GOFLAGS=-exec=$PWD/.github/scripts/go-test-shadow.sh`. The script gives each test binary its own shadow database. It needs `psql` on the `PATH`, a URL without a query string, and a server that accepts connections without TLS. As root, also set `COMMONS_DB_URL` to an external test server, because the embedded one does not start as root either. CI runs this way.
+
+A migration takes seconds, so a test that only needs the schema should not run one. Pass `databasetest.Migrated(name)` (`internal/database/databasetest`) instead of `dbtest.Options` to get a copy of a database that is already migrated, and open it without `database.WithMigrations`.
+
 Application-owned embedded PostgreSQL startup is separate from these leases. Test cleanup releases only its database; it must never stop the shared server or change its configuration.
+
+## Database schema
+
+Gavel's schema is in `internal/database/schema`. `tables/` (HCL) and `definitions/` (functions, views and triggers, one per file) say what the database should hold: edit them in place and a migration works out the change. `scripts/` holds SQL that runs once, such as backfills. A script is recorded by file name and content, so renaming or editing one runs it, and every script that depends on it, again on existing databases.
+
+A migration drops any function, view or trigger in the `public` schema that is not declared, including ones created by hand. Keep your own in another schema.
 
 ## Schema generation
 
@@ -178,7 +188,7 @@ gavel test --skip-hooks --framework ginkgo github/artifact_provider_ginkgo_test.
 
 Release CI builds changed frontends, publishes one package to GitHub Packages, and stages the verified files before compiling official binaries with `gavel_embed_assets`. A release tag stores the package pin and input fingerprints in `internal/webassets/assets-release.json`.
 
-From a source checkout, Gavel uses Deps to select the latest asset release from the checkout's Git history. Set `GAVEL_WEB_ASSET_PIN` to a specific pin file or `GAVEL_WEB_ASSET_TAG=bundle` to resolve the current registry tag. Asset loading reports the version used.
+From a source checkout, Gavel uses Deps to select the latest asset release from the checkout's Git history. Set `GAVEL_WEB_ASSET_PIN` to a specific pin file, or to a local bundle directory (a checkout's `.bin/web-assets` or its `dist`) to serve it from any directory, or set `GAVEL_WEB_ASSET_TAG=bundle` to resolve the current registry tag. Asset loading reports the version used.
 
 When the local build tree is no longer needed, remove `.bin/web-assets`. Deps keeps resolved packages under `deps-assets` next to the pnpm store. Remove unused unpacked entries there independently of `pnpm store prune`. Keep versions referenced by supported release tags available for reinstall and rollback. To roll back a release's assets, publish a release manifest that uses the earlier verified pin.
 - **The frontend has two builds — `build` ≠ `build:lib`.** `pnpm run build` emits only the embed

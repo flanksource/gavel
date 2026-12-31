@@ -91,7 +91,7 @@ func (s *Server) sandboxRunsQuery(r *http.Request, where string, args ...any) (s
 
 // sandboxRunsAvailable answers why there are no runs when this dashboard has none.
 func (s *Server) sandboxRunsAvailable(w http.ResponseWriter, r *http.Request) bool {
-	if !s.hosted || s.agentRuns == nil || tenant.FromContext(r.Context()).UserID == nil {
+	if !s.hosted || s.agentRuns == nil || tenant.Current(r.Context()).UserID == nil {
 		writeJSONError(w, http.StatusNotFound, errNoSandboxRuns)
 		return false
 	}
@@ -111,6 +111,23 @@ func (s *Server) handleSandboxRuns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		query, args = s.sandboxRunsQuery(r, "run.todo_id = ?", id)
+	}
+	// ?group=<id> lists the runs one action started, and ?id=<id>, repeated for each, those runs.
+	if group := r.URL.Query().Get("group"); group != "" {
+		if _, err := uuid.Parse(group); err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Errorf("%q is not a run group ID", group))
+			return
+		}
+		query, args = s.sandboxRunsQuery(r, "run.spec->>'group' = ?", group)
+	}
+	if ids := r.URL.Query()["id"]; len(ids) > 0 {
+		for _, id := range ids {
+			if _, err := uuid.Parse(id); err != nil {
+				writeJSONError(w, http.StatusBadRequest, fmt.Errorf("%q is not a run ID", id))
+				return
+			}
+		}
+		query, args = s.sandboxRunsQuery(r, "run.id IN ?", ids)
 	}
 	runs := []sandboxRun{}
 	if err := s.agentRuns.Dispatcher.DB.WithContext(r.Context()).Raw(query+` ORDER BY run.created_at DESC, run.id LIMIT ?`,

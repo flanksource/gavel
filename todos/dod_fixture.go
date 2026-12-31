@@ -171,7 +171,7 @@ func BuildDefinitionOfDone(in DefinitionOfDoneOptions) (DefinitionOfDone, error)
 	// the change — which declares no executable step. Rendering it as a document
 	// anyway would give the loop a definition of done that can never go green,
 	// so a document that parses to no steps is no definition of done at all.
-	steps, err := fixtures.ParseMarkdownDocument("definition-of-done", document, gitRoot)
+	steps, err := fixtures.ParseMarkdownDocument("definition-of-done", document, gitRoot, fixtures.ParseOptions{})
 	if err != nil {
 		return DefinitionOfDone{}, fmt.Errorf("definition of done: %w", err)
 	}

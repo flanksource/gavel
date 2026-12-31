@@ -7,9 +7,9 @@
   "scripts": {
     "preinstall": "npx only-allow pnpm",
     "dev": "rspress dev --port 5190",
-    "build": "tsc --noEmit && rspress build",
+    "build": "tsrs --noEmit && rspress build",
     "preview": "rspress preview --port 5190",
-    "lint": "tsc --noEmit",
+    "lint": "tsrs --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -29,7 +29,7 @@
     "shiki": "^1.29.2",
     "streamdown": "^2.7.1",
     "tailwind-merge": "^2.5.5",
-    "zod": "^3.24.1"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@mdx-js/react": "^3.1.1",
@@ -50,8 +50,9 @@
     "remark-gfm": "^4.0.1",
     "remark-mdx-frontmatter": "^5.2.0",
     "tailwindcss": "^4.0.0",
+    "tsrs": "7.1.0",
     "typescript": "^5.7.2",
-    "vite": "^6.4.3",
-    "vitest": "^3.2.6"
+    "vite": "^6.4.6",
+    "vitest": "^4.1.11"
   }
 }

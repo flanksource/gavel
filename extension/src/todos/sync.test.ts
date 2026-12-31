@@ -39,7 +39,7 @@ describe("extension todo storage and sync", () => {
     const store = new TodoStore(new IDBFactory());
     const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "PATCH" ? json({ ref: "t-existing" }) : rows(projects));
     const sync = new TodoSync({ store, fetcher });
-    await sync.capture(server, { ...capture, mode: "existing", ref: "t-existing", attachments: [{ name: "card.png", dataUrl: "data:image/png;base64,aW1hZ2U=" }] });
+    await sync.capture(server, { ...capture, mode: "existing", ref: "t-existing", attachments: [{ id: "card", name: "card.png", dataUrl: "data:image/png;base64,aW1hZ2U=" }] });
     await sync.sync();
     const mutation = fetcher.mock.calls.find(([, init]) => init?.method === "PATCH");
     expect(String(mutation?.[0])).toBe(`${server}/api/todos/item?dir=%2Fwork%2Facme`);
@@ -104,7 +104,7 @@ describe("extension todo storage and sync", () => {
     const store = new TodoStore(factory);
     const run = { step: "plan", presets: ["careful"], spec: { model: "acme-model", mode: "agent", effort: "high", budget: { cost: 3 }, permissions: { mode: "auto" as const } } };
     const sync = new TodoSync({ store });
-    await sync.capture(server, { ...capture, run, attachments: screenshot ? [{ name: "card.png", dataUrl: "data:image/png;base64,aW1hZ2U=" }] : [] });
+    await sync.capture(server, { ...capture, run, attachments: screenshot ? [{ id: "card", name: "card.png", dataUrl: "data:image/png;base64,aW1hZ2U=" }] : [] });
     const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ todo: { ref: "t-run" }, run: { status: "started", sessionId: "s-run" } }) : rows(projects));
     await new TodoSync({ store: new TodoStore(factory), fetcher }).sync();
     const body = fetcher.mock.calls.find(([, init]) => init?.method === "POST")?.[1]?.body;

@@ -32,7 +32,7 @@ func (s *executionResolver) Resolve(ctx context.Context, name string) (runnerapi
 	return s.ResolveAt(ctx, name, runnerapi.WorkspaceInput{Root: s.parent.WorkDir()})
 }
 func (s *executionResolver) ResolveAt(ctx context.Context, name string, input runnerapi.WorkspaceInput) (runnerapi.Runner, error) {
-	cfg := s.parent.cfg.Runners[name]
+	cfg := s.parent.config().Runners[name]
 	if cfg.Proxy == nil {
 		return s.parent.Resolve(ctx, name)
 	}
@@ -56,7 +56,7 @@ func (s *executionResolver) ResolveAt(ctx context.Context, name string, input ru
 		}
 		delete(s.active, key)
 	}
-	p, err := (proxyTarget{name: name, cfg: cfg, defaults: s.parent.cfg}).open(ctx, input.Root)
+	p, err := (proxyTarget{name: name, cfg: cfg, defaults: s.parent.config()}).open(ctx, input.Root)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func (s *executionResolver) close() error {
 }
 
 func (s *executionResolver) WorkspaceRoot(ctx context.Context, name, dir string) (string, error) {
-	if s.parent.cfg.Runners[name].Proxy == nil {
+	if s.parent.config().Runners[name].Proxy == nil {
 		return dir, nil
 	}
 	prefix, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-prefix").Output()

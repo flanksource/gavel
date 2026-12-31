@@ -14,10 +14,10 @@ import (
 type SSHInstallOptions struct {
 	Port             int    `flag:"port" help:"SSH server port" default:"2222"`
 	Host             string `flag:"host" help:"Listen address" default:"0.0.0.0"`
-	System           bool   `flag:"system" help:"Install a root systemd unit (Linux only) instead of a user-level service"`
-	User             string `flag:"user" help:"System user to run the --system service as (default: gavel)"`
-	UnitPath         string `flag:"unit-path" help:"Path of the --system unit (default: /etc/systemd/system/gavel-ssh.service)"`
-	DataDir          string `flag:"data-dir" help:"Directory for the host key, authorized_keys and cached repos (default: ~/.gavel, or /var/lib/gavel with --system)"`
+	System           bool   `flag:"system" help:"Install a service that starts at boot, before anyone logs in, instead of a user-level one: a root systemd unit, or a macOS LaunchDaemon (requires root)"`
+	User             string `flag:"user" help:"User to run the --system service as (default: gavel, or on macOS whoever runs sudo)"`
+	UnitPath         string `flag:"unit-path" help:"Path of the --system unit (default: /etc/systemd/system/gavel-ssh.service, or on macOS /Library/LaunchDaemons/com.flanksource.gavel-ssh.plist)"`
+	DataDir          string `flag:"data-dir" help:"Directory for the host key, authorized_keys and cached repos (default: ~/.gavel, or on Linux /var/lib/gavel with --system)"`
 	RepoCacheMaxSize string `flag:"repo-cache-max-size" help:"Git object cache size target per offload repository (e.g. 1GiB, 0 uses age-based cleanup)"`
 	BinaryPath       string `flag:"binary" help:"Path to the gavel binary (defaults to the current executable)"`
 	EnableLinger     bool   `flag:"enable-linger" help:"Run 'sudo loginctl enable-linger $USER' when linger is off (Linux user-level service)"`
@@ -62,9 +62,12 @@ unit gavel-ssh on Linux. On Linux the user needs linger so the service keeps
 running after logout; install fails with the command to run when it is off,
 or runs it with --enable-linger.
 
---system installs a root systemd unit /etc/systemd/system/gavel-ssh.service
-instead, run as a dedicated system user with its data in /var/lib/gavel
-(Linux only, requires root).
+--system installs a service that starts at boot, before anyone logs in, and
+requires root. On Linux it is a systemd unit
+/etc/systemd/system/gavel-ssh.service, run as a dedicated system user with its
+data in /var/lib/gavel. On macOS it is a LaunchDaemon
+/Library/LaunchDaemons/com.flanksource.gavel-ssh.plist, run as the user who ran
+sudo with the same ~/.gavel, and it replaces that user's LaunchAgent.
 
 The service runs: gavel ssh serve --host H --port P --host-key <data>/ssh_host_key
 --repo-dir <data>/repos --authorized-keys <data>/authorized_keys

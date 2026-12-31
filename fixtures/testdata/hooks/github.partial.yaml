@@ -1,0 +1,6 @@
+# A partial: not runnable on its own, included by partial-merge.fixture.yaml.
+kind: FixturePartial
+hooks:
+  - name: file-commands
+    kind: github-file-commands
+    on: {kinds: [exec]}

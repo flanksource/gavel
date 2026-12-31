@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
+	"github.com/flanksource/gavel/runconfig"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -66,6 +67,8 @@ func planTestOffload(opts testrunner.RunOptions, cfg verify.RemoteConfig) (*remo
 func testOffloadJobs(opts testrunner.RunOptions) (testJob, lintJob job.Job, err error) {
 	root := opts.Dirs.GitRoot
 	testJob = job.Job{Tags: opts.Tags, PassThrough: opts.PassThroughArgs, Focus: opts.Focus, ExtraArgs: opts.ExtraArgs, Bench: opts.Bench}
+	testJob.Cell, testJob.Shard, testJob.NoMatrix = opts.Cell, opts.Shard, opts.NoMatrix
+	testJob.AssignedFrameworks = !opts.OptionFields["framework"] || opts.Cell != ""
 	if opts.Timeout > 0 {
 		testJob.Timeout = opts.Timeout.String()
 	}
@@ -184,11 +187,15 @@ func testLintOptions(opts testrunner.RunOptions, dir string) LintOptions {
 	if opts.LintTimeout > 0 {
 		timeout = opts.LintTimeout.String()
 	}
-	return LintOptions{
+	lintOpts := LintOptions{
 		WorkDir: dir, Selection: opts.Selection, Tags: opts.Tags,
 		Timeout: timeout, Runtime: opts.Runtime, ConfigDir: opts.WorkDir,
 		Context: opts.Context, Prepare: opts.Prepare, Preparation: opts.Preparation,
 	}
+	if opts.Ref != "" {
+		lintOpts.OptionFields = withoutRefConflicts(runconfig.Present(lintOpts))
+	}
+	return lintOpts
 }
 
 // offloadChangedFiles resolves an active change selection to the repo-relative
@@ -318,6 +325,9 @@ func rebaseRemotePaths(snapshot *testui.Snapshot, localRoot string) {
 	from := snapshot.Git.Root
 	rebaseTestPaths(snapshot.Tests, from, localRoot)
 	for _, result := range snapshot.Lint {
+		if result == nil {
+			continue
+		}
 		result.WorkDir = runnerapi.RebasePath(result.WorkDir, from, localRoot)
 		for i := range result.Violations {
 			result.Violations[i].File = runnerapi.RebasePath(result.Violations[i].File, from, localRoot)

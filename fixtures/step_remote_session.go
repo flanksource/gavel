@@ -155,6 +155,7 @@ func (s *remoteSession) stop(ctx context.Context) (*workerEvent, error) {
 // holdBackground lands the start of a remote background step and registers
 // its stop at teardown, as startBackground does a local one's.
 func (r *remoteStep) holdBackground(ctx context.Context, s *remoteSession, cleanup func(context.Context) error) (FixtureResult, error) {
+	r.step.ReportPhase("Background ready")
 	handle := remoteBackground{remote: r, session: s, cleanup: cleanup}
 	result, err := r.landTraced(ctx, *s.startedEvent)
 	if err != nil {
@@ -193,10 +194,6 @@ func (r *remoteStep) landStopped(event workerEvent) (FixtureResult, error) {
 	}
 	result := normalizeResult(foldTeardown(event.Results[0], event.Results[1:]), r.step)
 	result.Test = r.step.Test
-	if result.Metadata == nil {
-		result.Metadata = map[string]any{}
-	}
-	result.Metadata["runsOn"] = RunsOnReport{Runner: r.runner.Name(), Syncer: r.runner.Syncer()}
 	return result, nil
 }
 
@@ -209,10 +206,18 @@ type remoteBackground struct {
 	cleanup func(context.Context) error
 }
 
-func (b remoteBackground) Stop(ctx context.Context) FixtureResult {
+func (b remoteBackground) Stop(ctx context.Context) (result FixtureResult) {
+	defer func() {
+		e := b.remote.step.evidence
+		report := e.remote.stamp(&result)
+		if stream, ok := e.live.(*outputStream); ok {
+			stream.updateBackground(report)
+		}
+	}()
+	b.remote.step.ReportPhase("Stopping background worker")
 	event, err := b.session.stop(ctx)
 	err = errors.Join(err, b.cleanup(context.WithoutCancel(ctx)))
-	result, err := b.remote.finish(ctx, event, err, b.remote.landStopped)
+	result, err = b.remote.finish(ctx, event, err, b.remote.landStopped)
 	if err != nil {
 		return stepError(b.remote.step, fmt.Errorf("runsOn: %s: %w", b.remote.runner.Name(), err))
 	}

@@ -64,8 +64,8 @@ func Resolve(ctx context.Context, step *fixtures.StepContext, ref any, opts Opti
 // A params-reading `setup:` resolves its connection:// references through the
 // same catalog a step and a `format: connection` picker read.
 func init() {
-	fixtures.StepConnectionCatalog = func(ctx context.Context, workDir string, host dbcontext.ConnectionResolver, set *fixtures.ConnectionSet) (dbcontext.Context, error) {
-		conns, err := OpenConnections(ctx, OpenOptions{WorkDir: workDir, Host: host, Set: set})
+	fixtures.StepConnectionCatalog = func(ctx context.Context, request fixtures.CatalogRequest) (dbcontext.Context, error) {
+		conns, err := OpenConnections(ctx, OpenOptions{WorkDir: request.WorkDir, Host: request.Host, Set: request.Set, Lease: request.Lease})
 		if err != nil {
 			return dbcontext.Context{}, err
 		}
@@ -74,24 +74,26 @@ func init() {
 }
 
 // AttachCatalog is a commons-db context resolving references through host
-// (when set), then the layered gavel store as a fixture in workDir sees it.
+// (when set), then the layered gavel store as a fixture in workDir sees it,
+// and the references of a plugin's connection type through the plugin.
 func AttachCatalog(ctx context.Context, workDir string, host dbcontext.ConnectionResolver, opts Options) (dbcontext.Context, error) {
 	catalog, err := Catalog(workDir, opts)
 	if err != nil {
 		return dbcontext.Context{}, err
 	}
 	dbctx := catalog.Attach(dbcontext.NewContext(ctx))
+	plugins := fixtures.PluginRegistry()
 	if host == nil {
-		return dbctx, nil
+		return plugins.Attach(dbctx), nil
 	}
 	stored := dbctx.ConnectionResolver()
-	return dbctx.WithConnectionResolver(func(ctx dbcontext.Context, reference string) (*models.Connection, error) {
+	return plugins.Attach(dbctx.WithConnectionResolver(func(ctx dbcontext.Context, reference string) (*models.Connection, error) {
 		connection, err := host(ctx, reference)
 		if err != nil || connection != nil {
 			return connection, err
 		}
 		return stored(ctx, reference)
-	}), nil
+	})), nil
 }
 
 func resolveReference(dbctx dbcontext.Context, reference string) (*models.Connection, error) {
@@ -103,6 +105,11 @@ func resolveReference(dbctx dbcontext.Context, reference string) (*models.Connec
 		return nil, fmt.Errorf("resolve connection %q: %w", reference, err)
 	}
 	if connection == nil {
+		if plugins := fixtures.PluginRegistry(); plugins != nil {
+			if err := plugins.Missing(reference); err != nil {
+				return nil, fmt.Errorf("connection %q: %w: %w", reference, ErrNotFound, err)
+			}
+		}
 		return nil, fmt.Errorf("connection %q: %w (looked in the host catalog and the gavel connection layers)", reference, ErrNotFound)
 	}
 	copied := *connection

@@ -16,7 +16,10 @@ import (
 type StepRef struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
+	Icon string `json:"icon,omitempty"`
 }
+
+func (s StepSpec) ref() StepRef { return StepRef{ID: s.ID, Kind: s.Kind, Icon: s.Icon} }
 
 // runStep runs one fixture test through its Kind. It is the one execution path
 // for every frontend: render the step's config, Execute it (or Start it in the
@@ -53,13 +56,14 @@ func runStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResu
 	// todo state), so once one fails the rest are skipped, naming the cause,
 	// instead of each failing on a consequence of it. A markdown node is skipped
 	// too: only a typed step marks the scope failed, and in a markdown file that
-	// is the `params:` form every row reads.
-	if failed := step.Scope.FailedStep(); failed != "" {
-		result := normalizeResult(FixtureResult{Type: spec.Kind, Status: task.StatusSKIP, Error: fmt.Sprintf("skipped: step %s failed", failed)}, step)
+	// is the `params:` form every row reads. A status-aware if: (always(),
+	// failure(), cancelled()) runs anyway: teardown and failure reports.
+	if blocked := step.Scope.skipReason(statusAwareIf(spec.If)); blocked != "" {
+		result := normalizeResult(FixtureResult{Type: spec.Kind, Status: task.StatusSKIP, Error: "skipped: " + blocked}, step)
 		if test.Step != nil {
 			stampStepMetadata(&result, spec, nil, map[string]ExportRecord{}, nil, nil)
 		}
-		return recordSkipped(result, step, "step "+failed+" failed")
+		return recordSkipped(result, step, blocked)
 	}
 	if test.Step == nil {
 		return runKind(ctx, kind, step)
@@ -131,11 +135,22 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) (result F
 			return recordSkipped(skippedByIf(step), step, "if: "+spec.If)
 		}
 	}
+	if len(spec.FixtureMonitors)+len(spec.Monitors) > 0 {
+		return step.guarded(ctx, kind)
+	}
+	return runWorkload(ctx, kind, step)
+}
+
+func runWorkload(ctx context.Context, kind Kind, step *StepContext) (result FixtureResult) {
+	spec := step.Spec
 	remote, err := placeStep(ctx, kind, step)
 	if err != nil {
 		return stepError(step, err)
 	}
 	if remote != "" {
+		if err := step.admit(ctx); err != nil {
+			return stepError(step, err)
+		}
 		return runRemoteStep(ctx, kind, step, remote)
 	}
 	cleanup, err := prepareExecutable(ctx, kind, step, nil)
@@ -203,7 +218,7 @@ type StepIfMetadata struct {
 // see before it has outputs of its own. When it does not evaluate, the trace
 // shows the values it read (e.g. `null && null` over a skipped step).
 func evalStepIf(step *StepContext) (bool, string, error) {
-	run, trace, err := evalStepCEL(step.Spec.If, stepCELVars(nil, step.Scope))
+	run, trace, err := evalGate(step.Spec.If, stepCELVars(nil, step.Scope), step.Scope.RunStatus())
 	if err != nil {
 		return false, trace, fmt.Errorf("step %s: if: %s: %w", stepLabel(step), step.Spec.If, err)
 	}
@@ -241,8 +256,10 @@ func newStepContext(test FixtureTest, spec StepSpec, opts RunOptions) (*StepCont
 	if sourceDir == "" {
 		sourceDir = opts.WorkDir
 	}
-	step := &StepContext{Test: test, Spec: spec, Opts: opts, Scope: opts.Scope, WorkDir: opts.Setup.Dir(sourceDir)}
-	if test.Step != nil {
+	step := &StepContext{Test: test, Spec: spec, Opts: opts, Scope: opts.Scope, WorkDir: opts.Setup.Dir(sourceDir), given: &given{}}
+	// A hook keeps its per-attempt state (file commands) under the step's temp
+	// dir, so a hooked markdown row gets one as a typed step does.
+	if test.Step != nil || len(spec.Hooks) > 0 {
 		tmp, err := opts.Scope.TempDir()
 		if err != nil {
 			return nil, err
@@ -308,13 +325,29 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 			return step.Iteration.addTo(vars)
 		}}
 	outcome, attempts := retry.run(ctx, func(ctx context.Context) (StepOutcome, error) {
+		if err := step.admit(ctx); err != nil {
+			return StepOutcome{}, err
+		}
 		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
-		outcome, err := kind.Execute(ctx, step)
-		outcome.Result = step.evidence.fill(outcome.Result)
-		return outcome, err
+		if err := step.connect(ctx); err != nil {
+			return StepOutcome{}, err
+		}
+		return runHooked(ctx, step, func(ctx context.Context) (StepOutcome, error) {
+			outcome, err := kind.Execute(ctx, step)
+			outcome = step.landWorkflowOutputs(outcome)
+			outcome.Result = step.evidence.fill(outcome.Result)
+			return outcome, err
+		})
 	})
 	finalStarted := time.Now()
 	result := normalizeResult(outcome.Result, step)
+	step.stampConnections(&result)
+	keepsConnections := outcome.Cleanup != nil && !outcome.Reconnects
+	if keepsConnections {
+		if err := scope.AddCleanup(stepLabel(step)+" connections", step.finish); err != nil {
+			result = result.Errorf(err, "release connections")
+		}
+	}
 	if outcome.Cleanup != nil {
 		if err := scope.AddCleanup(stepLabel(step), outcome.Cleanup); err != nil {
 			result = result.Errorf(err, "register cleanup")
@@ -323,23 +356,7 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 	outputs := outcome.Outputs
 	var waited *WaitReport
 	if policy != nil && isPassingStatus(result.Status) {
-		report, last := waitOn(ctx, kind.(Observer), step, outcome.Handle, *policy)
-		if causer, ok := kind.(FailureCauser); ok && report.Outcome != WaitSatisfied {
-			report.Cause = causer.FailureCause(report.Outputs)
-		}
-		waited = &report
-		if last != nil {
-			outputs = last
-		}
-		step.evidence.mu.Lock()
-		if len(step.evidence.details) > 0 {
-			if result.Metadata == nil {
-				result.Metadata = map[string]any{}
-			}
-			maps.Copy(result.Metadata, step.evidence.details)
-		}
-		step.evidence.mu.Unlock()
-		result = applyWait(result, report)
+		result, outputs, waited = awaitStep(ctx, kind, step, outcome, result, *policy)
 	}
 	if step.Spec.CEL != "" && completedStatus(result.Status) {
 		result = applyStepCEL(result, step.Spec.CEL, stepCELVarsWithTraces(step, outputs, step.Opts.Traces.Collect(ctx).CELVars))
@@ -347,11 +364,16 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 	if waited != nil {
 		waited.Outputs = reportOutputs(kind, waited.Outputs)
 	}
+	if !keepsConnections {
+		if err := step.finish(ctx); err != nil {
+			result = result.Errorf(err, "release connections")
+		}
+	}
 	if step.Test.Step != nil {
 		for i := range attempts {
 			attempts[i].Result.Type = step.Spec.Kind
 			attempts[i].Result.Name = step.Test.Name
-			attempts[i].Result.Metadata["step"] = StepRef{ID: step.Spec.ID, Kind: step.Spec.Kind}
+			attempts[i].Result.Metadata["step"] = step.Spec.ref()
 		}
 		if len(attempts) > 0 {
 			attempts[len(attempts)-1].DurationMs += time.Since(finalStarted).Milliseconds()
@@ -411,14 +433,78 @@ func effectiveRetry(spec StepSpec) RetryPolicy {
 	return RetryPolicy{Attempts: 1}
 }
 
-func waitOn(ctx context.Context, observer Observer, step *StepContext, handle any, policy WaitPolicy) (WaitReport, map[string]any) {
+// awaitStep waits on the step's Observer after its last attempt, and returns
+// the result with the wait applied and the outputs its last observation saw.
+func awaitStep(ctx context.Context, kind Kind, step *StepContext, outcome StepOutcome, result FixtureResult, policy WaitPolicy) (FixtureResult, map[string]any, *WaitReport) {
+	outputs := outcome.Outputs
+	report, last := waitOn(ctx, kind.(Observer), step, observedWith(outcome), policy)
+	if causer, ok := kind.(FailureCauser); ok && report.Outcome != WaitSatisfied {
+		report.Cause = causer.FailureCause(report.Outputs)
+	}
+	if last != nil {
+		outputs = last
+	}
+	step.evidence.mu.Lock()
+	if len(step.evidence.details) > 0 {
+		if result.Metadata == nil {
+			result.Metadata = map[string]any{}
+		}
+		maps.Copy(result.Metadata, step.evidence.details)
+	}
+	step.evidence.mu.Unlock()
+	return applyWait(result, report), outputs, &report
+}
+
+// workflowOutputKeys are the maps a step's hooks and workflow commands land
+// once per attempt (MergeOutputsKey); an observation does not produce them
+// again.
+var workflowOutputKeys = []string{"outputs", "state"}
+
+// observation is what waitOn observes: the handle the attempt returned, and the
+// workflow outputs it landed, carried into every observation that does not
+// report those keys itself.
+type observation struct {
+	handle any
+	landed map[string]any
+}
+
+func observedWith(outcome StepOutcome) observation {
+	landed := map[string]any{}
+	for _, key := range workflowOutputKeys {
+		if value, ok := outcome.Outputs[key].(map[string]any); ok {
+			landed[key] = value
+		}
+	}
+	return observation{handle: outcome.Handle, landed: landed}
+}
+
+func (o observation) carry(observed map[string]any) map[string]any {
+	if len(o.landed) == 0 || observed == nil {
+		return observed
+	}
+	out := maps.Clone(observed)
+	for key, value := range o.landed {
+		if _, own := out[key]; !own {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+func waitOn(ctx context.Context, observer Observer, step *StepContext, target observation, policy WaitPolicy) (WaitReport, map[string]any) {
+	if step.evidence.relay != nil {
+		step.ReportPhase("Waiting for completion")
+	}
 	return waiter{
-		policy:  policy,
-		observe: func(ctx context.Context) (map[string]any, error) { return observer.Observe(ctx, step, handle) },
-		vars:    step.CELVars,
-		check:   evalStepCEL,
-		clock:   realClock{},
-		rand:    defaultRand,
+		policy: policy,
+		observe: func(ctx context.Context) (map[string]any, error) {
+			observed, err := observer.Observe(ctx, step, target.handle)
+			return target.carry(observed), err
+		},
+		vars:  step.CELVars,
+		check: evalStepCEL,
+		clock: realClock{},
+		rand:  defaultRand,
 	}.run(ctx)
 }
 
@@ -469,11 +555,21 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 	if !ok {
 		return stepError(step, fmt.Errorf("kind %q cannot run in the background: it does not implement Start", kind.Name()))
 	}
+	if len(step.Spec.Hooks) > 0 {
+		return stepError(step, fmt.Errorf("background step %s carries hooks: hooks cannot wrap a background step", stepLabel(step)))
+	}
 	policy, err := effectiveWait(kind, step.Spec)
 	if err != nil {
 		return stepError(step, err)
 	}
 	step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+	if err := step.connect(ctx); err != nil {
+		return stepError(step, err)
+	}
+	// Teardown stops background steps before it runs cleanups.
+	if err := step.Scope.AddCleanup(stepLabel(step)+" connections", step.finish); err != nil {
+		return stepError(step, err)
+	}
 	handle, err := background.Start(ctx, step)
 	if err != nil {
 		return stepError(step, fmt.Errorf("start background step %s: %w", stepLabel(step), err))
@@ -482,11 +578,12 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 		return stepError(step, fmt.Errorf("background step %s started after fixture teardown: %s", stepLabel(step), stopped.Error))
 	}
 	result := normalizeResult(FixtureResult{Status: task.StatusPASS}, step)
+	step.stampConnections(&result)
 	// A wait holds the step until the running work is ready; teardown stops
 	// it whatever the wait concluded.
 	var waited *WaitReport
 	if policy != nil {
-		report, _ := waitOn(ctx, kind.(Observer), step, handle, *policy)
+		report, _ := waitOn(ctx, kind.(Observer), step, observation{handle: handle}, *policy)
 		waited = &report
 		result = applyWait(result, report)
 	}
@@ -542,7 +639,7 @@ func stampStepMetadata(result *FixtureResult, spec StepSpec, outputs map[string]
 	if attempts == nil {
 		attempts = []AttemptReport{}
 	}
-	result.Metadata["step"] = StepRef{ID: spec.ID, Kind: spec.Kind}
+	result.Metadata["step"] = spec.ref()
 	result.Metadata["outputs"] = outputs
 	result.Metadata["exports"] = exports
 	result.Metadata["attempts"] = attempts

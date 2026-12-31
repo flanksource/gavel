@@ -370,7 +370,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		searchOpts.Repos = saved.Repos
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := dashboardContext()
 	defer cancel()
 	// The dashboard mounts captain's SessionHandler, whose message route starts
 	// chat runs in this process: prune them, and stop them when the server exits.
@@ -465,7 +465,7 @@ func configureLocalDashboard(ctx context.Context, srv *ui.Server, runtime serveR
 		useConnectionCatalog(runtime.DB)
 	}
 	srv.SetFixtureSchemaProvider(func() (any, error) {
-		return fixturesSchemaDocument()
+		return fixtureFormSchema()
 	})
 	srv.SetProjectActionOptionsProvider(projectActionCommandProvider{})
 	srv.SetProjectCommitRunner(runDashboardCommit)

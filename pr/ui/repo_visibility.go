@@ -196,7 +196,7 @@ func (s *Server) withOwners(ctx context.Context, projects []projectInfo) error {
 	if err != nil {
 		return err
 	}
-	hidden, err := s.hiddenOwners(ctx, tenant.FromContext(ctx))
+	hidden, err := s.hiddenOwners(ctx, tenant.Current(ctx))
 	if err != nil {
 		return err
 	}

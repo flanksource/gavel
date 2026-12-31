@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRActions, type ExtraAction } from './PRActions';
 import { prActionForms } from './PRActionDialog';
-import { ModalProvider } from '@flanksource/clicky-ui/components';
+import { ModalProvider, ToastProvider } from '@flanksource/clicky-ui/components';
 import { queryKeys } from '../query';
 import type { PRDetail, PRItem } from '../types';
 import { UiAdd, type IconProps } from '@flanksource/clicky-ui/icons';
@@ -16,12 +16,14 @@ import { UiAdd, type IconProps } from '@flanksource/clicky-ui/icons';
 // stay out of the DOM; menuItems records them for tests of the menu's contents.
 const menuItems = vi.hoisted(() => ({ current: [] as { label?: ReactNode }[] }));
 vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => {
-  const { Button, SegmentedControl, Switch, ModalProvider, useModal, zIndex } = await importOriginal<typeof import('@flanksource/clicky-ui/components')>();
+  const { Button, SegmentedControl, Switch, ModalProvider, ToastProvider, useModal, useToast, zIndex } = await importOriginal<typeof import('@flanksource/clicky-ui/components')>();
   return {
   Button,
   SegmentedControl,
   Switch,
   ModalProvider,
+  ToastProvider,
+  useToast,
   useModal,
   zIndex,
   SplitButton: ({ label, onClick, title, disabled, items }: { label: ReactNode; onClick?: () => void; title?: string; disabled?: boolean; items?: Array<{ label: ReactNode; onSelect?: () => void }> }) => (
@@ -93,7 +95,7 @@ const mergeDetail = { pr: {
 function renderActions(props: Partial<React.ComponentProps<typeof PRActions>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const tree = (child: ReactNode) => <QueryClientProvider client={client}>
-    <ModalProvider scope="gavel:pr-actions-test" forms={prActionForms}>{child}</ModalProvider>
+    <ToastProvider><ModalProvider scope="gavel:pr-actions-test" forms={prActionForms}>{child}</ModalProvider></ToastProvider>
   </QueryClientProvider>;
   return { client, tree, ...render(tree(<PRActions pr={makePR()} detail={detail} {...props} />)) };
 }
@@ -105,12 +107,89 @@ afterEach(() => {
 });
 
 describe('PRActions responsive collapse', () => {
+  it('lists Git conflicts first and each failed check separately in the merge dialog', () => {
+    const statusCheckRollup = ['Format', 'Build', 'Tests'].map(name => ({
+      name, status: 'COMPLETED', conclusion: name === 'Build' ? 'SUCCESS' : 'FAILURE',
+    }));
+    renderActions({ detail: { pr: {
+      ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', statusCheckRollup,
+    } } });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    const list = screen.getByRole('list', { name: 'Merge checklist' });
+    expect(Array.from(list.children, row => row.textContent)).toEqual([
+      'Git conflictsNone', 'Branch requirementsBlocked', 'FormatFailed', 'TestsFailed',
+    ]);
+  });
+
+  it('matches required checks by app, deduplicates classic protection and shows only active requirements', () => {
+    renderActions({ detail: { pr: {
+      ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      branchProtection: { requiredStatusCheckContexts: ['Build', 'Lint'], requiresCommitSignatures: true },
+      mergeRules: [
+        { type: 'required_status_checks', parameters: { required_status_checks: [
+          { context: 'Build', integration_id: 10 }, { context: 'Review' },
+        ] } },
+        { type: 'pull_request', parameters: { required_approving_review_count: 2, required_review_thread_resolution: true } },
+      ],
+      statusCheckRollup: [
+        { name: 'Build', appId: 11, status: 'COMPLETED', conclusion: 'FAILURE' },
+        { name: 'Lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+        { name: 'Review', status: 'IN_PROGRESS', conclusion: '' },
+      ],
+    } } });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    const list = screen.getByRole('list', { name: 'Merge checklist' });
+    expect(Array.from(list.children, row => row.textContent)).toEqual([
+      'Git conflictsNone', 'Required checks1/3 passed', 'BuildMissing', 'ReviewPending', 'LintPassed',
+      'Approvals2 required', 'Resolve conversationsRequired', 'Signed commitsRequired', 'Other failing checks1', 'BuildFailed',
+    ]);
+  });
+
+  it('keeps failed checks below new conflicts while auto-merge confirmation is open', () => {
+    const pr = { ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      statusCheckRollup: [{ name: 'Build', status: 'COMPLETED', conclusion: 'FAILURE' }] };
+    const view = renderActions({ detail: { pr } });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    const conflict = { pr: { ...pr, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' } };
+    view.rerender(view.tree(<PRActions pr={makePR()} detail={conflict} />));
+    const list = screen.getByRole('list', { name: 'Merge checklist' });
+    expect(Array.from(list.children, row => row.textContent)).toEqual(['Git conflictsPresent', 'BuildFailed']);
+    expect((screen.getByRole('button', { name: 'Enable auto-merge' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('offers only auto-merge when GitHub blocks immediate merging', () => {
+    renderActions({ detail: { pr: { ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED' } } });
+    expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    expect(screen.getByRole('button', { name: 'Enable auto-merge' })).toBeTruthy();
+    expect((screen.getByRole('switch', { name: /Auto-merge/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('disables immediate merge when a block arrives during confirmation', () => {
+    const view = renderActions();
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    const blocked = { pr: { ...mergeDetail.pr!, mergeStateStatus: 'BLOCKED' } };
+    view.rerender(view.tree(<PRActions pr={makePR()} detail={blocked} />));
+    expect(screen.getByRole('list', { name: 'Merge checklist' }).firstElementChild?.textContent).toBe('Git conflictsUnknown');
+    expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('disables mutations while the parent TODO run is active, including an open confirmation', () => {
     const view = renderActions();
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
     view.rerender(view.tree(<PRActions pr={makePR()} detail={detail} disabled />));
     expect(screen.getAllByRole('button', { name: 'Merge' }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
     expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows a TODO sync warning without offering to repeat a successful merge', async () => {
+    const warning = 'Gavel will retry on refresh.';
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ status: 'ok', warning })));
+    renderActions();
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!);
+    expect(await screen.findByText(warning)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('confirms an Azure rebase merge without requiring a GitHub node ID', async () => {

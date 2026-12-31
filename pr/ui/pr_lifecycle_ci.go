@@ -41,6 +41,23 @@ func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle
 	}
 	options := s.ghOpts
 	options.Repo = host.Repo.FullName()
+	pr, err := github.FetchPR(options, host.Number)
+	if err != nil {
+		return nil, err
+	}
+	if pr.HeadRefOID != snapshot.PR.HeadSHA {
+		return nil, fmt.Errorf("PR #%d changed during check discovery", host.Number)
+	}
+	if ids := headRunIDs(pr); len(ids) > 0 {
+		runs, err := fetchHeadRuns(options, ids, github.RunLogOptions{Checks: pr.StatusCheckRollup})
+		if err != nil {
+			return nil, err
+		}
+		artifacts, err = prwatch.ResolveArtifacts(options, pr, runs)
+		if err != nil {
+			return nil, err
+		}
+	}
 	result := []prlifecycle.Failure{}
 	for _, artifact := range artifacts {
 		run, err := github.FetchRunJobs(options, artifact.RunID, github.RunLogOptions{})

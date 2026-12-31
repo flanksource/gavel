@@ -44,10 +44,10 @@ export default defineConfig(({ mode }) => {
         fileName: (_format, name) => `${name}.${jsExt}`,
       },
       rollupOptions: {
-        // Every bare id is the consumer's, except a Vite `?worker` import: that
+        // Every bare id is the consumer's, except a Vite `?worker` or `?inline` import: that
         // is Vite-only syntax, so it is bundled (inlined) here rather than left
         // as a specifier a non-Vite consumer cannot resolve.
-        external: (id) => !(id.startsWith('.') || id.startsWith('/') || id.includes('?worker')),
+        external: (id) => !(id.startsWith('.') || id.startsWith('/') || id.includes('?worker') || id.includes('?inline')),
         output: {
           preserveModules: true,
           preserveModulesRoot: 'src',

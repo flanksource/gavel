@@ -7,6 +7,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
+
+	"github.com/flanksource/gavel/cmd/gavel/fixtureargs"
+	"github.com/flanksource/gavel/fixtures"
 )
 
 const paramsFixture = `kind: Fixture
@@ -50,12 +53,12 @@ var _ = Describe("fixture file help", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "recon.fixture.yaml")
 		Expect(os.WriteFile(path, []byte(paramsFixture), 0o600)).To(Succeed())
 		var err error
-		info, err = loadFixtureFileInfo(path)
+		info, err = loadFixtureFileInfo(path, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("loads the PR sample with nested required properties before registering its flags", func() {
-		pr, err := loadFixtureFileInfo(filepath.Join("..", "..", "examples", "pull-request.fixture.yaml"))
+		pr, err := loadFixtureFileInfo(filepath.Join("..", "..", "examples", "pull-request.fixture.yaml"), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pr.Params).To(ConsistOf(
 			fixtureParam{Name: "pr", Type: "object", Required: true},
@@ -67,9 +70,9 @@ var _ = Describe("fixture file help", func() {
 		input := filepath.Join(GinkgoT().TempDir(), "turn.json")
 		Expect(os.WriteFile(input, []byte(`{"pr":{"url":"https://github.com/acme/example/pull/7"}}`), 0600)).To(Succeed())
 		for _, args := range [][]string{{"--params", input, info.Path}, {info.Path, "--params", input}, {"--params=" + input, info.Path}} {
-			paths, err := fixtureFileCandidates(args)
+			line, err := fixtureargs.Read(args, GinkgoT().TempDir(), fixturesCmd.Flags(), fixturesCmd.InheritedFlags())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(paths).To(Equal([]string{info.Path}))
+			Expect(line.Files).To(Equal([]string{info.Path}))
 		}
 	})
 

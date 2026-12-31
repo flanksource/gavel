@@ -192,6 +192,17 @@
 // that commits the connection name. Without a prompter a form that must ask
 // fails, naming the missing keys.
 //
+// In the params step, a format: connection param is the resolved connection
+// (ConnectionParam). A step names it directly — `connection: params.db`, a
+// dotted path rooted at a bound root, never a template — and an expression
+// reads its non-secret children: name, type, ref; an aws connection's account,
+// region, profile, assumeRole; a kubernetes connection's context, kubeconfig,
+// namespace; a SQL connection's host, port, database; any other's url without
+// credentials (`params.aws.account`, `params.k8s.namespace`). Wherever it leaves
+// CEL — JSON, a $cel result, a template — it is the committed reference, and
+// `params.db == "lab"` compares that reference. A reference that does not
+// resolve fails only the expression reading a child of it, naming why.
+//
 // Every completed step's outputs are bound at the root under its id, beside
 // steps.<id>: approval.approved in CEL, {{.approval.expected}} in templates.
 // An id used as a root must be a CEL identifier and may not shadow env, steps,

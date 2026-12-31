@@ -87,14 +87,24 @@ type ExecutionNode struct {
 	// Output is the tail (the last MaxExecutionOutput bytes) of what the running
 	// fixture wrote to its StepContext.Stdout/Stderr; OutputTruncated says earlier bytes were
 	// dropped. It is cleared when the fixture finishes: Result has the rest.
-	Output          string `json:"output,omitempty"`
-	OutputTruncated bool   `json:"output_truncated,omitempty"`
+	Output          string       `json:"output,omitempty"`
+	OutputTruncated bool         `json:"output_truncated,omitempty"`
+	Streams         *LiveStreams `json:"streams,omitempty"`
 	// Metadata is the running fixture's structured live detail, by the same
 	// keys its result's Metadata will carry (a query step's "query" record),
 	// set through StepContext.SetDetail. It is cleared when the fixture finishes:
 	// Result has the final one.
 	Metadata map[string]any   `json:"metadata,omitempty"`
 	Children []*ExecutionNode `json:"children,omitempty"`
+}
+
+// LiveStreams separates stdout and stderr once a step has written stderr.
+// Output retains the ordered log, including workflow commands.
+type LiveStreams struct {
+	Stdout          string `json:"stdout,omitempty"`
+	Stderr          string `json:"stderr,omitempty"`
+	StdoutTruncated bool   `json:"stdout_truncated,omitempty"`
+	StderrTruncated bool   `json:"stderr_truncated,omitempty"`
 }
 
 type ExecutionSummary struct {

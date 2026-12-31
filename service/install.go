@@ -26,6 +26,9 @@ type Spec struct {
 	Args []string
 	// LogPath receives the launchd agent's stdout and stderr.
 	LogPath string
+	// WithoutDesktop runs the launchd agent in the user's background session,
+	// which exists while nobody is logged in to the Mac's desktop.
+	WithoutDesktop bool
 	// LegacyName is a previous Name whose service Install and Uninstall remove.
 	LegacyName string
 	// Env is set before the user's shell starts (launchd EnvironmentVariables,

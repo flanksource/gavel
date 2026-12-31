@@ -17,7 +17,7 @@ const (
 // display name: GitHub and Azure DevOps both resolve owner and repository names
 // case-insensitively, so two spellings of one PR must key the same row. It is
 // built from the URL's escaped path so the backfill SQL
-// (internal/database/schema/160_backfill_todo_pr_links.sql) derives exactly the
+// (internal/database/schema/scripts/160_backfill_todo_pr_links.sql) derives exactly the
 // same key from a stored URL.
 type PRRef struct {
 	Provider string `json:"provider"`

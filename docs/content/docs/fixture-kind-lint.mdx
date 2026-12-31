@@ -52,6 +52,8 @@ Use existing source paths and configure the selected linters for your project. E
 
 Keys use lint CLI spelling, with `files` replacing positional arguments. Native tool configuration stays in its own files. Embedded steps exclude interactive triage and source-repair options; use them to report findings and enforce a gate.
 
+The step runs from the root of the fixture's git repository. Set `cwd` to run it elsewhere, by the same rules as a [test step](/docs/fixture-kind-test).
+
 ## Results and lifetime
 
 Tool findings appear as child results and a persisted run artifact links to full evidence. Summary outputs include test-style counts and `lintViolations`. Tool errors and violations are distinct evidence within the step.

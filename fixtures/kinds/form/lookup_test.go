@@ -78,7 +78,7 @@ func askedSchema(dir, document string, opts fixtures.RunOptions) (prompt.Prompt,
 	}}
 	path := filepath.Join(dir, "lookup.fixture.yaml")
 	Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	opts.WorkDir, opts.Prompter = dir, prompter
 	results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, opts)
@@ -199,7 +199,7 @@ func runDocumentIn(dir, document string) []fixtures.FixtureResult {
 	GinkgoHelper()
 	path := filepath.Join(dir, "lookup.fixture.yaml")
 	Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, fixtures.RunOptions{WorkDir: dir, Prompter: answering(nil, true)})
 	Expect(err).NotTo(HaveOccurred())

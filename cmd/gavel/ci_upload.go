@@ -3,17 +3,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/spf13/cobra"
@@ -36,29 +33,33 @@ func init() {
 			if server == "" || file == "" {
 				return errors.New("--server and --file are required")
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(cmd.Context(), ciUploadTimeout)
 			defer cancel()
-			client := &http.Client{Timeout: time.Minute}
-			credential, err := requestCICredential(ctx, client, os.Getenv, strings.TrimRight(server, "/"))
-			if err != nil {
-				return err
-			}
 			data, err := snapshots.ReadFile(file)
 			if err != nil {
 				return fmt.Errorf("read the results: %w", err)
 			}
-			runID, err := sendCIResults(ctx, client, server, credential, run, data)
+			runID, err := ciUpload{
+				Server: server, RunID: run, Data: data, Getenv: os.Getenv, Waits: ciUploadWaits, Log: cmd.ErrOrStderr(),
+				Client: &http.Client{Timeout: ciUploadAttemptTimeout},
+			}.Send(ctx)
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Uploaded %s as run %s.\n", file, runID)
+			if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GITHUB_OUTPUT") != "" {
+				if runID == "" || strings.ContainsAny(runID, "\r\n") {
+					return errors.New("invalid hosted run ID")
+				}
+				return actionOutput("ci_run_id", runID)
+			}
 			return nil
 		},
 	}
 	upload.Flags().StringVar(&server, "server", "", "The hosted gavel's URL, which is also the GitHub or GitLab token's audience")
 	upload.Flags().StringVar(&file, "file", "", "The results JSON to upload")
 	upload.Flags().StringVar(&run, "run", "", "Replace this run, the one gavel test streamed to the server while it ran, instead of adding a new run")
-	ciCmd.AddCommand(upload)
+	ciCmd.AddCommand(upload, ciCheckCommand(nil))
 	rootCmd.AddCommand(ciCmd)
 }
 
@@ -104,44 +105,4 @@ func requestActionsOIDCToken(ctx context.Context, client *http.Client, getenv fu
 		return "", errors.New("request the job's OIDC token: GitHub returned no token")
 	}
 	return body.Value, nil
-}
-
-// sendCIResults posts data, a results snapshot, to server with credential and returns the stored
-// run's ID. With runID it replaces that run instead.
-func sendCIResults(ctx context.Context, client *http.Client, server string, credential ciCredential, runID string, data []byte) (string, error) {
-	method, target, want := http.MethodPost, strings.TrimRight(server, "/")+"/api/ci/results", http.StatusCreated
-	if runID != "" {
-		method, target, want = http.MethodPut, target+"/"+url.PathEscape(runID), http.StatusOK
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(data))
-	if err != nil {
-		return "", fmt.Errorf("upload the results: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+credential.token)
-	for key, value := range credential.headers {
-		req.Header.Set(key, value)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("upload the results: %w", err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode != want {
-		var failure struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(body, &failure) == nil && failure.Error != "" {
-			return "", fmt.Errorf("upload the results: HTTP %d: %s", resp.StatusCode, failure.Error)
-		}
-		return "", fmt.Errorf("upload the results: HTTP %d", resp.StatusCode)
-	}
-	var created struct {
-		RunID string `json:"runId"`
-	}
-	if err := json.Unmarshal(body, &created); err != nil {
-		return "", fmt.Errorf("upload the results: the server's reply isn't JSON: %w", err)
-	}
-	return created.RunID, nil
 }

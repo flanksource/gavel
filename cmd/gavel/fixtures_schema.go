@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	captainapi "github.com/flanksource/captain/pkg/api"
 	flagmeta "github.com/flanksource/clicky/flags"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
@@ -149,17 +150,51 @@ func fixturesSchemaDocument() (map[string]any, error) {
 
 // fixtureDocumentSchema is the YAML/JSON fixture document schema: a step oneOf
 // over every registered kind, with the test and lint steps taking the same
-// option sets as their `yaml test` / `yaml lint` fences.
+// option sets as their `yaml test` / `yaml lint` fences, and setup: the fields of
+// the Markdown front matter's.
 func fixtureDocumentSchema(testSchema, lintSchema fixtureJSONSchema) (map[string]any, error) {
 	overrides := map[string]json.RawMessage{}
 	for name, schema := range map[string]fixtureJSONSchema{"test": testSchema, "lint": lintSchema} {
-		raw, err := json.Marshal(schema)
+		raw, err := withRuntimeEnv(schema)
 		if err != nil {
 			return nil, fmt.Errorf("encode %s step schema: %w", name, err)
 		}
 		overrides[name] = raw
 	}
-	return fixtures.DocumentSchema(overrides)
+	document, err := fixtures.DocumentSchema(overrides)
+	if err != nil {
+		return nil, err
+	}
+	document["properties"].(map[string]any)["setup"] = fixtureSetupSchema()
+	return document, nil
+}
+
+// withRuntimeEnv is a test or lint step's schema, whose `runtime.env` reads
+// values from elsewhere as every step's `env:` does.
+func withRuntimeEnv(schema fixtureJSONSchema) (json.RawMessage, error) {
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return nil, err
+	}
+	var step struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &step); err != nil {
+		return nil, err
+	}
+	runtime, ok := step.Properties["runtime"].(map[string]any)
+	if !ok {
+		return raw, nil
+	}
+	env := fixtures.EnvSchema()
+	env["description"] = "Variables of the step's processes. Keys merge with those of .gavel.yaml; an empty value clears an inherited one."
+	runtime["properties"].(map[string]any)["env"] = env
+	var tree map[string]any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return nil, err
+	}
+	tree["properties"] = step.Properties
+	return json.Marshal(tree)
 }
 
 func schemaCommand(name string) (*cobra.Command, error) {
@@ -233,6 +268,12 @@ func addRunnerStepSchema(schema fixtureJSONSchema) {
 	properties, ok := schema["properties"].(map[string]any)
 	if !ok {
 		return
+	}
+	properties["cwd"] = fixtureSchemaProperty{
+		"type":        "string",
+		"title":       "Working directory",
+		"description": "Directory the step runs in, relative to the fixture file or its prepared checkout. Defaults to the root of the git repository. Set this or work-dir, not both.",
+		"x-cli-group": "Command flags",
 	}
 	properties["show-failed"] = fixtureSchemaProperty{
 		"type":        "boolean",
@@ -334,12 +375,24 @@ func applyKnownFlagHints(name string, prop fixtureSchemaProperty) {
 	case "show-passed":
 		prop["x-help"] = fixtureHelpBlock("Rendering", "Add passing tests or clean linters as child nodes. The CLI also exposes this as `--show-passed`.", "fixtures --help")
 	case "permission-mode":
-		prop["enum"] = []string{"acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan"}
+		prop["enum"] = enumStrings(captainapi.AllPermissionModes())
+	case "access":
+		prop["enum"] = enumStrings(captainapi.AllAccessLevels())
+	case "mode":
+		prop["enum"] = enumStrings(captainapi.AllRuntimeModes())
 	case "timeout", "test-timeout", "lint-timeout", "auto-stop", "idle-timeout":
 		prop["format"] = "duration"
 		prop["examples"] = []any{"30s", "2m", "5m"}
 		prop["x-help"] = fixtureHelpBlock("Execution", "Duration string for per-step or whole-run deadlines.", "fixtures --help")
 	}
+}
+
+func enumStrings[T ~string](values []T) []string {
+	out := make([]string, len(values))
+	for i, value := range values {
+		out[i] = string(value)
+	}
+	return out
 }
 
 func linterSchemaValues() []string {
@@ -371,13 +424,10 @@ func stringArrayProp(title, description string) fixtureSchemaProperty {
 	}
 }
 
-func stringMapProp(title, description string) fixtureSchemaProperty {
-	return fixtureSchemaProperty{
-		"type":                 "object",
-		"title":                title,
-		"description":          description,
-		"additionalProperties": fixtureSchemaProperty{"type": "string"},
-	}
+func envProp(title, description string) fixtureSchemaProperty {
+	property := fixtureSchemaProperty(fixtures.EnvSchema())
+	property["title"], property["description"] = title, description
+	return property
 }
 
 func enumProp(title, description string, values []string) fixtureSchemaProperty {

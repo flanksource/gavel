@@ -83,6 +83,7 @@ func ParseFramework(name string) (Framework, error) {
 // Test represents a single test failure.
 type Test struct {
 	Name        string   `json:"name,omitempty"`
+	Cell        string   `json:"cell,omitempty"` // Name of the test cell (a matrix combination, partition or shard) the node is the root of
 	Package     string   `json:"package,omitempty"`
 	PackagePath string   `json:"package_path,omitempty"` // Relative path to the package (e.g., "./pkg/testrunner")
 	WorkDir     string   `json:"work_dir,omitempty"`
@@ -139,7 +140,9 @@ type Test struct {
 	// Detail is provider-owned structured detail for a test. Providers should
 	// assign a JSON-marshallable value here; values may also implement api.Pretty
 	// for rich terminal/clicky rendering.
-	Detail         any               `json:"detail,omitempty"`
+	Detail any `json:"detail,omitempty"`
+	// DetailDeferred names the whole Detail where a snapshot left its large values out.
+	DetailDeferred *DeferredDetail   `json:"detail_deferred,omitempty"`
 	Benchmark      *BenchmarkResult  `json:"benchmark,omitempty"`
 	FixtureProfile *FixtureProfile   `json:"fixture_profile,omitempty"`
 	SQLProfile     *SQLProfile       `json:"sql_profile,omitempty"`
@@ -215,6 +218,13 @@ type TestProgress struct {
 	Total int    `json:"total"`
 }
 
+// DeferredDetail stands in for the large values of a Detail that a snapshot
+// left out: the id the whole Detail is served by, and its encoded size.
+type DeferredDetail struct {
+	ID    string `json:"id"`
+	Bytes int    `json:"bytes"`
+}
+
 // TestAttempt records one execution of a test: when it ran, on what pid,
 // the command invoked, and the final state. Populated by the runner on
 // completion and extended by the UI on rerun.
@@ -250,7 +260,8 @@ type TestAttempt struct {
 	SharedProcess bool `json:"shared_process,omitempty"`
 	// Detail is the test's provider-owned Detail as this attempt left it, kept
 	// for a fixture step a rerun replaced so its earlier evidence stays viewable.
-	Detail any `json:"detail,omitempty"`
+	Detail         any             `json:"detail,omitempty"`
+	DetailDeferred *DeferredDetail `json:"detail_deferred,omitempty"`
 }
 
 type GoTestContext struct {

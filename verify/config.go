@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/collections"
+	"github.com/flanksource/gavel/connectionuse"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/runconfig"
@@ -235,6 +236,8 @@ type CommitHook struct {
 	Name  string   `yaml:"name" json:"name"`
 	Run   string   `yaml:"run" json:"run"`
 	Files []string `yaml:"files,omitempty" json:"files,omitempty"`
+	// Connections are given to Run, as a fixture step's are to its process.
+	Connections []connectionuse.Use `yaml:"connections,omitempty" json:"connections,omitempty"`
 }
 
 type CheckMode string
@@ -265,7 +268,15 @@ func (m *CheckMode) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+var commitStages = []string{"session", "staged", "unstaged", "all"}
+var commitMergeTypes = []string{"rebase", "merge", "squash"}
+
 type CommitConfig struct {
+	AddMetadata *bool  `yaml:"addMetadata,omitempty" json:"addMetadata,omitempty"`
+	Stage       string `yaml:"stage,omitempty" json:"stage,omitempty"`
+	Autosquash  *bool  `yaml:"autosquash,omitempty" json:"autosquash,omitempty"`
+	MergeType   string `yaml:"mergeType,omitempty" json:"mergeType,omitempty"`
+
 	// Hooks accumulate across config layers, in execution order. GitIgnore and
 	// Allow accumulate too and collapse repeats — naming the same path in two
 	// configs says nothing more than naming it once.
@@ -330,6 +341,8 @@ type PrecommitConfig struct {
 type HookStep struct {
 	Name string `yaml:"name,omitempty" json:"name,omitempty"`
 	Run  string `yaml:"run" json:"run"`
+	// Connections are given to Run, as a fixture step's are to its process.
+	Connections []connectionuse.Use `yaml:"connections,omitempty" json:"connections,omitempty"`
 }
 
 type PrepareStep struct {
@@ -338,6 +351,8 @@ type PrepareStep struct {
 	Inputs  []string `yaml:"inputs,omitempty" json:"inputs,omitempty"`
 	Outputs []string `yaml:"outputs,omitempty" json:"outputs,omitempty"`
 	Env     []string `yaml:"env,omitempty" json:"env,omitempty"`
+	// Connections are given to Run, as a fixture step's are to its process.
+	Connections []connectionuse.Use `yaml:"connections,omitempty" json:"connections,omitempty"`
 }
 
 // SSHConfig overrides the commands a push to `gavel ssh serve` runs. Cmd
@@ -370,6 +385,7 @@ func (f FixturesConfig) ResolvedFiles() []string {
 }
 
 type GavelConfig struct {
+	GitHub         GitHubConfig           `yaml:"github,omitempty" json:"github,omitempty"`
 	Slots          slots.Config           `yaml:"slots,omitempty" json:"slots,omitempty"`
 	ExternalIssues ExternalIssuesConfig   `yaml:"externalIssues,omitempty" json:"externalIssues,omitempty"`
 	Runtime        processruntime.Options `yaml:"runtime,omitempty" json:"runtime,omitempty"`
@@ -474,6 +490,14 @@ type TestConfig struct {
 	Options    runconfig.Test                 `yaml:"options,omitempty" json:"options,omitempty"`
 	Runtime    processruntime.Options         `yaml:"runtime,omitempty" json:"runtime,omitempty"`
 	Frameworks map[string]TestFrameworkConfig `yaml:"frameworks,omitempty" json:"frameworks,omitempty"`
+	// Matrix, Partitions and Shards split the suite into cells (see TestConfig.Cells). A local run
+	// repeats it for each matrix combination and partition; hosted gavel, or a CI job per
+	// `gavel test --cell`, also runs each shard on a machine of its own.
+	Matrix     TestMatrixConfig `yaml:"matrix,omitempty" json:"matrix,omitempty"`
+	Partitions []TestPartition  `yaml:"partitions,omitempty" json:"partitions,omitempty"`
+	Shards     int              `yaml:"shards,omitempty" json:"shards,omitempty"`
+	// Parallel is how many cells a local run has in progress at once; 0 picks by CPU count.
+	Parallel int `yaml:"parallel,omitempty" json:"parallel,omitempty"`
 	// OutlineSummary is the AI spec for the per-test summary used by
 	// `gavel test outline --ai-summary`. Empty uses the built-in default. See
 	// prompts.TestOutlineSummary.

@@ -1,17 +1,17 @@
 // Tests for carrying the organization and user scope on a context.
-// A context without a scope must resolve to the local organization.
 package tenant
 
 import (
 	"context"
+	"io/fs"
 	"testing"
 
 	"github.com/google/uuid"
 )
 
 func TestFromContextWithoutScopeIsLocal(t *testing.T) {
-	scope := FromContext(context.Background())
-	if scope != Local() || scope.OrgID != LocalOrgID || !scope.IsLocal() {
+	scope, err := FromContext(context.Background())
+	if err != nil || scope != Local() || scope.OrgID != LocalOrgID || !scope.IsLocal() {
 		t.Fatalf("got %+v, want the local scope", scope)
 	}
 	if LocalOrgID.String() != "00000000-0000-0000-0000-000000000001" {
@@ -19,11 +19,35 @@ func TestFromContextWithoutScopeIsLocal(t *testing.T) {
 	}
 }
 
+func TestHostedScopeRequired(t *testing.T) {
+	SetHosted(true)
+	t.Cleanup(func() { SetHosted(false) })
+	ctx := context.Background()
+	for _, c := range []context.Context{ctx, WithScope(ctx, Scope{}), WithScope(ctx, Local())} {
+		if s, err := FromContext(c); err != ErrMissingScope || s != (Scope{}) || CheckMembership(c) != ErrMissingScope {
+			t.Fatalf("unscoped hosted request: %+v, %v", s, err)
+		}
+	}
+	org := Scope{OrgID: uuid.New()}
+	if s, err := FromContext(WithScope(ctx, org)); err != nil || s != org {
+		t.Fatalf("scoped system job: %+v, %v", s, err)
+	}
+	user := uuid.New()
+	member := Scope{OrgID: org.OrgID, UserID: &user, Role: "org:member"}
+	request := WithScope(ctx, member)
+	if got, err := ForPartition(request, org.OrgID); err != nil || Current(got) != member {
+		t.Fatalf("partition read lost the member: %v", err)
+	}
+	if _, err := ForPartition(request, uuid.New()); err != fs.ErrPermission {
+		t.Fatalf("cross-organization read: %v", err)
+	}
+}
+
 func TestScopeRoundTrip(t *testing.T) {
 	user := uuid.New()
 	want := Scope{OrgID: uuid.New(), UserID: &user, Role: "org:admin", GitHubLogin: "octocat"}
-	got := FromContext(WithScope(context.Background(), want))
-	if got != want {
+	got, err := FromContext(WithScope(context.Background(), want))
+	if err != nil || got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	if got.IsLocal() {

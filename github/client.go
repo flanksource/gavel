@@ -75,7 +75,11 @@ func (o Options) cacheStore() *cache.Store {
 	if o.Cache != nil {
 		return o.Cache
 	}
-	return cache.Shared().ForOrg(tenant.FromContext(o.context()).OrgID)
+	scope, err := tenant.FromContext(o.context())
+	if err != nil {
+		return nil
+	}
+	return cache.Shared().ForOrg(scope.OrgID)
 }
 
 // ErrNoToken is wrapped by every error Options.token() returns when no token

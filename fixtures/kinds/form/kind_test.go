@@ -69,7 +69,7 @@ func runDocument(ctx context.Context, document string, opts fixtures.RunOptions)
 	GinkgoHelper()
 	path := filepath.Join(GinkgoT().TempDir(), "form.fixture.yaml")
 	Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).ToNot(HaveOccurred())
 	opts.WorkDir = filepath.Dir(path)
 	results, _, err := fixtures.RunNodes(ctx, []*fixtures.FixtureNode{file}, opts)
@@ -336,6 +336,7 @@ var _ = Describe("form kind", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(prompter.asked).To(HaveLen(1))
 			Expect(prompter.asked[0].Default).To(Equal(map[string]any{"expected": int64(3), "reload": false}))
+			Expect(prompter.asked[0].Labels).To(HaveKeyWithValue("file", path))
 		})
 	})
 
@@ -422,7 +423,7 @@ steps:
 		dir := GinkgoT().TempDir()
 		document := "---\nparams:\n  type: object\n  required: [name]\n  properties:\n    name: {type: string}\n---\n\n" +
 			"| Name | Command | CEL |\n| --- | --- | --- |\n| greet | echo {{.params.name}} | stdout == 'acme\\n' |\n"
-		tree, err := fixtures.ParseMarkdownDocument("greeting.md", document, dir)
+		tree, err := fixtures.ParseMarkdownDocument("greeting.md", document, dir, fixtures.ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		executable, err := os.Executable()
 		Expect(err).ToNot(HaveOccurred())

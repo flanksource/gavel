@@ -60,6 +60,14 @@ func ResolveDir(app App, override string) (string, error) {
 	return "", fmt.Errorf("--dev: %s source not found at %s (run from the gavel repo, build gavel from a source checkout, or pass the source dir)", app.Name, where)
 }
 
+// CheckoutRoot prefers the current Gavel checkout over the one used to build the binary.
+func CheckoutRoot() string {
+	if root := findGavelRoot(); root != "" {
+		return root
+	}
+	return buildCheckoutRoot()
+}
+
 // buildCheckoutRoot is the gavel checkout this binary was compiled from, read
 // from this file's compile-time path; "" for a -trimpath build or when that
 // checkout is gone.

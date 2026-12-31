@@ -57,7 +57,7 @@ func TestBackfillTodoLabelsAdoptsLabelsInUse(t *testing.T) {
 		INSERT INTO todo_labels (workspace_id, name, color) VALUES (?, 'curated', 'rose')`,
 		workspaceOne).Error)
 
-	require.NoError(t, gorm.Exec(readEmbeddedSchemaFile(t, "schema/120_backfill_todo_labels.sql")).Error)
+	require.NoError(t, gorm.Exec(readEmbeddedSchemaFile(t, "schema/scripts/120_backfill_todo_labels.sql")).Error)
 
 	adopted := map[string]string{}
 	var rows []struct {

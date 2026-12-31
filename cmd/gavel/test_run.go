@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/github/checks"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/snapshots"
@@ -22,6 +23,7 @@ import (
 )
 
 type testCommandRun struct {
+	check         *checks.Run
 	opts          testrunner.RunOptions
 	started       time.Time
 	stop          context.Context
@@ -62,10 +64,15 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	diagnostics := newRunDiagnosticsReporter(runDiagnosticsOptions{Output: logger.GetOutput()})
 	stop, stopSignals := notifyStopSignals(opts.Context)
 	defer stopSignals()
+	const diagnosticsInterval = 10 * time.Minute
+	runStarted := time.Now()
 	runCtx, cancelRun := newMonitoredStopContext(stop, monitoredStopOptions{
 		Timeout:  opts.Timeout,
-		Interval: 10 * time.Minute,
+		Interval: diagnosticsInterval,
 		Report:   diagnostics.Capture,
+		Stalled: func(now time.Time) bool {
+			return runStalled(stallCheck{Now: now, Started: runStarted, Window: diagnosticsInterval})
+		},
 	})
 	defer cancelRun()
 	opts.Context = runCtx
@@ -118,6 +125,15 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		run.succeeded = err == nil
 		return nil, err
 	}
+	run.check, err = startCommandCheck(opts.Context, opts.WorkDir, opts.Cell, opts.Shard, opts.Baseline, opts.ResultFD)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if runErr != nil {
+			runErr = errors.Join(runErr, run.check.Finish(stop, nil, runErr))
+		}
+	}()
 	run.offload, err = planTestOffload(run.opts, cfg.Remote)
 	if err != nil {
 		return nil, err
@@ -131,6 +147,9 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		defer func() { runErr = errors.Join(runErr, uiServer.ClosePageRuntime()) }()
 	}
 	run.attachUpdates(tee)
+	if len(opts.FixtureEditRoots) > 0 {
+		return run.serveFixtureEditor()
+	}
 	return run.execute(cfg, tee)
 }
 
@@ -308,6 +327,7 @@ func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (
 	if lintErr != nil {
 		result.err = errors.Join(result.err, fmt.Errorf("lint: %w", lintErr))
 	}
+	result.err = runTimeoutError(opts.Context, opts.Timeout, result.err)
 	return r.finish(result)
 }
 

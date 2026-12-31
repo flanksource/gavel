@@ -46,7 +46,7 @@ func ParseTODO(filePath string) (*types.TODO, error) {
 	}
 
 	// Parse fixture tree for sections (Steps to Reproduce, Verification, etc.)
-	fileNode, err := fixtures.ParseMarkdownFixturesWithTree(filePath)
+	fileNode, err := fixtures.ParseMarkdownFixturesWithTree(filePath, fixtures.ParseOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse markdown: %w", err)
 	}
@@ -102,7 +102,7 @@ func ParseTODOContent(name, content, sourceDir string, defaults types.TODOFrontm
 	frontmatter.CleanMetadata()
 
 	fixtureFrontmatter := frontmatter.FrontMatter
-	fileNode, err := fixtures.ParseMarkdownContentWithTree(name, body, sourceDir, &fixtureFrontmatter)
+	fileNode, err := fixtures.ParseMarkdownContentWithTree(name, body, sourceDir, &fixtureFrontmatter, fixtures.ParseOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func ParseVerificationMarkdown(opts VerificationMarkdownOptions) ([]*fixtures.Fi
 		frontMatter = result.Frontmatter.FrontMatter
 		markdown = result.MarkdownContent
 	}
-	tree, err := fixtures.ParseMarkdownContentWithTree(opts.Name+" verification", markdown, opts.SourceDir, &frontMatter)
+	tree, err := fixtures.ParseMarkdownContentWithTree(opts.Name+" verification", markdown, opts.SourceDir, &frontMatter, fixtures.ParseOptions{})
 	if err != nil {
 		return nil, err
 	}

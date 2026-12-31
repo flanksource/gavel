@@ -15,7 +15,7 @@ import (
 
 // sshKeyUser returns the signed-in user's key store, or answers why there isn't one.
 func (s *Server) sshKeyUser(w http.ResponseWriter, r *http.Request) (sshkeys.Store, uuid.UUID, bool) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if scope.IsLocal() || scope.UserID == nil || s.orgDB == nil {
 		writeJSONError(w, http.StatusNotFound, errors.New("SSH keys are only used by the hosted push server (gavel serve --auth clerk)"))
 		return sshkeys.Store{}, uuid.Nil, false

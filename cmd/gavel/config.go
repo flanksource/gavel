@@ -290,11 +290,6 @@ func pruneEmpty(v any) any {
 			return nil
 		}
 		return x
-	case bool:
-		if !x {
-			return nil
-		}
-		return x
 	case float64:
 		if x == 0 {
 			return nil

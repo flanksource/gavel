@@ -3,7 +3,9 @@ package serve
 import (
 	"bytes"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -50,9 +52,37 @@ var _ = Describe("InstallOptions.applyDefaults", func() {
 	})
 
 	It("puts a --system install's data under /var/lib/gavel, run as the gavel user", func() {
+		if runtime.GOOS != "linux" {
+			Skip("needs Linux")
+		}
 		opts := InstallOptions{System: true, BinaryPath: "/opt/gavel"}
 		Expect(opts.applyDefaults()).To(Succeed())
 		Expect(opts).To(Equal(InstallOptions{Port: 2222, Host: "0.0.0.0", System: true, User: "gavel", UnitPath: "/etc/systemd/system/gavel-ssh.service", DataDir: "/var/lib/gavel", BinaryPath: "/opt/gavel"}))
+	})
+
+	It("runs a --system install on a Mac as who ran sudo, with their ~/.gavel", func() {
+		if runtime.GOOS != "darwin" {
+			Skip("needs macOS")
+		}
+		current, err := user.Current()
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv("SUDO_USER", current.Username)
+		GinkgoT().Setenv("HOME", "/var/root")
+		opts := InstallOptions{System: true, BinaryPath: "/opt/gavel"}
+		Expect(opts.applyDefaults()).To(Succeed())
+		data := filepath.Join(current.HomeDir, ".gavel")
+		Expect(opts).To(Equal(InstallOptions{Port: 2222, Host: "0.0.0.0", System: true, User: current.Username, UnitPath: "/Library/LaunchDaemons/com.flanksource.gavel-ssh.plist", DataDir: data, BinaryPath: "/opt/gavel"}))
+		runner, err := NewRunnerData("", true, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]string{runner.Dir, runner.Owner}).To(Equal([]string{data, current.Username}))
+	})
+
+	It("never runs a Mac's --system install as root", func() {
+		if runtime.GOOS != "darwin" {
+			Skip("needs macOS")
+		}
+		opts := InstallOptions{System: true, User: "root", BinaryPath: "/opt/gavel"}
+		Expect(opts.applyDefaults()).To(MatchError(ContainSubstring("runs as a person's account, not as root")))
 	})
 
 	It("rejects --user without --system", func() {

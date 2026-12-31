@@ -41,6 +41,7 @@ func addModelKey(t *testing.T, keys modelkeys.Store, org uuid.UUID, kind, value 
 }
 
 func TestModelKeyRoutes(t *testing.T) {
+	useHostedTenancy(t)
 	useModelKeyKeeper(t)
 	db, _, org := openOrgDB(t)
 	admin, member := uuid.New(), uuid.New()
@@ -219,6 +220,7 @@ func TestModelKeysAreHostedOnly(t *testing.T) {
 }
 
 func TestModelKeyCheckRoute(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	anthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Header.Get("x-api-key") {

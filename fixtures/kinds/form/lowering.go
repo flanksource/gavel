@@ -125,12 +125,25 @@ func (l *lowering) lowerQuery(prop map[string]any, path []string, siblings map[s
 	if from != "" {
 		binding.From = append(slices.Clone(path[:len(path)-1]), from)
 	}
+	if rawFilter, ok := raw.(map[string]any)["filterBy"]; ok {
+		field, _ := rawFilter.(string)
+		if field == "" || field == path[len(path)-1] || siblings[field]["type"] != "string" {
+			return fmt.Errorf("schema property %s: x-query.filterBy must name a sibling string property, got %v", name, rawFilter)
+		}
+		if from != "" {
+			return fmt.Errorf("schema property %s: x-query.filterBy cannot share scope with a linked connection", name)
+		}
+		binding.FilterBy = append(slices.Clone(path[:len(path)-1]), field)
+	}
 	spec, err := l.lookupSpec(path, QueryLookupFilter, binding)
 	if err != nil {
 		return err
 	}
 	if from != "" {
 		spec["scope"] = map[string]any{"param": "connection", "from": from}
+	}
+	if len(binding.FilterBy) > 0 {
+		spec["scope"] = map[string]any{"param": "filterBy", "from": strings.Join(binding.FilterBy, ".")}
 	}
 	prop["type"] = "string"
 	prop["x-clicky-lookup"] = spec
@@ -144,7 +157,7 @@ func (l *lowering) bindConnection(binding *lookup.QueryBinding, conns *dbconn.Co
 		if binding.Profile != nil {
 			return "", nil
 		}
-		resolved, err := conns.SingleDefault()
+		resolved, err := conns.SingleDefault(query.SQLConnectionTypes()...)
 		binding.Connection = resolved
 		return "", err
 	}
@@ -173,8 +186,8 @@ func queryBinding(raw any, prop map[string]any) (binding lookup.QueryBinding, pr
 		return binding, "", fmt.Errorf("x-query must be an object {connection?, sql | profile, params?, columns?}, got %T", raw)
 	}
 	for key := range spec {
-		if !slices.Contains([]string{"connection", "sql", "profile", "params", "columns"}, key) {
-			return binding, "", fmt.Errorf("x-query: unknown key %q (connection, sql, profile, params, columns)", key)
+		if !slices.Contains([]string{"connection", "sql", "profile", "params", "columns", "filterBy"}, key) {
+			return binding, "", fmt.Errorf("x-query: unknown key %q (connection, sql, profile, params, columns, filterBy)", key)
 		}
 	}
 	for _, conflict := range []string{"x-clicky-lookup", "enum", "format"} {

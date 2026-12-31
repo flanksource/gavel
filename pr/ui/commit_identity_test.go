@@ -50,6 +50,7 @@ func TestALocalDashboardHasNoCommitIdentity(t *testing.T) {
 
 // A hosted run's commits are by the user who started it, as their commit identity says.
 func TestAHostedRunCommitsAsTheUserWhoStartedIt(t *testing.T) {
+	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	ada, nobody := uuid.New(), uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id, name, email, github_login, github_id, commit_name)

@@ -23,7 +23,6 @@ import (
 	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/clicky/task"
-	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	commonsCtx "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/duration"
@@ -124,6 +123,7 @@ type TestOrchestrator struct {
 	remoteFrameworks    []Framework // RemoteFrameworks, parsed by Run
 	prepared            map[preparedPackage]prepare.Environment
 	goCache             *goCacheReport // nil outside a gavel-proxy job
+	outsideWorkspace    bool           // the active go.work does not use the module of WorkDir
 }
 
 // RunOptions configures test execution behavior.
@@ -132,6 +132,7 @@ type TestOrchestrator struct {
 // unmarshals directly onto this struct (see fixtures/types/runstep.go).
 type RunOptions struct {
 	runtimeConfigDir         string
+	scope                    cellScope
 	Runtime                  processruntime.Options           `json:"runtime,omitempty" yaml:"runtime,omitempty" flag:"-"`
 	StartingPaths            []string                         `json:"starting_paths,omitempty" yaml:"paths,omitempty" args:"true"`                                                                                                                                            // Package paths to test (e.g., ["./pkg/testrunner"]). If empty, all packages are discovered.
 	ExtraArgs                []string                         `json:"extra_args,omitempty" yaml:"extra-args,omitempty" flag:"extra-args" help:"Additional arguments passed to every selected test runner"`                                                                    // Additional arguments broadcast to every selected test runner.
@@ -167,6 +168,7 @@ type RunOptions struct {
 	Fixtures                 bool                             `json:"fixtures,omitempty" yaml:"fixtures,omitempty" flag:"fixtures" help:"Discover and run fixtures alongside tests (can also be enabled in .gavel.yaml)"`                        // Discover and run fixture files. Off by default; can also be enabled via .gavel.yaml fixtures.enabled
 	FixtureFiles             []string                         `json:"fixture_files,omitempty" yaml:"fixture-files,omitempty" flag:"fixture-files" help:"Glob patterns for fixture discovery, overriding .gavel.yaml fixtures.files"`             // Globs for fixture discovery. Overrides .gavel.yaml fixtures.files. Default: **/*.fixture.{md,yaml,yml,json}
 	FixturesOnly             bool                             `json:"-" yaml:"-"`                                                                                                                                                                // Run only the supplied fixture runner without discovering ordinary test frameworks.
+	FixtureEditRoots         []string                         `json:"-" yaml:"-"`                                                                                                                                                                // With UI, serve the fixture editor over these files or directories instead of running; the editor runs one file at a time.
 	FixtureRunner            *fixtureOptions                  `json:"-" yaml:"-"`                                                                                                                                                                // Direct fixture command options; nil uses normal fixture discovery.
 	TraceHost                *traces.Host                     `json:"-" yaml:"-"`                                                                                                                                                                // The run's trace store, shared by the fixtures it runs; nil lets a fixture runner open its own when a fixture arms a trace.
 	ProcessTrace             *traces.ProcessTrace             `json:"-" yaml:"-"`                                                                                                                                                                // The run's process capture: attempts read their process's peaks from its samples, and a package that times out gets its Go test binary's goroutine dump checkpointed into its stacks. Nil records the dumps on the attempts only.
@@ -206,13 +208,22 @@ type RunOptions struct {
 	NodeLinks                []string                         `json:"-" yaml:"-" flag:"node-link" hidden:"true" help:"Internal (set by remote runners): re-link <dir>=<package>=<target> into a linked checkout after preparing"`
 	Remote                   string                           `json:"remote,omitempty" yaml:"-" flag:"remote" help:"Offload every selected framework/linter to this named remote runner"`
 
+	Ref      string `json:"-" yaml:"-" flag:"ref" help:"Run on this git ref (a branch, tag, commit or pull/12/head) in a temporary checkout instead of the working tree; a ref missing here is fetched from origin"` // CLI-only: the command checks it out into WorkDir before the run starts.
+	Cell     string `json:"cell,omitempty" yaml:"cell,omitempty" flag:"cell" help:"Run one cell of the test.matrix, test.partitions and test.shards in .gavel.yaml, by its name; gavel test cells lists them"`
+	Shard    string `json:"shard,omitempty" yaml:"shard,omitempty" flag:"shard" help:"Run only one share of the packages and fixture files, such as 2/3"`
+	NoMatrix bool   `json:"no_matrix,omitempty" yaml:"no-matrix,omitempty" flag:"no-matrix" help:"Run the suite once, ignoring the test.matrix and test.partitions in .gavel.yaml"`
+
 	PassThroughArgs []string `json:"pass_through_args,omitempty" yaml:"-"`                                                                                                                                                           // CLI-only arguments supplied after --, parsed by every runner into the shared test options; arguments no runner recognises require one framework family.
 	Focus           string   `json:"focus,omitempty" yaml:"focus,omitempty" flag:"focus" help:"Run only tests whose name matches this regexp, in every framework (go test -run, Ginkgo --focus, vitest/jest -t, playwright --grep)"` // Common focus regexp mapped to each framework's name filter.
 
+	// Rerun is set on a run that repeats tests of an earlier one.
+	Rerun        RerunSource          `flag:"-" json:"-" yaml:"-"`
 	Selection    *changeset.Selection `flag:"-" json:"-" yaml:"-"`
 	OptionFields map[string]bool      `json:"-" yaml:"-" flag:"-"`
 	// RemoteFrameworks run on a remote runner for this run; the local run drops them.
 	RemoteFrameworks []string `flag:"-" json:"-" yaml:"-"`
+	// An assignment limits this runner without turning off configured partitions.
+	AssignedFrameworks []string `flag:"assigned-framework" hidden:"true" json:"-" yaml:"-"`
 }
 
 type fixtureOptions = fixtures.RunnerOptions
@@ -220,6 +231,7 @@ type fixtureOptions = fixtures.RunnerOptions
 // withFixtureForms hands runner the run's form prompter, prompt owner,
 // pre-supplied params and form prefill, where the run has them.
 func (opts RunOptions) withFixtureForms(runner fixtures.RunnerOptions) fixtures.RunnerOptions {
+	runner.TestCell = opts.scope.cell
 	if opts.FixturePrompter != nil {
 		runner.Prompter, runner.RunID = opts.FixturePrompter, opts.FixtureRunID
 	}
@@ -516,21 +528,44 @@ func Run(opts RunOptions) (any, error) {
 	if configDirErr != nil {
 		return nil, configDirErr
 	}
+	return runSuite(opts)
+}
+
+// runPaths runs the options' starting paths, each from its own execution root.
+func runPaths(opts RunOptions) (any, error) {
 	opts.Selection = opts.ChangeSelection()
 	if opts.FixturesOnly {
 		opts.WorkDir, _ = filepath.Abs(opts.WorkDir)
-		result, err := runSingleRoot(opts)
-		return requireExecutedTests(result, err, opts.DryRun || opts.hasChangeSelector())
+		return runSingleRoot(opts)
 	}
 
 	// Split starting paths by execution root so each group runs with the
 	// correct WorkDir. Nested Go modules get their own groups.
-	groups, err := groupPathsByGitRoot(opts.WorkDir, opts.StartingPaths)
+	paths := opts.StartingPaths
+	if opts.scope.partitionPaths {
+		paths = slices.Clone(paths)
+		for _, path := range opts.StartingPaths {
+			dir := strings.TrimSuffix(filepath.ToSlash(path), "/...")
+			info, err := os.Stat(dir)
+			if err != nil {
+				return nil, fmt.Errorf("partition path %s: %w", path, err)
+			}
+			if info.IsDir() {
+				modules, err := findNestedGoModuleRoots(dir)
+				if err != nil {
+					return nil, err
+				}
+				paths = append(paths, modules...)
+			}
+		}
+	}
+	groups, err := groupPathsByGitRoot(opts.WorkDir, paths)
 	if err != nil {
 		return nil, err
 	}
 	var result any
 	if len(groups) > 1 {
+		opts.scope.multipleRoots = true
 		result, err = runMultiRoot(opts, groups)
 	} else if len(groups) == 1 {
 		// Single-root fast path: update WorkDir/StartingPaths from the
@@ -540,7 +575,7 @@ func Run(opts RunOptions) (any, error) {
 		opts.StartingPaths = groups[0].paths
 		result, err = runSingleRoot(opts)
 	}
-	return requireExecutedTests(result, err, opts.DryRun || opts.hasChangeSelector() || opts.UIRAllowEmpty)
+	return result, err
 }
 
 func requireExecutedTests(result any, err error, allowEmpty bool) (any, error) {
@@ -548,10 +583,20 @@ func requireExecutedTests(result any, err error, allowEmpty bool) (any, error) {
 		return result, err
 	}
 	tests, ok := result.([]parsers.Test)
-	if ok && parsers.Tests(tests).Sum().Total == 0 {
+	if ok && !slices.ContainsFunc(tests, executedTest) {
 		return result, ErrNoTestsExecuted
 	}
 	return result, nil
+}
+
+func executedTest(test parsers.Test) bool {
+	if len(test.Children) > 0 {
+		return slices.ContainsFunc(test.Children, executedTest)
+	}
+	if test.Framework == parsers.GoTest && emptyGoResult(test) {
+		return false
+	}
+	return test.Sum().Total > 0
 }
 
 // runMultiRoot handles the case where starting paths span multiple git roots
@@ -836,13 +881,48 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 			return nil, err
 		}
 	}
+	other := make(map[Framework]*runners.TestOptions)
 	for _, name := range o.RemoteFrameworks {
 		fw, err := parsers.ParseFramework(name)
 		if err != nil {
 			return nil, fmt.Errorf("remote framework: %w", err)
 		}
-		delete(detected, fw)
+		if options, ok := detected[fw]; ok {
+			other[fw] = options
+			delete(detected, fw)
+		}
 		o.remoteFrameworks = append(o.remoteFrameworks, fw)
+	}
+	if len(o.AssignedFrameworks) > 0 {
+		assigned := make(map[Framework]*runners.TestOptions)
+		for _, name := range o.AssignedFrameworks {
+			fw, err := parsers.ParseFramework(name)
+			if err != nil {
+				return nil, err
+			}
+			if options, ok := detected[fw]; ok {
+				assigned[fw] = options
+			}
+		}
+		for fw, options := range detected {
+			if _, ok := assigned[fw]; !ok {
+				other[fw] = options
+			}
+		}
+		detected = assigned
+	}
+	if len(other) > 0 && o.scope.cell != "" && o.scope.draw != nil {
+		packages, err := o.discoverPackages(other)
+		if err != nil {
+			return nil, err
+		}
+		for fw, pkgs := range packages {
+			for _, pkg := range pkgs {
+				if !o.scope.claims(fw, o.absolute(pkg)) {
+					o.scope.draw.elsewhere = true
+				}
+			}
+		}
 	}
 
 	ctx := o.Context
@@ -850,6 +930,9 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 		ctx = context.Background()
 	}
 	o.goCache = newGoCacheReport()
+	if detected[parsers.GoTest] != nil || detected[parsers.Ginkgo] != nil {
+		o.checkWorkspace(cwd)
+	}
 	results, err := o.detectAndRun(detected)
 	// A cancelled run still reports the packages it finished.
 	o.goCache.send(context.WithoutCancel(ctx))
@@ -932,6 +1015,11 @@ func LoadFailedTests(stateRoot, failed string) ([]parsers.Test, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("--failed: %w", err)
 		}
+		if snapshot.Git != nil && snapshot.Git.Root != "" {
+			if err := relativeFailureRoots(snapshot.Tests, snapshot.Git.Root); err != nil {
+				return nil, "", fmt.Errorf("--failed: %w", err)
+			}
+		}
 		return snapshot.Tests, failed, nil
 	}
 	if time.Duration(window) <= 0 {
@@ -959,39 +1047,43 @@ func failedTestsByFramework(stateRoot, failed string) (map[Framework][]parsers.T
 		return nil, "", err
 	}
 	byFramework := map[Framework][]parsers.Test{}
-	var walk func([]parsers.Test)
-	walk = func(tests []parsers.Test) {
+	var walk func([]parsers.Test, string)
+	walk = func(tests []parsers.Test, cell string) {
 		for _, test := range tests {
+			if test.Cell == "" {
+				test.Cell = cell
+			}
 			if test.Failed && test.Framework != "" {
 				node := test
 				node.Children = nil
 				byFramework[test.Framework] = append(byFramework[test.Framework], node)
 			}
-			walk(test.Children)
+			walk(test.Children, test.Cell)
 		}
 	}
-	walk(tests)
+	walk(tests, "")
 	if len(byFramework) == 0 {
 		return nil, "", fmt.Errorf("--failed: no failed tests found in %s", source)
 	}
 	return byFramework, source, nil
 }
 
-// applyFailedFilter loads the previous failures --failed names and narrows
+// filterFailedPackages narrows
 // packagesByFramework to only packages that had failures, returning the
 // de-duplicated failed test names per framework for the orchestrator to focus on.
 // Failures of remote frameworks are another runner's to re-run: when only they
 // failed, nothing is left to run locally.
-func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, failed string, remote []Framework) (map[Framework][]string, map[Framework][]string, error) {
-	byFramework, source, err := failedTestsByFramework(stateRoot, failed)
-	if err != nil {
-		return nil, nil, err
-	}
+func (opts RunOptions) filterFailedPackages(packagesByFramework map[Framework][]string, remote []Framework) (map[Framework][]string, map[Framework][]string, error) {
+	s := opts.scope
+	byFramework, source := s.failures, s.source
 	var local []parsers.Test
 	wholePackage := map[Framework]bool{}
 	for fw, tests := range byFramework {
 		if !slices.Contains(remote, fw) {
-			local = append(local, tests...)
+			for _, test := range tests {
+				test.PackagePath = opts.rerunPackage(fw, test.WorkDir, test.PackagePath).path
+				local = append(local, test)
+			}
 			wholePackage[fw] = slices.ContainsFunc(tests, func(test parsers.Test) bool { return test.PackageInterruption })
 		}
 	}
@@ -1014,7 +1106,7 @@ func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, fa
 			continue
 		}
 		for _, pkg := range pkgs {
-			if names, exists := failedForFW[pkg]; exists {
+			if names, exists := failedForFW[opts.rerunPackage(fw, opts.WorkDir, pkg).path]; exists {
 				filtered[fw] = append(filtered[fw], pkg)
 				if !wholePackage[fw] {
 					namesByFramework[fw] = append(namesByFramework[fw], names...)
@@ -1022,7 +1114,7 @@ func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, fa
 			}
 		}
 	}
-	if len(filtered) == 0 {
+	if len(filtered) == 0 && !s.multipleRoots {
 		return nil, nil, fmt.Errorf("--failed: %d failed test packages in %s did not match any detected packages", failedPackageCount, source)
 	}
 	for fw, names := range namesByFramework {
@@ -1077,6 +1169,9 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 		return nil, nil
 	}
 
+	if failedElsewhere, err := o.ownPackages(packagesByFramework); err != nil || failedElsewhere {
+		return nil, err
+	}
 	if err := o.selectChanges(packagesByFramework); err != nil {
 		return nil, err
 	}
@@ -1102,7 +1197,7 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	// Narrow to previously-failed packages/tests when --failed is set.
 	if o.Failed != "" {
 		var failedNames map[Framework][]string
-		packagesByFramework, failedNames, err = applyFailedFilter(packagesByFramework, o.Dirs.StateRoot, o.Failed, o.remoteFrameworks)
+		packagesByFramework, failedNames, err = o.filterFailedPackages(packagesByFramework, o.remoteFrameworks)
 		if err != nil {
 			return nil, err
 		}
@@ -1121,6 +1216,10 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 		}
 	}
 
+	return o.runSelectedPackages(frameworks, packagesByFramework, optsByFramework, cachedByFramework)
+}
+
+func (o *TestOrchestrator) runSelectedPackages(frameworks []Framework, packagesByFramework map[Framework][]string, optsByFramework map[Framework]runners.TestOptions, cachedByFramework map[Framework][]cacheHit) (parsers.TestSuiteResults, error) {
 	if o.UIRSkippable != nil {
 		seen := map[string]bool{}
 		for _, pkg := range packagesByFramework[parsers.GoTest] {
@@ -1158,6 +1257,29 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 		o.streamer.SetPackageOutline(outline)
 	}
 
+	allResults, err := o.executePackages(frameworks, packagesByFramework, optsByFramework)
+	if err != nil {
+		return nil, err
+	}
+	// Fold cached hits into the final results and stream them to the UI so
+	// the user sees them alongside freshly-run packages.
+	for fw, hits := range cachedByFramework {
+		for _, hit := range hits {
+			suite := cachedSuiteResults(hit)
+			allResults = append(allResults, suite...)
+			if o.streamer != nil {
+				o.streamer.CompletePackage(hit.PkgPath, fw, suite)
+			}
+		}
+	}
+
+	dedupeGinkgoBootstraps(allResults)
+	allResults.Sort()
+
+	return allResults, nil
+}
+
+func (o *TestOrchestrator) executePackages(frameworks []Framework, packagesByFramework map[Framework][]string, optsByFramework map[Framework]runners.TestOptions) (parsers.TestSuiteResults, error) {
 	// Create task group to orchestrate parallel package test execution.
 	// Keep package fanout bounded; CI runners can OOM when every package starts
 	// a Go/Ginkgo subprocess at once.
@@ -1214,22 +1336,6 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	for _, result := range resultMap {
 		allResults = append(allResults, result.testResults...)
 	}
-
-	// Fold cached hits into the final results and stream them to the UI so
-	// the user sees them alongside freshly-run packages.
-	for fw, hits := range cachedByFramework {
-		for _, hit := range hits {
-			suite := cachedSuiteResults(hit)
-			allResults = append(allResults, suite...)
-			if o.streamer != nil {
-				o.streamer.CompletePackage(hit.PkgPath, fw, suite)
-			}
-		}
-	}
-
-	dedupeGinkgoBootstraps(allResults)
-	allResults.Sort()
-
 	return allResults, nil
 }
 
@@ -1667,303 +1773,3 @@ func PrintDryRunSkipped(label, title, reason string) {
 // Runner is an alias for TestOrchestrator for backwards compatibility during migration.
 // Deprecated: use TestOrchestrator directly.
 type Runner = TestOrchestrator
-
-// resolveFixtureGlobs decides whether fixtures should run and with which globs.
-// Returns nil when fixtures are disabled (neither the --fixtures flag nor
-// .gavel.yaml fixtures.enabled is set). Flag-supplied globs take precedence
-// over config; config takes precedence over the default glob.
-func resolveFixtureGlobs(opts RunOptions) []string {
-	if opts.OptionFields["fixtures"] && !opts.Fixtures {
-		return nil
-	}
-	cfg, err := verify.LoadGavelConfig(opts.runtimeWorkDir())
-	if err != nil {
-		logger.Warnf("failed to load .gavel.yaml for fixture config: %v", err)
-	}
-	if !opts.Fixtures && !cfg.Fixtures.Enabled {
-		return nil
-	}
-	if configured := cfg.TestOptionsFor("").Fixtures; configured != nil && !*configured && !opts.OptionFields["fixtures"] {
-		return nil
-	}
-	if len(opts.FixtureFiles) > 0 {
-		return opts.FixtureFiles
-	}
-	return cfg.Fixtures.ResolvedFiles()
-}
-
-// discoverFixtures resolves globs against workDir, then limits matches to the
-// supplied starting paths. Discovery is gitignore-aware and stops at nested
-// checkouts, so a scratch worktree holding a full copy of the repo doesn't
-// double-run every fixture.
-func discoverFixtures(workDir string, startingPaths []string, globs []string) ([]string, error) {
-	if len(globs) == 0 {
-		return nil, nil
-	}
-	matches, err := utils.GlobFilesBounded(workDir, globs)
-	if err != nil || len(startingPaths) == 0 {
-		return matches, err
-	}
-
-	roots := make([]string, 0, len(startingPaths))
-	for _, startingPath := range startingPaths {
-		root := startingPath
-		if !filepath.IsAbs(root) {
-			root = filepath.Join(workDir, root)
-		}
-		root, err := filepath.Abs(root)
-		if err != nil {
-			return nil, fmt.Errorf("resolve fixture starting path %q: %w", startingPath, err)
-		}
-		roots = append(roots, root)
-	}
-
-	filtered := make([]string, 0, len(matches))
-	for _, match := range matches {
-		for _, root := range roots {
-			if utils.IsWithin(match, root) {
-				filtered = append(filtered, match)
-				break
-			}
-		}
-	}
-	return filtered, nil
-}
-
-func (t *TestOrchestrator) runDiscoveredFixtures(globs []string) ([]parsers.Test, error) {
-	opts := t.RunOptions
-	fixtureFiles, err := discoverFixtures(opts.WorkDir, opts.StartingPaths, globs)
-	if err != nil {
-		return nil, err
-	}
-	if len(fixtureFiles) == 0 {
-		return nil, nil
-	}
-
-	execPath, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	// A run sharing its caller's trace host leaves archiving the store to that caller.
-	var archive blob.Store
-	if opts.TraceHost == nil {
-		ctx := opts.Context
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		if archive, err = verify.OpenWorkspaceStorage(ctx, opts.WorkDir); err != nil {
-			return nil, err
-		}
-	}
-	var tests []parsers.Test
-	for _, file := range fixtureFiles {
-		fixtureTests, err := t.runFixtureRunner(opts.withFixtureForms(fixtures.RunnerOptions{Context: opts.Context, ProcessRuntime: opts.fixtureRuntime(), Paths: []string{file}, WorkDir: opts.WorkDir, Logger: logger.StandardLogger(), ExecutablePath: execPath, TraceHost: opts.TraceHost, ProcessTrace: opts.ProcessTrace, TraceArchive: archive}), filepath.Dir(file))
-		// A broad discovery glob also matches markdown that only supports
-		// fixtures (shared templates, notes); such a file is not a fixture file.
-		if errors.Is(err, fixtures.ErrNoFixtures) {
-			logger.Debugf("fixture discovery: %s declares no fixtures, skipping", file)
-			continue
-		}
-		tests = append(tests, fixtureTests...)
-		if err != nil {
-			return tests, err
-		}
-	}
-	return tests, nil
-
-}
-
-func (t *TestOrchestrator) runFixtureRunner(runnerOpts fixtures.RunnerOptions, configDir string) ([]parsers.Test, error) {
-	streamer := t.streamer
-	onProgress, onReport := t.FixtureBenchmarkProgress, t.FixtureBenchmarkResult
-	config, err := verify.LoadGavelConfig(configDir)
-	if err != nil {
-		return nil, err
-	}
-	if framework := config.Test.Frameworks["fixture"]; framework.Enabled != nil && !*framework.Enabled {
-		return nil, nil
-	}
-	var runtimeArgs []string
-	configured := *t
-	configured.Runtime = runnerOpts.ProcessRuntime
-	runnerOpts.ProcessRuntime, runtimeArgs, err = configured.configuredRuntime(config, parsers.Fixture)
-	if err != nil {
-		return nil, err
-	}
-	runnerOpts.Args = append(runtimeArgs, runnerOpts.Args...)
-	// The runner's display options prune passing results from its tree, but
-	// every result is merged into the tests; RunOptions' Show* filter them.
-	runnerOpts.Display = nil
-	if streamer != nil || onProgress != nil {
-		upstream := runnerOpts.ProgressSink
-		runnerOpts.ProgressSink = func(ctx context.Context, snapshot fixtures.ExecutionSnapshot) error {
-			if upstream != nil {
-				if err := upstream(ctx, snapshot); err != nil {
-					return err
-				}
-			}
-			if streamer != nil {
-				tests, err := executionSnapshotToTests(snapshot)
-				if err != nil {
-					return err
-				}
-				streamer.UpdateFixtures(tests)
-			}
-			if onProgress != nil {
-				onProgress(snapshot)
-			}
-			return nil
-		}
-	}
-
-	runner, err := fixtures.NewRunner(runnerOpts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create fixture runner: %w", err)
-	}
-	if t.DryRun {
-		tree, err := runner.Parse()
-		if err != nil {
-			return nil, err
-		}
-		printFixtureDryRun(tree, runnerOpts)
-		return nil, nil
-	}
-
-	result, err := runner.Run()
-	if onReport != nil {
-		onReport(runner.BenchmarkReport())
-	}
-
-	if result == nil {
-		return nil, err
-	}
-	tests, projectErr := FixtureRunTests(runner, result, runnerOpts.WorkDir)
-	if projectErr != nil {
-		return tests, errors.Join(err, projectErr)
-	}
-	if streamer != nil {
-		streamer.UpdateFixtures(tests)
-	}
-	return tests, err
-}
-
-func fixtureNodeToTests(node *fixtures.FixtureNode) []parsers.Test {
-	return fixtureNodeToTestsWithFile(node, "")
-}
-
-func fixtureNodeToTestsWithFile(node *fixtures.FixtureNode, inheritedFile string) []parsers.Test {
-	fixtureFile := fixtureNodeFile(node, inheritedFile)
-	if node.Results != nil {
-		r := node.Results
-		t := parsers.Test{
-			Name:      node.Name,
-			Framework: parsers.Fixture,
-			File:      fixtureFile,
-			Line:      fixtureNodeLine(node),
-			EndLine:   fixtureNodeEndLine(node),
-			Duration:  r.Duration,
-			Stdout:    r.Stdout,
-			Stderr:    r.Stderr,
-			Log:       r.Log,
-			Failed:    r.Status == task.StatusFAIL || r.Status == task.StatusFailed || r.Status == task.StatusERR,
-			Passed:    r.Status == task.StatusPASS || r.Status == task.StatusSuccess,
-			Warned:    r.Status == task.StatusWarning,
-			Message:   r.Error,
-			Context: parsers.FixtureContext{
-				Command:       r.Command,
-				ExitCode:      r.ExitCode,
-				CWD:           r.CWD,
-				CELExpression: r.CELExpression,
-				CELTrace:      r.CELTrace,
-				CELVars:       r.CELVars,
-				Expected:      r.Expected,
-				Actual:        r.Actual,
-				Traces:        r.Traces,
-			},
-		}
-		if detail := fixtures.ResultDetail(r); detail != nil {
-			t.Detail = fixtureDetail(detail)
-		}
-		// A step's own result children — a query step's findings — are part of
-		// what it reports, so they become the test's children. The Runner moves
-		// them onto the node (attachResult); RunNodes leaves them on the result.
-		for _, child := range append(append([]*fixtures.FixtureNode{}, node.Children...), r.Children...) {
-			t.Children = append(t.Children, fixtureNodeToTestsWithFile(child, fixtureFile)...)
-		}
-		if r.Profile != nil {
-			t.FixtureProfile = &parsers.FixtureProfile{
-				Scope: r.Profile.Scope, PID: r.Profile.PID, SampleCount: r.Profile.SampleCount,
-				PeakCPUPercent: r.Profile.PeakCPUPercent, PeakMemoryPercent: r.Profile.PeakMemoryPercent,
-				PeakRSSBytes: r.Profile.PeakRSSBytes,
-			}
-			if r.Profile.DiskIO != nil {
-				t.FixtureProfile.DiskIO = &parsers.ProfileDiskIO{
-					DiskReadBytes: r.Profile.DiskIO.DiskReadBytes, DiskWriteBytes: r.Profile.DiskIO.DiskWriteBytes,
-					SampleCount: r.Profile.DiskIO.SampleCount, MissingProcesses: r.Profile.DiskIO.MissingProcesses,
-				}
-			}
-		}
-		if r.SQLProfile != nil {
-			t.SQLProfile = &parsers.SQLProfile{
-				Path: r.SQLProfile.Path, QueryCount: r.SQLProfile.QueryCount,
-				SlowQueryCount:  r.SQLProfile.SlowQueryCount,
-				TotalDurationMS: r.SQLProfile.TotalDurationMS, MaxQueryMS: r.SQLProfile.MaxQueryMS,
-			}
-			for _, statement := range r.SQLProfile.Statements {
-				t.SQLProfile.Statements = append(t.SQLProfile.Statements, parsers.SQLProfileStatement{
-					SQL: statement.SQL, Params: statement.Params, DurationMS: statement.DurationMS,
-					Rows: statement.Rows, Slow: statement.Slow, Error: statement.Error,
-				})
-			}
-		}
-		return []parsers.Test{t}
-	}
-
-	var children parsers.Tests
-	for _, child := range node.Children {
-		children = append(children, fixtureNodeToTestsWithFile(child, fixtureFile)...)
-	}
-
-	if node.Type == fixtures.FileNode || node.Type == fixtures.SectionNode {
-		failed := false
-		for _, child := range children {
-			if child.Failed || child.Sum().Failed > 0 {
-				failed = true
-				break
-			}
-		}
-		return []parsers.Test{{
-			Name:      node.Name,
-			Framework: parsers.Fixture,
-			File:      fixtureFile,
-			Line:      fixtureNodeLine(node),
-			Children:  children,
-			Failed:    failed,
-		}}
-	}
-	return children
-}
-
-func fixtureNodeFile(node *fixtures.FixtureNode, inherited string) string {
-	if node == nil || node.Origin == nil || node.Origin.File == "" {
-		return inherited
-	}
-	if inherited != "" && !filepath.IsAbs(node.Origin.File) {
-		return inherited
-	}
-	return node.Origin.File
-}
-
-func fixtureNodeLine(node *fixtures.FixtureNode) int {
-	if node == nil || node.Origin == nil {
-		return 0
-	}
-	return node.Origin.Line
-}
-
-func fixtureNodeEndLine(node *fixtures.FixtureNode) int {
-	if node == nil || node.Origin == nil {
-		return 0
-	}
-	return node.Origin.EndLine
-}

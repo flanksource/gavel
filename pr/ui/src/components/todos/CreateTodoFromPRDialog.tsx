@@ -19,7 +19,7 @@ import { AddProjectDialog } from '../AddProjectDialog';
 import { PRTodoWorkspaceField } from './PRTodoWorkspaceField';
 import { usePRTodoProjectWorkspace } from './usePRTodoProjectWorkspace';
 import { useIsMobile } from '../../useIsMobile';
-import { UiArrowLeft, UiBeaker, UiComment, UiError, UiLinkExternal, UiWarningTriangle, type IconProps } from '@flanksource/clicky-ui/icons';
+import { UiArrowLeft, UiBeaker, UiComment, UiError, UiGitMerge, UiLinkExternal, UiWarningTriangle, type IconProps } from '@flanksource/clicky-ui/icons';
 import { inputClass, priorities, statuses, statusLabel } from './format';
 import { createTodoSubmissionResult, useCreateTodoMutation, type CreateTodoResponse } from './todoMutations';
 import { RunAfterCreation, useRunAfterCreation, type RunAfterCreationState } from './RunAfterCreation';
@@ -39,6 +39,7 @@ import {
 // preset titles the todo and narrows the selection to that group ("Fix failing
 // tests in repo#7", etc.).
 const GROUPS: { id: PRTodoSourceGroup; label: string; icon: ComponentType<IconProps>; preset: string }[] = [
+  { id: 'conflicts', label: 'Merge conflicts', icon: UiGitMerge, preset: 'Resolve merge conflicts' },
   { id: 'tests', label: 'Failing tests', icon: UiBeaker, preset: 'Fix failing tests' },
   { id: 'lint', label: 'Lint violations', icon: UiWarningTriangle, preset: 'Fix lint violations' },
   { id: 'checks', label: 'Failing checks', icon: UiError, preset: 'Fix failing checks' },
@@ -96,7 +97,7 @@ function DetailPane({ detail }: { detail?: PRTodoCandidateDetail }) {
   if (!detail) {
     return (
       <div className="flex h-full items-center justify-center p-4 text-center text-xs text-muted-foreground">
-        Select a test, lint violation, check, or comment to see its details here.
+        Select a merge conflict, test, lint violation, check, or comment to see its details here.
       </div>
     );
   }
@@ -160,10 +161,10 @@ function SignalPanes({ mobile, showDetail, onBack, list, detail }: {
   );
 }
 
-// CreateTodoFromPRDialog turns a PR's failing tests, lint violations, failed CI
-// checks, and review comments into a new todo. Tests/lint contribute body
-// details and acceptance criteria; selected comments add body context, while
-// checks/comments remain verification gates.
+// CreateTodoFromPRDialog turns a PR's merge conflict, failing tests, lint
+// violations, failed CI checks, and review comments into a new todo. The
+// conflict, tests and lint contribute body details and acceptance criteria;
+// conflicts, checks and comments contribute verification gates.
 export function CreateTodoFromPRDialog({
   pr,
   detail,
@@ -320,7 +321,7 @@ export function CreateTodoFromPRDialog({
 
   const selectedCandidates = candidates.filter(c => selectedKeys.includes(c.key));
   const selectedCriteriaCount = selectedCandidates.filter(isPRTodoCriterion).length;
-  const selectedGateCount = selectedCandidates.filter(c => c.actionPattern || c.commentId).length;
+  const selectedGateCount = selectedCandidates.filter(c => c.group === 'conflicts' || c.actionPattern || c.commentId).length;
   const presets = GROUPS.filter(g => candidates.some(c => c.group === g.id));
   const activeDetail = candidates.find(c => c.key === activeKey)?.detail;
 
@@ -404,7 +405,7 @@ export function CreateTodoFromPRDialog({
             <div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">PR signals</div>
             {candidates.length === 0 ? (
               <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-                No failing tests, lint violations, checks, or open comments on this PR — the todo will be created from the title and notes alone.
+                No merge conflicts, failing tests, lint violations, checks, or open comments on this PR — the todo will be created from the title and notes alone.
               </p>
             ) : (
               <div className="h-[55vh] overflow-hidden rounded-md border border-border">

@@ -1,0 +1,32 @@
+# Connections given to commands: to one step, to every step of the file, and
+# with a variable of your own. .gavel.yaml hooks take the same `connections:`.
+#
+#   gavel fixtures examples/step-connections.fixture.yaml --db connection://<a saved postgres connection>
+kind: Fixture
+name: Step connections
+params:
+  type: object
+  required: [db]
+  properties:
+    db: {type: string, title: Database, format: connection, x-connection-types: [postgres]}
+connections:
+  example: {type: http, url: "https://api.example.com", username: reader, password: not-a-secret}
+setup:
+  connections: [params.db]
+steps:
+  - id: file
+    name: Every step has the setup's connections
+    kind: exec
+    script: 'echo "$PGHOST/$PGDATABASE"'
+    cel: stdout.trim() == params.db.host + '/' + params.db.database
+  - id: step
+    name: A step has its own too, under the names it chooses
+    kind: exec
+    connections: [{connection: example, env: {API_URL: url, API_USER: username}}]
+    script: 'echo "$API_USER at $API_URL"'
+    cel: stdout.contains('reader at https://api.example.com')
+  - id: after
+    name: The next step does not
+    kind: exec
+    script: 'echo "[$API_USER]"'
+    cel: stdout.contains('[]')

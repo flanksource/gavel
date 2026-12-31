@@ -11,9 +11,9 @@ import {
 import type { FileReviewView, ProblemFilters } from '@flanksource/clicky-ui/file-findings';
 import { basePath } from './config';
 
-export type TabKey = 'tests' | 'lint' | 'files' | 'bench' | 'processes' | 'history';
+export type TabKey = 'tests' | 'lint' | 'files' | 'bench' | 'processes' | 'history' | 'edit';
 
-const TAB_KEYS: readonly TabKey[] = ['tests', 'lint', 'files', 'bench', 'processes', 'history'];
+const TAB_KEYS: readonly TabKey[] = ['tests', 'lint', 'files', 'bench', 'processes', 'history', 'edit'];
 
 export interface RouteState {
   tab: TabKey;
@@ -23,6 +23,8 @@ export interface RouteState {
   folder?: boolean;
   // Files tab: the root `selectedPath` is relative to (`?dir=`), the same relative path can exist under several.
   workDir?: string;
+  // Edit tab: the open fixture's step (`?step=`): its id, or its 1-based place in the file.
+  step?: string;
   // Files tab: the open node's tab (`?view=`): a built-in or host tab id; preview (Source for code, Problems for a folder) when absent.
   view?: FileReviewView;
   // Files tab: 1-based line to reveal (`?line=`).
@@ -93,6 +95,7 @@ export function parseRoute(location: Pick<Location, 'pathname' | 'search'>): Rou
     hideExited: params.get('hideExited') === '1',
     ...(tab === 'processes' && processSource ? { processSource } : {}),
     ...(dir ? { workDir: dir } : {}),
+    ...(tab === 'edit' && params.get('step') ? { step: params.get('step')! } : {}),
     ...(tab === 'files' && params.get('kind') === 'folder' ? { folder: true } : {}),
     view: parseView(params.get('view')),
     line: line !== null && /^\d+$/.test(line) && Number(line) > 0 ? Number(line) : undefined,
@@ -121,6 +124,9 @@ export function buildRoute(state: RouteState): string {
     if (state.problemFilters.severity.size > 0) params.set('problemSeverity', encodeFilterState(state.problemFilters.severity).join(','));
     if (state.problemFilters.type.size > 0) params.set('problemType', encodeFilterState(state.problemFilters.type).join(','));
   }
+  // Edit tab: the open fixture is `selectedPath` under the editor root `?dir=`.
+  if (state.tab === 'edit' && state.workDir) params.set('dir', state.workDir);
+  if (state.tab === 'edit' && state.step) params.set('step', state.step);
   if (state.tab === 'bench' && state.sampleIndex !== undefined) params.set('sample', String(state.sampleIndex));
   if (state.tab === 'processes' && state.hideExited) params.set('hideExited', '1');
   if (state.tab === 'processes' && state.processSource) params.set('source', state.processSource);

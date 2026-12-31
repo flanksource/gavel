@@ -28,8 +28,12 @@ describe('selectedBranch', () => {
 });
 
 function Harness({ value, onDeleted }: { value: string; onDeleted: () => void }) {
-  const { items, dialog } = useBranchActions({ projectName: 'acme', git, value, onDeleted });
-  return <>{items.map((item, index) => <button key={index} type="button" disabled={item.disabled} onClick={item.onSelect}>{item.label}</button>)}{dialog}</>;
+  const { items: [copy, remove], dialog } = useBranchActions({ projectName: 'acme', git, value, onDeleted });
+  return <>
+    {copy && <button type="button" disabled={copy.disabled} onClick={copy.onSelect}>{copy.label}</button>}
+    {remove && <button type="button" disabled={remove.disabled} onClick={remove.onSelect}>{remove.label}</button>}
+    {dialog}
+  </>;
 }
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });

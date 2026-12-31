@@ -1,6 +1,7 @@
 package fixtures
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -16,7 +17,6 @@ import (
 	flanksourceContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/processruntime"
-	"github.com/flanksource/gomplate/v4"
 )
 
 // maxWorkers is RunnerOptions.MaxWorkers with its zero value resolved to serial
@@ -99,6 +99,10 @@ func (r *Runner) executeBuildCommand(ctx flanksourceContext.Context, buildCmd st
 	}
 	buildOut, err := cmd.CombinedOutput()
 	if err != nil {
+		if len(bytes.TrimSpace(buildOut)) == 0 {
+			ctx.Errorf("Build failed: %v", err)
+			return fmt.Errorf("build command failed: %w", err)
+		}
 		ctx.Errorf("Build failed: %v\nOutput: %s", err, buildOut)
 		return fmt.Errorf("build command failed: %w\nOutput: %s", err, buildOut)
 	}
@@ -237,5 +241,5 @@ func freePort() (int, error) {
 
 // renderBuildTemplate renders a gomplate template for build commands
 func renderBuildTemplate(template string, data map[string]interface{}) (string, error) {
-	return gomplate.RunTemplate(data, gomplate.Template{Template: template, Strict: true})
+	return RenderGoTemplate(template, data)
 }

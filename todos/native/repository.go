@@ -84,7 +84,7 @@ func requestUser(tx *gorm.DB) *uuid.UUID {
 	if tx.Statement.Context == nil {
 		return nil
 	}
-	return tenant.FromContext(tx.Statement.Context).UserID
+	return tenant.Current(tx.Statement.Context).UserID
 }
 
 // requireWorkspace fails with ErrNotFound unless the workspace belongs to org.

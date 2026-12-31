@@ -1,6 +1,8 @@
+import type { JsonSchemaObject } from '@flanksource/clicky-ui/components';
 import type { FixtureFenceSchemas } from '@flanksource/clicky-ui/data';
 
 type FixtureSchemaDocument = {
+  document?: unknown;
   fences?: Record<
     string,
     {
@@ -24,6 +26,13 @@ export function fixtureFenceSchemasFromDocument(doc: unknown): FixtureFenceSchem
     }
   }
   return schemas;
+}
+
+// fixtureDocumentSchemaFromDocument is the `kind: Fixture` YAML document schema
+// of the `gavel fixtures --schema` bundle, or null when the bundle has none.
+export function fixtureDocumentSchemaFromDocument(doc: unknown): JsonSchemaObject | null {
+  if (!isFixtureSchemaDocument(doc) || !isSchemaObject(doc.document)) return null;
+  return doc.document as JsonSchemaObject;
 }
 
 function isFixtureSchemaDocument(value: unknown): value is FixtureSchemaDocument {

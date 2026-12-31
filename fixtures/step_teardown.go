@@ -10,12 +10,16 @@ import (
 	"github.com/flanksource/clicky/task"
 )
 
-// scopeSeed is the initial fixture Env: the process environment, then the
+// scopeSeed is the initial fixture Env: the process and runtime environments, then the
 // exports of the file- and run-scope traces the file arms, then the file's
 // prepared setup environment, then its front-matter `env:` — so a variable the
-// file sets itself wins over a trace's.
-func scopeSeed(setup *PreparedSetup, frontMatter FrontMatter, traceEnv map[string]string) []string {
+// file sets itself wins over a trace's. What `env:` reads from elsewhere is in
+// the setup's environment.
+func scopeSeed(setup *PreparedSetup, frontMatter FrontMatter, runtimeEnv, traceEnv map[string]string) []string {
 	seed := os.Environ()
+	for _, k := range slices.Sorted(maps.Keys(runtimeEnv)) {
+		seed = append(seed, k+"="+runtimeEnv[k])
+	}
 	for _, k := range slices.Sorted(maps.Keys(traceEnv)) {
 		seed = append(seed, k+"="+traceEnv[k])
 	}
@@ -24,8 +28,9 @@ func scopeSeed(setup *PreparedSetup, frontMatter FrontMatter, traceEnv map[strin
 			seed = append(seed, k+"="+setup.Env[k])
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(frontMatter.Env)) {
-		seed = append(seed, fmt.Sprintf("%s=%v", k, frontMatter.Env[k]))
+	env := literalEnv(frontMatter.Env)
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		seed = append(seed, fmt.Sprintf("%s=%v", k, env[k]))
 	}
 	return seed
 }

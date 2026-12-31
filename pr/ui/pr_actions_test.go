@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/tenant"
+	"github.com/google/uuid"
 )
 
 // TestPRMergeEndpointValidation verifies the POST /api/prs/merge handler
@@ -48,6 +50,7 @@ func TestPRMergeEndpointValidation(t *testing.T) {
 // TestHostedPRMergeUsesTheOrganizationsToken verifies a hosted merge reaches GitHub with the
 // organization's App token, never the host's own GITHUB_TOKEN.
 func TestHostedPRMergeUsesTheOrganizationsToken(t *testing.T) {
+	useHostedTenancy(t)
 	var authorizations []string
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorizations = append(authorizations, r.Header.Get("Authorization"))
@@ -57,9 +60,11 @@ func TestHostedPRMergeUsesTheOrganizationsToken(t *testing.T) {
 	t.Setenv("GITHUB_API_URL", gh.URL)
 	t.Setenv("GITHUB_TOKEN", "host_token")
 
-	s := &Server{refreshCh: make(chan struct{}, 1), ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_org", nil }}}
+	org := uuid.New()
+	ctx := tenant.WithScope(t.Context(), tenant.Scope{OrgID: org})
+	s := &Server{org: org, refreshCh: make(chan struct{}, 1), ghOpts: github.Options{Context: ctx, TokenSource: func() (string, error) { return "ghs_org", nil }}}
 	s.SetHostedMode(true)
-	req := httptest.NewRequest("POST", "/api/prs/merge", bytes.NewBufferString(`{"url":"https://github.com/acme/service/pull/27","method":"squash"}`))
+	req := httptest.NewRequestWithContext(ctx, "POST", "/api/prs/merge", bytes.NewBufferString(`{"url":"https://github.com/acme/service/pull/27","method":"squash"}`))
 	rec := httptest.NewRecorder()
 	s.handlePRMerge(rec, req)
 
@@ -157,6 +162,7 @@ func TestPRDraftEndpoint(t *testing.T) {
 // with the token of the source that grants the repository, though the organization has no GitHub App,
 // and that a repository no source grants is refused before any request.
 func TestHostedPRActionsStayWithinTheOrganizationsRepositories(t *testing.T) {
+	useHostedTenancy(t)
 	actions := []struct {
 		name, body string
 		handler    func(*Server) http.HandlerFunc
@@ -178,7 +184,9 @@ func TestHostedPRActionsStayWithinTheOrganizationsRepositories(t *testing.T) {
 				t.Setenv("GITHUB_API_URL", gh.URL)
 				t.Setenv("GITHUB_TOKEN", "host_token")
 
-				s := &Server{refreshCh: make(chan struct{}, 1), ghOpts: github.Options{
+				org := uuid.New()
+				ctx := tenant.WithScope(t.Context(), tenant.Scope{OrgID: org})
+				s := &Server{org: org, refreshCh: make(chan struct{}, 1), ghOpts: github.Options{
 					TokenSource: func() (string, error) { return "", errors.New("GitHub is not connected") },
 				}}
 				s.SetHostedMode(true)
@@ -191,7 +199,7 @@ func TestHostedPRActionsStayWithinTheOrganizationsRepositories(t *testing.T) {
 				s.SetDetailSyncer(syncer)
 
 				rec := httptest.NewRecorder()
-				action.handler(s)(rec, httptest.NewRequest("POST", "/api/prs/action", strings.NewReader(fmt.Sprintf(action.body, repo))))
+				action.handler(s)(rec, httptest.NewRequestWithContext(ctx, "POST", "/api/prs/action", strings.NewReader(fmt.Sprintf(action.body, repo))))
 
 				if rec.Code != wantSts {
 					t.Fatalf("status = %d, want %d; body = %q", rec.Code, wantSts, rec.Body.String())

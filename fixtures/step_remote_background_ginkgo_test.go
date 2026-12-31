@@ -145,8 +145,28 @@ var _ = Describe("remote background and streamed steps", func() {
 		Expect(verdicts).To(HaveLen(1))
 		Expect(verdicts[0].Status).To(Equal(task.StatusPASS), verdicts[0].Error)
 		Expect(verdicts[0].Stdout).To(Equal("watched"))
-		Expect(verdicts[0].Metadata["runsOn"]).To(Equal(RunsOnReport{Runner: "linux", Syncer: "inprocess"}))
+		report := verdicts[0].Metadata["runsOn"].(RunsOnReport)
+		Expect([]string{report.Runner, report.Syncer}).To(Equal([]string{"linux", "inprocess"}))
+		Expect(report.Phases).To(ContainElement(HaveField("Name", "Stopping background worker")))
+		Expect(report.Phases).To(ContainElement(HaveField("Name", "Waiting for completion")))
 		Expect(runner.calls).To(Equal([]string{"up:" + localRoot, "exec:" + runner.root, "down:" + localRoot}))
+	})
+
+	It("publishes teardown phases after the background start has completed", func() {
+		test := remote("remote_watch", "watch", true)
+		var phases []string
+		ctx := WithProgressSink(context.Background(), func(_ context.Context, snapshot ExecutionSnapshot) error {
+			node := snapshot.Root.Children[0]
+			if node.Result != nil {
+				phases = append(phases, node.Result.Metadata["runsOn"].(RunsOnReport).Phase)
+			}
+			return nil
+		})
+		opts.Scope = nil
+		_, snapshot, err := RunNodes(ctx, []*FixtureNode{{Name: test.Name, Type: TestNode, Test: &test}}, opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(phases).To(ContainElements("Stopping background worker", "Downloading results"))
+		Expect(snapshot.Root.Children[0].Result.Metadata["runsOn"].(RunsOnReport).Phase).To(BeEmpty())
 	})
 
 	It("fails the background verdict of a remote worker that died before teardown", func() {

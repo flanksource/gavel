@@ -4,13 +4,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RebaseContext, RebaseOperation } from '../types/branchRebase';
 import { ProjectRebase } from './ProjectRebase';
+import type { PromptRunState } from './promptRun';
 
-const prompt = vi.hoisted(() => ({ start: vi.fn(), success: undefined as undefined | (() => void) }));
+const prompt = vi.hoisted(() => ({ start: vi.fn(), success: undefined as undefined | (() => void), state: { status: 'idle' } as PromptRunState }));
 vi.mock('./promptRun', () => ({
   usePromptRun: ({ prompt: name, onSuccess }: { prompt: string; onSuccess?: () => void }) => {
     expect(name).toBe('branch-rebase');
     prompt.success = onSuccess;
-    return { state: { status: 'idle' }, active: false, start: prompt.start, stop: vi.fn() };
+    return { state: prompt.state, active: false, start: prompt.start, stop: vi.fn() };
   },
 }));
 const MODEL = 'acme-large';
@@ -63,7 +64,7 @@ function setup(value = context, fail = false) {
   return { fetch, client, setContext: (next: RebaseContext) => { live = next; } };
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); prompt.state = { status: 'idle' }; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('Project rebase', () => {
   it('previews the source and local edits and defaults to origin/main', async () => {
@@ -116,6 +117,16 @@ describe('Project rebase', () => {
     fireEvent.click(send);
     expect(prompt.start).toHaveBeenCalledWith(expect.objectContaining({ operation: operation.id, worktree: WORKTREE, targetSha: 'target', stashSha: 'saved' }), { spec: {} });
     expect(screen.getByText('shared file.txt')).toBeTruthy();
+  });
+
+  it('shows a failed rebase prompt as a copyable error that opens its session', async () => {
+    const error = 'exit status 1: unknown command "worktree" for "gavel"';
+    prompt.state = { status: 'failed', runId: 'run-1', sessionId: 'sess-1', error };
+    setup({ ...context, branch: '', operation });
+    const status = await screen.findByTestId('status');
+    expect(within(status).getByText(error)).toBeTruthy();
+    expect(within(status).getByRole('button', { name: /copy/i })).toBeTruthy();
+    expect(within(status).getByRole('button', { name: 'View session' })).toBeTruthy();
   });
 
   it('sends the rebase prompt with the runtime chosen from the split button menu', async () => {

@@ -13,7 +13,7 @@ import (
 // declaredConnections is the ConnectionSet a markdown document's front matter
 // declares, read off its first test.
 func declaredConnections(frontMatter string) (*fixtures.ConnectionSet, error) {
-	node, err := fixtures.ParseMarkdownDocument("conns.md", "---\n"+frontMatter+"---\n# Conns\n\n```bash\ntrue\n```\n", ".")
+	node, err := fixtures.ParseMarkdownDocument("conns.md", "---\n"+frontMatter+"---\n# Conns\n\n```bash\ntrue\n```\n", ".", fixtures.ParseOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ var _ = Describe("ConnectionSet", func() {
 	)
 
 	It("carries a YAML fixture document's connections onto each step", func() {
-		node, err := fixtures.ParseFixtureDocuments("conns.fixture.yaml", []byte("kind: Fixture\nconnections: [lab]\nsteps:\n  - kind: exec\n    exec: 'true'\n"))
+		node, err := fixtures.ParseFixtureDocuments("conns.fixture.yaml", []byte("kind: Fixture\nconnections: [lab]\nsteps:\n  - kind: exec\n    exec: 'true'\n"), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(node.Children).To(HaveLen(1))
 		Expect(node.Children[0].Test.Connections).To(Equal(&fixtures.ConnectionSet{Defaults: defaultRefs("lab")}))

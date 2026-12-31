@@ -8,15 +8,18 @@ import (
 
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/findings"
+	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/processruntime"
+	ghodss "github.com/ghodss/yaml"
 )
 
 // The kinds this package owns: every markdown fence/row lowers to one of them,
 // and a YAML/JSON step selects one with `kind:`.
 func init() {
 	fixtures.RegisterKind(execKind{})
-	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindTest, run: RunTestStep})
-	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindLint, run: RunLintStep})
+	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindTest, icon: "beaker", run: RunTestStep})
+	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindLint, icon: "list-checks", run: RunLintStep})
 	fixtures.RegisterKind(NewAIKind(RunAIStep))
 }
 
@@ -26,11 +29,14 @@ type execKind struct{}
 
 func (execKind) Name() string { return "exec" }
 
+func (execKind) Icon() string { return "terminal" }
+
 func (execKind) Schema() json.RawMessage { return execSchema }
 
 // RawConfigKeys keeps goProfiles args unrendered: their `{{.path}}` is the
-// profile destination, known only once the command is about to run.
-func (execKind) RawConfigKeys() []string { return []string{"goProfiles"} }
+// profile destination, known only once the command is about to run. findings is
+// evaluated over the command's outputs.
+func (execKind) RawConfigKeys() []string { return []string{"goProfiles", "findings"} }
 
 func (k execKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {
 	return k.run(ctx, step)
@@ -45,14 +51,21 @@ func (execKind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]an
 }
 
 // execCleanup runs the step's cleanup script at teardown with the step's env
-// and cwd; a non-zero exit is the teardown's error, naming its output.
+// and cwd, and connections of its own; a non-zero exit is the teardown's error, naming its output.
 func execCleanup(step *fixtures.StepContext, cfg execStepConfig) func(context.Context) error {
 	return func(ctx context.Context) error {
 		test, err := execStepConfig{Script: cfg.Cleanup, Env: cfg.Env, CWD: cfg.CWD}.apply(step.Test)
 		if err != nil {
 			return fmt.Errorf("exec step %q cleanup: %w", step.Spec.ID, err)
 		}
-		result := (&ExecFixture{}).Run(ctx, test, step.Opts)
+		opts, release, err := step.Reconnected(ctx)
+		if err != nil {
+			return fmt.Errorf("exec step %q cleanup: %w", step.Spec.ID, err)
+		}
+		result := (&ExecFixture{}).Run(ctx, test, opts)
+		if err := release(ctx); err != nil {
+			return fmt.Errorf("exec step %q cleanup: release connections: %w", step.Spec.ID, err)
+		}
 		if result.Status != task.StatusPASS {
 			return fmt.Errorf("exec step %q cleanup exited %d: %s\n%s%s", step.Spec.ID, result.ExitCode, result.Error, result.Stdout, result.Stderr)
 		}
@@ -86,6 +99,9 @@ func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		if test, err = cfg.apply(test); err != nil {
 			return fixtures.StepOutcome{}, fmt.Errorf("exec step %q: %w", step.Spec.ID, err)
 		}
+		if cfg.Findings != "" && step.Spec.Wait != nil {
+			return fixtures.StepOutcome{}, fmt.Errorf("exec step %q: findings cannot be combined with wait, which judges a later run: use retry", step.Spec.ID)
+		}
 	}
 	opts := step.Opts
 	if test.DeclaredTimeout() != nil {
@@ -104,10 +120,38 @@ func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		result := (&ExecFixture{Stdout: step.Stdout(), Stderr: step.Stderr()}).Run(ctx, test, opts)
 		outcome = fixtures.StepOutcome{Result: result, Outputs: execOutputs(result)}
 	}
+	if cfg.Findings != "" {
+		outcome.Result = applyFindings(step, cfg.Findings, outcome)
+	}
 	if cfg.Cleanup != "" {
-		outcome.Cleanup = execCleanup(step, cfg)
+		outcome.Cleanup, outcome.Reconnects = execCleanup(step, cfg), true
 	}
 	return outcome, nil
+}
+
+// applyFindings evaluates the step's `findings:` once its command ran, whatever
+// its exit code. They explain a failed command, and never turn it into a pass.
+func applyFindings(step *fixtures.StepContext, expression string, outcome fixtures.StepOutcome) fixtures.FixtureResult {
+	result := outcome.Result
+	if result.Status == task.StatusERR {
+		return result
+	}
+	elements, err := findings.Evaluate(step, expression, outcome.Outputs)
+	if err == nil {
+		var violations []models.Violation
+		violations, err = findings.Violations(elements, findings.Options{Source: "exec", Rule: step.Spec.ID, WorkDir: step.WorkDir})
+		if err == nil {
+			err = findings.Record(outcome.Outputs, violations)
+			result = findings.Apply(result, violations)
+		}
+	}
+	switch {
+	case err != nil && result.Status == task.StatusFAIL:
+		result.Error += "; " + err.Error()
+	case err != nil:
+		return result.Errorf(err, "exec step %q", step.Spec.ID)
+	}
+	return result
 }
 
 // execStepConfig is a YAML/JSON exec step. `script` runs under bash -c (or
@@ -128,6 +172,8 @@ type execStepConfig struct {
 	Stdout   string              `json:"stdout,omitempty"`
 	Stderr   string              `json:"stderr,omitempty"`
 	Records  *execRecords        `json:"records,omitempty"`
+	// Findings is CEL over the command's outputs that returns a list of violation maps.
+	Findings string `json:"findings,omitempty"`
 
 	GoProfiles map[string]fixtures.GoProfileOutput `json:"goProfiles,omitempty"`
 }
@@ -152,6 +198,12 @@ func (c execStepConfig) apply(test fixtures.FixtureTest) (fixtures.FixtureTest, 
 	case c.Exec == "":
 		return test, fmt.Errorf("declares neither script nor exec")
 	}
+	if len(test.LiteralArgs) > 0 && len(c.Args) > 0 {
+		base.LiteralArgs = make(map[int]bool, len(test.LiteralArgs))
+		for i := range test.LiteralArgs {
+			base.LiteralArgs[i+len(base.Args)-len(c.Args)] = true
+		}
+	}
 	test.ExecFixtureBase = base
 	test.Expected.ExitCode = c.ExitCode
 	test.Expected.Stdout = c.Stdout
@@ -165,13 +217,18 @@ func execOutputs(result fixtures.FixtureResult) map[string]any {
 	outputs := map[string]any{"stdout": result.Stdout, "stderr": result.Stderr, "exitCode": result.ExitCode}
 	trimmed := strings.TrimSpace(result.Stdout)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-		var parsed any
-		if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+		if parsed, err := fixtures.PlainJSON([]byte(trimmed)); err == nil {
 			outputs["json"] = parsed
 		}
 	}
 	return outputs
 }
+
+const execTextInputs = `[
+        {"type": "string"},
+        {"type": "object", "additionalProperties": false, "required": ["$cel"], "properties": {"$cel": {"type": "string"}}},
+        {"type": "object", "additionalProperties": false, "required": ["$file"], "properties": {"$file": {"type": "string", "minLength": 1}, "format": {"enum": ["text", "json", "yaml"]}}}
+      ]`
 
 var execSchema = json.RawMessage(`{
   "type": "object",
@@ -182,10 +239,10 @@ var execSchema = json.RawMessage(`{
     "script": {"type": "string", "description": "Shell script run with bash -c (or exec -c)."},
     "cleanup": {"type": "string", "description": "Shell script run with bash -c at fixture teardown, on every exit path once this step ran (passed or failed), with the step's env and cwd. A non-zero exit fails the teardown."},
     "exec": {"type": "string", "description": "Executable to run."},
-    "args": {"type": "array", "items": {"type": "string"}},
-    "env": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
+    "args": {"type": "array", "items": {"oneOf": ` + execTextInputs + `}},
+    "env": ` + fixtures.EnvSchemaJSON + `,
     "cwd": {"type": "string"},
-    "terminal": {"type": "string", "enum": ["", "pty"]},
+    "terminal": {"type": "string", "enum": ["", "pty"], "description": "pty runs the command in a pseudo-terminal, as a person would, for programs that draw or prompt. Its stdout and stderr become one stream, and stdin cannot be set: script what is typed with input."},
     "input": {
       "type": "array",
       "description": "Script a terminal: pty session. Each item waits until expect appears in the output (ANSI stripped, after the previous match), then types send followed by keys.",
@@ -202,14 +259,12 @@ var execSchema = json.RawMessage(`{
     },
     "stdin": {
       "description": "Text piped to the command's standard input, for script and exec alike; not available with terminal: pty. Large data is fine: it never goes through argv or the environment. Use {$cel: expr} to compute it, which must yield a string, for example {'a': 1}.toJSON()",
-      "oneOf": [
-        {"type": "string"},
-        {"type": "object", "additionalProperties": false, "required": ["$cel"], "properties": {"$cel": {"type": "string"}}}
-      ]
+      "oneOf": ` + execTextInputs + `
     },
     "exitCode": {"type": "integer", "description": "Expected exit code (default 0)."},
     "stdout": {"type": "string", "description": "Expected stdout, or @file for a golden file."},
     "stderr": {"type": "string", "description": "Expected stderr, or @file for a golden file."},
+    "findings": {"type": "string", "minLength": 1, "description": "A CEL expression over the command's outputs (stdout, stderr, exitCode, json) returning a list of violation maps {severity, message, rule, code, locations}. Error findings fail the step; warning and info findings warn it. A command that fails its exit code still fails the step. Not available with wait."},
     "records": {
       "type": "object",
       "description": "Record stdout as NDJSON rows. Stderr keeps its live workflow commands and diagnostics.",
@@ -245,13 +300,30 @@ var execSchema = json.RawMessage(`{
 // body; a YAML/JSON step's config is the same option set (JSON is YAML).
 type runnerKind struct {
 	name string
+	icon string
 	run  func(fixtures.FixtureTest, fixtures.RunOptions) fixtures.FixtureResult
 }
 
 func (k runnerKind) Name() string { return k.name }
 
+func (k runnerKind) Icon() string { return k.icon }
+
 func (k runnerKind) Schema() json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"type": "object", "description": "Options of `+"`gavel %s`"+`, as the YAML keys of a `+"`yaml %s`"+` fence; see gavel fixtures --schema for the full option set."}`, k.name, k.name))
+}
+
+// runnerConfig is a runner step's options without what its runtime.env reads
+// from elsewhere, which its processes get from the step.
+func runnerConfig(config string) (string, error) {
+	if !strings.Contains(config, "valueFrom") {
+		return config, nil
+	}
+	encoded, err := ghodss.YAMLToJSON([]byte(config))
+	if err != nil {
+		return "", err
+	}
+	literal, err := fixtures.WithoutEnvReferences(encoded)
+	return string(literal), err
 }
 
 func (k runnerKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {
@@ -259,6 +331,11 @@ func (k runnerKind) Execute(ctx context.Context, step *fixtures.StepContext) (fi
 	if test.RunnerStep == nil {
 		test.RunnerStep = &fixtures.RunnerStepSpec{Kind: k.name, Config: string(step.Spec.Config)}
 	}
+	config, err := runnerConfig(test.RunnerStep.Config)
+	if err != nil {
+		return fixtures.StepOutcome{}, fmt.Errorf("%s step %q: %w", k.name, step.Spec.ID, err)
+	}
+	test.RunnerStep = &fixtures.RunnerStepSpec{Kind: test.RunnerStep.Kind, Config: config}
 	opts := step.Opts
 	opts.Context = ctx
 	opts.Progress = step.Progress

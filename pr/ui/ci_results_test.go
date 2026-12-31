@@ -20,6 +20,7 @@ import (
 	"github.com/flanksource/gavel/api/clerktest"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -39,9 +40,9 @@ func openCIResults(t *testing.T) (*gorm.DB, *ghcache.Store) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_ci_results"}).DSN())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_ci_results")).DSN())
 	t.Setenv(database.EnvDisable, "")
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	cache, err := ghcache.Open()
@@ -116,6 +117,34 @@ func TestCIResults(t *testing.T) {
 		assert.Equal(t, 1, row.Failed)
 		assert.Equal(t, 1, row.Passed)
 		assert.Equal(t, "abc123", row.SHA, "the token's commit when the snapshot names none")
+	})
+
+	t.Run("a compressed upload is stored decompressed", func(t *testing.T) {
+		const runID = "run-2026-10-16T09-00-00Z"
+		req, err := http.NewRequest(http.MethodPut, server.URL+"/api/ci/results/"+runID, strings.NewReader(gzipped(t, string(snapshot))))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+token("123456"))
+		req.Header.Set("Content-Encoding", "gzip")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close() //nolint:errcheck
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		reader, err := cache.OrgBlobs(org).Read(context.Background(), "repos/"+repoID.String()+"/runs/"+runID+".json")
+		require.NoError(t, err)
+		stored, err := io.ReadAll(reader)
+		require.NoError(t, reader.Close())
+		require.NoError(t, err)
+		assert.JSONEq(t, string(snapshot), string(stored))
+	})
+
+	t.Run("a refusal before the results are read still says gzip is supported", func(t *testing.T) {
+		req, err := http.NewRequest(http.MethodPut, server.URL+"/api/ci/results/not-a-run", nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close() //nolint:errcheck
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, "gzip", resp.Header.Get("Accept-Encoding"))
 	})
 
 	t.Run("a second upload in the same second gets its own run", func(t *testing.T) {

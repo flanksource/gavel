@@ -120,7 +120,7 @@ func (r *Repository) SetLabelDefinition(ctx context.Context, input LabelDefiniti
 		RETURNING ` + labelColumns
 	}
 
-	args := []any{definition.Name, string(definition.Color), definition.Icon, definition.Description, tenant.FromContext(ctx).UserID}
+	args := []any{definition.Name, string(definition.Color), definition.Icon, definition.Description, tenant.Current(ctx).UserID}
 	if input.WorkspaceID != nil {
 		args = append([]any{*input.WorkspaceID}, args...)
 	}

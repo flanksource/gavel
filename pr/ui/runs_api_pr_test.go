@@ -19,9 +19,11 @@ import (
 
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,9 +62,9 @@ func (p *scriptedPR) ResolveThread(_ context.Context, _ int, thread string) erro
 }
 
 func TestRunsAPIProxiesARunsPR(t *testing.T) {
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_runs_api_pr"}).DSN())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_runs_api_pr")).DSN())
 	t.Setenv(database.EnvDisable, "")
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	db := opened.Gorm()
@@ -97,7 +99,10 @@ func TestRunsAPIProxiesARunsPR(t *testing.T) {
 	api := &RunsAPI{
 		DB: db, TokenKey: key,
 		Sources: &sandbox.Sources{DataDir: dataDir, GitHubURL: "file://" + remotes, Token: func(context.Context, int64) (string, error) { return "installation-token", nil }},
-		PRs: func(_ context.Context, gotOrg uuid.UUID, url string) (provider.Client, int, error) {
+		PRs: func(ctx context.Context, gotOrg uuid.UUID, url string) (provider.Client, int, error) {
+			scope, err := tenant.FromContext(ctx)
+			assert.NoError(t, err)
+			assert.Equal(t, tenant.Scope{OrgID: org}, scope)
 			require.Equal(t, org, gotOrg)
 			require.Equal(t, prURL, url)
 			return github, 7, nil

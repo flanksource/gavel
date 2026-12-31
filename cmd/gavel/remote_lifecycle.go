@@ -67,7 +67,7 @@ func addRemoteLifecycleCommands(cmd *cobra.Command) {
 	start := clicky.AddNamedCommandWithContext("start", cmd, RemoteStartOptions{}, runRemoteStart)
 	start.Short, start.Example = "Start a docker or kubernetes runner's container or pod", "  gavel remote start linux\n  gavel remote start linux --recreate"
 	stop := clicky.AddNamedCommandWithContext("stop", cmd, RemoteStatusOptions{}, runRemoteStop)
-	stop.Short = "Stop a docker or kubernetes runner (a container stops, a pod is deleted)"
+	stop.Short = "Stop a docker or kubernetes runner (a container stops, a pod is deleted, killing its detached fixture runs)"
 	sync := clicky.AddNamedCommandWithContext("sync", cmd, RemoteSyncOptions{}, runRemoteSync)
 	sync.Short = "Sync the workspace to its workspace on a runner, or its outputs back"
 	sync.Example = "  gavel remote sync linux\n  gavel remote sync linux --down\n  gavel remote sync linux --workspace scratch"

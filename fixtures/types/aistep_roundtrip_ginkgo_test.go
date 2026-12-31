@@ -37,7 +37,7 @@ var _ = g.Describe("serialized TODO grader runtime", func() {
 			Todos: []*todotypes.TODO{{AcceptanceCriteria: []todotypes.AcceptanceCriterion{{Text: "The parser preserves the grader."}}}},
 		})
 		o.Expect(err).NotTo(o.HaveOccurred())
-		root, err := fixtures.ParseMarkdownDocument("grader", dod.Fixture, g.GinkgoT().TempDir())
+		root, err := fixtures.ParseMarkdownDocument("grader", dod.Fixture, g.GinkgoT().TempDir(), fixtures.ParseOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
 		var parsed *fixtures.FixtureTest
 		root.Walk(func(node *fixtures.FixtureNode) {

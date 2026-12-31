@@ -49,6 +49,10 @@ export interface UseTestRunOptions {
   pollMs?: number;
   /** Force the polling transport even when EventSource exists (mainly tests). */
   forcePoll?: boolean;
+  /** Ask for snapshots without the large values of step details, which then
+   *  carry `detail_deferred`; the caller reads the ones it shows with
+   *  useDeferredDetail. Otherwise the stream resends every detail on each change. */
+  deferDetails?: boolean;
   /** Builds the SSE connection for a URL. Defaults to `(url) => new
    *  EventSource(url)`. A host embedding this hook behind a connection
    *  multiplexer (e.g. pr/ui's eventHub) passes its own factory here instead
@@ -69,7 +73,7 @@ export interface UseTestRunResult {
   error: string | undefined;
   rerun: (body?: RerunRequest) => Promise<ActionResult>;
   /** The shell line that reruns a fixture from a step; rejects with the server's reason when it has none. */
-  rerunCommand: (fixture: string, fromStep: string) => Promise<string>;
+  rerunCommand: (fixture: string, fromStep: string, cell?: string) => Promise<string>;
   stop: (taskId?: string) => Promise<ActionResult>;
   editTest: (body: TestEditRequest) => Promise<ActionResult>;
   /** Reconnect the stream / restart polling. */
@@ -92,6 +96,7 @@ export interface ActionResult {
 }
 
 const DEFAULT_POLL_MS = 2_000;
+const RERUN_RECHECK_MS = 500;
 const IDLE_STATUS: SnapshotStatus = { running: false };
 
 function defaultCreateEventSource(url: string): EventSourceLike {
@@ -135,14 +140,14 @@ export function deriveStatusText(snap: Snapshot): string {
   return 'Running tests...';
 }
 
-/** Polls `${base}/api/tests` until the run is no longer running; the returned function stops polling and aborts the request in flight. */
-function pollSnapshots(base: string, pollMs: number, onSnapshot: (snap: Snapshot) => void, onError: () => void): () => void {
+/** Polls the snapshot at `url` until the run is no longer running; the returned function stops polling and aborts the request in flight. */
+function pollSnapshots(url: string, pollMs: number, onSnapshot: (snap: Snapshot) => void, onError: () => void): () => void {
   const controller = new AbortController();
   const { signal } = controller;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = async () => {
     try {
-      const res = await fetch(`${base}/api/tests`, { headers: { Accept: 'application/json' }, signal });
+      const res = await fetch(url, { headers: { Accept: 'application/json' }, signal });
       if (signal.aborted) return;
       if (res.ok) {
         const snap = (await res.json()) as Snapshot;
@@ -170,6 +175,7 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
     enabled = true,
     pollMs = DEFAULT_POLL_MS,
     forcePoll = false,
+    deferDetails = false,
     createEventSource,
   } = options;
   const root = baseUrl ?? basePath ?? defaultBase();
@@ -183,6 +189,10 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
   const [error, setError] = useState<string | undefined>(undefined);
   const [streamToken, setStreamToken] = useState(0);
   const doneRef = useRef(false);
+  // A rerun answers when it ends, and the server reports the last run as over
+  // until the new one starts. So while one is outstanding, an ended stream is
+  // looked at again rather than taken for the rerun's end.
+  const rerunning = useRef(false);
   // Held in a ref (rather than an effect dependency) so an inline
   // `createEventSource` function passed by the host doesn't cause the
   // subscription effect below to tear down and re-open on every render.
@@ -211,16 +221,23 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
     doneRef.current = false;
     setDone(false);
 
+    const details = deferDetails ? '?details=deferred' : '';
+
     // Polling fallback transport.
     if (forcePoll || !hasEventSource()) {
-      return pollSnapshots(base, pollMs, apply, () => {
+      return pollSnapshots(`${base}/api/tests${details}`, pollMs, apply, () => {
         if (!doneRef.current) setError('Connection lost — retrying...');
       });
     }
 
     // SSE transport (default): seed once via /api/tests then follow the stream.
     let closed = false;
-    fetch(`${base}/api/tests`, { headers: { Accept: 'application/json' } })
+    let recheck: ReturnType<typeof setTimeout> | undefined;
+    const end = () => {
+      es.close();
+      if (rerunning.current) recheck = setTimeout(() => setStreamToken((n) => n + 1), RERUN_RECHECK_MS);
+    };
+    fetch(`${base}/api/tests${details}`, { headers: { Accept: 'application/json' } })
       .then((r) => {
         if (!r.ok) throw new Error(`GET /api/tests: ${r.status}`);
         return r.json();
@@ -230,17 +247,17 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
       })
       .catch(() => {});
 
-    const es = createEventSourceRef.current(`${base}/api/tests/stream`);
+    const es = createEventSourceRef.current(`${base}/api/tests/stream${details}`);
     const onMessage = (e: Event) => {
       const snap = JSON.parse((e as MessageEvent).data) as Snapshot;
       apply(snap);
-      if (!snap.status?.running) es.close();
+      if (!snap.status?.running) end();
     };
     const onDone = () => {
       doneRef.current = true;
       setDone(true);
       setSnapshot((prev) => (prev ? { ...prev, status: { ...prev.status, running: false } } : prev));
-      es.close();
+      end();
     };
     es.addEventListener('message', onMessage);
     es.addEventListener('done', onDone);
@@ -249,22 +266,24 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
     };
     return () => {
       closed = true;
+      clearTimeout(recheck);
       es.removeEventListener('message', onMessage);
       es.removeEventListener('done', onDone);
       es.close();
     };
-  }, [base, enabled, pollMs, forcePoll, streamToken, apply]);
+  }, [base, enabled, pollMs, forcePoll, deferDetails, streamToken, apply]);
 
   const rerun = useCallback(
     async (body: RerunRequest = {}): Promise<ActionResult> => {
       doneRef.current = false;
       setDone(false);
       setStreamToken((n) => n + 1);
+      rerunning.current = true;
       const res = await fetch(`${base}/api/rerun`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-      });
+      }).finally(() => { rerunning.current = false; });
       if (res.status === 409) return { ok: false, status: 409, conflict: true, message: 'Another rerun is in progress' };
       if (!res.ok) {
         const message = (await res.text()).trim();
@@ -277,8 +296,8 @@ export function useTestRun(options: UseTestRunOptions = {}): UseTestRunResult {
   );
 
   const rerunCommand = useCallback(
-    async (fixture: string, fromStep: string): Promise<string> => {
-      const res = await fetch(`${base}/api/rerun/command?${new URLSearchParams({ fixture, from_step: fromStep })}`);
+    async (fixture: string, fromStep: string, cell?: string): Promise<string> => {
+      const res = await fetch(`${base}/api/rerun/command?${new URLSearchParams({ fixture, from_step: fromStep, ...(cell ? { cell } : {}) })}`);
       if (!res.ok) throw new Error((await res.text()).trim());
       return ((await res.json()) as { shell: string }).shell;
     },

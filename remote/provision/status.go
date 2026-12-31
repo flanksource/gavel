@@ -40,16 +40,17 @@ const (
 // docker or kubernetes runner's container or pod state, platform and syncer,
 // or an https runner's url.
 type StatusRow struct {
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	URL        string `json:"url,omitempty"`
-	Reachable  bool   `json:"reachable"`
-	Authorized bool   `json:"authorized"`
-	Version    string `json:"version,omitempty"`
-	Commit     string `json:"commit,omitempty"`
-	Built      string `json:"built,omitempty"`
-	Protocol   int    `json:"protocol,omitempty"`
-	Platform   string `json:"platform,omitempty"`
+	DashboardPort uint16 `json:"dashboardPort,omitempty"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
+	URL           string `json:"url,omitempty"`
+	Reachable     bool   `json:"reachable"`
+	Authorized    bool   `json:"authorized"`
+	Version       string `json:"version,omitempty"`
+	Commit        string `json:"commit,omitempty"`
+	Built         string `json:"built,omitempty"`
+	Protocol      int    `json:"protocol,omitempty"`
+	Platform      string `json:"platform,omitempty"`
 	// Match is set for ssh runners, State for the other kinds.
 	Match string `json:"match,omitempty"`
 	State string `json:"state,omitempty"`
@@ -140,6 +141,9 @@ func (p *Provisioner) statusTask(name string, opts StatusOptions) func(flanksour
 		default:
 			row = opts.Container(ctx, name)
 			row.Name = name
+			if runner.Proxy != nil {
+				row.DashboardPort = runner.Proxy.DashboardPort
+			}
 		}
 		row.Kind = runner.Kind()
 		marker, label, detail := row.summary()
@@ -174,7 +178,7 @@ func (r StatusRow) summary() (marker, label, detail string) {
 }
 
 func (p *Provisioner) statusRow(ctx context.Context, name string, runner verify.RemoteRunner) StatusRow {
-	row := StatusRow{Name: name, URL: runner.URL()}
+	row := StatusRow{Name: name, URL: runner.URL(), DashboardPort: runner.SSH.DashboardPort}
 	info, err := p.Handshake(ctx, runner)
 	switch {
 	case errors.Is(err, remote.ErrNotAuthorized):

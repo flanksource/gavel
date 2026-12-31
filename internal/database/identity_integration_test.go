@@ -31,6 +31,7 @@ func TestIdentitySchemaAndPersistence(t *testing.T) {
 	legacy, err := commonsdb.NewGorm(dsn, commonsdb.DefaultGormConfig())
 	require.NoError(t, err)
 	require.NoError(t, legacy.AutoMigrate(&legacyWorkflowRunCache{}))
+	createLocalOrg(t, legacy)
 	require.NoError(t, legacy.Create(&legacyWorkflowRunCache{RunID: 1, Repo: "acme/widgets", Status: "completed"}).Error)
 	legacySQL, err := legacy.DB()
 	require.NoError(t, err)

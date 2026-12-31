@@ -335,6 +335,9 @@ func buildYAMLNode(v reflect.Value, meta *configProvenanceNode, parent *configSo
 		if v.IsNil() {
 			return nil, false
 		}
+		if v.Kind() == reflect.Pointer && v.Elem().Kind() == reflect.Bool {
+			return scalarYAMLNode(v.Elem()), true
+		}
 		v = v.Elem()
 	}
 	if v.IsValid() && v.Type() == reflect.TypeOf(json.RawMessage{}) {

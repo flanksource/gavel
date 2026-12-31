@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/gavel/filters"
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/google/uuid"
@@ -35,8 +36,8 @@ var _ = Describe("todo org list API", func() {
 
 	BeforeEach(func() {
 		ctx := context.Background()
-		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(dbtest.Options{Name: "todo_org_list"}).DSN())
-		opened, err := database.Open(ctx, database.WithMigrations())
+		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(databasetest.Migrated("todo_org_list")).DSN())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		repository, err := native.NewRepository(opened.Gorm())

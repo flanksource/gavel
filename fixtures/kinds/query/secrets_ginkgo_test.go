@@ -68,7 +68,7 @@ steps:
 	}
 
 	It("is read once across the steps of RunNodes", func() {
-		file, err := fixtures.ParseFixtureFile(path)
+		file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, fixtures.RunOptions{WorkDir: dir})
 		Expect(err).NotTo(HaveOccurred())

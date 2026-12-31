@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/flanksource/commons-db/shell"
 	flanksourceContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/connectionuse/prepare"
 	"github.com/flanksource/gavel/sdk/status"
 	ghodss "github.com/ghodss/yaml"
 	"gorm.io/gorm"
@@ -50,6 +52,9 @@ type SetupSpec struct {
 	raw         json.RawMessage
 	// connectionRunsOn is the runsOn the connections declare, by kind.
 	connectionRunsOn map[string]string
+	// uses is `connections:` as a list: the connections every process of the
+	// file is given, as a step's own list gives its processes.
+	uses *ConnectionUses
 }
 
 // UnmarshalYAML implements goccy's BytesUnmarshaler.
@@ -68,7 +73,10 @@ func (s *SetupSpec) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return fmt.Errorf("setup: %w", err)
 	}
-	tree = expandConnectionShorthand(tree)
+	tree, s.uses, err = takeConnectionUses(expandConnectionShorthand(tree))
+	if err != nil {
+		return fmt.Errorf("setup: %w", err)
+	}
 	encoded, err := encodeOrderedJSON(tree)
 	if err != nil {
 		return fmt.Errorf("setup: %w", err)
@@ -88,14 +96,25 @@ func (s *SetupSpec) UnmarshalJSON(data []byte) error {
 // form, so a worker it is handed to renders the same setup; otherwise the
 // setup with its connections' runsOn.
 func (s SetupSpec) MarshalJSON() ([]byte, error) {
-	if s.raw != nil {
-		return s.raw, nil
+	encoded := []byte(s.raw)
+	if s.raw == nil {
+		var err error
+		if encoded, err = json.Marshal(s.Setup); err != nil {
+			return nil, err
+		}
+		if encoded, err = withConnectionRunsOn(encoded, s.connectionRunsOn); err != nil {
+			return nil, err
+		}
 	}
-	encoded, err := json.Marshal(s.Setup)
-	if err != nil {
-		return nil, err
+	if s.uses == nil {
+		return encoded, nil
 	}
-	return withConnectionRunsOn(encoded, s.connectionRunsOn)
+	var setup map[string]any
+	if err := json.Unmarshal(encoded, &setup); err != nil {
+		return nil, fmt.Errorf("setup: %w", err)
+	}
+	setup["connections"] = s.uses
+	return json.Marshal(setup)
 }
 
 // MarshalYAML implements goccy's BytesMarshaler.
@@ -157,6 +176,14 @@ type PreparedSetup struct {
 	remoteConnections connection.ExecConnections
 	// hostAzure reports whether the host prepared an Azure connection.
 	hostAzure bool
+	// pathVars are the variables of Env that name a private file of a
+	// connection, which a remote step gets a copy of.
+	pathVars []string
+	// given is what the setup's connections list was given, whose variables
+	// are also in Env.
+	given *prepare.Prepared
+	// fileEnv are the references of the file's `env:` that Env holds the values of.
+	fileEnv map[string]any
 
 	cleanup func() error
 	once    sync.Once
@@ -261,6 +288,10 @@ func setupContext(ctx flanksourceContext.Context, sourceDir string, resolved *sh
 		return *catalog, nil
 	}
 	dbCtx := dbcontext.NewContext(ctx)
+	if resolved.Checkout == nil && reflect.DeepEqual(resolved.Connections, connection.ExecConnections{}) {
+		// Variables read with valueFrom name no stored connection.
+		return dbCtx, nil
+	}
 	var db *gorm.DB
 	if SetupDBProvider != nil {
 		if db = SetupDBProvider(ctx); db != nil {
@@ -271,7 +302,7 @@ func setupContext(ctx flanksourceContext.Context, sourceDir string, resolved *sh
 		if StepConnectionCatalog == nil {
 			return dbcontext.Context{}, errors.New("resolving a connection:// reference needs a database or the step connection catalog (import fixtures/kinds/dbconn), but neither is configured")
 		}
-		files, err := StepConnectionCatalog(ctx, sourceDir, nil, nil)
+		files, err := StepConnectionCatalog(ctx, CatalogRequest{WorkDir: sourceDir})
 		if err != nil {
 			return dbcontext.Context{}, fmt.Errorf("open the connection catalog of %s: %w", sourceDir, err)
 		}

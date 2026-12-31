@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/todos"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/flanksource/gavel/todos/runtime/runtimetest"
@@ -41,11 +42,11 @@ var _ = Describe("todo sessions served through Captain", Ordered, func() {
 	)
 
 	BeforeAll(func(ctx SpecContext) {
-		handle := dbtest.ForGinkgo(dbtest.Options{Name: "gavel_captain_sessions"})
+		handle := dbtest.ForGinkgo(databasetest.Migrated("gavel_captain_sessions"))
 		GinkgoT().Setenv(database.EnvDSN, handle.DSN())
 		GinkgoT().Setenv(database.EnvDisable, "")
 		GinkgoT().Setenv(database.LegacyEnvDisable, "")
-		opened, err := database.Open(ctx, database.WithMigrations())
+		opened, err := database.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		// The same wiring internal/database.Shared performs for `gavel serve`:

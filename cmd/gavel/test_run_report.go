@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -73,6 +74,7 @@ func (r *testCommandRun) finishFailure(result testCommandResult) error {
 	failedSnapshot := saveFinishedRun(finishedRun{
 		Opts: opts, Tests: tests, Lint: lintResults, Started: r.started, Trace: r.trace, Offload: r.offload, Performance: r.performance, Err: err,
 	})
+	err = errors.Join(err, r.check.Finish(r.stop, &failedSnapshot, err))
 	err = emitFailure(r.resultPipe, &failedSnapshot, uiServer, err)
 	if uiServer != nil {
 		uiServer.SetSavedRun(failedSnapshot.Metadata.SavedRun, failedSnapshot.Metadata.SavedRunPath)
@@ -97,6 +99,9 @@ func (r *testCommandRun) finishTests(tests []parsers.Test, result testCommandRes
 	r.offload.attachRemoteRuns(&snapshot)
 	snapshot.Performance = r.performance
 	persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, r.started)
+	if err := r.check.Finish(r.stop, &snapshot, nil); err != nil {
+		return nil, err
+	}
 	if err := emitResult(r.resultPipe, &snapshot, uiServer); err != nil {
 		return nil, err
 	}

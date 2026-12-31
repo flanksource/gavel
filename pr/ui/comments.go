@@ -60,7 +60,7 @@ func OpenComments(ctx context.Context) (*comments.Service, error) {
 	}
 	access := CommentAccess{}
 	options := comments.Options{Store: store, Access: access, Targets: access, Workflows: []comments.Workflow{comments.HumanReview(), comments.NativePR()}, Blobs: blobs, AttachmentLimit: 10 << 20, Providers: []comments.Provider{providers.GitHub{Resolve: commentGitHub}, providers.Connection{Kind: "azuredevops", Resolve: commentConnection}, providers.Connection{Kind: "gitlab", Resolve: commentConnection}}}
-	s, scope := entityServer(ctx), tenant.FromContext(ctx)
+	s, scope := entityServer(ctx), tenant.Current(ctx)
 	if s != nil && s.hosted {
 		if !scope.IsLocal() && scope.OrgID == s.orgID() && scope.UserID != nil && s.orgDB != nil && s.workspaces != nil && s.hasAgentSandbox() {
 			options.Delivery = agents.HostedDelivery{Server: withEntityServer(s.context(), s), Prepare: s.prepareCommentRun}.Bind
@@ -131,7 +131,7 @@ var _ comments.TargetSources = CommentAccess{}
 // threads were written resolves as empty text, so every anchor on it is
 // outdated; any other read failure is an error.
 func (CommentAccess) TargetSource(ctx context.Context, t comments.Target) (string, bool, error) {
-	if !tenant.FromContext(ctx).IsLocal() {
+	if !tenant.Current(ctx).IsLocal() {
 		return "", false, nil
 	}
 	if !strings.HasPrefix(t.ScopeURI, "gavel://project/") || !strings.HasPrefix(t.URI, t.ScopeURI+"/files/") {
@@ -161,7 +161,10 @@ func (CommentAccess) TargetSource(ctx context.Context, t comments.Target) (strin
 type CommentAccess struct{}
 
 func (CommentAccess) Principal(ctx context.Context) (comments.Principal, error) {
-	scope := tenant.FromContext(ctx)
+	scope, err := tenant.FromContext(ctx)
+	if err != nil {
+		return comments.Principal{}, err
+	}
 	if scope.UserID != nil {
 		if actor, ok := agents.HostedActor(ctx); ok && !scope.IsLocal() {
 			return comments.Principal{TenantID: scope.OrgID.String(), Actor: actor}, nil
@@ -180,7 +183,8 @@ func (CommentAccess) Principal(ctx context.Context) (comments.Principal, error) 
 	return comments.Principal{TenantID: scope.OrgID.String(), Actor: actor}, err
 }
 func (CommentAccess) Authorize(ctx context.Context, p comments.Principal, _ string, t comments.Target) error {
-	if p.TenantID != tenant.FromContext(ctx).OrgID.String() {
+	scope, err := tenant.FromContext(ctx)
+	if err != nil || p.TenantID != scope.OrgID.String() {
 		return comments.ErrForbidden
 	}
 	if s := entityServer(ctx); s != nil && s.orgID().String() != p.TenantID {

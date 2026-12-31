@@ -156,36 +156,43 @@ func FindRunGavelArtifacts(opts Options, runIDs []int64) ([]GavelArtifact, error
 }
 
 func listRunGavelArtifacts(ctx context.Context, token, repo string, runID int64) ([]GavelArtifact, error) {
-	path := fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?per_page=100", repo, runID)
-	body, err := restGet(ctx, token, path, "")
-	if err != nil {
-		return nil, fmt.Errorf("list artifacts of run %d: %w", runID, err)
-	}
-	var list struct {
-		Artifacts []struct {
-			ID        int64     `json:"id"`
-			Name      string    `json:"name"`
-			Expired   bool      `json:"expired"`
-			CreatedAt time.Time `json:"created_at"`
-		} `json:"artifacts"`
-	}
-	if err := json.Unmarshal(body, &list); err != nil {
-		return nil, fmt.Errorf("parse artifacts of run %d: %w", runID, err)
-	}
 	var out []GavelArtifact
-	for _, a := range list.Artifacts {
-		if a.Expired || !strings.Contains(strings.ToLower(a.Name), "gavel") {
-			continue
+	for page := 1; ; page++ {
+		path := fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?per_page=100", repo, runID)
+		if page > 1 {
+			path += fmt.Sprintf("&page=%d", page)
 		}
-		out = append(out, GavelArtifact{
-			StickyID:    a.Name,
-			RunID:       runID,
-			ArtifactID:  a.ID,
-			ArtifactURL: fmt.Sprintf("https://github.com/%s/actions/runs/%d/artifacts/%d", repo, runID, a.ID),
-			CreatedAt:   a.CreatedAt,
-		})
+		body, err := restGet(ctx, token, path, "")
+		if err != nil {
+			return nil, fmt.Errorf("list artifacts of run %d: %w", runID, err)
+		}
+		var list struct {
+			Artifacts []struct {
+				ID        int64     `json:"id"`
+				Name      string    `json:"name"`
+				Expired   bool      `json:"expired"`
+				CreatedAt time.Time `json:"created_at"`
+			} `json:"artifacts"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			return nil, fmt.Errorf("parse artifacts of run %d: %w", runID, err)
+		}
+		for _, a := range list.Artifacts {
+			if a.Expired || !strings.Contains(strings.ToLower(a.Name), "gavel") {
+				continue
+			}
+			out = append(out, GavelArtifact{
+				StickyID:    a.Name,
+				RunID:       runID,
+				ArtifactID:  a.ID,
+				ArtifactURL: fmt.Sprintf("https://github.com/%s/actions/runs/%d/artifacts/%d", repo, runID, a.ID),
+				CreatedAt:   a.CreatedAt,
+			})
+		}
+		if len(list.Artifacts) < 100 {
+			return out, nil
+		}
 	}
-	return out, nil
 }
 
 // VerifyRun checks the artifact's provider identity independently of the link in a comment.

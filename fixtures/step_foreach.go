@@ -168,7 +168,7 @@ func (s *StepContext) forItem(index int, value any) *StepContext {
 	item := *s
 	item.Iteration = &Iteration{Index: index, Value: value}
 	item.Test.Name = fmt.Sprintf("%d: %s", index, foreachItemName(value))
-	item.evidence = nil
+	item.evidence, item.given = nil, &given{}
 	return &item
 }
 

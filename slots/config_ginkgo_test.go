@@ -17,6 +17,11 @@ func TestSlots(t *testing.T) {
 }
 
 var _ = Describe("Slot values", func() {
+	It("validates the independent Go tool ceilings", func() {
+		var config Config
+		Expect(json.Unmarshal([]byte(`{"go":{"compile":"50%","link":0}}`), &config)).To(Succeed())
+		Expect(config.Validate(12)).To(MatchError(ContainSubstring("slots.go.link")))
+	})
 	DescribeTable("resolves positive integers and core percentages", func(value Value, cores, expected int) {
 		actual, err := Parse("slots.project", value, cores)
 		Expect(err).NotTo(HaveOccurred())
@@ -51,6 +56,23 @@ var _ = Describe("Slot values", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(limits).To(Equal(Limits{Project: 3}))
 	})
+	It("resolves the adaptive CPU target from home configuration, defaulting to 75%", func() {
+		limits, err := Resolve(Config{Adaptive: true}, Config{CPUTarget: value("20%")}, 6)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits).To(Equal(Limits{Adaptive: true, Global: 6, CPUTarget: DefaultCPUTarget}))
+		limits, err = Resolve(Config{Adaptive: true, CPUTarget: value("60%"), Go: &ToolConfig{Compile: value("2"), Adaptive: true}}, Config{}, 6)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits.CPUTarget).To(Equal(.60))
+		Expect(limits.Go.CPUTarget).To(Equal(.60))
+		limits, err = Resolve(Config{CPUTarget: value("90")}, Config{}, 6)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits.CPUTarget).To(BeZero())
+	})
+	DescribeTable("rejects CPU targets outside 10% to 95%", func(target Value) {
+		Expect(Config{CPUTarget: &target}.Validate(8)).To(MatchError(ContainSubstring("slots.cpuTarget")))
+	},
+		Entry("too low", Value("5%")), Entry("too high", Value("96%")), Entry("text", Value("high")), Entry("decimal", Value("75.5%")),
+	)
 	It("takes no locks or directories without configuration", func() {
 		limits, err := Resolve(Config{}, Config{}, 8)
 		Expect(err).NotTo(HaveOccurred())

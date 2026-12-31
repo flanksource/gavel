@@ -49,6 +49,7 @@ it("asks for the viewport overlay while a menu is portalled and pins the card at
   portal.setAttribute("data-floating-ui-portal", "");
   document.body.append(portal);
   const card = renderDraft(cardBox);
+  expect(card.matches("dialog[open]")).toBe(true);
   await waitFor(() => expect(lastSize()?.overlay).toBe(true));
   // jsdom lays the card out at 0px, so the report is the 16px slack alone — no 480px floor for the open menu.
   expect({ size: lastSize(), position: card.style.position, left: card.style.left, top: card.style.top, width: card.style.width })

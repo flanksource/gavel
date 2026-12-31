@@ -32,7 +32,7 @@ args: [html, "{{.absfile}}"]
 | Render TSX | 0 |
 `), 0o600)).To(gomega.Succeed())
 
-		tree, err := ParseMarkdownFixturesWithTree(fixturePath)
+		tree, err := ParseMarkdownFixturesWithTree(fixturePath, ParseOptions{})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 		type expandedFixture struct {

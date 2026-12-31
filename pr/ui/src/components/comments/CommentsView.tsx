@@ -8,7 +8,9 @@ import { fetchJSON, mutationJSON } from '../../query';
 import { projectApiUrl } from '../projectApiUrl';
 import { projectEditorsQueryKey } from '../projectMutations';
 import type { ProjectEditor } from '../projectStage';
-import { invalidateCommentListings, type CommentListings } from './queries';
+import type { Project } from '../../types';
+import { canSendToTodo, invalidateCommentListings, linkedTodo, type CommentListings } from './queries';
+import { SendToTodoDialog } from './SendToTodoDialog';
 import { CommentDetails } from './CommentDetails';
 import { EmptyPane } from '../DashboardLayout';
 
@@ -24,15 +26,16 @@ function filePath(item: InboxItem): string | null {
   return item.uri.startsWith(prefix) ? item.uri.slice(prefix.length) : null;
 }
 
-export function CommentsDetailPane({ query, selectedId, local, projectsLoaded, projectError }: {
+export function CommentsDetailPane({ query, projects, selectedId, local, projectsLoaded, projectError }: {
   query: CommentListings;
+  projects: Project[];
   selectedId: string;
   local: boolean;
   projectsLoaded: boolean;
   projectError: string;
 }) {
   const item = query.items.find(candidate => candidate.thread.id === selectedId);
-  if (item) return <SelectedComment key={item.thread.id} item={item} local={local} />;
+  if (item) return <SelectedComment key={item.thread.id} item={item} local={local} project={projects.find(p => p.name === item.project)} />;
   // The inbox already shows the loading, error or empty state.
   if (!selectedId) return query.items.length ? <EmptyPane icon={UiChatDots}>Select a comment to view its thread</EmptyPane> : null;
   const error = [projectError, ...query.errors].filter(Boolean).join(' · ');
@@ -47,8 +50,10 @@ export function CommentsDetailPane({ query, selectedId, local, projectsLoaded, p
   );
 }
 
-function SelectedComment({ item, local }: { item: InboxItem; local: boolean }) {
+function SelectedComment({ item, local, project }: { item: InboxItem; local: boolean; project?: Project }) {
   const [opening, setOpening] = useState(false);
+  const [resendVersion, setResendVersion] = useState<number>();
+  const todo = linkedTodo(item);
   const cache = useQueryClient();
   const url = externalTarget(item);
   const target = item.line === undefined ? item.label : `${item.label}:${item.line}`;
@@ -59,6 +64,9 @@ function SelectedComment({ item, local }: { item: InboxItem; local: boolean }) {
           <div className="truncate text-xs text-muted-foreground" title={item.project}>{item.project}</div>
           <h1 className="truncate font-mono text-sm font-medium" title={target}>{target}</h1>
         </div>
+        {todo && <a className="text-sm text-primary underline" href={`/todos/${encodeURIComponent(todo)}`}>In todo</a>}
+        {todo && project && canSendToTodo(item) &&
+          <Button size="sm" variant="outline" onClick={() => setResendVersion(item.thread.version)}>Send again</Button>}
         {url ? <Button asChild variant="outline" size="sm">
           <a href={url.href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${target}`}>Open target</a>
         </Button> : local && filePath(item) ? (
@@ -69,6 +77,8 @@ function SelectedComment({ item, local }: { item: InboxItem; local: boolean }) {
         <CommentDetails item={item} local={local} refresh={() => invalidateCommentListings(cache)} />
       </div>
       {opening && <OpenCommentFile item={item} onClose={() => setOpening(false)} />}
+      {project && resendVersion && <SendToTodoDialog project={project} ids={[item.thread.id]} resendVersion={resendVersion}
+        onClose={() => setResendVersion(undefined)} onSent={() => setResendVersion(undefined)} />}
     </section>
   );
 }

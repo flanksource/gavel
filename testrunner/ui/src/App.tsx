@@ -36,6 +36,7 @@ import {
   UiArrowLeft,
   UiBeaker,
   UiChartLineUp,
+  UiEdit,
   UiFileCode,
   UiHistory,
   UiListChecks,
@@ -57,6 +58,10 @@ import { apiBase, apiUrl } from './config';
 import { fetchProcessMetricsFromSamples } from './processMetrics';
 import { useProcessTrace } from './hooks/use-process-trace';
 import { useRunHistory } from './hooks/use-run-history';
+import { useFixtureEdit } from './hooks/use-fixture-edit';
+import { discardMessage, editableFixture, hasFixtureResults, resultFile, type FixtureEditFile } from './fixture-edit';
+import { stepResults } from './fixtureEditors';
+import type { EditMode } from './EditTab';
 import { useTestRun } from './hooks/use-test-run';
 import { buildLintRerunBody } from './lintRerun';
 import {
@@ -69,6 +74,7 @@ import {
 import { rebaseTraces, processMount, processSources, withProcessSource } from './traces';
 import type { RerunRequest, Test, TestEditAction, TestEditScope } from './types';
 import { withExportPaths } from './exportPaths';
+import { replaceNode, useDeferredDetail } from './hooks/use-deferred-detail';
 import { isLintOnlyPhase, processLinksByPid, stripTestTaskGroup, type ProcessStepLink } from './utils';
 
 function countFixtureWork(tests: Test[]): number {
@@ -80,6 +86,8 @@ const asGavel = (tests: ClickyTest[]): Test[] => tests as Test[];
 // The Files tab (and with it the file viewer and its highlighter) is a separate chunk, loaded
 // the first time the tab is shown.
 const FilesTab = lazy(() => import('./FilesTab'));
+// The fixture editor brings Monaco and its workers, so it loads on first use too.
+const EditTab = lazy(() => import('./EditTab'));
 // A prompt lint result's live session pulls in the AI bundle, so it too loads
 // on first use.
 const PromptRunView = lazy(() => import('./PromptRunView'));
@@ -140,9 +148,12 @@ async function fetchFile(ref: FileRef, scope: { runId?: string }): Promise<strin
 
 // withOwnNames records every node's own name, which collapsing a single-child
 // chain into it ("pkg/ > TestFoo") would otherwise lose and which a rerun of
-// that test is addressed by.
-function withOwnNames(tests: Test[]): Test[] {
-  return tests.map(test => ({ ...test, own_name: test.name, ...(test.children ? { children: withOwnNames(test.children) } : {}) }));
+// that test is addressed by, and the test cell it is below.
+function withOwnNames(tests: Test[], parentCell?: string): Test[] {
+  return tests.map(test => {
+    const cell = test.cell ?? parentCell;
+    return { ...test, own_name: test.name, ...(cell ? { cell } : {}), ...(test.children ? { children: withOwnNames(test.children, cell) } : {}) };
+  });
 }
 
 // rerunBody is the rerun request for a test node: every package beneath it, its
@@ -166,6 +177,7 @@ function rerunBody(node: Test): { body: RerunRequest } | { error: string } {
       test_name: isLeaf && !node.package_interruption ? node.own_name ?? node.name : '',
       suite: node.suite || [],
       framework: node.framework || '',
+      ...(node.cell ? { cell: node.cell } : {}),
     },
   };
 }
@@ -211,12 +223,13 @@ const loadPage = (href: string) => window.location.assign(href);
 export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const scope = useMemo(() => (runId ? { runId } : {}), [runId]);
   const base = apiBase(scope);
-  const run = useTestRun(scope.runId ? { runId: scope.runId } : {});
+  const run = useTestRun({ ...scope, deferDetails: true });
   const { snapshot, tests, lint, status: snapshotStatus, runMeta, done, statusText, error: streamError } = run;
   const performance = snapshot?.performance;
   const runError = snapshot?.error;
   const lintRun = !!snapshotStatus.lint_run;
   const history = useRunHistory();
+  const fixtureEdit = useFixtureEdit(scope);
 
   // react-doctor-disable-next-line react-doctor/prefer-use-sync-external-store -- route is app state mirrored to the URL; it keeps per-tab filters the URL omits, so it is not derivable from location
   const [route, setRoute] = useState<RouteState>(() => parseRoute(window.location));
@@ -258,11 +271,32 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     else window.history.pushState({}, '', url);
   }, []);
 
+  // The fixture editor's unsaved file, which leaving the editor asks about, and
+  // the file it last had open, which returning to it opens again.
+  const unsavedFixture = useRef<string | null>(null);
+  const onEditorDirty = useCallback((file: string | null) => { unsavedFixture.current = file; }, []);
+  const leaveEditor = useCallback(() => unsavedFixture.current === null || window.confirm(discardMessage(unsavedFixture.current)), []);
+  const [editMode, setEditMode] = useState<EditMode>();
+  const lastEdit = useRef<Pick<RouteState, 'selectedPath' | 'workDir' | 'step'>>({ selectedPath: '' });
+  const shownRoute = useRef(route);
   useEffect(() => {
-    const onPopState = () => setRoute(parseRoute(window.location));
+    shownRoute.current = route;
+    if (route.tab !== 'edit') return;
+    lastEdit.current = { selectedPath: route.selectedPath, ...(route.workDir ? { workDir: route.workDir } : {}), ...(route.step ? { step: route.step } : {}) };
+  }, [route]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseRoute(window.location);
+      const shown = shownRoute.current;
+      const sameFile = next.tab === shown.tab && next.selectedPath === shown.selectedPath && next.workDir === shown.workDir;
+      if (sameFile || leaveEditor()) setRoute(next);
+      // The browser already moved: put the kept page's URL back.
+      else window.history.pushState({}, '', buildRoute(shown));
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [leaveEditor]);
 
   // A fixture benchmark or profile run opens on its Bench tab.
   useEffect(() => {
@@ -270,6 +304,13 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       commitRoute({ ...route, tab: 'bench', selectedPath: '' }, 'replace');
     }
   }, [performance, route, commitRoute]);
+
+  // `gavel fixtures --ui --edit` runs nothing up front, so its page opens on the editor.
+  useEffect(() => {
+    if (fixtureEdit.enabled && route.tab === 'tests' && !route.selectedPath && tests.length === 0) {
+      commitRoute({ ...route, tab: 'edit', selectedPath: '' }, 'replace');
+    }
+  }, [fixtureEdit.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // While linters are still running but the test phase has settled, drop the
   // "Running tests across packages" virtual task group so the only pending row
@@ -279,13 +320,20 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     [tests, snapshotStatus.running],
   );
   const totals = useMemo(() => aggregateStatusCounts(displayedTests), [displayedTests]);
-  const filteredTests = useMemo(
+  const listedTests = useMemo(
     () => annotateRoutePaths(collapseSingleChildChains(withExportPaths(filterTests(withOwnNames(displayedTests), route.filters.status, route.filters.framework)))),
     [displayedTests, route.filters],
   );
-  const selectedTest = useMemo(
-    () => (route.tab === 'tests' && route.selectedPath ? findNodeByRoutePath(filteredTests, route.selectedPath) : null),
-    [route.tab, route.selectedPath, filteredTests],
+  const listedSelection = useMemo(
+    () => (route.tab === 'tests' && route.selectedPath ? findNodeByRoutePath(listedTests, route.selectedPath) : null),
+    [route.tab, route.selectedPath, listedTests],
+  );
+  const selectedDetail = useDeferredDetail(base, listedSelection);
+  const selectedTest = selectedDetail.node;
+  // The tree marks its selection by reference, so it lists the node with its detail loaded.
+  const filteredTests = useMemo(
+    () => (selectedTest && selectedTest !== listedSelection ? replaceNode(listedTests, selectedTest) : listedTests),
+    [listedTests, listedSelection, selectedTest],
   );
   const selectedRemoteTest = !!selectedTest && filteredTests.some(root =>
     root.name.startsWith('remote:') && !!findNodeByRoutePath([root], route.selectedPath));
@@ -369,9 +417,10 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   }, [route, selectedTest, selectedLint, selectedProcess, tests.length, done, lintRun, lint, trace.nodes.length, rootProcess, commitRoute]);
 
   const onTabChange = useCallback((tab: string) => {
-    const { workDir: _workDir, line: _line, folder: _folder, ...rest } = route;
-    commitRoute({ ...rest, tab: tab as TabKey, selectedPath: '' });
-  }, [route, commitRoute]);
+    if (tab === route.tab || !leaveEditor()) return;
+    const { workDir: _workDir, line: _line, folder: _folder, step: _step, ...rest } = route;
+    commitRoute({ ...rest, tab: tab as TabKey, selectedPath: '', ...(tab === 'edit' ? lastEdit.current : {}) });
+  }, [route, commitRoute, leaveEditor]);
   const onSelectTest = useCallback((node: ClickyTest | null) => commitRoute({ ...route, selectedPath: node?.route_path ?? '' }), [route, commitRoute]);
   const onFiltersChange = useCallback((filters: TestFilters) => commitRoute({ ...route, tab: 'tests', filters, selectedPath: '' }), [route, commitRoute]);
   const onLintFiltersChange = useCallback((lintFilters: LintFilters) => commitRoute({ ...route, tab: 'lint', lintFilters, selectedPath: '' }), [route, commitRoute]);
@@ -426,6 +475,23 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     }
   }, [rerunBusy, run, say]);
 
+  const onSelectFixture = useCallback((file: Pick<FixtureEditFile, 'rel' | 'root'> | null, step?: string) => {
+    const { line: _line, folder: _folder, workDir: _workDir, step: _step, ...rest } = route;
+    commitRoute({ ...rest, tab: 'edit', selectedPath: file?.rel ?? '', ...(file ? { workDir: file.root } : {}), ...(step ? { step } : {}) });
+  }, [route, commitRoute]);
+  // The run streams into the Tests tab, which the editor hands over to.
+  const onRunFixture = useCallback((file: FixtureEditFile, fromStep?: string) => {
+    const { workDir: _workDir, line: _line, folder: _folder, step: _step, ...rest } = route;
+    commitRoute({ ...rest, tab: 'tests', selectedPath: '' });
+    void startRerun({ fixture: file.path, ...(fromStep ? { from_step: fromStep } : {}) }, fromStep ? `${file.rel} from step ${fromStep}` : file.rel);
+  }, [route, commitRoute, startRerun]);
+  const hasResults = useCallback((file: FixtureEditFile) => hasFixtureResults(tests, file.path), [tests]);
+  const resultsOf = useCallback((file: FixtureEditFile) => stepResults(tests, test => resultFile(test) === file.path), [tests]);
+  const editStep = useCallback((node: Test, stepId: string) => {
+    const file = editableFixture(fixtureEdit.listing, node);
+    return file && (() => onSelectFixture(file, stepId));
+  }, [fixtureEdit.listing, onSelectFixture]);
+
   const onRerun = useCallback((node: ClickyTest) => {
     if (node.framework === 'task') return;
     const request = rerunBody(node as Test);
@@ -444,13 +510,13 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       return;
     }
     setAttemptChoice(null);
-    void startRerun({ fixture: node.file, from_step: stepId, work_dir: request.body.work_dir ?? '' }, `${node.name} from step ${stepId}`);
+    void startRerun({ fixture: node.file, from_step: stepId, work_dir: request.body.work_dir ?? '', ...(node.cell ? { cell: node.cell } : {}) }, `${node.name} from step ${stepId}`);
   }, [startRerun, say]);
   const onAttemptChange = useCallback((id: number) => setAttemptChoice({ path: route.selectedPath, id }), [route.selectedPath]);
 
   const onCopyRerunCommand = useCallback(async (node: Test, stepId: string) => {
     try {
-      await copyText(await run.rerunCommand(node.file ?? '', stepId));
+      await copyText(await run.rerunCommand(node.file ?? '', stepId, node.cell));
       say('Rerun command copied');
     } catch (e: unknown) {
       say(`Cannot copy the rerun command: ${e instanceof Error ? e.message : String(e)}`);
@@ -558,11 +624,12 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     onTestEdit,
     testEditBusy,
     onRetryFromStep: snapshotStatus.read_only ? undefined : onRetryFromStep,
+    editStep: snapshotStatus.read_only ? undefined : editStep,
     onCopyRerunCommand: (node: Test, stepId: string) => void onCopyRerunCommand(node, stepId),
     rerunBusy,
     runInProgress: snapshotStatus.running,
     runFile: runMeta?.saved_run_path,
-  }), [route, snapshotStatus.test_edit_supported, snapshotStatus.read_only, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, onCopyRerunCommand, rerunBusy, runMeta?.saved_run_path]);
+  }), [route, snapshotStatus.test_edit_supported, snapshotStatus.read_only, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, editStep, onCopyRerunCommand, rerunBusy, runMeta?.saved_run_path]);
 
   const registry = useMemo(
     () => gavelRegistry({ traces, processes: selectedRemoteTest ? [] : localTrace.nodes, onOpenProcess: onOpenLocalProcess, actions, scope, promptOwner: runMeta?.prompt_owner, base }),
@@ -582,6 +649,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const canExport = (route.tab === 'tests' && displayedTests.length > 0) || (route.tab === 'lint' && lintRun) || (route.tab === 'bench' && showBenchTab);
   const canGlobalStop = snapshotStatus.running && !!snapshotStatus.stop_supported;
   const tabs = [
+    ...(fixtureEdit.enabled ? [{ id: 'edit', label: 'Edit', icon: UiEdit, count: fixtureEdit.listing?.files.length ?? 0, countColor: 'bg-muted-foreground' }] : []),
     { id: 'tests', label: 'Tests', icon: UiBeaker, count: totals.failed > 0 ? totals.failed : totals.total, countColor: totals.failed > 0 ? 'bg-red-500' : 'bg-muted-foreground' },
     ...(showLintTab ? [{ id: 'lint', label: 'Lint', icon: UiListChecks, count: lintTotal, countColor: lintTotal > 0 ? 'bg-yellow-500' : 'bg-muted-foreground' }] : []),
     ...(showFilesTab ? [{ id: 'files', label: 'Files', icon: UiFileCode, count: findings.length, countColor: findings.length > 0 ? 'bg-yellow-500' : 'bg-muted-foreground' }] : []),
@@ -610,7 +678,12 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       />
     </>
   );
-  const status = notice ?? streamError ?? statusText;
+  // The editor's server runs nothing until asked, so it has no run to report on.
+  const neverRan = fixtureEdit.enabled && tests.length === 0 && !snapshotStatus.running && !runError;
+  const detailStatus = selectedDetail.error
+    ? `Could not load the step detail: ${selectedDetail.error}`
+    : selectedDetail.loading ? 'Loading the step detail…' : undefined;
+  const status = notice ?? streamError ?? detailStatus ?? (neverRan ? '' : statusText);
   const { __gavelBackTo: backTo, __gavelShards: shards } = window as unknown as { __gavelBackTo?: string; __gavelShards?: ResultsShards | null };
 
   return (
@@ -726,6 +799,36 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
                   getFindingActions={getFindingActions}
                 />
               </Suspense>
+            </div>
+          </div>
+        )}
+
+        {route.tab === 'edit' && (
+          <div className="flex h-full flex-col">
+            <PageHeader icon={UiEdit} title="Fixture Editor" status={fixtureEdit.error ?? status} actions={runActions} />
+            <div className="min-h-0 flex-1">
+              {fixtureEdit.listing ? (
+                <Suspense fallback={<FilesLoading />}>
+                  <EditTab
+                    listing={fixtureEdit.listing}
+                    selected={route.selectedPath ? { rel: route.selectedPath, ...(route.workDir ? { root: route.workDir } : {}), ...(route.step ? { step: route.step } : {}) } : null}
+                    onSelect={onSelectFixture}
+                    onRun={onRunFixture}
+                    hasResults={hasResults}
+                    stepResults={resultsOf}
+                    onDirtyChange={onEditorDirty}
+                    mode={editMode}
+                    onModeChange={setEditMode}
+                    onReloadListing={fixtureEdit.reload}
+                    runBusy={rerunBusy || !!snapshotStatus.running}
+                    scope={scope}
+                  />
+                </Suspense>
+              ) : (
+                <p className="p-density-4 text-sm text-muted-foreground">
+                  {fixtureEdit.error ?? 'The fixture editor is served by gavel fixtures --ui --edit.'}
+                </p>
+              )}
             </div>
           </div>
         )}

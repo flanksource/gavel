@@ -27,11 +27,19 @@ func newClient(step *fixtures.StepContext, cfg config) (*client, error) {
 	if err != nil {
 		return nil, err
 	}
+	server, err = serverURL(server)
+	if err != nil {
+		return nil, err
+	}
+	return &client{server: server, token: cfg.Token}, nil
+}
+
+func serverURL(server string) (string, error) {
 	parsed, err := url.Parse(server)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return nil, fmt.Errorf("telltale server must be an http(s) URL; set server or TELLTALE_URL")
+		return "", fmt.Errorf("telltale server must be an http(s) URL; set server or TELLTALE_URL")
 	}
-	return &client{server: strings.TrimRight(server, "/"), token: cfg.Token}, nil
+	return strings.TrimRight(server, "/"), nil
 }
 
 type httpError struct {

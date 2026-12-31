@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/captain/pkg/claude"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/database/databasetest"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -28,10 +29,10 @@ const sandboxTranscript = `{"type":"user","uuid":"u-1","sessionId":"` + sandboxS
 // transcriptRun is a migrated database holding Acme and its member Ada, and Ada's running agent run.
 func transcriptRun(t *testing.T) (*gorm.DB, sandbox.RunRecord) {
 	t.Helper()
-	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_run_transcripts"}).DSN())
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, databasetest.Migrated("gavel_run_transcripts")).DSN())
 	t.Setenv(database.EnvDisable, "")
 	t.Setenv("HOME", t.TempDir())
-	opened, err := database.Open(t.Context(), database.WithMigrations())
+	opened, err := database.Open(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
 	db := opened.Gorm()

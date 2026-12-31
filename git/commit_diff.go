@@ -85,7 +85,7 @@ func commitDiffOutput(dir string, opts CommitDiffOptions) (string, error) {
 	}
 	args := []string{"show", "--format=", "-M", "--no-color", "--no-ext-diff", "--patch", opts.Head}
 	if opts.Base != "" {
-		if err := requireCommit(dir, opts.Base); err != nil {
+		if err := requireDiffBase(dir, opts.Base); err != nil {
 			return "", err
 		}
 		args = []string{"diff", "-M", "--no-color", "--no-ext-diff", opts.Base, opts.Head}
@@ -102,6 +102,22 @@ func commitDiffOutput(dir string, opts CommitDiffOptions) (string, error) {
 		return "", err
 	}
 	return string(out), nil
+}
+
+// requireDiffBase accepts what MergeBase returns: a commit, or the empty tree.
+func requireDiffBase(dir, sha string) error {
+	err := requireCommit(dir, sha)
+	if !errors.Is(err, ErrCommitNotFound) {
+		return err
+	}
+	empty, treeErr := emptyTree(dir)
+	if treeErr != nil {
+		return treeErr
+	}
+	if sha != empty {
+		return err
+	}
+	return nil
 }
 
 // requireCommit reports a sha that does not resolve to a commit in dir as

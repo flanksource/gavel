@@ -2,7 +2,9 @@ package fixtures
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,6 +30,9 @@ func ParseMarkdownFixtures(fixtureFilePath string) ([]FixtureNode, error) {
 	}
 	if frontMatter != nil {
 		frontMatter.CleanMetadata()
+		if len(frontMatter.Include) > 0 || len(frontMatter.Hooks) > 0 {
+			return nil, fmt.Errorf("%s: front-matter include:/hooks: need the tree parser (ParseMarkdownFixturesWithTree)", fixtureFilePath)
+		}
 	}
 
 	// If we have content after front-matter, parse that
@@ -180,7 +185,7 @@ func parseFixtureDuration(value string) (time.Duration, error) {
 }
 
 // parseFrontMatter extracts YAML front-matter from a markdown file
-func parseFrontMatter(file *os.File) (*FrontMatter, string, error) {
+func parseFrontMatter(file io.ReadSeeker) (*FrontMatter, string, error) {
 	scanner := bufio.NewScanner(file)
 
 	// Check for front-matter delimiter
@@ -289,16 +294,22 @@ func GetFixtureByName(fixtures []FixtureTest, name string) *FixtureTest {
 
 // ParseFixtureForTest parses a fixture file and returns the parsed structure
 // without executing any commands. Used for validating parsing logic in tests.
-func ParseFixtureForTest(filePath string) (*FixtureNode, error) {
-	return ParseMarkdownFixturesWithTree(filePath)
+func ParseFixtureForTest(filePath string, opts ParseOptions) (*FixtureNode, error) {
+	return ParseMarkdownFixturesWithTree(filePath, opts)
 }
 
 // ParseMarkdownContentWithTree parses markdown content into a fixture tree.
 // It is used by callers whose fixture source is not a local file, such as
-// issue bodies fetched from external task providers.
-func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *FrontMatter) (*FixtureNode, error) {
+// issue bodies fetched from external task providers. opts.Includes and the
+// front matter's include: are merged under the front matter (resolveMarkdownIncludes),
+// and its hooks are lowered onto every row (lowerMarkdownHooks).
+func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *FrontMatter, opts ParseOptions) (*FixtureNode, error) {
 	if sourceDir == "" {
 		sourceDir = "."
+	}
+	frontMatter, err := resolveMarkdownIncludes(name, sourceDir, frontMatter, opts)
+	if err != nil {
+		return nil, err
 	}
 	fileTree := &FixtureNode{
 		Name:     name,
@@ -332,24 +343,29 @@ func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *
 	if err := expandGlobInRows(fileTree, sourceDir); err != nil {
 		return nil, fmt.Errorf("expand row globs: %w", err)
 	}
+	if frontMatter != nil {
+		if err := lowerMarkdownHooks(fileTree, frontMatter.Hooks); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
 
 	return fileTree, nil
 }
 
 // ParseMarkdownFixturesWithTree parses markdown files into a hierarchical tree structure
-func ParseMarkdownFixturesWithTree(filePath string) (*FixtureNode, error) {
-	// Get the directory containing the fixture file
-	sourceDir := filepath.Dir(filePath)
-
-	// Parse the file
-	file, err := os.Open(filePath)
+func ParseMarkdownFixturesWithTree(filePath string, opts ParseOptions) (*FixtureNode, error) {
+	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file: %w", err)
 	}
-	defer func() { _ = file.Close() }()
+	return parseMarkdownFixture(filePath, data, opts)
+}
 
-	// Parse front-matter and get content
-	frontMatter, content, err := parseFrontMatter(file)
+// parseMarkdownFixture parses data as the markdown fixture file at filePath.
+func parseMarkdownFixture(filePath string, data []byte, opts ParseOptions) (*FixtureNode, error) {
+	sourceDir := filepath.Dir(filePath)
+
+	frontMatter, content, err := parseFrontMatter(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse front-matter: %w", err)
 	}
@@ -357,18 +373,12 @@ func ParseMarkdownFixturesWithTree(filePath string) (*FixtureNode, error) {
 		frontMatter.CleanMetadata()
 	}
 
-	// If no content after front-matter, read the entire file
+	// If no content after front-matter, use the entire file
 	if content == "" {
-		_, _ = file.Seek(0, 0)
-		scanner := bufio.NewScanner(file)
-		var lines []string
-		for scanner.Scan() {
-			lines = append(lines, scanner.Text())
-		}
-		content = strings.Join(lines, "\n")
+		content = strings.TrimSuffix(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	}
 
-	fileTree, err := ParseMarkdownContentWithTree(filepath.Base(filePath), content, sourceDir, frontMatter)
+	fileTree, err := ParseMarkdownContentWithTree(filepath.Base(filePath), content, sourceDir, frontMatter, opts)
 	if err != nil {
 		return nil, err
 	}

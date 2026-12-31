@@ -95,9 +95,10 @@ session it creates, and for its root, inside the transaction that creates it.
 Org deletion is restricted while owned resources remain; user deletion nulls
 attribution without deleting history.
 
-The `org_id` FKs on pre-existing tables are installed by
-`151_tenancy_local_org.sql` after the local org row exists, and are excluded
-from Atlas inspection so the HCL doesn't drop them.
+The `org_id` FKs are declared with their tables. In local mode
+`150_seed_local_org.sql` creates the local org after the schema is applied. A
+database last migrated before organizations existed (18 October 2026) cannot be
+upgraded directly: migrate it once with v0.0.263 first.
 
 ## Scoped stores and the security boundary
 

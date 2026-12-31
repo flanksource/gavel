@@ -52,7 +52,7 @@ type gitHubApp struct {
 
 // app answers whether the caller's organization has an installation of this gavel's App linked.
 func (l *GitHubLink) app(w http.ResponseWriter, r *http.Request) {
-	ids, err := l.Store.Installations(r.Context(), tenant.FromContext(r.Context()).OrgID)
+	ids, err := l.Store.Installations(r.Context(), tenant.Current(r.Context()).OrgID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
@@ -89,7 +89,7 @@ func writeCodedJSONError(w http.ResponseWriter, status int, code, message string
 }
 
 func (l *GitHubLink) install(w http.ResponseWriter, r *http.Request) {
-	scope := tenant.FromContext(r.Context())
+	scope := tenant.Current(r.Context())
 	if scope.UserID == nil {
 		writeJSONError(w, http.StatusUnauthorized, errors.New("sign in to connect GitHub"))
 		return
@@ -109,7 +109,7 @@ type setupRequest struct {
 // answers with the organization's repositories.
 func (l *GitHubLink) setup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	var body setupRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("the setup request must be JSON with installation_id and state: %w", err))
@@ -150,7 +150,7 @@ type installationStatus struct {
 // installations lists the App installations the user's GitHub account can access, so
 // one installed before (or by someone else) can be linked without visiting GitHub.
 func (l *GitHubLink) installations(w http.ResponseWriter, r *http.Request) {
-	org := tenant.FromContext(r.Context()).OrgID
+	org := tenant.Current(r.Context()).OrgID
 	reachable, ok := l.reachable(w, r)
 	if !ok {
 		return
@@ -195,7 +195,7 @@ func (l *GitHubLink) linkInstallation(w http.ResponseWriter, r *http.Request) {
 // answering the request with the reason when they can't be read.
 func (l *GitHubLink) reachable(w http.ResponseWriter, r *http.Request) ([]github.Installation, bool) {
 	ctx := r.Context()
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	if scope.UserID == nil {
 		writeJSONError(w, http.StatusUnauthorized, errors.New("sign in to connect GitHub"))
 		return nil, false
@@ -226,7 +226,7 @@ func (l *GitHubLink) reachable(w http.ResponseWriter, r *http.Request) ([]github
 // is shown to reach it, syncs its repositories, and answers with the org's repositories.
 func (l *GitHubLink) link(w http.ResponseWriter, r *http.Request, installationID int64) {
 	ctx := r.Context()
-	scope := tenant.FromContext(ctx)
+	scope := tenant.Current(ctx)
 	reachable, ok := l.reachable(w, r)
 	if !ok {
 		return
@@ -252,7 +252,7 @@ func (l *GitHubLink) link(w http.ResponseWriter, r *http.Request, installationID
 }
 
 func (l *GitHubLink) sync(w http.ResponseWriter, r *http.Request) {
-	org := tenant.FromContext(r.Context()).OrgID
+	org := tenant.Current(r.Context()).OrgID
 	if err := l.Store.SyncAll(r.Context(), org); err != nil {
 		writeJSONError(w, http.StatusBadGateway, err)
 		return

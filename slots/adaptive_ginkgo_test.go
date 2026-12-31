@@ -11,74 +11,104 @@ import (
 )
 
 var _ = Describe("Adaptive slots", func() {
-	DescribeTable("lowers the cap for sustained pressure and ramps after recovery",
-		func(reading pressure) {
-			state := adaptiveState{Ceiling: 8, Capacity: 8}
-			now := time.Unix(1_000, 0)
-			for interval := range 3 {
-				state.apply(reading, now.Add(time.Duration(interval)*sampleInterval))
-			}
-			Expect(state.admission()).To(Equal(6))
-			Expect(state.Swapping).To(BeFalse())
-			for interval := 3; interval < 12; interval++ {
-				state.apply(pressure{healthy: true}, now.Add(time.Duration(interval)*sampleInterval))
-			}
-			Expect(state.admission()).To(Equal(6))
-			state.apply(pressure{healthy: true}, now.Add(12*sampleInterval))
-			Expect(state.admission()).To(Equal(7))
+	// Swap counters are pages over one sampleInterval of 4 KiB pages, so 1024
+	// pages is 2 MiB/s and 3000 pages is about 6 MB/s.
+	DescribeTable("judges swap, memory level and user/kernel CPU together against the CPU target",
+		func(host hostLoad, verdict pressureVerdict, reason string) {
+			reading := host.reading()
+			Expect(reading.verdict).To(Equal(verdict))
+			Expect(reading.reason).To(Equal(reason))
 		},
-		Entry("CPU", pressure{cpu: true}),
-		Entry("memory", pressure{memory: true}),
+		Entry("swap-in with a memory warning on an idle host grows", hostLoad{user: 7, kernel: 8, swapIn: 3000, level: memoryWarning}, verdictGrow, ""),
+		Entry("swap-out with a warning and kernel-dominated CPU thrashes", hostLoad{user: 10, kernel: 30, swapOut: 1024, level: memoryWarning}, verdictThrashing, HostSwapping),
+		Entry("swap-out with user-dominated CPU and no warning holds", hostLoad{user: 20, kernel: 5, swapOut: 1024, level: memoryNormal}, verdictHold, ""),
+		Entry("background paging below the swap-out threshold grows", hostLoad{user: 20, kernel: 5, swapOut: 4, level: memoryWarning}, verdictGrow, ""),
+		Entry("busy CPU above the target band shrinks", hostLoad{user: 80, kernel: 10, level: memoryNormal}, verdictShrink, "cpu-pressure"),
+		Entry("busy CPU inside the target band holds", hostLoad{user: 68, kernel: 10, level: memoryNormal}, verdictHold, ""),
+		Entry("kernel contention shrinks below the target", hostLoad{user: 20, kernel: 45, level: memoryNormal}, verdictShrink, "kernel-pressure"),
+		Entry("a warning with kernel time above user time shrinks", hostLoad{user: 12, kernel: 14, level: memoryWarning}, verdictShrink, "memory-pressure"),
+		Entry("critical memory alone shrinks", hostLoad{user: 7, kernel: 8, level: memoryCritical}, verdictShrink, "memory-pressure"),
+		Entry("Linux CPU stalls shrink", hostLoad{user: 30, kernel: 5, cpuStall: 600_000}, verdictShrink, "cpu-pressure"),
+		Entry("Linux memory stalls shrink", hostLoad{user: 30, kernel: 5, memoryStall: 200_000}, verdictShrink, "memory-pressure"),
+		Entry("low Linux headroom shrinks", hostLoad{user: 30, kernel: 5, headroom: new(.05)}, verdictShrink, "memory-pressure"),
+		Entry("a configured target moves the band", hostLoad{user: 40, kernel: 5, target: .30}, verdictShrink, "cpu-pressure"),
 	)
 
-	It("requires consecutive swap intervals and recovers at one slot", func() {
+	It("shrinks after sustained pressure and holds capacity inside the target band", func() {
 		state := adaptiveState{Ceiling: 8, Capacity: 8}
 		now := time.Unix(1_000, 0)
-		state.apply(pressure{healthy: true}, now)
-		state.apply(pressure{swapOut: 4096, healthy: true}, now.Add(sampleInterval))
-		Expect(state.admission()).To(Equal(0))
-		Expect(state.Swapping).To(BeFalse())
-		state.apply(pressure{healthy: true}, now.Add(2*sampleInterval))
-		Expect(state.admission()).To(Equal(8))
-
-		for interval := 3; interval <= 4; interval++ {
-			state.apply(pressure{swapOut: 4096, healthy: true}, now.Add(time.Duration(interval)*sampleInterval))
+		hot := hostLoad{user: 80, kernel: 10}.reading()
+		for interval := range 3 {
+			Expect(state.admission()).To(Equal(8))
+			state.apply(hot, now.Add(time.Duration(interval)*sampleInterval))
 		}
-		Expect(state.Swapping).To(BeTrue())
-		Expect(state.admission()).To(Equal(0))
-
-		for interval := 5; interval < 14; interval++ {
-			state.apply(pressure{healthy: true}, now.Add(time.Duration(interval)*sampleInterval))
+		Expect(state).To(HaveField("Capacity", 6))
+		on := hostLoad{user: 68, kernel: 10}.reading()
+		for interval := 3; interval < 20; interval++ {
+			state.apply(on, now.Add(time.Duration(interval)*sampleInterval))
 		}
-		Expect(state.admission()).To(Equal(0))
-		state.apply(pressure{healthy: true}, now.Add(14*sampleInterval))
-		Expect(state.admission()).To(Equal(1))
+		Expect(state.admission()).To(Equal(6))
+		Expect(state.Pressure).To(Equal("on-target"))
 	})
 
-	It("uses fresh swap counter deltas and ignores retained swap", func() {
-		before := pressureSample{Boot: "boot-a", At: time.Unix(1_000, 0), PageSize: 4096, SwapIn: 10_000, SwapOut: 20_000}
+	It("grows in proportion to the headroom below the target", func() {
+		state := adaptiveState{Ceiling: 8, Capacity: 2}
+		now := time.Unix(1_000, 0)
+		idle := hostLoad{user: 15, kernel: 5}.reading()
+		for interval := range 2 {
+			state.apply(idle, now.Add(time.Duration(interval)*sampleInterval))
+			Expect(state.admission()).To(Equal(2))
+		}
+		state.apply(idle, now.Add(3*sampleInterval))
+		Expect(state.admission()).To(Equal(7))
+		Expect(state.Pressure).To(Equal("recovering"))
+		for interval := 4; interval < 10; interval++ {
+			state.apply(idle, now.Add(time.Duration(interval)*sampleInterval))
+		}
+		Expect(state.admission()).To(Equal(8))
+		Expect(state.Pressure).To(BeEmpty())
+	})
+
+	It("pauses admission while thrashing and ramps back from one slot", func() {
+		state := adaptiveState{Ceiling: 8, Capacity: 8}
+		now := time.Unix(1_000, 0)
+		thrash := hostLoad{user: 10, kernel: 30, swapOut: 1024, level: memoryWarning}.reading()
+		state.apply(thrash, now)
+		Expect(state.admission()).To(Equal(0))
+		Expect(state.Swapping).To(BeFalse())
+		state.apply(thrash, now.Add(sampleInterval))
+		Expect(state.Swapping).To(BeTrue())
+		idle := hostLoad{user: 10, kernel: 5, swapIn: 3000, level: memoryWarning}.reading()
+		state.apply(idle, now.Add(2*sampleInterval))
+		Expect(state).To(And(HaveField("Swapping", false), HaveField("Capacity", 1), HaveField("Pressure", "recovering")))
+		for interval := 3; interval < 6; interval++ {
+			state.apply(idle, now.Add(time.Duration(interval)*sampleInterval))
+		}
+		Expect(state.admission()).To(BeNumerically(">", 1))
+	})
+
+	It("rejects readings whose counters went backwards, crossed a boot or expired", func() {
+		before := pressureSample{Boot: "boot-a", At: time.Unix(1_000, 0), PageSize: 4096, SwapIn: 10_000, SwapOut: 20_000, CPUUser: 10, CPUKernel: 10, CPUTotal: 100}
 		after := before
 		after.At = after.At.Add(sampleInterval)
-		reading, valid := after.since(before)
-		Expect(valid).To(BeTrue())
-		Expect(reading).To(Equal(pressure{healthy: true}))
 		after.SwapIn += 6
-		reading, valid = after.since(before)
+		after.CPUUser, after.CPUTotal = 20, 200
+		reading, valid := after.since(before, DefaultCPUTarget)
 		Expect(valid).To(BeTrue())
-		Expect(reading.swapIn).To(Equal(12_288.0))
-		state := adaptiveState{Ceiling: 3, Capacity: 3}
-		state.apply(reading, after.At)
-		Expect(state.admission()).To(Equal(3))
-		reading.memory = true
-		state.apply(reading, after.At.Add(sampleInterval))
-		Expect(state.admission()).To(BeZero())
-		after.SwapOut = 1
-		_, valid = after.since(before)
-		Expect(valid).To(BeFalse())
-		after = before
-		after.At = after.At.Add(sampleExpiry + time.Second)
-		_, valid = after.since(before)
-		Expect(valid).To(BeFalse())
+		Expect([]float64{reading.swapIn, reading.busy, reading.user, reading.kernel}).To(Equal([]float64{12_288, .10, .10, 0}))
+		for _, broken := range []func(*pressureSample){
+			func(s *pressureSample) { s.SwapOut = 1 },
+			func(s *pressureSample) { s.CPUKernel = 1 },
+			func(s *pressureSample) { s.CPUTotal = before.CPUTotal },
+			func(s *pressureSample) { s.CPUUser = 500 },
+			func(s *pressureSample) { s.Boot = "boot-b" },
+			func(s *pressureSample) { s.At = before.At.Add(sampleExpiry + time.Second) },
+		} {
+			next := after
+			broken(&next)
+			_, valid = next.since(before, DefaultCPUTarget)
+			Expect(valid).To(BeFalse())
+		}
 	})
 
 	It("counts high-index holders after shrinking the limit", func(ctx SpecContext) {
@@ -166,6 +196,38 @@ func advanceSwap(c *controller, now time.Time) {
 	Expect(err).NotTo(HaveOccurred())
 	next := state.Sample
 	next.At = now
-	next.SwapOut++
+	next.SwapOut += 1024
+	next.MemoryLevel = memoryWarning
+	next.CPUUser, next.CPUKernel, next.CPUTotal = next.CPUUser+10, next.CPUKernel+30, next.CPUTotal+100
 	Expect(c.update(state, next, nil)).To(Succeed())
+}
+
+// hostLoad describes one sampleInterval of host activity as percentages of
+// CPU time and 4 KiB swap pages.
+type hostLoad struct {
+	user, kernel          float64
+	swapIn, swapOut       uint64
+	level                 string
+	cpuStall, memoryStall uint64
+	headroom              *float64
+	target                float64
+}
+
+func (h hostLoad) reading() pressure {
+	before := pressureSample{Boot: "boot", At: time.Unix(1_000, 0), PageSize: 4096}
+	after := before
+	after.At = before.At.Add(sampleInterval)
+	after.CPUUser, after.CPUKernel, after.CPUTotal = h.user, h.kernel, 100
+	after.SwapIn, after.SwapOut, after.MemoryLevel, after.Headroom = h.swapIn, h.swapOut, h.level, h.headroom
+	if h.cpuStall+h.memoryStall > 0 {
+		before.Stalls = map[string]stallCounters{"host": {}}
+		after.Stalls = map[string]stallCounters{"host": {CPU: h.cpuStall, Memory: h.memoryStall}}
+	}
+	target := h.target
+	if target == 0 {
+		target = DefaultCPUTarget
+	}
+	reading, valid := after.since(before, target)
+	Expect(valid).To(BeTrue())
+	return reading
 }

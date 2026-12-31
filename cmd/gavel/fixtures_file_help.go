@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bmatcuk/doublestar/v4"
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
+	"github.com/flanksource/gavel/cmd/gavel/fixtureargs"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/form"
 	"github.com/spf13/cobra"
@@ -58,12 +58,17 @@ func registerFixtureParamFlags(args []string) error {
 	if err != nil || cmd != fixturesCmd {
 		return nil
 	}
-	paths, err := fixtureFileCandidates(rest)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("working directory: %w", err)
+	}
+	fixturesCmd.InitDefaultHelpFlag()
+	line, err := fixtureargs.Read(rest, cwd, fixturesCmd.Flags(), fixturesCmd.InheritedFlags())
 	if err != nil {
 		return err
 	}
-	for _, path := range paths {
-		info, err := loadFixtureFileInfo(path)
+	for _, path := range line.Files {
+		info, err := loadFixtureFileInfo(path, line.Parse)
 		if err != nil {
 			return err
 		}
@@ -76,40 +81,8 @@ func registerFixtureParamFlags(args []string) error {
 	return nil
 }
 
-// fixtureFileCandidates are the arguments that name existing fixture files
-// (directly or as a doublestar glob); flag values never match one.
-func fixtureFileCandidates(args []string) ([]string, error) {
-	var paths []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if name, ok := strings.CutPrefix(arg, "--"); ok && !strings.Contains(name, "=") {
-			if flag := fixturesCmd.Flag(name); flag != nil && flag.NoOptDefVal == "" {
-				i++
-			}
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		matches, err := doublestar.FilepathGlob(arg)
-		if err != nil {
-			return nil, fmt.Errorf("fixture path %q: %w", arg, err)
-		}
-		for _, match := range matches {
-			if info, err := os.Stat(match); err == nil && !info.IsDir() && isFixtureFilePath(match) && !slices.Contains(paths, match) {
-				paths = append(paths, match)
-			}
-		}
-	}
-	return paths, nil
-}
-
-func isFixtureFilePath(path string) bool {
-	return fixtures.IsStructuredFixtureFile(path) || strings.EqualFold(filepath.Ext(path), ".md")
-}
-
-func loadFixtureFileInfo(path string) (fixtureFileInfo, error) {
-	tree, err := fixtures.ParseFixtureFile(path)
+func loadFixtureFileInfo(path string, opts fixtures.ParseOptions) (fixtureFileInfo, error) {
+	tree, err := fixtures.ParseFixtureFile(path, opts)
 	if err != nil {
 		return fixtureFileInfo{}, err
 	}

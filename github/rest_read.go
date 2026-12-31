@@ -19,7 +19,7 @@ import (
 )
 
 func (o Options) readScope(token string) string {
-	org := tenant.FromContext(o.context()).OrgID
+	org := tenant.Current(o.context()).OrgID
 	if o.Cache != nil {
 		org = o.Cache.OrgID()
 	}

@@ -3,6 +3,7 @@ package verify
 import (
 	"maps"
 
+	"github.com/flanksource/gavel/connectionuse"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/prompts"
@@ -100,6 +101,16 @@ func commitSchema() map[string]any {
 	return object(
 		"Settings for `gavel commit`.",
 		map[string]any{
+			"addMetadata": boolProp("Append Gavel-Issue-Id and Claude-Session-Id trailers when available. Enabled by default. Override with --add-metadata=true or --add-metadata=false."),
+			"stage": map[string]any{
+				"type": "string", "enum": commitStages,
+				"description": "Default selection for gavel commit. Session uses the current agent's edits or the index. Unstaged adds tracked changes. All also includes untracked files.",
+			},
+			"autosquash": boolProp("Fold fixup commits into their targets with an automatic rebase after gavel commit --fixup. Enabled by default."),
+			"mergeType": map[string]any{
+				"type": "string", "enum": commitMergeTypes,
+				"description": "Method used when you request auto-merge. Defaults to rebase. This setting leaves auto-merge off until requested.",
+			},
 			"message": promptSpecSchema(prompts.CommitMessage,
 				"AI spec for commit-message generation. Model/prompt/budget/effort override the base "+
 					"ai: spec field-wise."),
@@ -129,6 +140,7 @@ func commitSchema() map[string]any {
 						"files": stringArray(
 							"Glob patterns; the hook runs only when staged files match one of them. Runs " +
 								"unconditionally when omitted."),
+						"connections": hookConnectionsSchema(),
 					},
 				),
 			),
@@ -324,6 +336,10 @@ func testSchema() map[string]any {
 				"args":    stringArray("Native runner arguments. Nonempty lists replace inherited arguments. Fixture arguments are passed to exec steps."),
 				"prepare": prepareStepsSchema("framework"),
 			})),
+			"matrix":     testMatrixSchema(),
+			"partitions": testPartitionsSchema(),
+			"shards":     intProp("Split the suite's packages and fixture files into this many shards. Hosted gavel runs each as a sandbox job; a local run covers them all in one process."),
+			"parallel":   intProp("Most cells a local run has in progress at once. 0 picks by CPU count. Hosted gavel queues cells by the organization's budgets instead."),
 			"outlineSummary": promptSpecSchema(prompts.TestOutlineSummary,
 				"AI spec for the per-test summary prompt (`gavel test outline --ai-summary`). Variables: "+
 					"{{ids}} (the test ids), {{file}}, {{source}}. The output schema (tests[]) is fixed."),
@@ -569,20 +585,28 @@ func hookStepsSchema(desc string) map[string]any {
 	return arrayOf(desc, object(
 		"A hook step.",
 		map[string]any{
-			"name": stringProp("Optional display name for the step."),
-			"run":  stringProp("Shell command to execute."),
+			"name":        stringProp("Optional display name for the step."),
+			"run":         stringProp("Shell command to execute."),
+			"connections": hookConnectionsSchema(),
 		},
 	))
+}
+
+func hookConnectionsSchema() map[string]any {
+	schema := connectionuse.Schema()
+	schema["description"] = schema["description"].(string) + " A run for a pushed branch refuses them."
+	return schema
 }
 
 func prepareStepsSchema(kind string) map[string]any {
 	return arrayOf("Shell steps for the selected "+kind+" after toolchain provisioning. These replace the default build steps. An empty list disables those steps.",
 		object("A preparation command.", map[string]any{
-			"name":    stringProp("Optional display name for the step."),
-			"run":     stringProp("Shell command to execute in the selected project."),
-			"inputs":  arrayOf("Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.", map[string]any{"type": "string"}),
-			"outputs": arrayOf("Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.", map[string]any{"type": "string"}),
-			"env":     arrayOf("Names of environment variables that affect the prepared output.", map[string]any{"type": "string"}),
+			"name":        stringProp("Optional display name for the step."),
+			"run":         stringProp("Shell command to execute in the selected project."),
+			"inputs":      arrayOf("Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.", map[string]any{"type": "string"}),
+			"outputs":     arrayOf("Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.", map[string]any{"type": "string"}),
+			"env":         arrayOf("Names of environment variables that affect the prepared output.", map[string]any{"type": "string"}),
+			"connections": hookConnectionsSchema(),
 		}))
 }
 
@@ -633,6 +657,8 @@ func envVarSchema(desc string) map[string]any {
 				"helmRef":         keyRef("A JSONPath key of a deployed Helm release's values."),
 				"serviceAccount":  stringProp("A Kubernetes service account whose token is the value."),
 				"onePassword":     stringProp("A 1Password reference, op://<vault>/<item>/<field>."),
+				"oidc":            oidcSchema(),
+				"connection":      stringProp("The credential of another connection, connection://[<namespace or plugin type>/]<name>."),
 			}),
 		},
 	)

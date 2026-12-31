@@ -15,6 +15,9 @@
         "endpoint": {
           "type": "string"
         },
+        "profile": {
+          "type": "string"
+        },
         "region": {
           "type": "string"
         },
@@ -339,6 +342,9 @@
         "endpoint": {
           "type": "string"
         },
+        "profile": {
+          "type": "string"
+        },
         "region": {
           "type": "string"
         },
@@ -375,8 +381,14 @@
         "configMapKeyRef": {
           "$ref": "#/$defs/ConfigMapKeySelector"
         },
+        "connection": {
+          "type": "string"
+        },
         "helmRef": {
           "$ref": "#/$defs/HelmRefKeySelector"
+        },
+        "oidc": {
+          "$ref": "#/$defs/OIDCSource"
         },
         "onePassword": {
           "type": "string"
@@ -823,6 +835,173 @@
         "$ref": "#/$defs/Model"
       },
       "type": "array"
+    },
+    "OIDCAzureIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "clientID": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCAzureTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "authority": {
+          "type": "string"
+        },
+        "clientID": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "tenantID": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCEC2Instance": {
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCEKSPodIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCExchange": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "type": "string"
+        },
+        "clientID": {
+          "type": "string"
+        },
+        "clientSecretRef": {
+          "$ref": "#/$defs/SecretKeySelector"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tokenURL": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCGCPIdentity": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "OIDCGCPTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "serviceAccount": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "type": "string"
+        },
+        "azure": {
+          "$ref": "#/$defs/OIDCAzureIdentity"
+        },
+        "ec2Instance": {
+          "$ref": "#/$defs/OIDCEC2Instance"
+        },
+        "eksPodIdentity": {
+          "$ref": "#/$defs/OIDCEKSPodIdentity"
+        },
+        "gcp": {
+          "$ref": "#/$defs/OIDCGCPIdentity"
+        },
+        "serviceAccount": {
+          "$ref": "#/$defs/OIDCServiceAccount"
+        },
+        "spiffe": {
+          "$ref": "#/$defs/OIDCSPIFFE"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCSPIFFE": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "socket": {
+          "type": "string"
+        },
+        "tokenFile": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCServiceAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "tokenFile": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OIDCSource": {
+      "additionalProperties": false,
+      "properties": {
+        "azure": {
+          "$ref": "#/$defs/OIDCAzureTarget"
+        },
+        "exchange": {
+          "$ref": "#/$defs/OIDCExchange"
+        },
+        "gcp": {
+          "$ref": "#/$defs/OIDCGCPTarget"
+        },
+        "identity": {
+          "$ref": "#/$defs/OIDCIdentity"
+        }
+      },
+      "type": "object"
     },
     "OpenSearchConnection": {
       "additionalProperties": false,
@@ -2520,12 +2699,20 @@
       "additionalProperties": false,
       "description": "Settings for `gavel commit`.",
       "properties": {
+        "addMetadata": {
+          "description": "Append Gavel-Issue-Id and Claude-Session-Id trailers when available. Enabled by default. Override with --add-metadata=true or --add-metadata=false.",
+          "type": "boolean"
+        },
         "allow": {
           "description": "Paths allowed through even when a broader commit.gitignore glob matches. Useful for generated artifacts you intentionally commit. Appended and deduped across layers.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "autosquash": {
+          "description": "Fold fixup commits into their targets with an automatic rebase after gavel commit --fixup. Enabled by default.",
+          "type": "boolean"
         },
         "fix": {
           "additionalProperties": false,
@@ -2712,6 +2899,64 @@
             "additionalProperties": false,
             "description": "A commit hook.",
             "properties": {
+              "connections": {
+                "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                "items": {
+                  "oneOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "access": {
+                          "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                          "enum": [
+                            "stored",
+                            "temporary"
+                          ]
+                        },
+                        "connection": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "env": {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                          "type": "object"
+                        },
+                        "mode": {
+                          "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                          "enum": [
+                            "direct",
+                            "proxied"
+                          ]
+                        },
+                        "scope": {
+                          "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                          "type": "object"
+                        },
+                        "ttl": {
+                          "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "connection"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
               "files": {
                 "description": "Glob patterns; the hook runs only when staged files match one of them. Runs unconditionally when omitted.",
                 "items": {
@@ -2761,6 +3006,15 @@
         "maxCommits": {
           "description": "Maximum number of commits AI grouping may produce. 0 uses the built-in default.",
           "type": "integer"
+        },
+        "mergeType": {
+          "description": "Method used when you request auto-merge. Defaults to rebase. This setting leaves auto-merge off until requested.",
+          "enum": [
+            "rebase",
+            "merge",
+            "squash"
+          ],
+          "type": "string"
         },
         "message": {
           "additionalProperties": false,
@@ -2960,6 +3214,16 @@
             "object"
           ],
           "x-prompt-id": "commit.squash"
+        },
+        "stage": {
+          "description": "Default selection for gavel commit. Session uses the current agent's edits or the index. Unstaged adds tracked changes. All also includes untracked files.",
+          "enum": [
+            "session",
+            "staged",
+            "unstaged",
+            "all"
+          ],
+          "type": "string"
         },
         "summary": {
           "additionalProperties": false,
@@ -3237,6 +3501,65 @@
             "object"
           ],
           "x-prompt-id": "git.initConfig"
+        }
+      },
+      "type": "object"
+    },
+    "github": {
+      "additionalProperties": false,
+      "description": "GitHub result reporting",
+      "properties": {
+        "checks": {
+          "additionalProperties": false,
+          "description": "Native Check Runs",
+          "properties": {
+            "annotations": {
+              "default": true,
+              "description": "Publish inline diagnostics",
+              "type": "boolean"
+            },
+            "enabled": {
+              "enum": [
+                "auto",
+                "required",
+                "false",
+                false
+              ]
+            },
+            "max-annotations": {
+              "default": 10,
+              "description": "Inline findings per check (up to 50)",
+              "type": "integer"
+            },
+            "max-findings": {
+              "default": 10,
+              "description": "Summary rows",
+              "type": "integer"
+            },
+            "max-message-length": {
+              "default": 500,
+              "description": "Characters per diagnostic",
+              "type": "integer"
+            },
+            "max-per-file": {
+              "default": 3,
+              "description": "Inline findings per file",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "comments": {
+          "additionalProperties": false,
+          "description": "Sticky PR summaries",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "description": "Post a PR comment",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -3555,6 +3878,64 @@
                   "additionalProperties": false,
                   "description": "A preparation command.",
                   "properties": {
+                    "connections": {
+                      "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "access": {
+                                "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                "enum": [
+                                  "stored",
+                                  "temporary"
+                                ]
+                              },
+                              "connection": {
+                                "oneOf": [
+                                  {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "env": {
+                                "additionalProperties": {
+                                  "type": "string"
+                                },
+                                "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                "type": "object"
+                              },
+                              "mode": {
+                                "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                "enum": [
+                                  "direct",
+                                  "proxied"
+                                ]
+                              },
+                              "scope": {
+                                "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                "type": "object"
+                              },
+                              "ttl": {
+                                "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connection"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
                     "env": {
                       "description": "Names of environment variables that affect the prepared output.",
                       "items": {
@@ -3857,6 +4238,64 @@
                     "additionalProperties": false,
                     "description": "A preparation command.",
                     "properties": {
+                      "connections": {
+                        "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "access": {
+                                  "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                  "enum": [
+                                    "stored",
+                                    "temporary"
+                                  ]
+                                },
+                                "connection": {
+                                  "oneOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "env": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                  "type": "object"
+                                },
+                                "mode": {
+                                  "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                  "enum": [
+                                    "direct",
+                                    "proxied"
+                                  ]
+                                },
+                                "scope": {
+                                  "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                  "type": "object"
+                                },
+                                "ttl": {
+                                  "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "connection"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
                       "env": {
                         "description": "Names of environment variables that affect the prepared output.",
                         "items": {
@@ -4129,6 +4568,64 @@
                     "additionalProperties": false,
                     "description": "A preparation command.",
                     "properties": {
+                      "connections": {
+                        "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                        "items": {
+                          "oneOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "access": {
+                                  "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                  "enum": [
+                                    "stored",
+                                    "temporary"
+                                  ]
+                                },
+                                "connection": {
+                                  "oneOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "env": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                  "type": "object"
+                                },
+                                "mode": {
+                                  "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                  "enum": [
+                                    "direct",
+                                    "proxied"
+                                  ]
+                                },
+                                "scope": {
+                                  "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                  "type": "object"
+                                },
+                                "ttl": {
+                                  "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "connection"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
                       "env": {
                         "description": "Names of environment variables that affect the prepared output.",
                         "items": {
@@ -4388,6 +4885,64 @@
         "additionalProperties": false,
         "description": "A hook step.",
         "properties": {
+          "connections": {
+            "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+            "items": {
+              "oneOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                      "enum": [
+                        "stored",
+                        "temporary"
+                      ]
+                    },
+                    "connection": {
+                      "oneOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "env": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                      "type": "object"
+                    },
+                    "mode": {
+                      "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                      "enum": [
+                        "direct",
+                        "proxied"
+                      ]
+                    },
+                    "scope": {
+                      "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                      "type": "object"
+                    },
+                    "ttl": {
+                      "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Optional display name for the step.",
             "type": "string"
@@ -5031,6 +5586,64 @@
         "additionalProperties": false,
         "description": "A hook step.",
         "properties": {
+          "connections": {
+            "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+            "items": {
+              "oneOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                      "enum": [
+                        "stored",
+                        "temporary"
+                      ]
+                    },
+                    "connection": {
+                      "oneOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "env": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                      "type": "object"
+                    },
+                    "mode": {
+                      "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                      "enum": [
+                        "direct",
+                        "proxied"
+                      ]
+                    },
+                    "scope": {
+                      "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                      "type": "object"
+                    },
+                    "ttl": {
+                      "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Optional display name for the step.",
             "type": "string"
@@ -5345,6 +5958,36 @@
                   "serviceAccount": {
                     "description": "Service account the pod runs as.",
                     "type": "string"
+                  },
+                  "tools": {
+                    "description": "Files copied from other images into the pod before it starts, on the PATH of every command gavel runs there.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "A file an init container copies out of image with `cp \u003cpath\u003e /opt/gavel/tools/\u003cname\u003e`, so the image needs cp.",
+                      "properties": {
+                        "image": {
+                          "description": "Image the file is copied from.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "File name on PATH, unique among the tools: lowercase letters, digits and '-'.",
+                          "maxLength": 58,
+                          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                          "type": "string"
+                        },
+                        "path": {
+                          "description": "Absolute path of the file inside image.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "image",
+                        "path"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -5356,6 +5999,12 @@
                 "additionalProperties": false,
                 "description": "Hosted workspace runner. Use ssh://ws@host:port/owner/repo.",
                 "properties": {
+                  "dashboardPort": {
+                    "description": "Private HTTP port served directly by the runner host.",
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "identity": {
                     "description": "Private key path used to authenticate. Defaults to the keys offered by ssh-agent.",
                     "type": "string"
@@ -5383,6 +6032,12 @@
                 "additionalProperties": false,
                 "description": "A host running the `gavel ssh serve` service.",
                 "properties": {
+                  "dashboardPort": {
+                    "description": "Private HTTP port served directly by the runner host.",
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "identity": {
                     "description": "Private key path used to authenticate. Defaults to the keys offered by ssh-agent.",
                     "type": "string"
@@ -5516,6 +6171,20 @@
           "description": "Enable CPU and memory pressure scheduling and terminate supervised tests during sustained swap activity. Read only from ~/.gavel.yaml. When global is omitted, the effective CPU count is the ceiling.",
           "type": "boolean"
         },
+        "cpuTarget": {
+          "description": "Busy share of host CPU time adaptive admission steers toward, from 10% to 95%; defaults to 75%. Read only from ~/.gavel.yaml.",
+          "oneOf": [
+            {
+              "maximum": 95,
+              "minimum": 10,
+              "type": "integer"
+            },
+            {
+              "pattern": "^([1-8][0-9]|9[0-5])%?$",
+              "type": "string"
+            }
+          ]
+        },
         "global": {
           "description": "Maximum across all projects; read only from ~/.gavel.yaml. Project configuration cannot override it. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
           "oneOf": [
@@ -5528,6 +6197,63 @@
               "type": "string"
             }
           ]
+        },
+        "go": {
+          "additionalProperties": false,
+          "description": "Independent machine-wide pools for gavel-go-tool, configured in ~/.gavel.yaml.",
+          "properties": {
+            "adaptive": {
+              "description": "Scale Go tool capacity with host pressure and pause new tools while swapping.",
+              "type": "boolean"
+            },
+            "compile": {
+              "description": "Maximum concurrent Go compilers. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+              "oneOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                  "type": "string"
+                }
+              ]
+            },
+            "link": {
+              "description": "Maximum concurrent Go linkers. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+              "oneOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "linters": {
+          "additionalProperties": {
+            "description": "Maximum concurrent invocations. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+            "oneOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Independent machine-wide limits by canonical linter name in ~/.gavel.yaml. Linter pools take precedence over tools. Unmatched commands use shared slots.",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9_+@-][a-zA-Z0-9_+@.-]*$"
+          },
+          "type": "object"
         },
         "project": {
           "description": "Project's maximum, overriding the home projectDefault; it never bypasses the global pool. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
@@ -5554,6 +6280,26 @@
               "type": "string"
             }
           ]
+        },
+        "tools": {
+          "additionalProperties": {
+            "description": "Maximum concurrent invocations. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+            "oneOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Independent machine-wide limits by executable basename in ~/.gavel.yaml. Linter pools take precedence over tools. Unmatched commands use shared slots.",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9_+@-][a-zA-Z0-9_+@.-]*$"
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -5714,6 +6460,10 @@
                       },
                       "type": "object"
                     },
+                    "connection": {
+                      "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -5725,6 +6475,187 @@
                         "name": {
                           "description": "Name of the object.",
                           "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "oidc": {
+                      "additionalProperties": false,
+                      "description": "An access token given in exchange for the identity this workload already has. Set exactly one of exchange, gcp and azure.",
+                      "properties": {
+                        "azure": {
+                          "additionalProperties": false,
+                          "description": "A Microsoft Entra access token.",
+                          "properties": {
+                            "authority": {
+                              "description": "Authority of a sovereign cloud.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client ID of that application.",
+                              "type": "string"
+                            },
+                            "scope": {
+                              "description": "Scope of the access token, e.g. https://vault.azure.net/.default.",
+                              "type": "string"
+                            },
+                            "tenantID": {
+                              "description": "Tenant of the application with the federated credential. Only the azure identity can go without.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "exchange": {
+                          "additionalProperties": false,
+                          "description": "Any provider that has OAuth 2.0 token exchange (RFC 8693). Set exactly one of issuer and tokenURL.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the access token.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client to ask as.",
+                              "type": "string"
+                            },
+                            "clientSecretRef": {
+                              "additionalProperties": false,
+                              "description": "Secret that proves the client, for a provider that wants more than the token.",
+                              "properties": {
+                                "key": {
+                                  "description": "Key within it.",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "description": "Name of the secret.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "issuer": {
+                              "description": "Issuer whose configuration says where it gives tokens.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "tokenURL": {
+                              "description": "Endpoint that gives tokens.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "gcp": {
+                          "additionalProperties": false,
+                          "description": "A Google access token.",
+                          "properties": {
+                            "provider": {
+                              "description": "projects/\u003cnumber\u003e/locations/global/workloadIdentityPools/\u003cpool\u003e/providers/\u003cprovider\u003e. Only the gcp identity can go without.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token; https://www.googleapis.com/auth/cloud-platform when there are none.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "serviceAccount": {
+                              "description": "Email of the service account to act as.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "identity": {
+                          "additionalProperties": false,
+                          "description": "Who the token to exchange is about. Set exactly one kind of identity.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the token to exchange. gcp and azure have a default, and a token file has its own.",
+                              "type": "string"
+                            },
+                            "azure": {
+                              "additionalProperties": false,
+                              "description": "The workload identity of this AKS pod, or else its managed identity.",
+                              "properties": {
+                                "clientID": {
+                                  "description": "Client ID; AZURE_CLIENT_ID when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "ec2Instance": {
+                              "additionalProperties": false,
+                              "description": "The AWS role of this instance.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty, or else that of the instance.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "eksPodIdentity": {
+                              "additionalProperties": false,
+                              "description": "The AWS role that EKS Pod Identity gives this pod.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "gcp": {
+                              "additionalProperties": false,
+                              "description": "The service account of this GKE pod or virtual machine.",
+                              "properties": {},
+                              "type": "object"
+                            },
+                            "serviceAccount": {
+                              "additionalProperties": false,
+                              "description": "A Kubernetes service account. Set exactly one of name and tokenFile.",
+                              "properties": {
+                                "name": {
+                                  "description": "Service account in gavel's namespace.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "Projected token of this pod.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "spiffe": {
+                              "additionalProperties": false,
+                              "description": "A workload that has a JWT-SVID, read from a file or else from the Workload API.",
+                              "properties": {
+                                "id": {
+                                  "description": "Which of the workload's SPIFFE IDs to use; its default one when empty.",
+                                  "type": "string"
+                                },
+                                "socket": {
+                                  "description": "Socket of the Workload API; SPIFFE_ENDPOINT_SOCKET when empty.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "File that holds the JWT-SVID.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -5808,6 +6739,10 @@
                       },
                       "type": "object"
                     },
+                    "connection": {
+                      "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -5819,6 +6754,187 @@
                         "name": {
                           "description": "Name of the object.",
                           "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "oidc": {
+                      "additionalProperties": false,
+                      "description": "An access token given in exchange for the identity this workload already has. Set exactly one of exchange, gcp and azure.",
+                      "properties": {
+                        "azure": {
+                          "additionalProperties": false,
+                          "description": "A Microsoft Entra access token.",
+                          "properties": {
+                            "authority": {
+                              "description": "Authority of a sovereign cloud.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client ID of that application.",
+                              "type": "string"
+                            },
+                            "scope": {
+                              "description": "Scope of the access token, e.g. https://vault.azure.net/.default.",
+                              "type": "string"
+                            },
+                            "tenantID": {
+                              "description": "Tenant of the application with the federated credential. Only the azure identity can go without.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "exchange": {
+                          "additionalProperties": false,
+                          "description": "Any provider that has OAuth 2.0 token exchange (RFC 8693). Set exactly one of issuer and tokenURL.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the access token.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client to ask as.",
+                              "type": "string"
+                            },
+                            "clientSecretRef": {
+                              "additionalProperties": false,
+                              "description": "Secret that proves the client, for a provider that wants more than the token.",
+                              "properties": {
+                                "key": {
+                                  "description": "Key within it.",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "description": "Name of the secret.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "issuer": {
+                              "description": "Issuer whose configuration says where it gives tokens.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "tokenURL": {
+                              "description": "Endpoint that gives tokens.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "gcp": {
+                          "additionalProperties": false,
+                          "description": "A Google access token.",
+                          "properties": {
+                            "provider": {
+                              "description": "projects/\u003cnumber\u003e/locations/global/workloadIdentityPools/\u003cpool\u003e/providers/\u003cprovider\u003e. Only the gcp identity can go without.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token; https://www.googleapis.com/auth/cloud-platform when there are none.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "serviceAccount": {
+                              "description": "Email of the service account to act as.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "identity": {
+                          "additionalProperties": false,
+                          "description": "Who the token to exchange is about. Set exactly one kind of identity.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the token to exchange. gcp and azure have a default, and a token file has its own.",
+                              "type": "string"
+                            },
+                            "azure": {
+                              "additionalProperties": false,
+                              "description": "The workload identity of this AKS pod, or else its managed identity.",
+                              "properties": {
+                                "clientID": {
+                                  "description": "Client ID; AZURE_CLIENT_ID when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "ec2Instance": {
+                              "additionalProperties": false,
+                              "description": "The AWS role of this instance.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty, or else that of the instance.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "eksPodIdentity": {
+                              "additionalProperties": false,
+                              "description": "The AWS role that EKS Pod Identity gives this pod.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "gcp": {
+                              "additionalProperties": false,
+                              "description": "The service account of this GKE pod or virtual machine.",
+                              "properties": {},
+                              "type": "object"
+                            },
+                            "serviceAccount": {
+                              "additionalProperties": false,
+                              "description": "A Kubernetes service account. Set exactly one of name and tokenFile.",
+                              "properties": {
+                                "name": {
+                                  "description": "Service account in gavel's namespace.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "Projected token of this pod.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "spiffe": {
+                              "additionalProperties": false,
+                              "description": "A workload that has a JWT-SVID, read from a file or else from the Workload API.",
+                              "properties": {
+                                "id": {
+                                  "description": "Which of the workload's SPIFFE IDs to use; its default one when empty.",
+                                  "type": "string"
+                                },
+                                "socket": {
+                                  "description": "Socket of the Workload API; SPIFFE_ENDPOINT_SOCKET when empty.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "File that holds the JWT-SVID.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -5891,6 +7007,10 @@
                       },
                       "type": "object"
                     },
+                    "connection": {
+                      "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -5902,6 +7022,187 @@
                         "name": {
                           "description": "Name of the object.",
                           "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "oidc": {
+                      "additionalProperties": false,
+                      "description": "An access token given in exchange for the identity this workload already has. Set exactly one of exchange, gcp and azure.",
+                      "properties": {
+                        "azure": {
+                          "additionalProperties": false,
+                          "description": "A Microsoft Entra access token.",
+                          "properties": {
+                            "authority": {
+                              "description": "Authority of a sovereign cloud.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client ID of that application.",
+                              "type": "string"
+                            },
+                            "scope": {
+                              "description": "Scope of the access token, e.g. https://vault.azure.net/.default.",
+                              "type": "string"
+                            },
+                            "tenantID": {
+                              "description": "Tenant of the application with the federated credential. Only the azure identity can go without.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "exchange": {
+                          "additionalProperties": false,
+                          "description": "Any provider that has OAuth 2.0 token exchange (RFC 8693). Set exactly one of issuer and tokenURL.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the access token.",
+                              "type": "string"
+                            },
+                            "clientID": {
+                              "description": "Client to ask as.",
+                              "type": "string"
+                            },
+                            "clientSecretRef": {
+                              "additionalProperties": false,
+                              "description": "Secret that proves the client, for a provider that wants more than the token.",
+                              "properties": {
+                                "key": {
+                                  "description": "Key within it.",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "description": "Name of the secret.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "issuer": {
+                              "description": "Issuer whose configuration says where it gives tokens.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "tokenURL": {
+                              "description": "Endpoint that gives tokens.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "gcp": {
+                          "additionalProperties": false,
+                          "description": "A Google access token.",
+                          "properties": {
+                            "provider": {
+                              "description": "projects/\u003cnumber\u003e/locations/global/workloadIdentityPools/\u003cpool\u003e/providers/\u003cprovider\u003e. Only the gcp identity can go without.",
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "description": "Scopes of the access token; https://www.googleapis.com/auth/cloud-platform when there are none.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "serviceAccount": {
+                              "description": "Email of the service account to act as.",
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "identity": {
+                          "additionalProperties": false,
+                          "description": "Who the token to exchange is about. Set exactly one kind of identity.",
+                          "properties": {
+                            "audience": {
+                              "description": "Audience of the token to exchange. gcp and azure have a default, and a token file has its own.",
+                              "type": "string"
+                            },
+                            "azure": {
+                              "additionalProperties": false,
+                              "description": "The workload identity of this AKS pod, or else its managed identity.",
+                              "properties": {
+                                "clientID": {
+                                  "description": "Client ID; AZURE_CLIENT_ID when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "ec2Instance": {
+                              "additionalProperties": false,
+                              "description": "The AWS role of this instance.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty, or else that of the instance.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "eksPodIdentity": {
+                              "additionalProperties": false,
+                              "description": "The AWS role that EKS Pod Identity gives this pod.",
+                              "properties": {
+                                "region": {
+                                  "description": "AWS region; AWS_REGION when empty.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "gcp": {
+                              "additionalProperties": false,
+                              "description": "The service account of this GKE pod or virtual machine.",
+                              "properties": {},
+                              "type": "object"
+                            },
+                            "serviceAccount": {
+                              "additionalProperties": false,
+                              "description": "A Kubernetes service account. Set exactly one of name and tokenFile.",
+                              "properties": {
+                                "name": {
+                                  "description": "Service account in gavel's namespace.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "Projected token of this pod.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "spiffe": {
+                              "additionalProperties": false,
+                              "description": "A workload that has a JWT-SVID, read from a file or else from the Workload API.",
+                              "properties": {
+                                "id": {
+                                  "description": "Which of the workload's SPIFFE IDs to use; its default one when empty.",
+                                  "type": "string"
+                                },
+                                "socket": {
+                                  "description": "Socket of the Workload API; SPIFFE_ENDPOINT_SOCKET when empty.",
+                                  "type": "string"
+                                },
+                                "tokenFile": {
+                                  "description": "File that holds the JWT-SVID.",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -6194,6 +7495,64 @@
                   "additionalProperties": false,
                   "description": "A preparation command.",
                   "properties": {
+                    "connections": {
+                      "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A run for a pushed branch refuses them.",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "access": {
+                                "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                                "enum": [
+                                  "stored",
+                                  "temporary"
+                                ]
+                              },
+                              "connection": {
+                                "oneOf": [
+                                  {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "env": {
+                                "additionalProperties": {
+                                  "type": "string"
+                                },
+                                "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                                "type": "object"
+                              },
+                              "mode": {
+                                "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                                "enum": [
+                                  "direct",
+                                  "proxied"
+                                ]
+                              },
+                              "scope": {
+                                "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                                "type": "object"
+                              },
+                              "ttl": {
+                                "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connection"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
                     "env": {
                       "description": "Names of environment variables that affect the prepared output.",
                       "items": {
@@ -6272,6 +7631,48 @@
           "default": "5m",
           "description": "Deadline for each linter subprocess when --lint is set, as a Go duration. Overridden by --lint-timeout.",
           "type": "string"
+        },
+        "matrix": {
+          "additionalProperties": false,
+          "description": "Environments the whole suite is repeated in. Each axis is an environment variable of the test processes.",
+          "properties": {
+            "axes": {
+              "additionalProperties": {
+                "description": "Values of the environment variable.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "description": "Axis name to its values; the matrix is the product of all axes.",
+              "type": "object"
+            },
+            "exclude": {
+              "description": "Combinations to drop: every one that has all the values an entry lists.",
+              "items": {
+                "additionalProperties": {
+                  "description": "Axis value.",
+                  "type": "string"
+                },
+                "description": "One combination of axis values.",
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "include": {
+              "description": "Combinations to add to the product.",
+              "items": {
+                "additionalProperties": {
+                  "description": "Axis value.",
+                  "type": "string"
+                },
+                "description": "One combination of axis values.",
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
         },
         "options": {
           "additionalProperties": false,
@@ -6542,6 +7943,61 @@
           ],
           "x-prompt-id": "test.outlineSummary"
         },
+        "parallel": {
+          "description": "Most cells a local run has in progress at once. 0 picks by CPU count. Hosted gavel queues cells by the organization's budgets instead.",
+          "type": "integer"
+        },
+        "partitions": {
+          "description": "Named parts of the suite. Hosted gavel runs each as a sandbox job of its own.",
+          "items": {
+            "additionalProperties": false,
+            "description": "A named part of the suite that runs apart from the rest.",
+            "properties": {
+              "env": {
+                "additionalProperties": {
+                  "description": "Environment value.",
+                  "type": "string"
+                },
+                "description": "Environment of the partition's test processes. The matrix wins over it.",
+                "type": "object"
+              },
+              "framework": {
+                "description": "Only these test frameworks.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Name of the partition, used in its cells' names.",
+                "type": "string"
+              },
+              "paths": {
+                "description": "Packages and files the partition takes, relative to this file. Omit them in one partition to give it everything the others don't name.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "shards": {
+                "description": "Split this partition into this many shards, in place of test.shards.",
+                "type": "integer"
+              },
+              "tags": {
+                "description": "Go build tags.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "runtime": {
           "additionalProperties": false,
           "description": "Process settings inherited by all linter and test types. Within each config file, global defaults precede category and type overrides; later files and explicit caller options win.",
@@ -6575,6 +8031,10 @@
             }
           },
           "type": "object"
+        },
+        "shards": {
+          "description": "Split the suite's packages and fixture files into this many shards. Hosted gavel runs each as a sandbox job; a local run covers them all in one process.",
+          "type": "integer"
         },
         "testTimeout": {
           "default": "5m",

@@ -29,6 +29,7 @@ func hostedError(resp *http.Response) string {
 }
 
 var _ = Describe("hosted mode routes", func() {
+	BeforeEach(func() { useHostedTenancy(GinkgoT()) })
 	It("serves the allowlisted routes", func() {
 		base := hostedTestServer()
 		for _, path := range []string{"/api/settings/schema", "/favicon.svg", "/manifest.webmanifest", "/prs", "/todos/abc", "/comments?thread=abc", "/settings", "/settings/connections"} {
@@ -150,6 +151,7 @@ var _ = Describe("hosted mode routes", func() {
 })
 
 var _ = Describe("hosted route allowlist", func() {
+	BeforeEach(func() { useHostedTenancy(GinkgoT()) })
 	It("names only routes the dashboard registers", func() {
 		original := hostedPassThrough
 		DeferCleanup(func() { hostedPassThrough = original })
