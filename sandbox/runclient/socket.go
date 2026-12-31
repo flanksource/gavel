@@ -63,6 +63,12 @@ func ServeOverHostCall(path string, call func(name string, data json.RawMessage)
 		if r.URL.RawQuery != "" {
 			path += "?" + r.URL.RawQuery
 		}
+		// The run's own program pushes to its PR and resolves its threads, over the host call
+		// once a turn is verified; what it starts, the agent included, only reads the PR.
+		if strings.HasPrefix(path, "pr/") && r.Method != http.MethodGet {
+			writeError(w, http.StatusForbidden, fmt.Sprintf("what a run starts only reads its PR; %s %q is for the run's PR hooks", r.Method, path))
+			return
+		}
 		response, err := client.exchange(r.Method, path, r.Body)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
