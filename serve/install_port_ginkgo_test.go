@@ -16,6 +16,8 @@ var _ = Describe("requirePortFree", func() {
 		DeferCleanup(held.Close)
 		port := held.Addr().(*net.TCPAddr).Port
 
+		// CI may run the tests in a service, which would then be named.
+		fakeCommands(nil)
 		err = requirePortFree(InstallOptions{Host: host, Port: port, System: true}, false)
 		Expect(err).To(MatchError(And(ContainSubstring("is already in use by another process"), ContainSubstring("--port"))))
 	})

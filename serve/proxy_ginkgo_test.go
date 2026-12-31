@@ -171,9 +171,10 @@ var _ = Describe("SSH runner proxy", func() {
 		Expect(err).NotTo(HaveOccurred())
 		defer stdin.Close()
 		Expect(session.Start(client.SSHCommand)).To(Succeed())
-		// The signal comes before the server can wait for one, and the input never ends.
+		// The signal comes before the server can wait for one. The input never ends, so the broker gets past reading it only
+		// once the request is canceled, and nobody is left to answer.
 		Expect(session.Signal(gossh.SIGTERM)).To(Succeed())
-		_, err = io.WriteString(stdin, `{"Version":3,"Op":"exec","Dir":"`+jobDir+`","Argv":["gavel"]}`+"\n")
+		_, err = io.WriteString(stdin, `{"Version":3,"Op":"exec","Dir":"`+jobDir+`","Argv":["gavel"],"Env":{"OUTCOME":"incomplete"}}`+"\n")
 		Expect(err).To(Or(BeNil(), MatchError(io.EOF)), "the signal may already have ended the session")
 		Expect(session.Wait()).To(HaveOccurred())
 	})
