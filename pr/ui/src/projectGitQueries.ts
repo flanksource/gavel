@@ -74,6 +74,8 @@ export function useProjectRebaseContext({ projectName, worktree, generation, ena
       signal, context: 'Load rebase options',
     }),
     enabled: enabled && !!worktree,
+    // A generation refresh must not unmount a resolver holding unsaved drafts.
+    placeholderData: (previous, query) => query?.queryKey[1] === projectName && query.queryKey[3] === worktree ? previous : undefined,
     retry: false,
   });
 }

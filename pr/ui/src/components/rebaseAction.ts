@@ -6,3 +6,14 @@ import type { DropdownMenuItem } from '@flanksource/clicky-ui/components';
 export const RebaseActionContext = createContext<DropdownMenuItem | null>(null);
 
 export const useRebaseAction = () => useContext(RebaseActionContext);
+
+export interface RebaseRecovery {
+  id: string;
+  branch: string;
+  conflicts: string[];
+  resolve?: (path: string) => void;
+  busy: boolean;
+}
+
+export const RebaseRecoveryContext = createContext<RebaseRecovery | null>(null);
+export const useRebaseRecovery = () => useContext(RebaseRecoveryContext);
