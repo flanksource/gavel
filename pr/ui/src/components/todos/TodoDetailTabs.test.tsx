@@ -6,12 +6,14 @@ import type { TodoSessionAttempt } from '../../types';
 import { runUsage } from './runUsageFixture';
 
 describe('verification failure tab', () => {
+  const badgeTone = (count: string) => screen.getByText(count).closest('[data-markdown-kind="badge"]')?.getAttribute('data-markdown-tone');
+
   it.each<TodoDetailTabKey>(['session', 'verification'])('marks only the badge as an error while %s is selected', selected => {
     const onSelect = vi.fn();
     render(<TodoDetailTabs tab={selected} onSelect={onSelect} sessionAttempts={0} verification={{ count: 1, failing: true, title: 'Latest verification failed' }} />);
     const tab = screen.getByRole('button', { name: /Definition of done/ });
     expect(tab.className).not.toMatch(/red-/);
-    expect(screen.getByText('1', { selector: 'span' }).className).toContain('bg-red-500/10');
+    expect(badgeTone('1')).toBe('danger');
     expect(tab.getAttribute('aria-pressed')).toBe(String(selected === 'verification'));
     expect(onSelect).not.toHaveBeenCalled();
     fireEvent.click(tab);
@@ -31,9 +33,9 @@ describe('verification failure tab', () => {
     };
     const props = { tab: 'session' as const, onSelect: vi.fn(), sessionAttempts: 0 };
     const { rerender } = render(<TodoDetailTabs {...props} verification={verificationBadge(verificationAttempts({ attempts: [failed] }))} />);
-    expect(screen.getByText('1').className).toContain('bg-red-500/10');
+    expect(badgeTone('1')).toBe('danger');
     rerender(<TodoDetailTabs {...props} verification={verificationBadge(verificationAttempts({ attempts: [passed, failed] }))} />);
-    expect(screen.getByText('2').className).not.toContain('bg-red-500/10');
+    expect(badgeTone('2')).toBe('neutral');
   });
 });
 

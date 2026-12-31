@@ -95,6 +95,11 @@ function FixtureEditor(props: EditTabProps) {
   );
   const state = useFixtureDocument(file?.path, scope);
   const [invalidStep, setInvalidStep] = useState(false);
+  const invalidStepRef = useRef(false);
+  const onInvalidStep = useCallback((invalid: boolean) => {
+    invalidStepRef.current = invalid;
+    setInvalidStep(invalid);
+  }, []);
   const { doc, steps, checked, save } = state;
   const dirty = state.dirty || invalidStep;
   const confirmNavigation = useCallback(() => !dirty || window.confirm(discardMessage(file?.rel ?? '')), [dirty, file?.rel]);
@@ -129,8 +134,9 @@ function FixtureEditor(props: EditTabProps) {
   }, [save, invalidStep]);
 
   const run = useCallback(async (fromStep?: string) => {
-    if (file && !invalidStep && await save()) onRun(file, fromStep);
-  }, [file, save, onRun, invalidStep]);
+    if (!file || invalidStepRef.current || !await save()) return;
+    if (!invalidStepRef.current) onRun(file, fromStep);
+  }, [file, save, onRun]);
 
   const open = useCallback((node: FixtureTreeNode) => {
     const target = node.file;
@@ -204,7 +210,7 @@ function FixtureEditor(props: EditTabProps) {
           <div className="flex h-full min-w-0 flex-col gap-2 p-density-2">
             {file ? (
               <OpenFixture {...props} key={file.path} file={file} state={state} focus={focus} listButton={listButton} onRunFile={run}
-                invalidStep={invalidStep} onInvalidStep={setInvalidStep}
+                invalidStep={invalidStep} onInvalidStep={onInvalidStep}
                 onReload={() => { if (confirmNavigation()) state.reload(); }}
                 fileActions={roots.includes(file.root) ? { duplicate, rename, remove: () => setDeleting(true) } : null} />
             ) : (

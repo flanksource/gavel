@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { currentAuthMode } from '../../query';
 import type { TodoChildDisposition, TodoItem, TodoPriority, TodoRunOptions, TodoSessionAttempt, TodoStatus, TodoVisibility } from '../../types';
 import type { TodoDetailView } from '../../routes';
@@ -27,6 +27,13 @@ function openRun(attempts: TodoSessionAttempt[], view: TodoDetailView, launch: T
 }
 
 export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = [], onTransferred, view, onViewChange, childTodos = [], invalidStep }: TodoDetailProps) {
+  const shown = useRef<{ dir: string; ref: string } | null>(null);
+  const ref = todo?.ref;
+  useLayoutEffect(() => {
+    shown.current = ref ? { dir, ref } : null;
+    return () => { shown.current = null; };
+  }, [dir, ref]);
+  const isCurrentTodo = () => shown.current?.dir === dir && shown.current.ref === ref;
   const [advancedMode, setAdvancedMode] = useState<string | null>(null);
   const [archivePrompt, setArchivePrompt] = useState<{ openChildren: TodoItem[]; serverMessage?: string } | null>(null);
   const [runSelections, setRunSelections] = useState<PhaseRunOptions>({});
@@ -306,7 +313,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
   // naming the step; verify's mutation invalidates the attempt list too, so
   // the Verification tab it switches to shows the fresh evidence immediately.
   async function runPhase(name: string, options = phaseOptions[name] ?? loadLastTodoRunOptions(name, runContext)) {
-    if (!todo || invalidStep) return;
+    if (!todo || invalidStep || !isCurrentTodo()) return;
     if (name === 'verify') {
       if (verificationRun.isPending) return;
       setError('');
@@ -317,9 +324,9 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
           runtimeProfile: options.runtimeProfile,
           spec: verificationSpec(runSpec(options)),
         }, currentAuthMode(), options.hostedModel));
-        setTab('verification');
+        if (isCurrentTodo()) setTab('verification');
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Verification run failed');
+        if (isCurrentTodo()) setError(err instanceof Error ? err.message : 'Verification run failed');
       }
       return;
     }
@@ -378,7 +385,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
     awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch, comment,
     startEditTitle, startEditBody, saveTitle, saveBody, transferTo, pushToGithub,
     archived, archiveTodo, unarchiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive: () => setArchivePrompt(null),
-    copyFullId, runPhase, stopRun, runTodo, submitAdvanced,
+    copyFullId, runPhase, stopRun, runTodo, submitAdvanced, isCurrentTodo,
   };
 }
 

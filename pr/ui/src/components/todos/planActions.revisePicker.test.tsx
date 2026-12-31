@@ -106,6 +106,31 @@ afterEach(() => {
 });
 
 describe('revise box agent picker', () => {
+  it('keeps the answer draft without resuming a session while step YAML is invalid', () => {
+    const fetchMock = stubFetch();
+    const onLaunch = vi.fn();
+    render(<TodoReviewBanner todo={{ ...reviewTodo('todo-1'), status: 'ask' }} dir="/workspace" onChanged={vi.fn()} onLaunch={onLaunch} invalidStep />);
+    const answer = screen.getByRole('textbox');
+    fireEvent.change(answer, { target: { value: FEEDBACK } });
+    fireEvent.keyDown(answer, { key: 'Enter', metaKey: true });
+    expect(screen.getByRole('button', { name: 'Send & resume' })).toHaveProperty('disabled', true);
+    expect(answer).toHaveProperty('value', FEEDBACK);
+    expect(onLaunch).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('blocks review launches by button and shortcut while step YAML is invalid', () => {
+    const fetchMock = stubFetch();
+    const onLaunch = vi.fn();
+    render(<TodoReviewBanner todo={reviewTodo('todo-1')} dir="/workspace" onChanged={vi.fn()} onLaunch={onLaunch} invalidStep />);
+    openChangesBox();
+    fireEvent.keyDown(screen.getByPlaceholderText(/Describe what to change/), { key: 'Enter', ctrlKey: true });
+    expect(onLaunch).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Send changes & re-plan' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Approve & Run' })).toHaveProperty('disabled', true);
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('/api/todos/plan/revise'))).toBe(false);
+  });
+
   it('defaults to the plan\'s own agent and posts no options', async () => {
     const fetchMock = stubFetch();
     const onChanged = vi.fn();

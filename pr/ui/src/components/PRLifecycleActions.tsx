@@ -118,7 +118,7 @@ export function PRLifecycleActions({ pr, info, projects }: { pr: PRItem; info?: 
       if (hosted && data && !result.runs?.some(isActive)) {
         const previous = new Map(data.runs?.map(run => [run.id, run.state]));
         if (result.runs?.some(run => previous.get(run.id) !== run.state)) {
-          await client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
+          await client.invalidateQueries({ queryKey, exact: true });
         }
       }
       return result;

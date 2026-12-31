@@ -261,6 +261,26 @@ describe('fixture editor', () => {
     expect(button('Save').disabled).toBe(true);
   });
 
+  it('keeps the editor open without running when step YAML becomes invalid during save', async () => {
+    let finishSave!: () => void;
+    const calls = serve({
+      'PUT /api/fixtures/file': body => new Promise<Response>(resolve => {
+        finishSave = () => resolve(json(fixture(A, { content: String(body.content), mod_time: 't2' })));
+      }),
+    });
+    await open(`/edit/${A}?dir=%2Fw&step=one`);
+    fireEvent.change(await screen.findByDisplayValue('echo 1'), { target: { value: 'echo changed' } });
+    await view('YAML');
+    press('Run');
+    await screen.findByText('Saving…');
+    fireEvent.change(await screen.findByLabelText('Step YAML'), { target: { value: 'exec: [' } });
+    await act(async () => finishSave());
+
+    expect(calls.filter(call => call.key === 'POST /api/rerun')).toEqual([]);
+    expect(screen.getByLabelText('Step YAML')).toHaveProperty('value', 'exec: [');
+    expect(button('Run').disabled).toBe(true);
+  });
+
   it('blocks saving and running while a focused step has invalid YAML', async () => {
     const calls = serve();
     await open(`/edit/${A}?dir=%2Fw&step=one`);

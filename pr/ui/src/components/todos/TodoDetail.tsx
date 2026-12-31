@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import './TodoDetail.css';
 import { Markdown } from '@flanksource/clicky-ui/data';
@@ -88,7 +88,7 @@ export function TodoDetail(props: TodoDetailProps) {
     awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch, comment,
     startEditTitle, startEditBody, saveTitle, saveBody, transferTo, pushToGithub,
     archived, archiveTodo, unarchiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive,
-    copyFullId, runPhase, stopRun, runTodo, submitAdvanced,
+    copyFullId, runPhase, stopRun, runTodo, submitAdvanced, isCurrentTodo,
   } = useTodoDetail(props);
   const reusableBranch = useReusableRunBranch(dir, todo?.ref ?? '', events);
   const mobile = useIsMobile();
@@ -97,8 +97,6 @@ export function TodoDetail(props: TodoDetailProps) {
   const actionsSlot = mobile ? null : headerSlot;
   const { invalidStep, onInvalidStep } = props;
   const canLeave = () => !invalidStep || window.confirm('Discard the step YAML that is not valid yet?');
-  const shownRef = useRef(todo?.ref);
-  useEffect(() => { shownRef.current = todo?.ref; }, [todo?.ref]);
 
   if (!todo) {
     return (
@@ -191,7 +189,7 @@ export function TodoDetail(props: TodoDetailProps) {
       onAdvanced={async name => {
         if (name === 'verify' && save && !await save()) return;
         // Another todo may have been opened while this one saved.
-        if (shownRef.current === todo.ref) setAdvancedMode(name);
+        if (isCurrentTodo()) setAdvancedMode(name);
       }}
     />
   );
@@ -452,7 +450,7 @@ export function TodoDetail(props: TodoDetailProps) {
           onCancel={cancelArchive}
         />
       )}
-      <TodoReviewBanner todo={todo} dir={dir} onChanged={onChanged} onLaunch={() => setTab('session')} />
+      <TodoReviewBanner todo={todo} dir={dir} invalidStep={invalidStep} onChanged={onChanged} onLaunch={() => setTab('session')} />
       <TodoDetailTabs tab={tab} onSelect={next => { if (next !== tab && canLeave()) setTab(next); }} verification={verification} sessionAttempts={sessionAttemptCount} sandbox={sandboxRunsVisible(currentAuthMode()) && !!todo.id} />
       <div key={tab} className="todo-content flex min-h-0 flex-1 flex-col bg-muted/30">
         {tab === 'session' ? (

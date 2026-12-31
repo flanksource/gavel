@@ -178,6 +178,18 @@ describe('TodoDetail routed view', () => {
     expect([execution.save.mock.calls.length, !!screen.getByTestId('advanced-step')]).toEqual([3, true]);
   });
 
+  it('leaves the newly selected todo alone when verification of the previous one finishes', async () => {
+    let finish!: () => void;
+    execution.verify.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    const props = { loading: false, dir: '/repo', onChanged: vi.fn(), onDeleted: vi.fn(), onViewChange: vi.fn() };
+    const { rerender } = render(<StatefulTodoDetail {...props} todo={todo} />, { wrapper: queryTestWrapper() });
+    fireEvent.click(await screen.findByRole('button', { name: 'Start verify' }));
+    await waitFor(() => expect(execution.verify).toHaveBeenCalledOnce());
+    rerender(<StatefulTodoDetail {...props} todo={{ ...todo, ref: 'next-todo' }} />);
+    await act(async () => finish());
+    expect(props.onViewChange).not.toHaveBeenCalled();
+  });
+
   it('lands on the Verification tab after dispatching a verification', async () => {
     const onViewChange = vi.fn();
     execution.verify.mockResolvedValue({});
