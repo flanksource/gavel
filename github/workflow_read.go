@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/clicky/cache/limit"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/github/resource"
@@ -19,9 +20,19 @@ import (
 
 const workflowSnapshotTTL = 30 * time.Minute
 
-// pollMaxAge lets processes polling the same record share one read. It is just
-// under the fastest refresh interval, so a due refresh is never skipped.
+// pollMaxAge lets processes refreshing the same record in the background share
+// one read. It is just under the fastest refresh interval, so a due refresh is
+// never skipped.
 const pollMaxAge = 4 * time.Second
+
+// sharedAge is how old an unfinished record may be: a read someone waits for
+// always asks GitHub.
+func sharedAge(ctx context.Context) time.Duration {
+	if limit.PriorityOf(ctx) == limit.Scheduled {
+		return pollMaxAge
+	}
+	return 0
+}
 
 type workflowReader struct {
 	opts               Options
@@ -93,7 +104,7 @@ func (r workflowReader) readRun(ctx context.Context, runID int64, opts RunLogOpt
 	contradicted := opts.Revalidate || (found && opts.JobID == 0 && contradictedByChecks(&cached, opts.Checks))
 	req.Force = contradicted || (found && !runSettled(&cached))
 	if !contradicted {
-		req.MaxAge = pollMaxAge
+		req.MaxAge = sharedAge(ctx)
 	}
 	loaded := false
 	load := func(ctx resource.LoadContext) (model.WorkflowRun, error) {
