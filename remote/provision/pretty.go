@@ -48,6 +48,10 @@ func (r UpdateResult) summary() api.Text {
 	if r.DryRun {
 		return dryRunText("update", r.Name, r.Steps)
 	}
+	if r.Failed {
+		return clicky.Text("Updating runner ").Append(r.Name, "font-bold").Append(" failed: ").Append(r.URL, "text-blue-500").
+			Add(binaryField(r.Binary)).Add(stepsText(r.Steps, false))
+	}
 	if !slices.ContainsFunc(r.Steps, func(s StepResult) bool { return s.State == StateChanged }) {
 		return clicky.Text("Runner ").Append(r.Name, "font-bold").Append(" is already up to date: ").Append(r.URL, "text-blue-500").
 			Add(field("gavel", buildText(r.After))).

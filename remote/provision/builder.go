@@ -70,7 +70,7 @@ func (p *Provisioner) updateBuilder(ctx context.Context, opts UpdateOptions, boo
 	if result.After.Proxy != nil {
 		proxy = result.After.Proxy
 	}
-	result.Binary, result.Steps = s.binary, s.steps
+	result.Binary, result.Steps, result.Failed = s.binary, s.steps, err != nil
 	hint, hintErr := saveBuilderHint(opts.ManageOptions, proxy)
 	result.Hint = hint
 	return result, errors.Join(err, hintErr)
