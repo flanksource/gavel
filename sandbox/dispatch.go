@@ -504,7 +504,9 @@ func (d *Dispatcher) followJob(ctx context.Context, run *Run, scope tenant.Scope
 	})
 	// Its sticky sandbox stops it when the sandbox is deleted, or its worker is shutting down.
 	lease.OnStop(func(reason error) { d.stop(run.ID, reason) })
-	if detachable, ok := handle.(Detachable); ok {
+	// A sticky sandbox's job is not let go: which run holds the sandbox only this serve knows, so
+	// no serve could take it over.
+	if detachable, ok := handle.(Detachable); ok && lease == nil {
 		d.letGoBy(run.ID, detachable.Detach)
 	}
 	logKey := runLogKey(run.ID)

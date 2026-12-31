@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -127,7 +128,7 @@ func TestAJobItsServeDetachesFromIsLeftRunningForTheNextServe(t *testing.T) {
 
 	detached, err := DetachedJobs(ctx, db)
 	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{run.ID}, detached)
+	assert.Equal(t, []DetachedJob{{Run: run.ID, Org: org}}, detached)
 
 	// The next serve takes the job over, from where its environment said it runs.
 	next := &Dispatcher{DB: db, Executor: executor, Logs: dispatcher.Logs, Image: dispatcher.Image, Server: dispatcher.Server,
@@ -204,4 +205,60 @@ func TestAJobThatCannotBeTakenOverIsFailed(t *testing.T) {
 	assert.Equal(t, "failed", row.Status)
 	assert.Equal(t, `serve could not take the job over after a deploy: environment "gavel-run-1" has no process p-1`, row.StatusMessage)
 	assert.Equal(t, []uuid.UUID{run.ID}, executor.deleted)
+}
+
+// A job taken over has what is left of its time, not its time again: across deploys it runs no
+// longer than its timeout, and one whose time ran out is failed.
+func TestAJobTakenOverHasOnlyTheTimeItHasLeft(t *testing.T) {
+	executor := &heldExecutor{}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var runs []uuid.UUID
+	for range 2 {
+		run, err := dispatcher.Start(ctx, tenant.Scope{OrgID: org}, RunSpec{Kind: "test", Ref: "refs/heads/main", SHA: "abc123"}, nil)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return readRun(t, db, run.ID).Status == "running" }, 10*time.Second, 20*time.Millisecond)
+		runs = append(runs, run.ID)
+	}
+	require.NoError(t, dispatcher.DetachJobs(ctx))
+	require.NoError(t, db.Exec(`UPDATE sandbox_runs SET started_at = now() - interval '20 minutes' WHERE id = ?`, runs[0]).Error)
+	require.NoError(t, db.Exec(`UPDATE sandbox_runs SET started_at = now() - interval '31 minutes' WHERE id = ?`, runs[1]).Error)
+
+	_, err := dispatcher.ResumeJob(ctx, runs[0], tenant.Scope{OrgID: org})
+	require.NoError(t, err)
+	require.Len(t, executor.takenOver, 1)
+	left := executor.takenOver[0].job.Limits.Timeout
+	assert.True(t, left > 9*time.Minute && left <= 10*time.Minute, "the job has 10 of its 30 minutes left, not %s", left)
+
+	_, err = dispatcher.ResumeJob(ctx, runs[1], tenant.Scope{OrgID: org})
+	require.ErrorContains(t, err, "take over sandbox run "+runs[1].String()+": it ran out of its 30m0s")
+	assert.Equal(t, "failed", readRun(t, db, runs[1]).Status)
+	assert.Len(t, executor.takenOver, 1, "a job out of time is not taken over")
+}
+
+// A job in a sticky sandbox is not let go: which run holds the sandbox only this serve knows, so
+// the next serve can't take it over, and it would run on in a sandbox the next run is given.
+func TestAJobInAStickySandboxIsNotLetGo(t *testing.T) {
+	executor := &heldExecutor{}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	templates, _ := orgTemplatesOn(t, db, substrate.Size{})
+	dispatcher.Templates = templates
+	dispatcher.Sticky = &StickySandboxes{DB: db, Client: templates.Client, Templates: templates}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	scope := tenant.Scope{OrgID: org}
+	sticky, err := dispatcher.Sticky.Create(ctx, scope, "cache")
+	require.NoError(t, err)
+	var repo struct{ ID uuid.UUID }
+	require.NoError(t, db.Raw(`INSERT INTO repos (org_id, name, source) VALUES (?, 'app', 'push') RETURNING id`, org).Scan(&repo).Error)
+	run, err := dispatcher.Start(ctx, scope, RunSpec{Kind: "test", RepoID: repo.ID, Ref: "refs/heads/main", SHA: "abc123", Sandbox: &sticky.ID}, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return readRun(t, db, run.ID).Status == "running" }, 10*time.Second, 20*time.Millisecond)
+
+	require.NoError(t, dispatcher.DetachJobs(ctx))
+	require.NoError(t, run.Cancel(ctx))
+	_, err = run.Wait(ctx)
+	assert.NotErrorIs(t, err, promptrun.ErrDetached)
+	assert.NotEqual(t, "running", readRun(t, db, run.ID).Status, "this serve still followed it to its end")
 }

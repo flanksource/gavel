@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
@@ -53,16 +54,22 @@ func (d *Dispatcher) DetachJobs(ctx context.Context) error {
 	return nil
 }
 
+// DetachedJob is a job a serve before this one left running: its sandbox run, and the
+// organization whose it is.
+type DetachedJob struct {
+	Run, Org uuid.UUID
+}
+
 // DetachedJobs are the jobs a serve before this one left running, which this serve takes over:
 // detached from, or left behind by a serve that stopped without letting go. A job this serve
 // starts is one too, so it is read as serve starts, before it starts any.
-func DetachedJobs(ctx context.Context, db *gorm.DB) ([]uuid.UUID, error) {
-	var ids []uuid.UUID
-	if err := db.WithContext(ctx).Raw(`SELECT r.id FROM sandbox_runs r WHERE ` + takeableJob + ` ORDER BY r.created_at`).
-		Scan(&ids).Error; err != nil {
+func DetachedJobs(ctx context.Context, db *gorm.DB) ([]DetachedJob, error) {
+	var jobs []DetachedJob
+	if err := db.WithContext(ctx).Raw(`SELECT r.id AS run, r.org_id AS org FROM sandbox_runs r WHERE ` + takeableJob + ` ORDER BY r.created_at`).
+		Scan(&jobs).Error; err != nil {
 		return nil, fmt.Errorf("find the jobs a serve before this one left running: %w", err)
 	}
-	return ids, nil
+	return jobs, nil
 }
 
 // ResumeJob takes over test, lint or push-check run id of scope's organization, which a serve
@@ -81,16 +88,20 @@ func (d *Dispatcher) ResumeJob(ctx context.Context, id uuid.UUID, scope tenant.S
 	if record.Org != scope.OrgID {
 		return nil, fmt.Errorf("take over sandbox run %s: it is another organization's", id)
 	}
-	var attachment *string
-	if err := d.DB.WithContext(ctx).Raw(`SELECT (SELECT data::text FROM sandbox_run_events WHERE run_id = r.id AND kind = 'attached' ORDER BY id DESC LIMIT 1)
-		FROM sandbox_runs r WHERE r.id = ? AND `+takeableJob, id).Scan(&attachment).Error; err != nil {
+	var placed struct {
+		Attachment *string
+		StartedAt  *time.Time
+	}
+	if err := d.DB.WithContext(ctx).Raw(`SELECT r.started_at,
+		(SELECT data::text FROM sandbox_run_events WHERE run_id = r.id AND kind = 'attached' ORDER BY id DESC LIMIT 1) AS attachment
+		FROM sandbox_runs r WHERE r.id = ? AND `+takeableJob, id).Scan(&placed).Error; err != nil {
 		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
 	}
-	if attachment == nil {
+	if placed.Attachment == nil {
 		return nil, fmt.Errorf("take over sandbox run %s: it is a %s run that is %s, which no serve takes over", id, record.Spec.Kind, record.Status)
 	}
 	scope.UserID = record.User
-	handle, keys, ticket, err := d.takeOverJob(ctx, executor, id, scope, record.Spec, json.RawMessage(*attachment))
+	handle, keys, ticket, err := d.takeOverJob(ctx, executor, id, scope, record.Spec, json.RawMessage(*placed.Attachment), placed.StartedAt)
 	if err != nil {
 		// Nothing follows the job any more, nor will: it fails, and what is left of its environment goes.
 		failed := d.finish(context.WithoutCancel(ctx), id, "failed", nil, "serve could not take the job over after a deploy: "+err.Error())
@@ -101,10 +112,18 @@ func (d *Dispatcher) ResumeJob(ctx context.Context, id uuid.UUID, scope tenant.S
 	return run, nil
 }
 
-// takeOverJob takes over run id's job in the environment attachment names, holding room for it in
-// its organization, and records that this serve follows it. It returns the job, the model keys it
-// runs with, and its room.
-func (d *Dispatcher) takeOverJob(ctx context.Context, executor TakesOver, id uuid.UUID, scope tenant.Scope, spec RunSpec, attachment json.RawMessage) (Handle, []modelkeys.Summary, *Ticket, error) {
+// takeOverJob takes over run id's job in the environment attachment names, for what is left of its
+// timeout since it started, holding room for it in its organization, and records that this serve
+// follows it. It returns the job, the model keys it runs with, and its room.
+func (d *Dispatcher) takeOverJob(ctx context.Context, executor TakesOver, id uuid.UUID, scope tenant.Scope, spec RunSpec, attachment json.RawMessage, started *time.Time) (Handle, []modelkeys.Summary, *Ticket, error) {
+	timeout := d.Limits.withDefaults().Timeout
+	left := timeout
+	if started != nil {
+		left -= time.Since(*started)
+	}
+	if left <= 0 {
+		return nil, nil, nil, fmt.Errorf("it ran out of its %s", timeout)
+	}
 	credentials, keys, err := d.credentials(ctx, scope.OrgID, scope.UserID, id, spec)
 	if err != nil {
 		return nil, nil, nil, err
@@ -114,6 +133,7 @@ func (d *Dispatcher) takeOverJob(ctx context.Context, executor TakesOver, id uui
 		return nil, nil, nil, err
 	}
 	job := d.newJob(ctx, id, scope, recordedRun{credentials: credentials, keys: keys}, token)
+	job.Limits.Timeout = left
 	if d.Sources != nil {
 		if job.Source, err = d.jobSource(ctx, scope, spec); err != nil {
 			return nil, nil, nil, fmt.Errorf("find its commit: %w", err)
