@@ -2,7 +2,9 @@ package native
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/gavel/todos/types"
 	"github.com/google/uuid"
 )
@@ -71,39 +73,49 @@ const issueRunThreads = `
 			AND child.parent_relation IS DISTINCT FROM 'transcript'
 	)`
 
-// ListRunUsage returns what each run linked to an issue spent, one row per run.
+// issueRunCalls follows issueRunThreads with every model call of those threads, each
+// under the one run it counts for.
 //
 // Captain meters model calls per session, and stamps the prompt run only on the
 // calls it makes itself: a call read from an agent's transcript names no run. So
 // a call belongs to the run it names, and otherwise to the run that was latest on
-// its thread when the call began. Every call is counted for exactly one run, so
-// the rows add up to the issue's RunTotals.
+// its thread when the call began.
+const issueRunCalls = `,
+	spans AS (
+		SELECT run_id, root_id,
+		       CASE WHEN row_number() OVER thread_runs = 1 THEN '-infinity' ELSE began_at END AS began_at,
+		       COALESCE(lead(began_at) OVER thread_runs, 'infinity') AS until
+		FROM runs
+		WINDOW thread_runs AS (PARTITION BY root_id ORDER BY began_at, run_id)
+	),
+	calls AS (
+		SELECT COALESCE(named.run_id, span.run_id) AS run_id, call.*,
+		       turn.session_id = thread.root_id AS on_root,
+		       COALESCE(call.started_at, turn.started_at, call.created_at) AS called_at,
+		       turn.turn_index
+		FROM thread
+		JOIN captain_turns AS turn ON turn.session_id = thread.session_id
+		JOIN captain_model_calls AS call ON call.turn_id = turn.id
+		LEFT JOIN runs AS named ON named.run_id = call.prompt_run_id AND named.root_id = thread.root_id
+		JOIN spans AS span ON span.root_id = thread.root_id
+			AND COALESCE(call.started_at, turn.started_at, call.created_at) >= span.began_at
+			AND COALESCE(call.started_at, turn.started_at, call.created_at) < span.until
+	)`
+
+// callCostUSD is what one model call cost: what the provider billed, else its list price.
+const callCostUSD = `CASE WHEN upper(currency) IS DISTINCT FROM 'USD' THEN 0 WHEN provider_cost_usd > 0 THEN provider_cost_usd
+	ELSE input_cost + output_cost + reasoning_cost + cache_read_cost + cache_write_cost END`
+
+// ListRunUsage returns what each run linked to an issue spent, one row per run.
+//
+// Every call is counted for exactly one run, so the rows add up to the issue's
+// RunTotals.
 func (r *Repository) ListRunUsage(ctx context.Context, issueID uuid.UUID) ([]RunUsage, error) {
 	var usage []RunUsage
 	err := r.db.WithContext(ctx).Raw(`
 		WITH RECURSIVE selected AS (
 			SELECT ?::uuid AS id WHERE ?::uuid IN (SELECT id FROM todo_issues WHERE `+inOrgWorkspace("workspace_id")+`)
-		),`+issueRunThreads+`,
-		spans AS (
-			SELECT run_id, root_id,
-			       CASE WHEN row_number() OVER thread_runs = 1 THEN '-infinity' ELSE began_at END AS began_at,
-			       COALESCE(lead(began_at) OVER thread_runs, 'infinity') AS until
-			FROM runs
-			WINDOW thread_runs AS (PARTITION BY root_id ORDER BY began_at, run_id)
-		),
-		calls AS (
-			SELECT COALESCE(named.run_id, span.run_id) AS run_id, call.*,
-			       turn.session_id = thread.root_id AS on_root,
-			       COALESCE(call.started_at, turn.started_at, call.created_at) AS called_at,
-			       turn.turn_index
-			FROM thread
-			JOIN captain_turns AS turn ON turn.session_id = thread.session_id
-			JOIN captain_model_calls AS call ON call.turn_id = turn.id
-			LEFT JOIN runs AS named ON named.run_id = call.prompt_run_id AND named.root_id = thread.root_id
-			JOIN spans AS span ON span.root_id = thread.root_id
-				AND COALESCE(call.started_at, turn.started_at, call.created_at) >= span.began_at
-				AND COALESCE(call.started_at, turn.started_at, call.created_at) < span.until
-		),
+		),`+issueRunThreads+issueRunCalls+`,
 		context AS (
 			SELECT DISTINCT ON (run_id) run_id, context_tokens, context_window_tokens
 			FROM calls
@@ -112,9 +124,7 @@ func (r *Repository) ListRunUsage(ctx context.Context, issueID uuid.UUID) ([]Run
 		),
 		spent AS (
 			SELECT run_id,
-			       sum(CASE WHEN provider_cost_usd > 0 THEN provider_cost_usd
-			                ELSE input_cost + output_cost + reasoning_cost + cache_read_cost + cache_write_cost END)
-			           FILTER (WHERE upper(currency) = 'USD') AS cost_usd,
+			       sum(`+callCostUSD+`) AS cost_usd,
 			       sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
 			       sum(reasoning_tokens) AS reasoning_tokens,
 			       sum(cache_read_tokens) AS cache_read_tokens, sum(cache_write_tokens) AS cache_write_tokens
@@ -138,6 +148,40 @@ func (r *Repository) ListRunUsage(ctx context.Context, issueID uuid.UUID) ([]Run
 		issueID, issueID, r.org,
 	).Scan(&usage).Error
 	return usage, err
+}
+
+// ListRunCosts returns what one run linked to an issue spent on each model, or
+// ErrNotFound when the run did not run in session, its admission or agent session.
+// The costs add up to the run's RunUsage, also when the session holds other runs.
+func (r *Repository) ListRunCosts(ctx context.Context, session, runID uuid.UUID) (api.Costs, error) {
+	db := r.db.WithContext(ctx)
+	var issues []uuid.UUID
+	if err := db.Raw(`
+		SELECT link.issue_id FROM todo_issue_prompt_runs AS link
+		JOIN captain_prompt_runs AS run ON run.id = link.prompt_run_id
+		WHERE run.id = ? AND (run.session_id = ? OR run.execution_session_id = ?) AND `+inOrgIssue("link.issue_id"),
+		runID, session, session, r.org,
+	).Scan(&issues).Error; err != nil {
+		return nil, err
+	}
+	if len(issues) == 0 {
+		return nil, fmt.Errorf("%w: prompt run %s of session %s", ErrNotFound, runID, session)
+	}
+	var costs api.Costs
+	err := db.Raw(`
+		WITH RECURSIVE selected AS (SELECT ?::uuid AS id),`+issueRunThreads+issueRunCalls+`
+		SELECT COALESCE(model, '') AS model,
+		       sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
+		       sum(reasoning_tokens)::bigint AS reasoning_tokens,
+		       sum(cache_read_tokens)::bigint AS cache_read_tokens, sum(cache_write_tokens)::bigint AS cache_write_tokens,
+		       sum(input_tokens + output_tokens + reasoning_tokens + cache_read_tokens + cache_write_tokens)::bigint AS total_tokens,
+		       sum(input_cost) AS input_cost, sum(output_cost) AS output_cost, sum(reasoning_cost) AS reasoning_cost,
+		       sum(cache_read_cost) AS cache_read_cost, sum(cache_write_cost) AS cache_write_cost,
+		       sum(`+callCostUSD+`) AS provider_cost_usd
+		FROM calls WHERE run_id = ?
+		GROUP BY 1 ORDER BY 1`, issues[0], runID,
+	).Scan(&costs).Error
+	return costs, err
 }
 
 // RunTotalsSelection selects the issues ListRunTotals totals.

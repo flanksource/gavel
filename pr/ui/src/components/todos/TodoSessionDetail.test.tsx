@@ -2,7 +2,7 @@ import type React from 'react';
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TodoSessionAttempt } from '../../types';
-import { AttemptWorkspaceSummary, captainSessionUrl, CopyAllDetailsButton, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
+import { AttemptWorkspaceSummary, CopyAllDetailsButton, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
 import { queryTestWrapper } from './queryTestWrapper';
 import { runUsage } from './runUsageFixture';
 
@@ -113,7 +113,7 @@ describe('CopyAllDetailsButton', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy all session details' }));
 
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(captainSessionUrl('admission-2'));
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/v1/sessions/admission-2?run=run-2');
     expect(JSON.parse(writeText.mock.calls[0]?.[0] as string)).toEqual({ attempts: [selected], session });
   });
 

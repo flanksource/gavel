@@ -344,10 +344,10 @@ describe('TodoSession', () => {
     expect(screen.queryByTestId('session-inspector')).toBeNull();
 
     toggle(3);
-    expect(openUnder(3)).toBe('/api/v1/sessions/admission-3');
+    expect(openUnder(3)).toBe('/api/v1/sessions/admission-3?run=run-3');
 
     toggle(1);
-    expect(openUnder(1)).toBe('/api/v1/sessions/admission-1');
+    expect(openUnder(1)).toBe('/api/v1/sessions/admission-1?run=run-1');
     expect(screen.getAllByTestId('session-inspector')).toHaveLength(1);
     expect(screen.getByTestId('session-inspector').getAttribute('data-cost')).toBe('4.5');
 
@@ -359,12 +359,12 @@ describe('TodoSession', () => {
     let attempts = [current, older];
     stubServer(url => url.startsWith('/api/todos/session/detail') ? Response.json({ attempts }) : statsRoute({})(url));
     const { client } = renderSession();
-    expect((await screen.findByTestId('session-inspector')).getAttribute('data-src')).toBe('/api/v1/sessions/admission-2');
+    expect((await screen.findByTestId('session-inspector')).getAttribute('data-src')).toBe('/api/v1/sessions/admission-2?run=run-2');
 
     attempts = [{ ...current, state: 'succeeded', status: 'completed' }, older];
     await act(() => client.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail('/repo', 'todo-1') }));
     await waitFor(() => expect(row(2).textContent).toContain('Completed'));
-    expect(screen.getByTestId('session-inspector').getAttribute('data-src')).toBe('/api/v1/sessions/admission-2');
+    expect(screen.getByTestId('session-inspector').getAttribute('data-src')).toBe('/api/v1/sessions/admission-2?run=run-2');
   });
 
   it('routes the open run to ?sessions=', async () => {
@@ -373,7 +373,7 @@ describe('TodoSession', () => {
     renderSession({ sessionIds: ['run-1'], onSessionIdsChange });
 
     const inspector = await screen.findByTestId('session-inspector');
-    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/admission-1');
+    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/admission-1?run=run-1');
     toggle(2);
     expect(onSessionIdsChange).toHaveBeenLastCalledWith(['run-2']);
     toggle(1);
@@ -501,7 +501,7 @@ describe('TodoSession', () => {
     renderSession({ sessionId: undefined, todo: { ...todo, status: 'failed', sessionId: undefined, attempts: 1 } });
 
     const inspector = await screen.findByTestId('session-inspector');
-    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/admission-1');
+    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/admission-1?run=run-1');
     expect(row(1).textContent).toContain('Failed');
   });
 

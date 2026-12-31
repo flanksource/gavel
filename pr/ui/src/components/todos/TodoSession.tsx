@@ -11,7 +11,7 @@ import { SessionErrorDetails, type SessionError } from './SessionErrorDetails';
 import { VerificationFailureStatus } from './VerificationFailureStatus';
 import { reusableRunBranch } from './runBranchChoice';
 import { TodoRunsTable } from './TodoRunsTable';
-import { CopyAllDetailsButton, PENDING_LAUNCH_ID, captainSessionUrl, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
+import { CopyAllDetailsButton, PENDING_LAUNCH_ID, captainSessionUrl, runSessionUrl, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
 import type { TodoRunAction } from './run';
 import { invalidateTodoCaches, setTodoCaches, todoMutationJSON, useTodoSessionStop } from './todoMutations';
 import { sessionStatsQueryOptions, todoQueryKeys } from './todoQueries';
@@ -319,7 +319,7 @@ export function TodoSession({
           onStop={stopAttempt}
           renderDetail={id => {
             const target = attempts.find(item => item.promptRunId === id);
-            return target ? <Fragment key={id}>{renderInspector(captainSessionUrl(target.admissionSessionId), target)}</Fragment> : (
+            return target ? <Fragment key={id}>{renderInspector(runSessionUrl(target), target)}</Fragment> : (
               <p className="flex items-center gap-2 px-3 py-4 text-muted-foreground"><Spinner /> Starting the run…</p>
             );
           }}

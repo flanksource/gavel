@@ -31,6 +31,14 @@ export function captainSessionUrl(sessionId: string) {
 }
 
 /**
+ * The session of one run, with what that run alone spent. Runs that resumed one
+ * another share a session, whose own cost is that of all of them.
+ */
+export function runSessionUrl(attempt: Pick<TodoSessionAttempt, 'admissionSessionId' | 'promptRunId'>) {
+  return `${captainSessionUrl(attempt.admissionSessionId)}?run=${encodeURIComponent(attempt.promptRunId)}`;
+}
+
+/**
  * The attempt a session id names — its prompt run, admission, execution or
  * provider session (the same four ids the server's RunMatchesSession accepts)
  * — else the newest attempt.
@@ -133,7 +141,7 @@ export function CopyAllDetailsButton({ detail, attempt, compact = false }: { det
   const copy = async () => {
     setError('');
     try {
-      const session = attempt ? await fetchRemoteSession(captainSessionUrl(attempt.admissionSessionId)) : null;
+      const session = attempt ? await fetchRemoteSession(runSessionUrl(attempt)) : null;
       await copyText(JSON.stringify({ ...detail, session }, null, 2));
       setState('copied');
     } catch (reason) {

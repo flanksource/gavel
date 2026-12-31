@@ -51,8 +51,8 @@ vi.mock('@flanksource/clicky-ui/data', () => ({
 }));
 
 vi.mock('./VerificationAttemptSession', () => ({
-  VerificationAttemptSession: ({ sessionId }: { sessionId: string }) => (
-    <div data-testid="attempt-session">{sessionId}</div>
+  VerificationAttemptSession: ({ attempt }: { attempt: TodoSessionAttempt }) => (
+    <div data-testid="attempt-session">{attempt.promptRunId}</div>
   ),
 }));
 
@@ -182,7 +182,7 @@ describe('TodoVerificationAttempts', () => {
     renderAttempts(detail);
 
     fireEvent.click(screen.getByRole('button', { name: /^Session$/ }));
-    expect(screen.getByTestId('attempt-session').textContent).toBe('session-abc');
+    expect(screen.getByTestId('attempt-session').textContent).toBe('run-1');
   });
 
   it('has no session tab when the attempt recorded no session', () => {

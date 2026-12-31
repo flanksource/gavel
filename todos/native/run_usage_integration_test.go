@@ -137,6 +137,21 @@ func TestRunUsage(t *testing.T) {
 		usage := usageOf(t, issue.ID)
 		assert.InDelta(t, 11, usage[first].CostUSD, 1e-9)
 		assert.InDelta(t, 4, usage[second].CostUSD, 1e-9)
+
+		var admission uuid.UUID
+		require.NoError(t, db.Raw(`SELECT session_id FROM captain_prompt_runs WHERE id = ?`, first).Row().Scan(&admission))
+		for runID, want := range usage {
+			costs, err := repo.ListRunCosts(ctx, admission, runID)
+			require.NoError(t, err)
+			require.Len(t, costs, 1)
+			assert.Equal(t, "claude-opus-5-6", costs[0].Model)
+			assert.InDelta(t, want.CostUSD, costs.Sum().Total(), 1e-9, "the breakdown adds up to the run's row")
+			assert.EqualValues(t, want.TotalTokens, costs[0].TotalTokens)
+		}
+		_, err := repo.ListRunCosts(ctx, uuid.New(), first)
+		assert.ErrorIs(t, err, native.ErrNotFound, "a session the run did not run in")
+		_, err = repo.ForOrg(uuid.New()).ListRunCosts(ctx, admission, first)
+		assert.ErrorIs(t, err, native.ErrNotFound, "another organization's run")
 	})
 
 	t.Run("lists a run that never reported a session", func(t *testing.T) {
