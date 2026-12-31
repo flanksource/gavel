@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/clicky/sse"
+	"github.com/flanksource/gavel/builder/workspace"
 )
 
 func path(parts ...string) string {
@@ -53,6 +54,15 @@ func (a *api) CreateWorkspace(ctx context.Context, req CreateWorkspace, progress
 		case EventProgress:
 			_, err := io.WriteString(progress, event.Data+"\n")
 			return err
+		case EventQueue:
+			var queue workspace.Queue
+			if err := json.Unmarshal([]byte(event.Data), &queue); err != nil {
+				return fmt.Errorf("decode the place in the builder's queue: %w", err)
+			}
+			if req.OnQueue != nil {
+				req.OnQueue(queue)
+			}
+			return nil
 		case EventWorkspace:
 			if err := json.Unmarshal([]byte(event.Data), &made); err != nil {
 				return fmt.Errorf("decode the new workspace: %w", err)

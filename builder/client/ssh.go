@@ -253,6 +253,9 @@ func (s *sshSession) read(streams workspace.Streams) (int, error) {
 		if frame.State != "" && streams.OnState != nil {
 			streams.OnState(frame.State)
 		}
+		if frame.Queue != nil && streams.OnQueue != nil {
+			streams.OnQueue(*frame.Queue)
+		}
 		if err := write(streams.Stdout, frame.Stdout); err != nil {
 			return 0, err
 		}
@@ -321,11 +324,11 @@ func (c *cappedBuffer) String() string {
 }
 
 // ask runs a request that is no command.
-func (c *sshClient) ask(ctx context.Context, req workspace.Request, progress io.Writer) ([]byte, error) {
+func (c *sshClient) ask(ctx context.Context, req workspace.Request, streams workspace.Streams) ([]byte, error) {
 	var out, diagnostics bytes.Buffer
-	streams := workspace.Streams{Stdout: &out, Stderr: &diagnostics}
-	if progress != nil {
-		streams.Stderr = progress
+	streams.Stdout = &out
+	if streams.Stderr == nil {
+		streams.Stderr = &diagnostics
 	}
 	code, err := c.do(ctx, req, streams)
 	if err == nil && code != 0 {
@@ -336,7 +339,7 @@ func (c *sshClient) ask(ctx context.Context, req workspace.Request, progress io.
 
 // Builder leaves Version empty, which only the API tells.
 func (c *sshClient) Builder(ctx context.Context, repo string) (Builder, error) {
-	data, err := c.ask(ctx, workspace.Request{Op: "capacity", Repo: repo}, nil)
+	data, err := c.ask(ctx, workspace.Request{Op: "capacity", Repo: repo}, workspace.Streams{})
 	if err != nil {
 		return Builder{}, err
 	}
@@ -352,7 +355,7 @@ func (c *sshClient) CreateWorkspace(ctx context.Context, req CreateWorkspace, pr
 		progress = io.Discard
 	}
 	data, err := c.ask(ctx, workspace.Request{Op: "job", Session: true, NoWait: !req.Queue, Repo: req.Repo, Ref: req.Ref, SHA: req.SHA,
-		Base: req.Base, Links: req.Links, Select: req.Select}, progress)
+		Base: req.Base, Links: req.Links, Select: req.Select}, workspace.Streams{Stderr: progress, OnQueue: req.OnQueue})
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -368,7 +371,7 @@ func (c *sshClient) CreateWorkspace(ctx context.Context, req CreateWorkspace, pr
 }
 
 func (c *sshClient) RenewWorkspace(ctx context.Context, repo, id string) error {
-	_, err := c.ask(ctx, workspace.Request{Op: "renew", Repo: repo, ID: id}, nil)
+	_, err := c.ask(ctx, workspace.Request{Op: "renew", Repo: repo, ID: id}, workspace.Streams{})
 	return err
 }
 
@@ -383,7 +386,7 @@ func (c *sshClient) ReleaseWorkspace(ctx context.Context, repo, id string) error
 	c.mu.Lock()
 	delete(c.workspaces, id)
 	c.mu.Unlock()
-	_, err := c.ask(ctx, workspace.Request{Op: "release", Repo: repo, ID: id}, nil)
+	_, err := c.ask(ctx, workspace.Request{Op: "release", Repo: repo, ID: id}, workspace.Streams{})
 	return err
 }
 

@@ -182,6 +182,16 @@ type Slots struct {
 // Free is how many more jobs could start now, after those already waiting.
 func (s Slots) Free() int { return max(0, s.Limit-s.Used-s.Queued) }
 
+// Queue is where a request waits for a job slot of its organization.
+type Queue struct {
+	// Ahead is how many requests are before this one, 0 for the next in line.
+	Ahead int `json:"ahead"`
+	// Limit is how many jobs the organization may run at once.
+	Limit int `json:"limit"`
+	// Over says that the request has its slot, and is the last of its Queues.
+	Over bool `json:"over,omitempty"`
+}
+
 // Host is the whole builder, shared with other organizations.
 type Host struct {
 	CPUs                 int     `json:"cpus"`
@@ -192,7 +202,7 @@ type Host struct {
 
 func (c Client) Capacity(ctx context.Context, repo string) (Capacity, error) {
 	var stdout bytes.Buffer
-	if err := c.call(ctx, Request{Op: "capacity", Repo: repo}, &stdout); err != nil {
+	if err := c.call(ctx, Request{Op: "capacity", Repo: repo}, Streams{Stdout: &stdout}); err != nil {
 		return Capacity{}, err
 	}
 	var capacity Capacity

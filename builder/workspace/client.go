@@ -70,6 +70,9 @@ type Frame struct {
 	Job string `json:",omitempty"`
 	// State is what the request does from now on, see StatePreparing. Only requests of version 3 get it, and Job.
 	State string `json:",omitempty"`
+	// Queue is the request's place in line, sent when it starts to wait for a job slot and whenever that
+	// changes, and with Over once it has one. Only requests of version 3 get it.
+	Queue *Queue `json:",omitempty"`
 }
 
 type Client struct {
@@ -85,6 +88,8 @@ type Streams struct {
 	// Frame.State. A builder older than SessionProtocolVersion refuses a request that sets either.
 	OnJob   func(id string)
 	OnState func(state string)
+	// OnQueue is called with each Frame.Queue, which a builder that does not send it leaves out.
+	OnQueue func(Queue)
 }
 
 func (c Client) Do(ctx context.Context, req Request, streams Streams) (int, error) {
@@ -189,6 +194,9 @@ func readFrames(reader io.Reader, streams Streams) (int, error) {
 		if frame.State != "" && streams.OnState != nil {
 			streams.OnState(frame.State)
 		}
+		if frame.Queue != nil && streams.OnQueue != nil {
+			streams.OnQueue(*frame.Queue)
+		}
 		if len(frame.Stdout) > 0 {
 			if _, err := stdout.Write(frame.Stdout); err != nil {
 				return 0, fmt.Errorf("write workspace stdout: %w", err)
@@ -212,6 +220,7 @@ type AcquireRequest struct {
 	Links                []Link
 	Select               *Selection
 	Session, NoWait      bool
+	OnQueue              func(Queue)
 }
 
 type Lease struct {
@@ -222,7 +231,7 @@ type Lease struct {
 
 func (c Client) Acquire(ctx context.Context, req AcquireRequest) (Lease, error) {
 	var stdout bytes.Buffer
-	if err := c.call(ctx, Request{Op: "job", TTL: req.TTL, Repo: req.Repo, Name: req.Name, Ref: req.Ref, SHA: req.SHA, Base: req.Base, Links: req.Links, Select: req.Select, Session: req.Session, NoWait: req.NoWait}, &stdout); err != nil {
+	if err := c.call(ctx, Request{Op: "job", TTL: req.TTL, Repo: req.Repo, Name: req.Name, Ref: req.Ref, SHA: req.SHA, Base: req.Base, Links: req.Links, Select: req.Select, Session: req.Session, NoWait: req.NoWait}, Streams{Stdout: &stdout, OnQueue: req.OnQueue}); err != nil {
 		return Lease{}, err
 	}
 	id, dir, ok := strings.Cut(strings.TrimSuffix(stdout.String(), "\n"), "\t")
@@ -245,7 +254,7 @@ func (c Client) Exec(ctx context.Context, req ExecRequest) (int, error) {
 }
 
 func (c Client) Renew(ctx context.Context, lease Lease) error {
-	return c.call(ctx, Request{Op: "renew", Repo: lease.Repo, ID: lease.ID}, nil)
+	return c.call(ctx, Request{Op: "renew", Repo: lease.Repo, ID: lease.ID}, Streams{})
 }
 
 type ReleaseRequest struct {
@@ -254,12 +263,12 @@ type ReleaseRequest struct {
 }
 
 func (c Client) Release(ctx context.Context, req ReleaseRequest) error {
-	return c.call(ctx, Request{Op: "release", Repo: req.Repo, ID: req.ID, Success: req.Success}, nil)
+	return c.call(ctx, Request{Op: "release", Repo: req.Repo, ID: req.ID, Success: req.Success}, Streams{})
 }
 
 func (c Client) Status(ctx context.Context, repo string) (map[string]any, error) {
 	var stdout bytes.Buffer
-	if err := c.call(ctx, Request{Op: "status", Repo: repo}, &stdout); err != nil {
+	if err := c.call(ctx, Request{Op: "status", Repo: repo}, Streams{Stdout: &stdout}); err != nil {
 		return nil, err
 	}
 	var status map[string]any
@@ -269,13 +278,13 @@ func (c Client) Status(ctx context.Context, repo string) (map[string]any, error)
 	return status, nil
 }
 
-func (c Client) call(ctx context.Context, req Request, output io.Writer) error {
+func (c Client) call(ctx context.Context, req Request, streams Streams) error {
 	var stderr bytes.Buffer
-	var diagnostics io.Writer = &stderr
+	streams.Stderr = &stderr
 	if c.Progress != nil {
-		diagnostics = c.Progress
+		streams.Stderr = c.Progress
 	}
-	code, err := c.Do(ctx, req, Streams{Stdout: output, Stderr: diagnostics})
+	code, err := c.Do(ctx, req, streams)
 	if err != nil {
 		if stderr.Len() > 0 {
 			return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
