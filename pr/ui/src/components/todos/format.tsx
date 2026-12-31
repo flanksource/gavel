@@ -308,7 +308,6 @@ export function SessionBadge({ stats, totals, status, live, waiting = false, var
       <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title={`${runs ? `Total of ${runs}` : 'Agent run'}: ${duration}${cost ? `, ${cost}` : ''}`}>
         {duration}
         {cost && <span className="opacity-80">{cost}</span>}
-        {runs && <span className="opacity-80">{runs}</span>}
       </span>
     );
   }
@@ -323,7 +322,6 @@ export function SessionBadge({ stats, totals, status, live, waiting = false, var
         <StatusIcon status={status} />
         {formatDuration(elapsedMs)}
         {cost && <span className="opacity-80">{cost}</span>}
-        {runs && <span className="opacity-80">{runs}</span>}
       </span>
     );
   }
@@ -337,7 +335,6 @@ export function SessionBadge({ stats, totals, status, live, waiting = false, var
       <ViewIcon className="text-[11px]" />
       {stats?.found ? formatDuration(elapsedMs) : view.label}
       {cost && <span className="opacity-80">{cost}</span>}
-      {runs && <span className="opacity-80">{runs}</span>}
     </span>
   );
 }

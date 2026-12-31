@@ -109,7 +109,7 @@ describe('TodoRow', () => {
       }}
       dir="/repo" active={false} onSelect={() => {}}
     />);
-    expect(screen.getByTitle('Done · total of 4 runs').textContent).toBe('40m 00s$9.754 runs');
+    expect(screen.getByTitle('Done · total of 4 runs').textContent).toBe('40m 00s$9.75');
   });
 
   it('stops the clock while the run waits for the user', () => {
@@ -126,7 +126,7 @@ describe('TodoRow', () => {
       todo={{ ...baseTodo, status: 'failed', runTotals: { runs: 2, costUsd: 3.5, durationMs: 10 * 60_000 } }}
       dir="/repo" mobile={mobile} active={false} onSelect={() => {}}
     />);
-    expect(screen.getByTitle(/total of 2 runs/i).textContent).toBe('10m 00s$3.502 runs');
+    expect(screen.getByTitle(/total of 2 runs/i).textContent).toBe('10m 00s$3.50');
     expect(screen.getByRole('img', { name: /failed/i })).toBeTruthy();
   });
 
