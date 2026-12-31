@@ -87,7 +87,7 @@ func (s *StepContext) WorkflowOutputs() (outputs, state map[string]string) {
 	e.consume(true, nil, true)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return maps.Clone(e.outputs), maps.Clone(e.state)
+	return e.realValuesLocked("set-output", e.outputs), e.realValuesLocked("save-state", e.state)
 }
 
 // ExportEnv exports name=value into the fixture Env on behalf of this step.

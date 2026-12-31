@@ -167,7 +167,7 @@ func projectActivity(item *github.PRListItem, pr *model.PRInfo, checks *github.C
 	item.HeadSHA, item.State, item.UpdatedAt = pr.HeadRefOID, pr.State, pr.UpdatedAt
 	item.Title, item.IsDraft = pr.Title, pr.IsDraft
 	item.Mergeable, item.ReviewDecision = pr.Mergeable, pr.ReviewDecision
-	item.CheckStatus = checks
+	item.CheckStatus, item.AutoMerge = checks, pr.AutoMerge
 }
 
 func (ds *DetailSyncer) refreshHistorical(ctx context.Context, ids []string) ([]PRDetailRow, error) {
@@ -317,6 +317,7 @@ func refreshPRRuns(opts github.Options, detail prDetail, current *model.PRInfo) 
 	previous.Title, previous.State, previous.IsDraft = current.Title, current.State, current.IsDraft
 	previous.Mergeable, previous.MergeState, previous.ReviewDecision = current.Mergeable, current.MergeState, current.ReviewDecision
 	previous.UpdatedAt, previous.StatusCheckRollup = current.UpdatedAt, current.StatusCheckRollup
+	previous.AutoMerge = current.AutoMerge
 	loadMergeRules(opts, &previous)
 	detail.PR = &previous
 	var fetch []int64

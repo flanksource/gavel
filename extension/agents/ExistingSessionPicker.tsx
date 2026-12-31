@@ -1,8 +1,8 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import { Button, Field, InputField, Select } from "@flanksource/clicky-ui";
+import { Badge, Button, Field, InputField, Select } from "@flanksource/clicky-ui";
 import { AgentIdentity, modelProvider } from "@flanksource/clicky-ui/chat";
 import { parseTimestamp, Timestamp } from "@flanksource/clicky-ui/data";
-import { UiArrowLeft, UiSearch } from "@flanksource/clicky-ui/icons";
+import { UiArrowLeft, UiSearch, UiWarningTriangle } from "@flanksource/clicky-ui/icons";
 import type { AgentPickerSession } from "./AgentPicker";
 
 type ExistingSessionPickerProps = {
@@ -50,11 +50,14 @@ function sessionDetail(session: AgentPickerSession): string {
   return [session.cwd, session.model ?? session.source, status].filter(Boolean).join(" · ");
 }
 
+/** Why a session of another project needs care; shown wherever one is offered or in use. */
+export const OTHER_PROJECT_WARNING = "Works in another project's folder. Check that it can reach this project's files before you send it comments.";
+
 function SessionResult({ result, busy, onSelect }: { result: Result; busy: boolean; onSelect: ExistingSessionPickerProps["onSelect"] }) {
   const { session, lastUsed, detail } = result;
   const started = parseTimestamp(session.startedAt);
   const provider = session.provider ?? (session.model ? modelProvider(session.model) : undefined) ?? session.source;
-  const title = [session.title, detail, started && `Started ${started.toLocaleString()}`,
+  const title = [session.title, detail, session.otherProject && OTHER_PROJECT_WARNING, started && `Started ${started.toLocaleString()}`,
     lastUsed && `Last used ${lastUsed.toLocaleString()}`, session.id].filter(Boolean).join("\n");
   return (
     <li>
@@ -77,6 +80,7 @@ function SessionResult({ result, busy, onSelect }: { result: Result; busy: boole
             {detail}
             {started && <> · <span className="whitespace-nowrap">Started <Timestamp value={started} format="relative" /></span></>}
           </span>
+          {session.otherProject && <span><Badge size="xs" tone="warning" variant="soft" clickToCopy={false}>Other project</Badge></span>}
         </span>
       </Button>
     </li>
@@ -85,7 +89,7 @@ function SessionResult({ result, busy, onSelect }: { result: Result; busy: boole
 
 export function ExistingSessionPicker({ busy, choices, state, routeLabel, feedback, onBack, onSelect }: ExistingSessionPickerProps) {
   const id = useId();
-  const list = useRef<HTMLUListElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const [query, setQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
@@ -99,6 +103,13 @@ export function ExistingSessionPicker({ busy, choices, state, routeLabel, feedba
     .map(session => ({ session, lastUsed: parseTimestamp(session.lastUsedAt), detail: sessionDetail(session) }))
     .filter(({ session, detail }) => !term || [session.title, detail, session.id].some(value => value.toLowerCase().includes(term)))
     .sort((left, right) => compareSessions(left, right, sort));
+  const here = options.filter(({ session }) => !session.otherProject);
+  const elsewhere = options.filter(({ session }) => session.otherProject);
+  const list = (label: string, items: Result[]) => (
+    <ul aria-label={label} className="m-0 list-none divide-y divide-border p-0">
+      {items.map(result => <SessionResult key={result.session.id} result={result} busy={busy} onSelect={onSelect} />)}
+    </ul>
+  );
   const notice = state === "loading" ? "Loading sessions…"
     : state === "error" ? (!feedback ? "Sessions could not be loaded." : null)
     : choices.length === 0 ? "No sessions available."
@@ -127,7 +138,7 @@ export function ExistingSessionPicker({ busy, choices, state, routeLabel, feedba
             onKeyDown={event => {
               if (event.key === "ArrowDown") {
                 event.preventDefault();
-                list.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+                results.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
               }
             }} />
           <fieldset aria-label="Session filters" className="m-0 min-w-0 space-y-2 border-0 p-0">
@@ -156,19 +167,26 @@ export function ExistingSessionPicker({ busy, choices, state, routeLabel, feedba
         {feedback}
       </div>
       {notice && <p role="status" className="px-4 py-6 text-center text-muted-foreground">{notice}</p>}
-      {options.length > 0 && (
-        <ul ref={list} aria-label="Available sessions" className="m-0 list-none divide-y divide-border p-0" onKeyDown={event => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
-          const index = buttons.findIndex(button => button === event.target);
-          if (index === -1) return;
-          event.preventDefault();
-          if (event.key === "ArrowUp" && index === 0) search.current?.focus();
-          else buttons[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
-        }}>
-          {options.map(result => <SessionResult key={result.session.id} result={result} busy={busy} onSelect={onSelect} />)}
-        </ul>
-      )}
+      <div ref={results} onKeyDown={event => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+        const index = buttons.findIndex(button => button === event.target);
+        if (index === -1) return;
+        event.preventDefault();
+        if (event.key === "ArrowUp" && index === 0) search.current?.focus();
+        else buttons[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+      }}>
+        {here.length > 0 && list("Available sessions", here)}
+        {elsewhere.length > 0 && (
+          <>
+            <div role="note" className="flex items-start gap-2 border-y border-border bg-amber-500/10 px-4 py-2.5">
+              <UiWarningTriangle className="mt-px size-4 shrink-0" aria-hidden />
+              <p className="min-w-0"><span className="font-semibold">Other projects.</span> These sessions work in another project's folder. Check that one can reach this project's files before you send it comments.</p>
+            </div>
+            {list("Sessions in other projects", elsewhere)}
+          </>
+        )}
+      </div>
     </section>
   );
 }

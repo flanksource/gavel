@@ -324,11 +324,17 @@ export class GavelClient {
     return updated.flatMap(comment => project(comment, { attachmentUrl: this.attachmentUrl }));
   }
 
-  /** The scope's live sessions plus the managed sessions that have ended and can be resumed. */
-  async agentSessions(options: ReadOptions = {}): Promise<GavelAgentSession[]> {
-    const sessions = await this.json<GavelAgentSession[]>(this.url("/agent-sessions", { scope: this.scope }), options);
-    if (!Array.isArray(sessions)) throw new Error("Gavel returned an invalid agent session list");
-    return sessions;
+  /** The scope's live sessions plus the managed sessions that have ended and can be resumed; `all` adds the live sessions of other projects, marked `otherProject`. */
+  async agentSessions({ all = false, ...options }: ReadOptions & { all?: boolean } = {}): Promise<GavelAgentSession[]> {
+    const list = async (extra: Record<string, string> = {}) => {
+      const sessions = await this.json<GavelAgentSession[]>(this.url("/agent-sessions", { scope: this.scope, ...extra }), options);
+      if (!Array.isArray(sessions)) throw new Error("Gavel returned an invalid agent session list");
+      return sessions;
+    };
+    if (!all) return list();
+    const [own, every] = await Promise.all([list(), list({ all: "1" })]);
+    const inProject = new Set(own.map(session => session.id));
+    return every.map(session => inProject.has(session.id) ? session : { ...session, otherProject: true });
   }
 
   /**

@@ -25,8 +25,13 @@ func (s StepSpec) ref() StepRef { return StepRef{ID: s.ID, Kind: s.Kind, Icon: s
 // for every frontend: render the step's config, Execute it (or Start it in the
 // background) under its retry policy, wait on its Observer, evaluate its
 // `cel:`, record its outputs under steps.<id>, apply its exports and register
-// its cleanup — all within the step's timeout.
+// its cleanup — all within the step's timeout. Its result is scrubbed of the
+// credentials the fixture was given; what later steps read of it is not.
 func runStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResult {
+	return opts.Scope.scrubResult(runScopedStep(ctx, test, opts))
+}
+
+func runScopedStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResult {
 	spec := test.StepSpec()
 	if spec.Kind == "" {
 		return nodeError(test, fmt.Sprintf("unable to determine fixture type for %q: it declares no command, query, runner fence, ai step or kind", test.Name))
@@ -58,6 +63,9 @@ func runStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResu
 	// too: only a typed step marks the scope failed, and in a markdown file that
 	// is the `params:` form every row reads. A status-aware if: (always(),
 	// failure(), cancelled()) runs anyway: teardown and failure reports.
+	if runsAfterFailure(spec.If) {
+		step.handler()
+	}
 	if blocked := step.Scope.skipReason(statusAwareIf(spec.If)); blocked != "" {
 		result := normalizeResult(FixtureResult{Type: spec.Kind, Status: task.StatusSKIP, Error: "skipped: " + blocked}, step)
 		if test.Step != nil {
@@ -65,12 +73,9 @@ func runStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResu
 		}
 		return recordSkipped(result, step, blocked)
 	}
-	if test.Step == nil {
-		return runKind(ctx, kind, step)
-	}
 	result := runKind(ctx, kind, step)
-	if (result.Status == task.StatusFAIL || result.Status == task.StatusERR) && !spec.ContinueOnError {
-		step.Scope.MarkFailed(stepLabel(step))
+	if test.Step != nil && (result.Status == task.StatusFAIL || result.Status == task.StatusERR) && !spec.ContinueOnError {
+		step.Scope.MarkFailed(StepFailure{Step: stepLabel(step), Error: result.Error})
 	}
 	return result
 }
@@ -83,6 +88,9 @@ var errStepTimeout = errors.New("step timed out")
 // pass once that deadline fired is failed as timed out.
 func runKind(ctx context.Context, kind Kind, step *StepContext) FixtureResult {
 	timeout := step.Test.DeclaredTimeout()
+	if timeout == nil {
+		timeout = step.Opts.UndeclaredTimeout
+	}
 	if timeout == nil {
 		return runKindUntimed(ctx, kind, step)
 	}
@@ -328,7 +336,7 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 		if err := step.admit(ctx); err != nil {
 			return StepOutcome{}, err
 		}
-		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+		step.startEvidence(ctx)
 		if err := step.connect(ctx); err != nil {
 			return StepOutcome{}, err
 		}
@@ -562,7 +570,7 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 	if err != nil {
 		return stepError(step, err)
 	}
-	step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+	step.startEvidence(ctx)
 	if err := step.connect(ctx); err != nil {
 		return stepError(step, err)
 	}

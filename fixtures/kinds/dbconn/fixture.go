@@ -30,6 +30,7 @@ type Connections struct {
 	// stored is context answering every declaration with its own credential.
 	stored   dbcontext.Context
 	set      fixtures.ConnectionSet
+	redact   func(...string)
 	defaults []declaredDefault
 	temporary
 }
@@ -58,7 +59,7 @@ func StepConnections(ctx context.Context, step *fixtures.StepContext, opts Optio
 	if err != nil {
 		return nil, err
 	}
-	return OpenConnections(ctx, OpenOptions{WorkDir: request.WorkDir, Host: recordsLayer(step, request.Host), Set: request.Set, Lease: request.Lease, Options: opts})
+	return OpenConnections(ctx, OpenOptions{WorkDir: request.WorkDir, Host: recordsLayer(step, request.Host), Set: request.Set, Lease: request.Lease, Redact: step.Scope.AddSecrets, Options: opts})
 }
 
 // recordsLayer answers `records` and connection://records with the step's
@@ -87,6 +88,8 @@ type OpenOptions struct {
 	Host    dbcontext.ConnectionResolver
 	Set     *fixtures.ConnectionSet
 	Lease   fixtures.ConnectionLease
+	// Redact is told the credentials of every connection that is resolved.
+	Redact func(...string)
 	Options
 }
 
@@ -98,7 +101,7 @@ func OpenConnections(ctx context.Context, open OpenOptions) (*Connections, error
 	if err != nil {
 		return nil, err
 	}
-	c := &Connections{context: dbctx, stored: dbctx, temporary: temporary{base: dbctx, lease: open.Lease}}
+	c := &Connections{context: dbctx, stored: dbctx, redact: open.Redact, temporary: temporary{base: dbctx, lease: open.Lease}}
 	if open.Set == nil {
 		return c, nil
 	}
@@ -227,6 +230,9 @@ func (c *Connections) Resolve(ref any) (*Resolved, error) {
 	hydrated, err := dbcontext.HydrateConnection(c.context, connection)
 	if err != nil {
 		return nil, fmt.Errorf("hydrate connection %q: %w", connection.Name, err)
+	}
+	if c.redact != nil {
+		c.redact(Credentials(hydrated)...)
 	}
 	return answering(c.context, hydrated), nil
 }

@@ -120,6 +120,10 @@ func (c jobClient) SetDraft(context.Context, int, bool) error {
 	return errInJob("changing a PR's draft state")
 }
 
+func (c jobClient) DisableAutoMerge(context.Context, int) error {
+	return errInJob("disabling a PR's auto-merge")
+}
+
 func (c jobClient) UpdateBranch(context.Context, int, string) error {
 	return errInJob("updating a PR's branch")
 }

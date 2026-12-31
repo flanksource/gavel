@@ -17,6 +17,8 @@ import (
 	_ "github.com/flanksource/gavel/fixtures/kinds/gobuild"
 	// form (and the fixture-level params: form)
 	_ "github.com/flanksource/gavel/fixtures/kinds/form"
+	_ "github.com/flanksource/gavel/fixtures/kinds/http"
+	_ "github.com/flanksource/gavel/fixtures/kinds/notification"
 	_ "github.com/flanksource/gavel/fixtures/kinds/pullrequest"
 	// query
 	_ "github.com/flanksource/gavel/fixtures/kinds/query"

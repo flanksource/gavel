@@ -27,6 +27,19 @@ func statusAwareIf(expression string) bool {
 		lang, err := DefaultExpressions.Wrapped(expression)
 		return err == nil && lang.StatusAware(inner)
 	}
+	return callsAny(expression, statusFunctions)
+}
+
+// runsAfterFailure reports whether an if: asks for more than success(): its
+// step reports on a failure or cleans up after one.
+func runsAfterFailure(expression string) bool {
+	if _, ok := wrappedExpression(expression); ok {
+		return statusAwareIf(expression)
+	}
+	return callsAny(expression, []string{"failure", "always", "cancelled"})
+}
+
+func callsAny(expression string, functions []string) bool {
 	env, err := cel.NewEnv()
 	if err != nil {
 		return false
@@ -41,7 +54,7 @@ func statusAwareIf(expression string) bool {
 			return
 		}
 		call := expr.AsCall()
-		aware = aware || (!call.IsMemberFunction() && slices.Contains(statusFunctions, call.FunctionName()))
+		aware = aware || (!call.IsMemberFunction() && slices.Contains(functions, call.FunctionName()))
 	}))
 	return aware
 }

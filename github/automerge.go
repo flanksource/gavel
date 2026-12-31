@@ -55,3 +55,29 @@ func EnableAutoMerge(opts Options, input MergeOptions) error {
 	}
 	return nil
 }
+
+const disableAutoMergeMutation = `mutation($prId: ID!) {
+  disablePullRequestAutoMerge(input: {pullRequestId: $prId}) {
+    pullRequest { number }
+  }
+}`
+
+// DisableAutoMerge turns off GitHub auto-merge for the pull request identified by its GraphQL node
+// ID — the equivalent of gh pr merge --disable-auto.
+func DisableAutoMerge(opts Options, prNodeID string) error {
+	if strings.TrimSpace(prNodeID) == "" {
+		return fmt.Errorf("DisableAutoMerge: PR node ID is required")
+	}
+	token, err := opts.token()
+	if err != nil {
+		return err
+	}
+
+	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, disableAutoMergeMutation, map[string]any{
+		"prId": prNodeID,
+	})
+	if err != nil {
+		return fmt.Errorf("disable auto-merge: %w", err)
+	}
+	return nil
+}

@@ -11721,6 +11721,1873 @@
             },
             {
               "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "url"
+                  ]
+                },
+                {
+                  "required": [
+                    "connection"
+                  ]
+                }
+              ],
+              "description": "Send an HTTP request with curl. A response outside expectStatus fails the step, which keeps its outputs for retry.when.",
+              "properties": {
+                "background": {
+                  "description": "Run for the rest of the fixture; the verdict is collected at teardown.",
+                  "type": "boolean"
+                },
+                "body": {
+                  "description": "Request body: text as it is, anything else as JSON with a JSON Content-Type."
+                },
+                "cel": {
+                  "description": "CEL verdict over the step's outputs, env and steps.",
+                  "format": "cel",
+                  "type": "string"
+                },
+                "concurrency": {
+                  "description": "How many foreach items run at once (default 1).",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "connection": {
+                  "description": "An HTTP, Prometheus, OpenSearch, Loki or Jaeger connection: its URL, login, bearer token, OAuth client, headers and certificates. They are sent to its own address only.",
+                  "oneOf": [
+                    {
+                      "format": "connection",
+                      "minLength": 1,
+                      "title": "Connection",
+                      "type": "string"
+                    },
+                    {
+                      "title": "Inline spec",
+                      "type": "object"
+                    }
+                  ]
+                },
+                "connections": {
+                  "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A name may be one the fixture declares, params.\u003cname\u003e, a template or {$cel: \u003cexpr\u003e}.",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "$cel": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "$cel"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "access": {
+                            "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                            "enum": [
+                              "stored",
+                              "temporary"
+                            ]
+                          },
+                          "connection": {
+                            "oneOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "$cel": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "$cel"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "env": {
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                            "type": "object"
+                          },
+                          "mode": {
+                            "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                            "enum": [
+                              "direct",
+                              "proxied"
+                            ]
+                          },
+                          "scope": {
+                            "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                            "type": "object"
+                          },
+                          "ttl": {
+                            "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "connection"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "continueOnError": {
+                  "description": "Report this step's failure without skipping the steps after it, which do not depend on it.",
+                  "type": "boolean"
+                },
+                "curl": {
+                  "additionalProperties": false,
+                  "description": "Further curl options by group, named as curl names them. A file is an absolute path, such as {{.fixture.dir}}/ca.pem.",
+                  "properties": {
+                    "auth": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "anyauth": {
+                          "description": "Pick any authentication method",
+                          "type": "boolean"
+                        },
+                        "awsSigv4": {
+                          "description": "AWS V4 signature auth",
+                          "type": "string"
+                        },
+                        "basic": {
+                          "description": "HTTP Basic Authentication",
+                          "type": "boolean"
+                        },
+                        "delegation": {
+                          "description": "GSS-API delegation permission",
+                          "enum": [
+                            "none",
+                            "policy",
+                            "always"
+                          ],
+                          "type": "string"
+                        },
+                        "digest": {
+                          "description": "HTTP Digest Authentication",
+                          "type": "boolean"
+                        },
+                        "httpsigAlgo": {
+                          "description": "Algorithm for HTTP Message Signatures",
+                          "enum": [
+                            "ed25519",
+                            "hmac-sha256"
+                          ],
+                          "type": "string"
+                        },
+                        "httpsigHeaders": {
+                          "description": "Components to sign for HTTP Message Signatures",
+                          "type": "string"
+                        },
+                        "httpsigKey": {
+                          "description": "Key for HTTP Message Signatures",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "httpsigKeyid": {
+                          "description": "Key identifier for HTTP Message Signatures",
+                          "type": "string"
+                        },
+                        "locationTrusted": {
+                          "description": "As --location, but send secrets to other hosts",
+                          "type": "boolean"
+                        },
+                        "negotiate": {
+                          "description": "Use HTTP Negotiate (SPNEGO) authentication",
+                          "type": "boolean"
+                        },
+                        "netrc": {
+                          "description": "Must read .netrc for username and password",
+                          "type": "boolean"
+                        },
+                        "netrcFile": {
+                          "description": "Specify FILE for netrc",
+                          "type": "string"
+                        },
+                        "netrcOptional": {
+                          "description": "Use either .netrc or URL",
+                          "type": "boolean"
+                        },
+                        "ntlm": {
+                          "description": "HTTP NTLM authentication",
+                          "type": "boolean"
+                        },
+                        "oauth2Bearer": {
+                          "description": "OAuth 2 Bearer Token",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "serviceName": {
+                          "description": "SPNEGO service name",
+                          "type": "string"
+                        }
+                      },
+                      "title": "Auth",
+                      "type": "object"
+                    },
+                    "connection": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "abstractUnixSocket": {
+                          "description": "Connect via abstract Unix domain socket",
+                          "type": "string"
+                        },
+                        "connectTimeout": {
+                          "description": "Maximum time allowed to connect",
+                          "format": "duration",
+                          "type": "string"
+                        },
+                        "continueAt": {
+                          "description": "Resumed transfer offset",
+                          "type": "string"
+                        },
+                        "happyEyeballsTimeoutMs": {
+                          "description": "Time for IPv6 before IPv4",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "interface": {
+                          "description": "Use network interface",
+                          "type": "string"
+                        },
+                        "ipTos": {
+                          "description": "Set IP Type of Service or Traffic Class",
+                          "type": "string"
+                        },
+                        "keepaliveCnt": {
+                          "description": "Maximum number of keepalive probes",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "keepaliveTime": {
+                          "description": "Interval time for keepalive probes",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "limitRate": {
+                          "description": "Limit transfer speed to RATE",
+                          "type": "string"
+                        },
+                        "localPort": {
+                          "description": "Use a local port number within RANGE",
+                          "type": "string"
+                        },
+                        "maxFilesize": {
+                          "description": "Maximum file size to download",
+                          "type": "string"
+                        },
+                        "mptcp": {
+                          "description": "Enable Multipath TCP",
+                          "type": "boolean"
+                        },
+                        "noKeepalive": {
+                          "description": "Disable TCP keepalive on the connection",
+                          "type": "boolean"
+                        },
+                        "speedLimit": {
+                          "description": "Stop transfers slower than this",
+                          "type": "string"
+                        },
+                        "speedTime": {
+                          "description": "Trigger 'speed-limit' abort after this time",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "tcpFastopen": {
+                          "description": "Use TCP Fast Open",
+                          "type": "boolean"
+                        },
+                        "tcpNodelay": {
+                          "description": "Set TCP_NODELAY",
+                          "type": "boolean"
+                        },
+                        "unixSocket": {
+                          "description": "Connect through this Unix domain socket",
+                          "type": "string"
+                        },
+                        "vlanPriority": {
+                          "description": "Set VLAN priority",
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "title": "Connection",
+                      "type": "object"
+                    },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "connectTo": {
+                          "description": "Connect to host2 instead of host1",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "dnsInterface": {
+                          "description": "Interface to use for DNS requests",
+                          "type": "string"
+                        },
+                        "dnsIpv4Addr": {
+                          "description": "IPv4 address to use for DNS requests",
+                          "type": "string"
+                        },
+                        "dnsIpv6Addr": {
+                          "description": "IPv6 address to use for DNS requests",
+                          "type": "string"
+                        },
+                        "dnsServers": {
+                          "description": "DNS server addrs to use",
+                          "type": "string"
+                        },
+                        "dohURL": {
+                          "description": "Resolve hostnames over DoH",
+                          "type": "string"
+                        },
+                        "ipv4": {
+                          "description": "Resolve names to IPv4 addresses",
+                          "type": "boolean"
+                        },
+                        "ipv6": {
+                          "description": "Resolve names to IPv6 addresses",
+                          "type": "boolean"
+                        },
+                        "resolve": {
+                          "description": "Resolve host+port to address",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "title": "Dns",
+                      "type": "object"
+                    },
+                    "http": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "altSvc": {
+                          "description": "Enable alt-svc with this cache file",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "compressed": {
+                          "description": "Request compressed response",
+                          "type": "boolean"
+                        },
+                        "cookie": {
+                          "description": "Send cookies from string/load from file",
+                          "items": {
+                            "format": "password",
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "writeOnly": true
+                        },
+                        "cookieJar": {
+                          "description": "Save cookies to \u003cfilename\u003e after operation",
+                          "type": "string"
+                        },
+                        "dataAscii": {
+                          "description": "HTTP POST ASCII data",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "dataBinary": {
+                          "description": "HTTP POST binary data",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "dataRaw": {
+                          "description": "HTTP POST data, '@' allowed",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "dataUrlencode": {
+                          "description": "HTTP POST data URL encoded",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "etagCompare": {
+                          "description": "Load ETag from file",
+                          "type": "string"
+                        },
+                        "etagSave": {
+                          "description": "Parse incoming ETag and save to a file",
+                          "type": "string"
+                        },
+                        "expect100Timeout": {
+                          "description": "How long to wait for 100-continue",
+                          "format": "duration",
+                          "type": "string"
+                        },
+                        "fail": {
+                          "description": "Fail fast with no output on HTTP errors",
+                          "type": "boolean"
+                        },
+                        "failWithBody": {
+                          "description": "Fail on HTTP errors but save the body",
+                          "type": "boolean"
+                        },
+                        "follow": {
+                          "description": "Follow redirects per spec",
+                          "type": "boolean"
+                        },
+                        "get": {
+                          "description": "Put the post data in the URL and use GET",
+                          "type": "boolean"
+                        },
+                        "hsts": {
+                          "description": "Enable HSTS with this cache file",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "http09": {
+                          "description": "Allow HTTP/0.9 responses",
+                          "type": "boolean"
+                        },
+                        "http10": {
+                          "description": "Use HTTP/1.0",
+                          "type": "boolean"
+                        },
+                        "http11": {
+                          "description": "Use HTTP/1.1",
+                          "type": "boolean"
+                        },
+                        "http2": {
+                          "description": "Use HTTP/2",
+                          "type": "boolean"
+                        },
+                        "http2PriorKnowledge": {
+                          "description": "Use HTTP/2 without HTTP/1.1 Upgrade",
+                          "type": "boolean"
+                        },
+                        "http3": {
+                          "description": "Use HTTP/3",
+                          "type": "boolean"
+                        },
+                        "http3Only": {
+                          "description": "Use HTTP/3 only",
+                          "type": "boolean"
+                        },
+                        "json": {
+                          "description": "HTTP POST JSON",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "junkSessionCookies": {
+                          "description": "Ignore session cookies read from file",
+                          "type": "boolean"
+                        },
+                        "location": {
+                          "description": "Follow redirects",
+                          "type": "boolean"
+                        },
+                        "maxRedirs": {
+                          "description": "Maximum number of redirects allowed",
+                          "minimum": -1,
+                          "type": "integer"
+                        },
+                        "noNpn": {
+                          "description": "Disable the NPN TLS extension",
+                          "type": "boolean"
+                        },
+                        "ntlmWb": {
+                          "description": "HTTP NTLM authentication with winbind",
+                          "type": "boolean"
+                        },
+                        "post301": {
+                          "description": "Do not switch to GET after a 301 redirect",
+                          "type": "boolean"
+                        },
+                        "post302": {
+                          "description": "Do not switch to GET after a 302 redirect",
+                          "type": "boolean"
+                        },
+                        "post303": {
+                          "description": "Do not switch to GET after a 303 redirect",
+                          "type": "boolean"
+                        },
+                        "raw": {
+                          "description": "Do HTTP raw; no transfer decoding",
+                          "type": "boolean"
+                        },
+                        "referer": {
+                          "description": "Referrer URL",
+                          "type": "string"
+                        },
+                        "requestTarget": {
+                          "description": "Specify the target for this request",
+                          "type": "string"
+                        },
+                        "trEncoding": {
+                          "description": "Request compressed transfer encoding",
+                          "type": "boolean"
+                        },
+                        "userAgent": {
+                          "description": "Send User-Agent \u003cname\u003e to server",
+                          "type": "string"
+                        }
+                      },
+                      "title": "Http",
+                      "type": "object"
+                    },
+                    "proxy": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "haproxyClientip": {
+                          "description": "Set address in HAProxy PROXY",
+                          "type": "string"
+                        },
+                        "haproxyProtocol": {
+                          "description": "Send HAProxy PROXY protocol v1 header",
+                          "type": "boolean"
+                        },
+                        "noproxy": {
+                          "description": "List of hosts which do not use proxy",
+                          "type": "string"
+                        },
+                        "preproxy": {
+                          "description": "Use this proxy first",
+                          "type": "string"
+                        },
+                        "proxy": {
+                          "description": "Use this proxy",
+                          "type": "string"
+                        },
+                        "proxy10": {
+                          "description": "Use HTTP/1.0 proxy on given port",
+                          "type": "string"
+                        },
+                        "proxyAnyauth": {
+                          "description": "Pick any proxy authentication method",
+                          "type": "boolean"
+                        },
+                        "proxyBasic": {
+                          "description": "Use Basic authentication on the proxy",
+                          "type": "boolean"
+                        },
+                        "proxyCANative": {
+                          "description": "Load CA certs from the OS to verify proxy",
+                          "type": "boolean"
+                        },
+                        "proxyCacert": {
+                          "description": "CA certificates to verify proxy against",
+                          "type": "string"
+                        },
+                        "proxyCapath": {
+                          "description": "CA directory to verify proxy against",
+                          "type": "string"
+                        },
+                        "proxyCert": {
+                          "description": "Set client certificate for proxy",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "proxyCertType": {
+                          "description": "Client certificate type for HTTPS proxy",
+                          "enum": [
+                            "PEM",
+                            "DER",
+                            "P12",
+                            "ENG",
+                            "PROV"
+                          ],
+                          "type": "string"
+                        },
+                        "proxyCiphers": {
+                          "description": "TLS 1.2 (1.1, 1.0) ciphers to use for proxy",
+                          "type": "string"
+                        },
+                        "proxyCrlfile": {
+                          "description": "Set a CRL list for proxy",
+                          "type": "string"
+                        },
+                        "proxyDigest": {
+                          "description": "Digest auth with the proxy",
+                          "type": "boolean"
+                        },
+                        "proxyHTTP2": {
+                          "description": "Use HTTP/2 with HTTPS proxy",
+                          "type": "boolean"
+                        },
+                        "proxyHTTP3": {
+                          "description": "Use HTTP/3 with HTTPS proxy",
+                          "type": "boolean"
+                        },
+                        "proxyHeader": {
+                          "description": "Pass custom header(s) to proxy",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "proxyInsecure": {
+                          "description": "Skip HTTPS proxy cert verification",
+                          "type": "boolean"
+                        },
+                        "proxyKey": {
+                          "description": "Private key for HTTPS proxy",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "proxyKeyType": {
+                          "description": "Private key file type for proxy",
+                          "enum": [
+                            "PEM",
+                            "DER",
+                            "ENG",
+                            "PROV"
+                          ],
+                          "type": "string"
+                        },
+                        "proxyNTLM": {
+                          "description": "NTLM authentication with the proxy",
+                          "type": "boolean"
+                        },
+                        "proxyNegotiate": {
+                          "description": "HTTP Negotiate (SPNEGO) auth with the proxy",
+                          "type": "boolean"
+                        },
+                        "proxyPass": {
+                          "description": "Passphrase for private key for HTTPS proxy",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "proxyPinnedpubkey": {
+                          "description": "FILE/HASHES public key to verify proxy with",
+                          "type": "string"
+                        },
+                        "proxySSLAllowBeast": {
+                          "description": "Allow this security flaw for HTTPS proxy",
+                          "type": "boolean"
+                        },
+                        "proxySSLAutoClientCert": {
+                          "description": "Auto client certificate for proxy",
+                          "type": "boolean"
+                        },
+                        "proxyServiceName": {
+                          "description": "SPNEGO proxy service name",
+                          "type": "string"
+                        },
+                        "proxyTLSV1": {
+                          "description": "TLSv1 for HTTPS proxy",
+                          "type": "boolean"
+                        },
+                        "proxyTls13Ciphers": {
+                          "description": "TLS 1.3 proxy cipher suites",
+                          "type": "string"
+                        },
+                        "proxyTlsauthtype": {
+                          "description": "TLS authentication type for HTTPS proxy",
+                          "enum": [
+                            "SRP"
+                          ],
+                          "type": "string"
+                        },
+                        "proxyTlspassword": {
+                          "description": "TLS password for HTTPS proxy",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "proxyTlsuser": {
+                          "description": "TLS username for HTTPS proxy",
+                          "type": "string"
+                        },
+                        "proxyUser": {
+                          "description": "Proxy user and password",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "proxytunnel": {
+                          "description": "HTTP proxy tunnel (using CONNECT)",
+                          "type": "boolean"
+                        },
+                        "socks4": {
+                          "description": "SOCKS4 proxy on given host + port",
+                          "type": "string"
+                        },
+                        "socks4a": {
+                          "description": "SOCKS4a proxy on given host + port",
+                          "type": "string"
+                        },
+                        "socks5": {
+                          "description": "SOCKS5 proxy on given host + port",
+                          "type": "string"
+                        },
+                        "socks5Basic": {
+                          "description": "Username/password auth for SOCKS5 proxies",
+                          "type": "boolean"
+                        },
+                        "socks5Gssapi": {
+                          "description": "Enable GSS-API auth for SOCKS5 proxies",
+                          "type": "boolean"
+                        },
+                        "socks5GssapiNec": {
+                          "description": "Compatibility with NEC SOCKS5 server",
+                          "type": "boolean"
+                        },
+                        "socks5GssapiService": {
+                          "description": "SOCKS5 proxy service name for GSS-API",
+                          "type": "string"
+                        },
+                        "socks5Hostname": {
+                          "description": "SOCKS5 proxy, pass hostname to proxy",
+                          "type": "string"
+                        },
+                        "suppressConnectHeaders": {
+                          "description": "Suppress proxy CONNECT response headers",
+                          "type": "boolean"
+                        }
+                      },
+                      "title": "Proxy",
+                      "type": "object"
+                    },
+                    "tls": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "caNative": {
+                          "description": "Load CA certs from the OS",
+                          "type": "boolean"
+                        },
+                        "cacert": {
+                          "description": "CA certificate to verify peer against",
+                          "type": "string"
+                        },
+                        "capath": {
+                          "description": "CA directory to verify peer against",
+                          "type": "string"
+                        },
+                        "cert": {
+                          "description": "Client certificate file and password",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "certStatus": {
+                          "description": "Verify server cert status OCSP-staple",
+                          "type": "boolean"
+                        },
+                        "certType": {
+                          "description": "Certificate type (DER/PEM/ENG/PROV/P12)",
+                          "enum": [
+                            "PEM",
+                            "DER",
+                            "P12",
+                            "ENG",
+                            "PROV"
+                          ],
+                          "type": "string"
+                        },
+                        "ciphers": {
+                          "description": "TLS 1.2 (1.1, 1.0) ciphers to use",
+                          "type": "string"
+                        },
+                        "crlfile": {
+                          "description": "Certificate Revocation list",
+                          "type": "string"
+                        },
+                        "curves": {
+                          "description": "(EC) TLS key exchange algorithms to request",
+                          "type": "string"
+                        },
+                        "dohCertStatus": {
+                          "description": "Verify DoH server cert status OCSP-staple",
+                          "type": "boolean"
+                        },
+                        "dohInsecure": {
+                          "description": "Allow insecure DoH server connections",
+                          "type": "boolean"
+                        },
+                        "ech": {
+                          "description": "Configure ECH",
+                          "type": "string"
+                        },
+                        "engine": {
+                          "description": "Crypto engine to use",
+                          "type": "string"
+                        },
+                        "insecureSkipVerify": {
+                          "description": "Allow insecure server connections",
+                          "type": "boolean"
+                        },
+                        "keyType": {
+                          "description": "Private key file type (DER/PEM/ENG)",
+                          "enum": [
+                            "PEM",
+                            "DER",
+                            "ENG",
+                            "PROV"
+                          ],
+                          "type": "string"
+                        },
+                        "noAlpn": {
+                          "description": "Disable the ALPN TLS extension",
+                          "type": "boolean"
+                        },
+                        "noSessionid": {
+                          "description": "Disable SSL session-ID reusing",
+                          "type": "boolean"
+                        },
+                        "pass": {
+                          "description": "Passphrase for the private key",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "pinnedpubkey": {
+                          "description": "Public key to verify peer against",
+                          "type": "string"
+                        },
+                        "sigalgs": {
+                          "description": "TLS signature algorithms to use",
+                          "type": "string"
+                        },
+                        "sslAllowBeast": {
+                          "description": "Allow security flaw to improve interop",
+                          "type": "boolean"
+                        },
+                        "sslAutoClientCert": {
+                          "description": "Use auto client certificate (Schannel)",
+                          "type": "boolean"
+                        },
+                        "sslNoRevoke": {
+                          "description": "Disable cert revocation checks (Schannel)",
+                          "type": "boolean"
+                        },
+                        "sslRevokeBestEffort": {
+                          "description": "Ignore missing cert CRL dist points",
+                          "type": "boolean"
+                        },
+                        "sslSessions": {
+                          "description": "Load/save SSL session tickets from/to this file",
+                          "type": "string"
+                        },
+                        "tls13Ciphers": {
+                          "description": "TLS 1.3 cipher suites to use",
+                          "type": "string"
+                        },
+                        "tlsEarlydata": {
+                          "description": "Allow use of TLSv1.3 early data (0RTT)",
+                          "type": "boolean"
+                        },
+                        "tlsMax": {
+                          "description": "Maximum allowed TLS version",
+                          "enum": [
+                            "default",
+                            "1.0",
+                            "1.1",
+                            "1.2",
+                            "1.3"
+                          ],
+                          "type": "string"
+                        },
+                        "tlsauthtype": {
+                          "description": "TLS authentication type",
+                          "enum": [
+                            "SRP"
+                          ],
+                          "type": "string"
+                        },
+                        "tlspassword": {
+                          "description": "TLS password",
+                          "format": "password",
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "tlsuser": {
+                          "description": "TLS username",
+                          "type": "string"
+                        },
+                        "tlsv1": {
+                          "description": "TLSv1.0 or greater",
+                          "type": "boolean"
+                        },
+                        "tlsv10": {
+                          "description": "TLSv1.0 or greater",
+                          "type": "boolean"
+                        },
+                        "tlsv11": {
+                          "description": "TLSv1.1 or greater",
+                          "type": "boolean"
+                        },
+                        "tlsv12": {
+                          "description": "TLSv1.2 or greater",
+                          "type": "boolean"
+                        },
+                        "tlsv13": {
+                          "description": "TLSv1.3 or greater",
+                          "type": "boolean"
+                        }
+                      },
+                      "title": "Tls",
+                      "type": "object"
+                    },
+                    "transfer": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "data": {
+                          "description": "Post data",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "disallowUsernameInURL": {
+                          "description": "Disallow username in URL",
+                          "type": "boolean"
+                        },
+                        "egdFile": {
+                          "description": "EGD socket path for random data",
+                          "type": "string"
+                        },
+                        "falseStart": {
+                          "description": "Enable TLS False Start",
+                          "type": "boolean"
+                        },
+                        "form": {
+                          "description": "Specify multipart MIME data",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "formEscape": {
+                          "description": "Escape form fields using backslash",
+                          "type": "boolean"
+                        },
+                        "formString": {
+                          "description": "Specify multipart MIME data",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "head": {
+                          "description": "Show document info only",
+                          "type": "boolean"
+                        },
+                        "header": {
+                          "description": "Pass custom header(s) to server",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "ignoreContentLength": {
+                          "description": "Ignore the size of the remote resource",
+                          "type": "boolean"
+                        },
+                        "metalink": {
+                          "description": "Process given URLs as metalink XML file",
+                          "type": "boolean"
+                        },
+                        "noBuffer": {
+                          "description": "Disable buffering of the output stream",
+                          "type": "boolean"
+                        },
+                        "pathAsIs": {
+                          "description": "Do not squash .. sequences in URL path",
+                          "type": "boolean"
+                        },
+                        "randomFile": {
+                          "description": "File for reading random data from",
+                          "type": "string"
+                        },
+                        "range": {
+                          "description": "Retrieve only the bytes within RANGE",
+                          "type": "string"
+                        },
+                        "sslv2": {
+                          "description": "SSLv2",
+                          "type": "boolean"
+                        },
+                        "sslv3": {
+                          "description": "SSLv3",
+                          "type": "boolean"
+                        },
+                        "timeCond": {
+                          "description": "Transfer based on a time condition",
+                          "type": "string"
+                        },
+                        "uploadFile": {
+                          "description": "Transfer local FILE to destination",
+                          "type": "string"
+                        },
+                        "urlQuery": {
+                          "description": "Add a URL query part",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "title": "Transfer",
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "expectStatus": {
+                  "description": "The status codes that pass; default any 2xx. A step with a wait is judged by wait.until instead.",
+                  "oneOf": [
+                    {
+                      "maximum": 599,
+                      "minimum": 100,
+                      "type": "integer"
+                    },
+                    {
+                      "items": {
+                        "maximum": 599,
+                        "minimum": 100,
+                        "type": "integer"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "export": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Env vars for later steps: NAME: \"{{.outputs.x}}\"; \"*\" exports a map; \"\" suppresses a kind default.",
+                  "type": "object"
+                },
+                "followRedirects": {
+                  "description": "Follow redirects. Default true, and false with a connection that sends headers of its own, which curl would send on to another host.",
+                  "type": "boolean"
+                },
+                "foreach": {
+                  "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}.",
+                  "format": "cel",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "headers": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Request headers. Read a token from the environment ({{.env.TOKEN}}) rather than writing it here.",
+                  "type": "object"
+                },
+                "hooks": {
+                  "description": "Step hooks: code that runs around every attempt of the steps it selects. A step's hooks: merge by name over the document's for that step only.",
+                  "items": {
+                    "additionalProperties": true,
+                    "anyOf": [
+                      {
+                        "required": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "kind"
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "enabled": {
+                        "description": "false turns an inherited hook off.",
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "description": "Registered hook kind; may be omitted when name matches a hook the document already declares.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "Merge key; defaults to kind.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "on": {
+                        "additionalProperties": false,
+                        "description": "Selects the steps the hook wraps; omitted wraps every step, both set wraps steps matching both.",
+                        "properties": {
+                          "kinds": {
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "steps": {
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "icon": {
+                  "description": "Runtime icon name for the step in the execution tree and detail badge.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "id": {
+                  "description": "Step id; later steps read its outputs as steps.\u003cid\u003e.",
+                  "type": "string"
+                },
+                "if": {
+                  "description": "CEL gate over env, steps, needs and earlier steps' outputs by id, or a ${{ }} expression of the registered expression language; false skips the step. After an earlier failure only a status-aware gate runs: one calling always(), failure() or cancelled() (success() is the implicit default).",
+                  "format": "cel",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "http"
+                },
+                "method": {
+                  "description": "Default GET, or POST with a body.",
+                  "examples": [
+                    "GET",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE",
+                    "HEAD",
+                    "OPTIONS"
+                  ],
+                  "pattern": "^[A-Za-z]+$",
+                  "type": "string"
+                },
+                "monitors": {
+                  "$ref": "gavel://fixture-document#/$defs/monitors"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "override": {
+                  "description": "Allow re-exporting a name an earlier step exported.",
+                  "type": "boolean"
+                },
+                "password": {
+                  "description": "Password for username.",
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                },
+                "retry": {
+                  "additionalProperties": false,
+                  "description": "Re-run Execute while `when` holds over the failed result.",
+                  "properties": {
+                    "attempts": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "backoff": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "factor": {
+                          "minimum": 1,
+                          "type": "number"
+                        },
+                        "max": {
+                          "examples": [
+                            "500ms",
+                            "2s",
+                            "3m"
+                          ],
+                          "format": "duration",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "delay": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "jitter": {
+                      "description": "A percentage (\"20%\") or an absolute duration (\"500ms\").",
+                      "type": "string"
+                    },
+                    "when": {
+                      "description": "CEL over error, exitCode, outputs, status (and the outputs as roots).",
+                      "format": "cel",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sync": {
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "git",
+                        "folder"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "down": {
+                          "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                          "items": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "folder": {
+                          "description": "Directory for folder mode, relative to the fixture or absolute. Defaults to the fixture directory.",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "mode": {
+                          "default": "git",
+                          "enum": [
+                            "git",
+                            "folder"
+                          ],
+                          "type": "string"
+                        },
+                        "private": {
+                          "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "up": {
+                          "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                          "items": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "timeout": {
+                  "examples": [
+                    "500ms",
+                    "2s",
+                    "3m"
+                  ],
+                  "format": "duration",
+                  "type": "string"
+                },
+                "traces": {
+                  "anyOf": [
+                    {
+                      "examples": [
+                        "http_proxy",
+                        "http_proxy,terminal",
+                        "none"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "goprof",
+                              "http",
+                              "http_proxy",
+                              "pg_proxy",
+                              "process_samples",
+                              "process_tree",
+                              "sql_statements",
+                              "stacks",
+                              "terminal"
+                            ]
+                          },
+                          {
+                            "additionalProperties": false,
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "goprof"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "http"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "dedupWindow": {
+                                          "type": "string",
+                                          "title": "Dedup window"
+                                        },
+                                        "features": {
+                                          "type": "array",
+                                          "title": "Features",
+                                          "default": [
+                                            "gavel"
+                                          ],
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "features"
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "http_proxy"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "bodies": {
+                                          "type": "string",
+                                          "title": "Bodies",
+                                          "default": "256KiB"
+                                        },
+                                        "hosts": {
+                                          "type": "array",
+                                          "title": "Hosts",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "title": "Mode",
+                                          "default": "connect"
+                                        },
+                                        "noProxy": {
+                                          "type": "array",
+                                          "title": "No proxy",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "paths": {
+                                          "type": "array",
+                                          "title": "Paths",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "redact": {
+                                          "type": "array",
+                                          "title": "Redact headers",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "upstreamCA": {
+                                          "type": "string",
+                                          "title": "Upstream CA file"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "pg_proxy"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "connection": {
+                                          "type": "string",
+                                          "title": "Connection label",
+                                          "default": "pg_proxy"
+                                        },
+                                        "dsn": {
+                                          "type": "string",
+                                          "title": "Upstream DSN"
+                                        },
+                                        "env": {
+                                          "type": "string",
+                                          "title": "DSN variable"
+                                        },
+                                        "maxStatements": {
+                                          "type": "integer",
+                                          "title": "Maximum statements",
+                                          "format": "int32",
+                                          "default": 20000
+                                        },
+                                        "params": {
+                                          "type": "boolean",
+                                          "title": "Capture bind values"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "process_samples"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "facets": {
+                                          "type": "array",
+                                          "title": "Facets",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "interval": {
+                                          "type": "string",
+                                          "title": "Interval"
+                                        },
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "process_tree"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "environment": {
+                                          "type": "object",
+                                          "title": "Environment",
+                                          "properties": {
+                                            "keys": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "prefixes": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            }
+                                          },
+                                          "nullable": true
+                                        },
+                                        "interval": {
+                                          "type": "string",
+                                          "title": "Interval"
+                                        },
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "sql_statements"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "connections": {
+                                          "type": "array",
+                                          "title": "Connections",
+                                          "default": [
+                                            "self"
+                                          ],
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "minDuration": {
+                                          "type": "string",
+                                          "title": "Minimum duration"
+                                        }
+                                      },
+                                      "required": [
+                                        "connections"
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "stacks"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "terminal"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "command": {
+                                          "type": "array",
+                                          "title": "Command",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "height": {
+                                          "type": "integer",
+                                          "title": "Height",
+                                          "format": "int32",
+                                          "default": 40
+                                        },
+                                        "maxBytes": {
+                                          "type": "string",
+                                          "title": "Max bytes",
+                                          "default": "4MiB"
+                                        },
+                                        "snapshotInterval": {
+                                          "type": "string",
+                                          "title": "Snapshot interval",
+                                          "default": "100ms"
+                                        },
+                                        "width": {
+                                          "type": "integer",
+                                          "title": "Width",
+                                          "format": "int32",
+                                          "default": 120
+                                        }
+                                      }
+                                    },
+                                    "scope": {
+                                      "enum": [
+                                        "test"
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "kind": {
+                                "description": "A trace kind the run's trace host serves.",
+                                "enum": [
+                                  "goprof",
+                                  "http",
+                                  "http_proxy",
+                                  "pg_proxy",
+                                  "process_samples",
+                                  "process_tree",
+                                  "sql_statements",
+                                  "stacks",
+                                  "terminal"
+                                ],
+                                "x-enum-descriptions": {
+                                  "http": "Requests gavel itself sends, not the step's commands.",
+                                  "http_proxy": "Requests the step's commands send, through a recording proxy.",
+                                  "pg_proxy": "Statements the step's commands run, through a proxy in front of the database.",
+                                  "process_samples": "CPU and memory samples of the processes the step starts.",
+                                  "process_tree": "Every process the step starts.",
+                                  "sql_statements": "Statements gavel itself runs, not the step's commands.",
+                                  "terminal": "The command's terminal session. For command steps."
+                                },
+                                "x-enum-labels": {
+                                  "goprof": "Go profiles",
+                                  "http": "HTTP traffic",
+                                  "http_proxy": "HTTP proxy traffic",
+                                  "pg_proxy": "SQL statements",
+                                  "process_samples": "Process samples",
+                                  "process_tree": "Process tree",
+                                  "sql_statements": "SQL statements",
+                                  "stacks": "Stack dumps",
+                                  "terminal": "Terminal"
+                                },
+                                "x-run-kinds": [
+                                  "goprof",
+                                  "stacks"
+                                ]
+                              },
+                              "params": {
+                                "description": "The kind's params; omitted keys take the kind's defaults.",
+                                "type": "object"
+                              },
+                              "require": {
+                                "description": "CEL over the kind's summary of the fixture's window (its keys, and the root `trace`); false fails a fixture that otherwise passed.",
+                                "examples": [
+                                  "count \u003e 0"
+                                ],
+                                "type": "string"
+                              },
+                              "scope": {
+                                "default": "test",
+                                "description": "test: around this fixture; file: the file's steps share one capture, windowed per fixture; run: the whole run shares one.",
+                                "enum": [
+                                  "test",
+                                  "file",
+                                  "run"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "description": "Traces armed around the fixture; each kind's summary of the fixture's window is the CEL root named by the kind. A comma-separated list of kinds is the compact form, and [] (or none) opts out of a --traces default."
+                },
+                "url": {
+                  "description": "Absolute URL, or with a connection a path beneath the connection's URL (default that URL itself).",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "username": {
+                  "description": "Login for HTTP authentication.",
+                  "type": "string"
+                },
+                "wait": {
+                  "additionalProperties": false,
+                  "description": "Poll the step's observable state until a CEL verdict.",
+                  "properties": {
+                    "attempts": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "backoff": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "factor": {
+                          "minimum": 1,
+                          "type": "number"
+                        },
+                        "max": {
+                          "examples": [
+                            "500ms",
+                            "2s",
+                            "3m"
+                          ],
+                          "format": "duration",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "failWhen": {
+                      "description": "CEL that ends the wait early, loudly.",
+                      "format": "cel",
+                      "type": "string"
+                    },
+                    "interval": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "jitter": {
+                      "description": "A percentage (\"20%\") or an absolute duration (\"500ms\").",
+                      "type": "string"
+                    },
+                    "timeout": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "until": {
+                      "description": "CEL over the step's outputs (+ env, steps); success when true.",
+                      "format": "cel",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "title": "http",
+              "type": "object",
+              "x-icon": "globe"
+            },
+            {
+              "additionalProperties": false,
               "description": "Fixture lint step. YAML body maps to `gavel lint` options; each violation becomes a child node.",
               "properties": {
                 "access": {
@@ -13257,6 +15124,911 @@
               "title": "lint",
               "type": "object",
               "x-icon": "list-checks"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Send a message to the channel a connection names. Credentials the fixture was given are redacted from it.",
+              "properties": {
+                "attachments": {
+                  "description": "Files to attach, relative to the step's directory. Email only: any other channel refuses them.",
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "background": {
+                  "description": "Run for the rest of the fixture; the verdict is collected at teardown.",
+                  "type": "boolean"
+                },
+                "cel": {
+                  "description": "CEL verdict over the step's outputs, env and steps.",
+                  "format": "cel",
+                  "type": "string"
+                },
+                "concurrency": {
+                  "description": "How many foreach items run at once (default 1).",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "connection": {
+                  "description": "The channel: a Slack, Teams, Discord, Mattermost, Telegram, ntfy, Pushbullet, Pushover, email or webhook connection.",
+                  "oneOf": [
+                    {
+                      "format": "connection",
+                      "minLength": 1,
+                      "title": "Connection",
+                      "type": "string"
+                    },
+                    {
+                      "title": "Inline spec",
+                      "type": "object"
+                    }
+                  ]
+                },
+                "connections": {
+                  "description": "Connections the command is given, as the variables and private files its tools read: a connection's name, a connection:// reference, or an object naming one. A name may be one the fixture declares, params.\u003cname\u003e, a template or {$cel: \u003cexpr\u003e}.",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "$cel": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "$cel"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "access": {
+                            "description": "stored (default) uses the connection's own credential; temporary makes a new, short-lived one, and fails if its type cannot.",
+                            "enum": [
+                              "stored",
+                              "temporary"
+                            ]
+                          },
+                          "connection": {
+                            "oneOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "$cel": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "$cel"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "env": {
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "description": "Variables to set from the connection's fields (url, username, password, certificate, properties.\u003cname\u003e), in place of those its type sets by itself.",
+                            "type": "object"
+                          },
+                          "mode": {
+                            "description": "Who holds the credential: direct (default) gives it to the command; proxied gives the command a placeholder and a proxy that swaps it in, for https connections with a header credential and Kubernetes.",
+                            "enum": [
+                              "direct",
+                              "proxied"
+                            ]
+                          },
+                          "scope": {
+                            "description": "What a temporary credential may do, in its type's terms: {serviceAccount, namespace} for kubernetes, {role} for aws, {repositories, permissions} for github.",
+                            "type": "object"
+                          },
+                          "ttl": {
+                            "description": "How long a temporary credential lasts, such as 30m; by default the timeout of what uses it, and a margin.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "connection"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "continueOnError": {
+                  "description": "Report this step's failure without skipping the steps after it, which do not depend on it.",
+                  "type": "boolean"
+                },
+                "export": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Env vars for later steps: NAME: \"{{.outputs.x}}\"; \"*\" exports a map; \"\" suppresses a kind default.",
+                  "type": "object"
+                },
+                "foreach": {
+                  "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}.",
+                  "format": "cel",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "hooks": {
+                  "description": "Step hooks: code that runs around every attempt of the steps it selects. A step's hooks: merge by name over the document's for that step only.",
+                  "items": {
+                    "additionalProperties": true,
+                    "anyOf": [
+                      {
+                        "required": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "kind"
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "enabled": {
+                        "description": "false turns an inherited hook off.",
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "description": "Registered hook kind; may be omitted when name matches a hook the document already declares.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "Merge key; defaults to kind.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "on": {
+                        "additionalProperties": false,
+                        "description": "Selects the steps the hook wraps; omitted wraps every step, both set wraps steps matching both.",
+                        "properties": {
+                          "kinds": {
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "steps": {
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "icon": {
+                  "description": "Runtime icon name for the step in the execution tree and detail badge.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "id": {
+                  "description": "Step id; later steps read its outputs as steps.\u003cid\u003e.",
+                  "type": "string"
+                },
+                "if": {
+                  "description": "CEL gate over env, steps, needs and earlier steps' outputs by id, or a ${{ }} expression of the registered expression language; false skips the step. After an earlier failure only a status-aware gate runs: one calling always(), failure() or cancelled() (success() is the implicit default).",
+                  "format": "cel",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "notification"
+                },
+                "message": {
+                  "description": "The message, as the channel formats it: an email's is HTML.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "monitors": {
+                  "$ref": "gavel://fixture-document#/$defs/monitors"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "override": {
+                  "description": "Allow re-exporting a name an earlier step exported.",
+                  "type": "boolean"
+                },
+                "properties": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Options of the channel, such as channel for Slack or to for email. A key may name its channel (slack.channel), and is left out for the others.",
+                  "type": "object"
+                },
+                "retry": {
+                  "additionalProperties": false,
+                  "description": "Re-run Execute while `when` holds over the failed result.",
+                  "properties": {
+                    "attempts": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "backoff": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "factor": {
+                          "minimum": 1,
+                          "type": "number"
+                        },
+                        "max": {
+                          "examples": [
+                            "500ms",
+                            "2s",
+                            "3m"
+                          ],
+                          "format": "duration",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "delay": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "jitter": {
+                      "description": "A percentage (\"20%\") or an absolute duration (\"500ms\").",
+                      "type": "string"
+                    },
+                    "when": {
+                      "description": "CEL over error, exitCode, outputs, status (and the outputs as roots).",
+                      "format": "cel",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sync": {
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "git",
+                        "folder"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "down": {
+                          "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                          "items": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "folder": {
+                          "description": "Directory for folder mode, relative to the fixture or absolute. Defaults to the fixture directory.",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "mode": {
+                          "default": "git",
+                          "enum": [
+                            "git",
+                            "folder"
+                          ],
+                          "type": "string"
+                        },
+                        "private": {
+                          "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "up": {
+                          "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                          "items": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "timeout": {
+                  "examples": [
+                    "500ms",
+                    "2s",
+                    "3m"
+                  ],
+                  "format": "duration",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "Title, or an email's subject.",
+                  "type": "string"
+                },
+                "traces": {
+                  "anyOf": [
+                    {
+                      "examples": [
+                        "http_proxy",
+                        "http_proxy,terminal",
+                        "none"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "goprof",
+                              "http",
+                              "http_proxy",
+                              "pg_proxy",
+                              "process_samples",
+                              "process_tree",
+                              "sql_statements",
+                              "stacks",
+                              "terminal"
+                            ]
+                          },
+                          {
+                            "additionalProperties": false,
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "goprof"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "http"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "dedupWindow": {
+                                          "type": "string",
+                                          "title": "Dedup window"
+                                        },
+                                        "features": {
+                                          "type": "array",
+                                          "title": "Features",
+                                          "default": [
+                                            "gavel"
+                                          ],
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "features"
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "http_proxy"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "bodies": {
+                                          "type": "string",
+                                          "title": "Bodies",
+                                          "default": "256KiB"
+                                        },
+                                        "hosts": {
+                                          "type": "array",
+                                          "title": "Hosts",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "title": "Mode",
+                                          "default": "connect"
+                                        },
+                                        "noProxy": {
+                                          "type": "array",
+                                          "title": "No proxy",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "paths": {
+                                          "type": "array",
+                                          "title": "Paths",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "redact": {
+                                          "type": "array",
+                                          "title": "Redact headers",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "upstreamCA": {
+                                          "type": "string",
+                                          "title": "Upstream CA file"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "pg_proxy"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "connection": {
+                                          "type": "string",
+                                          "title": "Connection label",
+                                          "default": "pg_proxy"
+                                        },
+                                        "dsn": {
+                                          "type": "string",
+                                          "title": "Upstream DSN"
+                                        },
+                                        "env": {
+                                          "type": "string",
+                                          "title": "DSN variable"
+                                        },
+                                        "maxStatements": {
+                                          "type": "integer",
+                                          "title": "Maximum statements",
+                                          "format": "int32",
+                                          "default": 20000
+                                        },
+                                        "params": {
+                                          "type": "boolean",
+                                          "title": "Capture bind values"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "process_samples"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "facets": {
+                                          "type": "array",
+                                          "title": "Facets",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "interval": {
+                                          "type": "string",
+                                          "title": "Interval"
+                                        },
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "process_tree"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "environment": {
+                                          "type": "object",
+                                          "title": "Environment",
+                                          "properties": {
+                                            "keys": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "prefixes": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            }
+                                          },
+                                          "nullable": true
+                                        },
+                                        "interval": {
+                                          "type": "string",
+                                          "title": "Interval"
+                                        },
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "sql_statements"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "connections": {
+                                          "type": "array",
+                                          "title": "Connections",
+                                          "default": [
+                                            "self"
+                                          ],
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "minDuration": {
+                                          "type": "string",
+                                          "title": "Minimum duration"
+                                        }
+                                      },
+                                      "required": [
+                                        "connections"
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "stacks"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "terminal"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "command": {
+                                          "type": "array",
+                                          "title": "Command",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "height": {
+                                          "type": "integer",
+                                          "title": "Height",
+                                          "format": "int32",
+                                          "default": 40
+                                        },
+                                        "maxBytes": {
+                                          "type": "string",
+                                          "title": "Max bytes",
+                                          "default": "4MiB"
+                                        },
+                                        "snapshotInterval": {
+                                          "type": "string",
+                                          "title": "Snapshot interval",
+                                          "default": "100ms"
+                                        },
+                                        "width": {
+                                          "type": "integer",
+                                          "title": "Width",
+                                          "format": "int32",
+                                          "default": 120
+                                        }
+                                      }
+                                    },
+                                    "scope": {
+                                      "enum": [
+                                        "test"
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "kind": {
+                                "description": "A trace kind the run's trace host serves.",
+                                "enum": [
+                                  "goprof",
+                                  "http",
+                                  "http_proxy",
+                                  "pg_proxy",
+                                  "process_samples",
+                                  "process_tree",
+                                  "sql_statements",
+                                  "stacks",
+                                  "terminal"
+                                ],
+                                "x-enum-descriptions": {
+                                  "http": "Requests gavel itself sends, not the step's commands.",
+                                  "http_proxy": "Requests the step's commands send, through a recording proxy.",
+                                  "pg_proxy": "Statements the step's commands run, through a proxy in front of the database.",
+                                  "process_samples": "CPU and memory samples of the processes the step starts.",
+                                  "process_tree": "Every process the step starts.",
+                                  "sql_statements": "Statements gavel itself runs, not the step's commands.",
+                                  "terminal": "The command's terminal session. For command steps."
+                                },
+                                "x-enum-labels": {
+                                  "goprof": "Go profiles",
+                                  "http": "HTTP traffic",
+                                  "http_proxy": "HTTP proxy traffic",
+                                  "pg_proxy": "SQL statements",
+                                  "process_samples": "Process samples",
+                                  "process_tree": "Process tree",
+                                  "sql_statements": "SQL statements",
+                                  "stacks": "Stack dumps",
+                                  "terminal": "Terminal"
+                                },
+                                "x-run-kinds": [
+                                  "goprof",
+                                  "stacks"
+                                ]
+                              },
+                              "params": {
+                                "description": "The kind's params; omitted keys take the kind's defaults.",
+                                "type": "object"
+                              },
+                              "require": {
+                                "description": "CEL over the kind's summary of the fixture's window (its keys, and the root `trace`); false fails a fixture that otherwise passed.",
+                                "examples": [
+                                  "count \u003e 0"
+                                ],
+                                "type": "string"
+                              },
+                              "scope": {
+                                "default": "test",
+                                "description": "test: around this fixture; file: the file's steps share one capture, windowed per fixture; run: the whole run shares one.",
+                                "enum": [
+                                  "test",
+                                  "file",
+                                  "run"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "description": "Traces armed around the fixture; each kind's summary of the fixture's window is the CEL root named by the kind. A comma-separated list of kinds is the compact form, and [] (or none) opts out of a --traces default."
+                },
+                "wait": {
+                  "additionalProperties": false,
+                  "description": "Poll the step's observable state until a CEL verdict.",
+                  "properties": {
+                    "attempts": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "backoff": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "factor": {
+                          "minimum": 1,
+                          "type": "number"
+                        },
+                        "max": {
+                          "examples": [
+                            "500ms",
+                            "2s",
+                            "3m"
+                          ],
+                          "format": "duration",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "failWhen": {
+                      "description": "CEL that ends the wait early, loudly.",
+                      "format": "cel",
+                      "type": "string"
+                    },
+                    "interval": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "jitter": {
+                      "description": "A percentage (\"20%\") or an absolute duration (\"500ms\").",
+                      "type": "string"
+                    },
+                    "timeout": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "until": {
+                      "description": "CEL over the step's outputs (+ env, steps); success when true.",
+                      "format": "cel",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "kind",
+                "connection",
+                "message"
+              ],
+              "title": "notification",
+              "type": "object",
+              "x-icon": "bell"
             },
             {
               "additionalProperties": false,
@@ -26837,6 +29609,12 @@
           },
           "onePassword": {
             "type": "string"
+          },
+          "oidc": {
+            "$ref": "#/$defs/OIDCSource"
+          },
+          "connection": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -27275,6 +30053,173 @@
           "$ref": "#/$defs/Model"
         },
         "type": "array"
+      },
+      "OIDCAzureIdentity": {
+        "properties": {
+          "clientID": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCAzureTarget": {
+        "properties": {
+          "tenantID": {
+            "type": "string"
+          },
+          "clientID": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "authority": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCEC2Instance": {
+        "properties": {
+          "region": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCEKSPodIdentity": {
+        "properties": {
+          "region": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCExchange": {
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "tokenURL": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clientID": {
+            "type": "string"
+          },
+          "clientSecretRef": {
+            "$ref": "#/$defs/SecretKeySelector"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCGCPIdentity": {
+        "properties": {},
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCGCPTarget": {
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "serviceAccount": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCIdentity": {
+        "properties": {
+          "audience": {
+            "type": "string"
+          },
+          "serviceAccount": {
+            "$ref": "#/$defs/OIDCServiceAccount"
+          },
+          "eksPodIdentity": {
+            "$ref": "#/$defs/OIDCEKSPodIdentity"
+          },
+          "spiffe": {
+            "$ref": "#/$defs/OIDCSPIFFE"
+          },
+          "gcp": {
+            "$ref": "#/$defs/OIDCGCPIdentity"
+          },
+          "azure": {
+            "$ref": "#/$defs/OIDCAzureIdentity"
+          },
+          "ec2Instance": {
+            "$ref": "#/$defs/OIDCEC2Instance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCSPIFFE": {
+        "properties": {
+          "tokenFile": {
+            "type": "string"
+          },
+          "socket": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCServiceAccount": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tokenFile": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "OIDCSource": {
+        "properties": {
+          "identity": {
+            "$ref": "#/$defs/OIDCIdentity"
+          },
+          "exchange": {
+            "$ref": "#/$defs/OIDCExchange"
+          },
+          "gcp": {
+            "$ref": "#/$defs/OIDCGCPTarget"
+          },
+          "azure": {
+            "$ref": "#/$defs/OIDCAzureTarget"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object"
       },
       "OpenSearchConnection": {
         "properties": {
@@ -30163,7 +33108,7 @@
         "title": "Output options"
       }
     ],
-    "text": "Run fixture-based tests from YAML, JSON, and Markdown\nYAML and JSON define ordered steps. Markdown uses tables and code fences\nwith optional YAML frontmatter for file-wide defaults.\n\nUSAGE\n  gavel fixtures [flags] \u003cfixture-file-or-glob\u003e [fixture-file-or-glob...]\n  gavel fixtures --ui checks.fixture.md  # stream the typed execution tree in the test UI\n  gavel fixtures --ui --edit fixtures  # edit and run the fixtures under a directory in the browser\n  gavel fixtures --from-step deploy checks.fixture.yaml  # rerun from a step, reusing the newest run's earlier results\n  gavel fixtures --remote eks purge.fixture.yaml --param db=prod  # run on a docker/kubernetes runner, detached; its UI forwarded here\n  gavel fixtures --remote eks --list | --attach[=\u003crun-id\u003e] | --stop \u003crun-id\u003e  # manage detached runs (gavel remote stop|update kills them)\n\nARGUMENTS\n    fixture-files  One or more YAML, JSON, or Markdown files or doublestar glob patterns.\n    Quote globs so Gavel expands them. --schema takes no fixture files.\n    A fixture's params: are also flags (--\u003cname\u003e \u003cvalue\u003e); gavel fixtures \u003cfile\u003e --help lists them.\n\nTYPED FIXTURES\n  YAML and JSON files declare kind: Fixture and a nonempty steps list. Gavel\n  runs those steps in author order. Each step selects its kind with kind:.\n  A step declaring exec: can omit kind: exec.\n  Registered kinds\n    agent-browser, ai, browser, eval, exec, facet, form, go, lint, playwright, pull_request, query, services, telltale, test, todo, todo_prompt\n  Common step fields include id, if, cel, wait, retry, timeout, and export.\n  A top-level params: JSON Schema collects input for the fixture.\n  Use gavel fixtures outline \u003cfile\u003e to inspect the parsed steps and kinds.\n\nFIXTURE SCHEMA\n  --schema prints the JSON schema bundle without a fixture path and exits.\n  Extract .document for a YAML/JSON fixture, .frontmatter for a Markdown YAML\n  header, or .fences.\u003ckind\u003e.schema for a supported Markdown fence.\n  Each registered step kind has a branch in .document.properties.steps.items.oneOf.\n    gavel fixtures --schema | jq '.document' \u003e fixture-document.schema.json\n    gavel fixtures --schema | jq '.document.properties.steps.items.oneOf[] | select(.properties.kind.const == \"query\")'\n\nQUERY STEPS\n  Set kind: query in YAML or JSON. The query field accepts text, an inline\n  commons-db profile, or {profile: \u003cname\u003e, params: {...}} for a stored profile.\n  Use connection: for a name, connection:// reference or inline connection.\n  A provider that needs a connection can use the fixture's single default.\n  The provider binds step params at {{.params.\u003cname\u003e}} or $(.params.\u003cname\u003e).\n  Step params override values on a stored profile reference.\n\n  A nonempty columns list replaces the profile's columns. filters replaces\n  filter settings by declared column name. A filter.\u003ccolumn\u003e param selects\n  against the provider. Use filter.field (or filters.\u003ccolumn\u003e.field) to bind a\n  computed column to its backend field.\n\n  Assert on rowCount, rows, row (the first row when present), columns and\n  truncated. findings can produce lint violations from rows. At the\n  records.threshold (default 100), Gavel records the rows and exposes a\n  records reference and lazy rows. Use 0 to always record and -1 to keep rows.\n  Set records.kind to share a table across steps or foreach iterations. Filter\n  that table by stream_id using each step or iteration's records.stream.\n\n  A Markdown row with a nonempty Query cell runs the same kind. Add an optional\n  Connection cell, Findings CEL expression and CEL assertion.\n\n    kind: Fixture\n    steps:\n      - id: ready\n        kind: query\n        connection: {type: sqlite, url: \"file::memory:\"}\n        query: SELECT 1 AS n WHERE 1 = {{.params.expected}}\n        params: {expected: 1}\n        cel: rowCount == 1 \u0026\u0026 row.n == 1\n\nWORKFLOW COMMANDS\n  Print each marker at the start of its own line on stdout or stderr. Gavel reads it as the step runs.\n\n    ::progress::3/10  Set the live progress bar to 3 of 10\n    ::progress done=3,total=10::  Set progress using done and total properties\n    ::description::Applying migrations  Set the live step description\n    ::status::Migration 3 complete  Set the live status line\n    ::group::Name and ::endgroup::  Open and close a collapsible log group\n    ::notice::message  Add an informational finding\n    ::warning::message  Add a warning and mark a passing step as warned\n    ::error::message  Add an error and fail the step even if the command exits 0\n    ::debug::message  Write a debug log entry\n    ::stop-commands::token and ::token::  Pause and resume marker parsing\n\n  Markers appear in the raw step log. Only group markers also appear in stdout and stderr assertions.\n  printf '%s\\n' '::progress::3/10' \u003e\u00262\n\nMARKDOWN FRONTMATTER\n  ---\n  build: go build -o myapp           # Shell command run once before all tests\n  daemon: go run ./server --port {{.port}}  # Background command run before tests; stopped after\n  exec: ./myapp                      # Default executable (default: bash)\n  args: [--verbose]                  # Default arguments for exec\n  env:                               # Environment variables for all tests\n    LOG_LEVEL: debug\n  cwd: ./testdir                     # Default working directory\n  terminal: pty                      # Use pseudo-terminal (merges stdout/stderr)\n  setup:                             # Environment prepared once per file (see SETUP)\n    dotenv: [.env.test]\n    checkout: {mode: local, worktree: {mode: new}}\n  traces: [http_proxy]               # Arm trace kinds around each fixture (see TRACES)\n  files: \"**/*.go\"                   # Glob pattern: replicate tests per matching file\n  codeBlocks: [bash, python]         # Languages to execute (default: [bash])\n  timeout: 30s                       # Total timeout for test execution\n  os: linux                          # Skip on other OSes (prefix ! to negate: !darwin)\n  arch: amd64                        # Skip on other architectures\n  skip: \"! command -v docker\"        # Skip if command exits 0\n  ai:                                # AI verification fixture config\n    model: \"provider/model\"\n    temperature: 0\n    maxTokens: 10000\n    maxConcurrent: 4\n    cacheTTL: 10m\n    noCache: false\n  verify:                            # AI verification scoring options\n    scope: diff\n    threshold: 80\n    disabled: [style]\n  ---\n\nFORMAT 1: MARKDOWN TABLES\n  Each row defines a test. Column headers map to fixture fields:\n\n  | Name | CLI        | Args     | Exit Code | CEL               |\n  |------|------------|----------|-----------|-------------------|\n  | test | ./myapp    | --help   | 0         | stdout.contains() |\n\n  Input columns\n    name, test name  Test name (required)\n    cli, command, exec  Executable to run\n    cli args, args, arguments  Arguments (space-separated)\n    cwd, dir, working directory  Working directory\n    terminal, term  Terminal mode (\"pty\" for pseudo-terminal)\n    os  OS constraint (e.g. \"linux\", \"!darwin\")\n    arch  Architecture constraint (e.g. \"amd64\")\n    skip  Bash command; exit 0 = skip test\n    traces, trace  Trace kinds for this row (comma-separated), or none\n    query, connection, findings  SQL/query text, named connection and CEL findings (see QUERY STEPS)\n\n  Expectation columns\n    exit code, exitcode  Expected exit code (default: 0, \"-\" to skip)\n    expected output, output, stdout  Expected stdout (literal or @file reference)\n    stderr  Expected stderr (literal or @file reference)\n    expected error, error  Expected stderr substring (implies non-zero exit)\n    expected format, format  Output format validation (json, yaml)\n    expected count, count  Expected result count for fixture types that expose counts\n    expected matches, matches  Expected output/result matcher value\n    expected results, results  Expected structured result value\n    expected files, files  Expected file result value\n    template output  Expected templated output value\n    cel, validation, expr  CEL validation expression\n\n  Unrecognized columns become Properties available in CEL.\n\nFORMAT 2: COMMAND BLOCKS\n  Use heading ### command: \u003ctest name\u003e followed by code blocks:\n\n  ### command: my test\n  ```yaml\n  cwd: ./testdir\n  exitCode: 0\n  terminal: pty\n  os: linux\n  env:\n    KEY: value\n  ```\n  ```bash\n  echo \"hello world\"\n  ```\n\n  YAML fields: cwd, exitCode, env, timeout, terminal, os, arch, skip, traces\n\n  Validations\n    * cel: stdout.contains(\"hello\")\n    * contains: hello\n    * regex: .*world.*\n    * not: contains: error\n\nFORMAT 3: AI VERIFICATION FIXTURES\n  Add ai: front-matter to turn the markdown document into one AI verification step.\n  The first ```prompt or ```ai block becomes reviewer instructions.\n  GitHub task-list items become scored acceptance criteria.\n\n  Example\n  ---\n  ai:\n    model: \"claude-code-sonnet\"\n  verify:\n    threshold: 80\n  ---\n\n  # Verify feature X\n\n  Some prose describing the expected change.\n\n  ```prompt\n  Focus on the new parser path and acceptance criteria.\n  ```\n\n  ## Acceptance Criteria\n  - [ ] Parser errors are actionable\n  - [ ] Existing fixture formats still pass\n\n  - cel: json.score \u003e= 80\n\n  AI options\n    model  Agent model name (falls back to the default model)\n    temperature  Sampling temperature\n    maxTokens  Maximum response tokens\n    maxConcurrent  Maximum concurrent AI checks\n    cacheTTL  Cache duration for AI calls\n    noCache  Disable AI response cache\n\n  Verify options\n    scope  Review scope, defaulting to the working-tree diff\n    threshold  Minimum passing score, defaulting to 80\n    disabled  Check IDs to disable for this fixture\n\n\nFORMAT 4: TEST / LINT STEPS\n  A ```yaml test or ```yaml lint fence (bare ```test / ```lint also work; the\n  leading yaml is optional and only there for editor highlighting) runs the test / lint\n  engine. The YAML body is unmarshalled directly onto the gavel test / gavel lint options, so\n  every CLI flag is available as a key (kebab-case). Each test / violation becomes a child node.\n\n  Example\n  ## Run the engine tests\n  ```yaml test\n  paths: [./testrunner/...]\n  framework: [go]\n  test-timeout: 2m\n  show-passed: true\n  ```\n\n  ## Lint the changed files\n  ```lint\n  linters: [golangci-lint, ruff]\n  changed: true\n  fix: false\n  ```\n\n  Common test keys\n    (full list: gavel test --help)\n    paths  Package paths to test (empty = discover all)\n    framework  Restrict to jest, vitest, playwright, go, ginkgo\n    changed, since, failed, baseline  Narrow to changed / prior-failed / new-vs-baseline packages\n    extra-args  Arguments forwarded to the underlying runner\n    test-timeout, timeout  Per-package / whole-run deadline (e.g. 2m)\n    lint  Also run linters in parallel with the tests\n\n  Common lint keys\n    (full list: gavel lint --help)\n    linters  Only run these linters (empty = every detected linter)\n    files  Target paths to lint\n    ignore  Glob patterns to exclude\n    fix  Apply auto-fixes\n    changed, since, baseline, failed  Only report new / prior violations\n    timeout  Per-linter timeout (e.g. 5m)\n\n  Rendering\n    show-passed  Add passing tests / clean linters as child nodes (default: only failures)\n    show-failed  Add failing tests / violations as child nodes (default: true)\n\n  UI / detach options (ui, addr, detach) are ignored, and a test step never\n  recurses into fixture discovery.\n\nSUPPORTED LANGUAGES\n    bash, sh, shell  bash -c \u003ccontent\u003e\n    python, py, python3  python -c \u003ccontent\u003e\n    typescript, ts  ts-node -e \u003ccontent\u003e\n    javascript, js  node -e \u003ccontent\u003e\n    pwsh, powershell  pwsh -Command \u003ccontent\u003e\n    go  go \u003ccontent\u003e\n    test, lint (or yaml test/yaml lint)  Run the test / lint engine (see FORMAT 4)\n\n    yaml pull_request  Read PR status. Commit, push and resolve require --allow-pr-mutations.\n\n  Non-executable labels (parsed as config): yaml, frontmatter, json\n\nINLINE CODE FENCE ATTRIBUTES\n  Attributes on the opening fence override YAML block values:\n\n    ```bash exitCode=1 timeout=30\n    exit 1\n    ```\n\n  Supported: exitCode=N (integer), timeout=N (seconds).\n\nVALIDATION SHORTHAND\n  Bullet lists after a code block define validations (joined with \u0026\u0026):\n\n    cel: \u003cexpr\u003e  Raw CEL expression\n    contains: \u003ctext\u003e  stdout.contains(\"\u003ctext\u003e\")\n    regex: \u003cpattern\u003e  stdout.matches(\"\u003cpattern\u003e\")\n    not: contains: \u003ctext\u003e  !stdout.contains(\"\u003ctext\u003e\")\n    not: \u003cexpr\u003e  !(\u003cexpr\u003e)\n\n\nCEL VALIDATION\n  Assertions must evaluate to true. Use CEL for if, wait, and retry predicates.\n  A {$cel: \"...\"} config value keeps the expression's result type.\n\n  Typed step scope\n    outputs, env, steps  Current step outputs, fixture environment, and earlier outputs by id\n    Current outputs and identifier-safe step ids also bind at the top level.\n    For other ids, use steps['read-orders'].rowCount.\n\n  Command variables\n    stdout  string    Process stdout\n    output  string    Alias for process stdout\n    stderr  string    Process stderr\n    exitCode  int       Process exit code\n    json  any       Auto-parsed JSON (when stdout starts with { or [)\n    name  string    Test name\n    sourceDir  string    Directory containing the fixture file\n    expectations  object    Expected values and custom table properties\n    workDir  string    Working directory\n    executablePath  string    Path to the gavel binary\n\n  Auto-injected variables (use as $VAR or {{.VAR}})\n    GIT_ROOT_DIR  string    Nearest parent with .git\n    GO_ROOT_DIR  string    Nearest parent with go.mod\n    ROOT_DIR  string    GIT_ROOT_DIR \u003e GO_ROOT_DIR \u003e workDir\n    CWD  string    Resolved working directory\n    GOOS  string    Go runtime OS (linux, darwin, ...)\n    GOARCH  string    Go runtime arch (amd64, arm64, ...)\n    GOPATH  string    Go workspace path\n\n  ANSI detection\n    ansi.has_color  bool   Output contains ANSI color codes\n    ansi.has_any  bool   Output contains any ANSI escape sequences\n    ansi.has_updates  bool   Output contains cursor movement codes\n\n    ansi.has_cursor_hide  bool   Output hides the cursor\n    ansi.has_cursor_show  bool   Output shows the cursor\n    ansi.has_reset  bool   Output contains an SGR reset\n    ansi.alt_screen  bool   Output switches the alternate screen buffer\n    ansi.stray_controls  bool   Output contains unexpected control bytes\n    ansi.final_text  string Final settled terminal text\n    ansi.duplicate_lines  list   Duplicate settled terminal lines\n    ansi.has_duplicates  bool   Duplicate settled terminal lines were found\n\n  File expansion variables\n    file  string    Relative path to matched file\n    filename  string    Filename without extension\n    dir  string    Directory containing the file\n    absfile  string    Absolute file path\n    absdir  string    Absolute directory\n    basename  string    Full filename with extension\n    ext  string    File extension\n\n  Temp file variables\n  (when temp_files configured)\n    \u003cname\u003e.path  string    Path to temp file\n    \u003cname\u003e.content  string    File content\n    \u003cname\u003e.ext  string    File extension\n    \u003cname\u003e.detected  string    Detected type (text, json, xml, yaml)\n    \u003cname\u003e.json  any       Parsed JSON (if content is JSON)\n\n  Built-in CEL functions\n    string.contains(s)  startsWith(s)  endsWith(s)  matches(regex)\n    has(obj.key)  size(list)  int(value)  string(value)  duration(s)\n    list.all(x, pred)  list.exists(x, pred)  list.exists_one(x, pred)\n    list.filter(x, pred)  list.map(x, expr)\n  ANSI functions\n    has_color(s)  has_ansi(s)  has_cursor_updates(s)  has_alt_screen(s)\n  Extended gomplate functions\n    stdout.JSON()  stdout.JSONArray()  YAML(stdout)  YAMLArray(stdout)\n    stdout.findAll(regex)  list.sortBy(x, key)  math.Abs(n)\n\nTEMPLATE VARIABLES\n  The exec, daemon, build, args, and cwd fields support shell-style $VAR and Go template syntax:\n\n    exec: $executablePath\n    daemon: go run ./server --port {{.port}}\n    args: [--file, \"$file\"]\n    build: go build -o $workDir/myapp\n    cwd: $GIT_ROOT_DIR/testdata\n    port  Free TCP port available to daemon commands and fixture templates\n\n\nFILE EXPANSION\n  Set files in front-matter to replicate each test per matching file:\n\n  ---\n  files: \"**/*.go\"\n  exec: golint\n  args: [\"{{.file}}\"]\n  ---\n\nSETUP\n  setup: declares the environment a file's tests need — dotenv files, environment\n  variables, cloud/Kubernetes connections, and a git checkout or worktree to run in.\n\n  It is a top-level fixture setting (Markdown frontmatter or YAML/JSON document),\n  prepared once, shared by every test or step in the file, and torn down after the\n  last one finishes. A per-test setup: is an error. The worktree is shared within the file.\n\n  Example\n  ---\n  setup:\n    dotenv: [.env.test]\n    envVars:\n      - name: LOG_LEVEL\n        value: debug\n    checkout:\n      mode: local          # none | local | remote\n      worktree:\n        mode: new          # none | new | existing\n        base: HEAD         # commit-ish to branch from\n        uncommitted: clone # clone | skip — staged + unstaged + untracked\n        ignored: clone     # clone | skip — gitignored content\n        keep: false\n    connections:\n      aws: {connection: \"connection://aws/sandbox\", region: us-east-1}\n  build: go build -o ./bin/app\n  exec: ./bin/app\n  ---\n\n  Options\n    cwd  Where the file's commands run (default: the markdown file's directory)\n    baseDir  Where clones and worktrees land (default: a per-file dir under the user cache)\n    dotenv  Dotenv files to load, resolved relative to the markdown file\n    envVars  Explicit name/value (or valueFrom) environment entries\n    checkout  Git checkout: mode none|local|remote, url, ref, path, connection, since\n    checkout.worktree  Disposable worktree: mode none|new|existing, base, uncommitted, ignored, prefix, keep\n    connections  Connections every step is given: a list of them, or cloud/Kubernetes ones by kind\n\n  Guarantees\n    * The source repository is never mutated — nothing is stashed, moved, or restored.\n    * Ordering is setup → build → daemon → tests → daemon stop → setup cleanup, so\n      build: compiles the same tree the tests exercise.\n    * worktree.uncommitted defaults to clone only when base is HEAD; branching\n      elsewhere degrades it to skip with a warning, because uncommitted work is a diff\n      against your HEAD. worktree.ignored defaults to clone so node_modules, .env and\n      build caches come along; set ignored: skip when that tree is large.\n    * $SETUP_DIR (template var and child env var) is the prepared directory, and\n      GIT_ROOT_DIR/ROOT_DIR are re-rooted onto it. {{.setup}} carries commit,\n      worktree, path and dirtyFiles.\n    * Golden @file expectations still resolve next to the markdown, never inside the\n      worktree — the commands move, their expectations do not.\n    * Environment precedence, highest first: fixture env: \u003e setup env \u003e injected roots \u003e\n      the inherited process environment. Setup env is additive, not hermetic.\n\nTRACES\n  traces: arms commons-db trace kinds around a fixture and keeps their records in the\n  run's store, .gavel/traces/\u003crun\u003e (the newest 20 runs are kept). Each kind's summary of the\n  fixture's window is the CEL root named by the kind. Nothing starts unless a fixture asks.\n\n  Surfaces\n  traces: http_proxy                  # one kind, default params, test scope\n  traces: [http_proxy, terminal]      # several\n  traces: []                          # opt out of a file-level or --traces default\n  traces:                             # full form\n    - kind: http_proxy\n      params: {mode: mitm, hosts: [\"*.github.com\"]}\n      scope: test                     # test (default) | file | run\n      require: count \u003e 0              # CEL over the summary; false fails a passing fixture\n\n  Also settable per test (command-block YAML, a Traces table column with the compact form or\n  none, a fixture document or one of its steps) and run-wide with --traces. A per-test value\n  replaces the file's outright. An unknown kind or params the kind refuses fail the parse.\n\n  Kinds\n    http_proxy  Recording proxy every child is pointed at (HTTP(S)_PROXY, CA trust vars under mitm)\n    pg_proxy  Postgres wire proxy in front of dsn (DATABASE_URL, PG* rewritten for children)\n    terminal  Runs the command under a PTY and records it; exports as an asciinema cast\n    http  gavel's own outbound HTTP (feature gavel)\n    sql_statements  gavel's own SQL (connections: [self])\n    process_tree, process_samples  Processes under a root and their CPU/memory\n\n  Scopes\n    * test starts a capture around the fixture; its window is the whole stream.\n    * file and run share one capture across the file or run; each fixture's window is\n      marked before and after it, so overlapping rows of one file see each other's records.\n    * Every process a fixture starts — exec, services, browser — inherits the exports; a\n      variable the setup, front matter or a step sets itself wins.\n\n  Asserting\n  cel: http_proxy.entries == 2 \u0026\u0026 http_proxy.errors == 0\n  cel: http_proxy.requests.filter(r, r.host == \"api.github.com\").size() == 2\n  cel: terminal.exit_code == 0 \u0026\u0026 terminal.duplicates.size() == 0\n  cel: pg_proxy.by_op[\"INSERT\"] == 1 \u0026\u0026 pg_proxy.errors == 0\n\n  A trace's root exists only when it was armed; its result (kind, stream, window, count,\n  summary) rides on the fixture result under traces.\n\n  The store also holds kinds gavel fills itself, which a fixture does not arm: stacks\n  (goroutine/native stack dumps) and goprof (the goProfiles: a command wrote under --profile,\n  listed with the fixture's traces but not a CEL root).\n\nPROFILING AND BENCHMARKS\n  --profile\n  Reads the fixture process tree's CPU, memory and disk I/O from the run's process_tree and\n  process_samples: each step's peaks over its own time, its disk I/O as the delta of the counters.\n  It also hands each command the destinations its goProfiles: declare and ingests what it wrote:\n\n  goProfiles:\n    cpu:\n      file: cpu.pprof                # or directory: — every file written under it\n      env: CPU_PROFILE               # and/or args: [\"-cpuprofile={{.path}}\"]\n\n    * Paths are relative to a per-fixture dir under .gavel/profiles/fixtures/.\n    * The name (cpu, heap, allocs, mutex, block, goroutine) says which profile it is; any\n      other name is read from the profile's sample types. A file not written is logged and skipped;\n      one that is not a Go pprof profile fails the fixture.\n    * Each file is one goprof window; download it as pprof (.pb.gz) for go tool pprof.\n    * SQL_PROFILE_FILE (also set by any --max-sql-* limit) is passed to every command for\n      commons-db's GORM SQL logger to write one JSON line per statement.\n\n  --benchmark\n  Records each fixture's and prerequisite's (setup, build, daemon) duration, with its profile and\n  SQL totals, into .gavel/benchmarks/fixtures/run-\u003ctimestamp\u003e.json. Pass a saved report as\n  --baseline to compare against it. Limits fail individual fixtures:\n\n    --max-time  Duration\n    --max-memory  Peak RSS byte size (512MiB)\n    --max-io-read, --max-io-write  Observed disk byte sizes\n    --max-sql-time, --max-sql-query  Total SQL time, slowest statement\n    --max-sql-queries, --max-slow-sql  Statement counts (zero allowed)\n    --max-deviation-pct  Regression vs --baseline: time, peak RSS, disk I/O, SQL\n\n\nCWD RESOLUTION\n  Working directory is resolved with the following priority:\n\n    1. Test-level CWD (per-test frontmatter or table column)\n    2. File-level CWD (YAML front-matter at top of file)\n    3. Prepared setup (the checkout or worktree from setup:)\n    4. SourceDir (directory containing the fixture file)\n    5. --cwd flag or current working directory\n\n  Relative CWD paths are resolved from the prepared setup when the file declared one,\n  otherwise from SourceDir.\n\nEXECUTION\n  Typed steps run in order. Markdown tests can run in parallel.\n  Gavel uses a 2-minute default timeout per test\n  and 5-minute timeout for the build step. Each file's setup: is prepared\n  first, so the build command — which runs once before any tests —\n  compiles inside the prepared tree. A daemon command, when configured,\n  starts after build, waits for its free port to accept connections, and\n  is stopped after all fixtures finish; setups are torn down last.\n\nOUTPUT OPTIONS\n    -v  Show passed fixture results\n    -vv  Also show executed commands\n    -vvv  Also show CEL variables and stdout/stderr by default\n    --show-passed  Show passed fixture results without increasing log verbosity\n    --show-stdout  When to show stdout: Never, OnFailure, Always\n    --show-stderr  When to show stderr: Never, OnFailure, Always\n    --update-golden  Rewrite mismatched @file stdout/stderr expectations\n\n\nEXAMPLES\n  gavel fixtures tests.md                  # Run a single fixture file\n  gavel fixtures 'fixtures/**/*.fixture.yaml'  # Run with a quoted glob\n  gavel fixtures -v tests.md               # Show passed fixtures\n  gavel fixtures -vv tests.md              # Also show commands\n  gavel fixtures -vvv tests.md             # Also show stdout/stderr\n  gavel fixtures --benchmark tests.md  # Save and show stage durations\n  gavel fixtures --benchmark --baseline .gavel/benchmarks/fixtures/run-...json tests.md\n  gavel fixtures --benchmark --max-time 2s --max-memory 512MiB tests.md\n  gavel fixtures --benchmark --baseline base.json --max-deviation-pct 15 tests.md\n  gavel fixtures --profile --ui tests.md  # Process metrics and declared Go pprof files\n  gavel fixtures --traces http_proxy tests.md  # Record every HTTP exchange; assert http_proxy.*\n  gavel fixtures --no-progress tests.md    # Disable progress display\n  gavel fixtures outline tests.md          # Parse and outline without running fixtures\n  gavel fixtures --schema                  # Print the fixture schema bundle and exit\nCommand flags\n  --addr string  Interface to bind the fixture UI HTTP server (default 0.0.0.0)\n  --allow-pr-mutations  Authorize pull_request steps to commit, push and resolve review threads\n  --attach string  With --remote, forward the UI of a detached run: --attach=\u003crun-id\u003e, or the newest without one\n  --auto-stop duration  With --ui --detach, hard deadline for the detached UI server (default 0s)\n  --baseline string  Compare benchmark metrics with a saved fixture benchmark JSON report (see --max-deviation-pct)\n  --benchmark  Record and show fixture and prerequisite durations in .gavel/benchmarks/fixtures/run-\u003ctimestamp\u003e.json\n  --detach  With --ui, keep serving the completed fixture run in a detached process\n  --dev  With --ui, serve the UI from the testrunner/ui Vite dev server, with clicky-ui from the sibling checkout's source (requires a source checkout)\n  --edit  With --ui, open the fixture editor over the given fixture files or directories (default the working directory) without running them; run files from the editor\n  --facet-runtime string  Page runtime for every form page and facet runtime-mode step, over each step's runtime: (clicky-ui, facet, facet@\u003cversion\u003e or a runtime folder)\n  --from-run string  The run --from-step reuses: a saved run id (run-…) or a snapshot file such as .gavel/running.json (default the newest saved run of the file)\n  --from-step string  Rerun one fixture file from this step id, reusing what the earlier steps left in --from-run instead of running them\n  -h, --help  help for fixtures\n  --idle-timeout duration  With --ui --detach, stop serving after this long without HTTP requests (default 0s)\n  --include stringArray  Partial fixture file (path relative to the current directory, like the fixture paths, or gavel:\u003cname\u003e) merged under every fixture document, below its own include: (repeatable) (default [])\n  --list  With --remote, list the runner workspace's detached fixture runs and their state\n  --max-deviation-pct float64  Fail fixtures whose measured metrics regress beyond this percentage from --baseline (default 0)\n  --max-io-read string  Fail fixtures exceeding this observed disk read byte size\n  --max-io-write string  Fail fixtures exceeding this observed disk write byte size\n  --max-memory string  Fail fixtures exceeding this peak RSS byte size (for example 512MiB)\n  --max-slow-sql int  Fail fixtures exceeding this slow SQL statement count (default 0)\n  --max-sql-queries int  Fail fixtures exceeding this SQL statement count (default 0)\n  --max-sql-query duration  Fail fixtures exceeding this longest SQL query duration (default 0s)\n  --max-sql-time duration  Fail fixtures exceeding this total SQL duration (default 0s)\n  --max-time duration  Fail fixtures taking longer than this duration (default 0s)\n  --param stringArray  Supply a value for the fixture's params: form as key=value (repeatable; typed by the params schema) (default [])\n  --params string  Supply the fixture's params: form from a YAML or JSON file; --param values override it\n  --profile  Record the fixture process tree's CPU, memory and disk I/O, and ingest declared goProfiles pprof files into the run's goprof trace\n  --records string  Record query steps' rows into the named record store .gavel/records/\u003cname\u003e, over each fixture's records:, so a re-run reopens it (default each run's own store)\n  --remote string  Run the fixture on this docker or kubernetes runner, detached from this process: its UI (forms included) is served on the runner and forwarded here; Ctrl-C stops only the forward. `gavel remote stop|update` deletes a kubernetes runner's pod (and recreates a docker runner's container), killing its detached runs\n  --schema  Print the YAML/JSON document and Markdown frontmatter and fence schema bundle and exit\n  --show-passed  Show passed fixture results in output\n  --show-stderr string  When to show stderr: Never, OnFailure, Always (default OnFailure)\n  --show-stdout string  When to show stdout: Never, OnFailure, Always (default OnFailure)\n  --stop string  With --remote, stop a detached run gracefully (its teardown and cleanups run)\n  --traces string  Trace kinds armed, test-scoped with default params, for fixtures that declare no `traces:` of their own: http_proxy, pg_proxy, terminal, http, sql_statements, process_tree, process_samples (comma-separated)\n  --ui  Launch a browser with the live fixture execution tree\n  --update-golden  Rewrite @file stdout/stderr expectations with actual output instead of failing on mismatch\n\nUse gavel --help to show arguments available to all commands."
+    "text": "Run fixture-based tests from YAML, JSON, and Markdown\nYAML and JSON define ordered steps. Markdown uses tables and code fences\nwith optional YAML frontmatter for file-wide defaults.\n\nUSAGE\n  gavel fixtures [flags] \u003cfixture-file-or-glob\u003e [fixture-file-or-glob...]\n  gavel fixtures --ui checks.fixture.md  # stream the typed execution tree in the test UI\n  gavel fixtures --ui --edit fixtures  # edit and run the fixtures under a directory in the browser\n  gavel fixtures --from-step deploy checks.fixture.yaml  # rerun from a step, reusing the newest run's earlier results\n  gavel fixtures --remote eks purge.fixture.yaml --param db=prod  # run on a docker/kubernetes runner, detached; its UI forwarded here\n  gavel fixtures --remote eks --list | --attach[=\u003crun-id\u003e] | --stop \u003crun-id\u003e  # manage detached runs (gavel remote stop|update kills them)\n\nARGUMENTS\n    fixture-files  One or more YAML, JSON, or Markdown files or doublestar glob patterns.\n    Quote globs so Gavel expands them. --schema takes no fixture files.\n    A fixture's params: are also flags (--\u003cname\u003e \u003cvalue\u003e); gavel fixtures \u003cfile\u003e --help lists them.\n\nTYPED FIXTURES\n  YAML and JSON files declare kind: Fixture and a nonempty steps list. Gavel\n  runs those steps in author order. Each step selects its kind with kind:.\n  A step declaring exec: can omit kind: exec.\n  Registered kinds\n    agent-browser, ai, browser, eval, exec, facet, form, go, http, lint, notification, playwright, pull_request, query, services, telltale, test, todo, todo_prompt\n  Common step fields include id, if, cel, wait, retry, timeout, and export.\n  A top-level params: JSON Schema collects input for the fixture.\n  Use gavel fixtures outline \u003cfile\u003e to inspect the parsed steps and kinds.\n\nFIXTURE SCHEMA\n  --schema prints the JSON schema bundle without a fixture path and exits.\n  Extract .document for a YAML/JSON fixture, .frontmatter for a Markdown YAML\n  header, or .fences.\u003ckind\u003e.schema for a supported Markdown fence.\n  Each registered step kind has a branch in .document.properties.steps.items.oneOf.\n    gavel fixtures --schema | jq '.document' \u003e fixture-document.schema.json\n    gavel fixtures --schema | jq '.document.properties.steps.items.oneOf[] | select(.properties.kind.const == \"query\")'\n\nQUERY STEPS\n  Set kind: query in YAML or JSON. The query field accepts text, an inline\n  commons-db profile, or {profile: \u003cname\u003e, params: {...}} for a stored profile.\n  Use connection: for a name, connection:// reference or inline connection.\n  A provider that needs a connection can use the fixture's single default.\n  The provider binds step params at {{.params.\u003cname\u003e}} or $(.params.\u003cname\u003e).\n  Step params override values on a stored profile reference.\n\n  A nonempty columns list replaces the profile's columns. filters replaces\n  filter settings by declared column name. A filter.\u003ccolumn\u003e param selects\n  against the provider. Use filter.field (or filters.\u003ccolumn\u003e.field) to bind a\n  computed column to its backend field.\n\n  Assert on rowCount, rows, row (the first row when present), columns and\n  truncated. findings can produce lint violations from rows. At the\n  records.threshold (default 100), Gavel records the rows and exposes a\n  records reference and lazy rows. Use 0 to always record and -1 to keep rows.\n  Set records.kind to share a table across steps or foreach iterations. Filter\n  that table by stream_id using each step or iteration's records.stream.\n\n  A Markdown row with a nonempty Query cell runs the same kind. Add an optional\n  Connection cell, Findings CEL expression and CEL assertion.\n\n    kind: Fixture\n    steps:\n      - id: ready\n        kind: query\n        connection: {type: sqlite, url: \"file::memory:\"}\n        query: SELECT 1 AS n WHERE 1 = {{.params.expected}}\n        params: {expected: 1}\n        cel: rowCount == 1 \u0026\u0026 row.n == 1\n\nWORKFLOW COMMANDS\n  Print each marker at the start of its own line on stdout or stderr. Gavel reads it as the step runs.\n\n    ::progress::3/10  Set the live progress bar to 3 of 10\n    ::progress done=3,total=10::  Set progress using done and total properties\n    ::description::Applying migrations  Set the live step description\n    ::status::Migration 3 complete  Set the live status line\n    ::group::Name and ::endgroup::  Open and close a collapsible log group\n    ::notice::message  Add an informational finding\n    ::warning::message  Add a warning and mark a passing step as warned\n    ::error::message  Add an error and fail the step even if the command exits 0\n    ::debug::message  Write a debug log entry\n    ::stop-commands::token and ::token::  Pause and resume marker parsing\n\n  Markers appear in the raw step log. Only group markers also appear in stdout and stderr assertions.\n  printf '%s\\n' '::progress::3/10' \u003e\u00262\n\nMARKDOWN FRONTMATTER\n  ---\n  build: go build -o myapp           # Shell command run once before all tests\n  daemon: go run ./server --port {{.port}}  # Background command run before tests; stopped after\n  exec: ./myapp                      # Default executable (default: bash)\n  args: [--verbose]                  # Default arguments for exec\n  env:                               # Environment variables for all tests\n    LOG_LEVEL: debug\n  cwd: ./testdir                     # Default working directory\n  terminal: pty                      # Use pseudo-terminal (merges stdout/stderr)\n  setup:                             # Environment prepared once per file (see SETUP)\n    dotenv: [.env.test]\n    checkout: {mode: local, worktree: {mode: new}}\n  traces: [http_proxy]               # Arm trace kinds around each fixture (see TRACES)\n  files: \"**/*.go\"                   # Glob pattern: replicate tests per matching file\n  codeBlocks: [bash, python]         # Languages to execute (default: [bash])\n  timeout: 30s                       # Total timeout for test execution\n  os: linux                          # Skip on other OSes (prefix ! to negate: !darwin)\n  arch: amd64                        # Skip on other architectures\n  skip: \"! command -v docker\"        # Skip if command exits 0\n  ai:                                # AI verification fixture config\n    model: \"provider/model\"\n    temperature: 0\n    maxTokens: 10000\n    maxConcurrent: 4\n    cacheTTL: 10m\n    noCache: false\n  verify:                            # AI verification scoring options\n    scope: diff\n    threshold: 80\n    disabled: [style]\n  ---\n\nFORMAT 1: MARKDOWN TABLES\n  Each row defines a test. Column headers map to fixture fields:\n\n  | Name | CLI        | Args     | Exit Code | CEL               |\n  |------|------------|----------|-----------|-------------------|\n  | test | ./myapp    | --help   | 0         | stdout.contains() |\n\n  Input columns\n    name, test name  Test name (required)\n    cli, command, exec  Executable to run\n    cli args, args, arguments  Arguments (space-separated)\n    cwd, dir, working directory  Working directory\n    terminal, term  Terminal mode (\"pty\" for pseudo-terminal)\n    os  OS constraint (e.g. \"linux\", \"!darwin\")\n    arch  Architecture constraint (e.g. \"amd64\")\n    skip  Bash command; exit 0 = skip test\n    traces, trace  Trace kinds for this row (comma-separated), or none\n    query, connection, findings  SQL/query text, named connection and CEL findings (see QUERY STEPS)\n\n  Expectation columns\n    exit code, exitcode  Expected exit code (default: 0, \"-\" to skip)\n    expected output, output, stdout  Expected stdout (literal or @file reference)\n    stderr  Expected stderr (literal or @file reference)\n    expected error, error  Expected stderr substring (implies non-zero exit)\n    expected format, format  Output format validation (json, yaml)\n    expected count, count  Expected result count for fixture types that expose counts\n    expected matches, matches  Expected output/result matcher value\n    expected results, results  Expected structured result value\n    expected files, files  Expected file result value\n    template output  Expected templated output value\n    cel, validation, expr  CEL validation expression\n\n  Unrecognized columns become Properties available in CEL.\n\nFORMAT 2: COMMAND BLOCKS\n  Use heading ### command: \u003ctest name\u003e followed by code blocks:\n\n  ### command: my test\n  ```yaml\n  cwd: ./testdir\n  exitCode: 0\n  terminal: pty\n  os: linux\n  env:\n    KEY: value\n  ```\n  ```bash\n  echo \"hello world\"\n  ```\n\n  YAML fields: cwd, exitCode, env, timeout, terminal, os, arch, skip, traces\n\n  Validations\n    * cel: stdout.contains(\"hello\")\n    * contains: hello\n    * regex: .*world.*\n    * not: contains: error\n\nFORMAT 3: AI VERIFICATION FIXTURES\n  Add ai: front-matter to turn the markdown document into one AI verification step.\n  The first ```prompt or ```ai block becomes reviewer instructions.\n  GitHub task-list items become scored acceptance criteria.\n\n  Example\n  ---\n  ai:\n    model: \"claude-code-sonnet\"\n  verify:\n    threshold: 80\n  ---\n\n  # Verify feature X\n\n  Some prose describing the expected change.\n\n  ```prompt\n  Focus on the new parser path and acceptance criteria.\n  ```\n\n  ## Acceptance Criteria\n  - [ ] Parser errors are actionable\n  - [ ] Existing fixture formats still pass\n\n  - cel: json.score \u003e= 80\n\n  AI options\n    model  Agent model name (falls back to the default model)\n    temperature  Sampling temperature\n    maxTokens  Maximum response tokens\n    maxConcurrent  Maximum concurrent AI checks\n    cacheTTL  Cache duration for AI calls\n    noCache  Disable AI response cache\n\n  Verify options\n    scope  Review scope, defaulting to the working-tree diff\n    threshold  Minimum passing score, defaulting to 80\n    disabled  Check IDs to disable for this fixture\n\n\nFORMAT 4: TEST / LINT STEPS\n  A ```yaml test or ```yaml lint fence (bare ```test / ```lint also work; the\n  leading yaml is optional and only there for editor highlighting) runs the test / lint\n  engine. The YAML body is unmarshalled directly onto the gavel test / gavel lint options, so\n  every CLI flag is available as a key (kebab-case). Each test / violation becomes a child node.\n\n  Example\n  ## Run the engine tests\n  ```yaml test\n  paths: [./testrunner/...]\n  framework: [go]\n  test-timeout: 2m\n  show-passed: true\n  ```\n\n  ## Lint the changed files\n  ```lint\n  linters: [golangci-lint, ruff]\n  changed: true\n  fix: false\n  ```\n\n  Common test keys\n    (full list: gavel test --help)\n    paths  Package paths to test (empty = discover all)\n    framework  Restrict to jest, vitest, playwright, go, ginkgo\n    changed, since, failed, baseline  Narrow to changed / prior-failed / new-vs-baseline packages\n    extra-args  Arguments forwarded to the underlying runner\n    test-timeout, timeout  Per-package / whole-run deadline (e.g. 2m)\n    lint  Also run linters in parallel with the tests\n\n  Common lint keys\n    (full list: gavel lint --help)\n    linters  Only run these linters (empty = every detected linter)\n    files  Target paths to lint\n    ignore  Glob patterns to exclude\n    fix  Apply auto-fixes\n    changed, since, baseline, failed  Only report new / prior violations\n    timeout  Per-linter timeout (e.g. 5m)\n\n  Rendering\n    show-passed  Add passing tests / clean linters as child nodes (default: only failures)\n    show-failed  Add failing tests / violations as child nodes (default: true)\n\n  UI / detach options (ui, addr, detach) are ignored, and a test step never\n  recurses into fixture discovery.\n\nSUPPORTED LANGUAGES\n    bash, sh, shell  bash -c \u003ccontent\u003e\n    python, py, python3  python -c \u003ccontent\u003e\n    typescript, ts  ts-node -e \u003ccontent\u003e\n    javascript, js  node -e \u003ccontent\u003e\n    pwsh, powershell  pwsh -Command \u003ccontent\u003e\n    go  go \u003ccontent\u003e\n    test, lint (or yaml test/yaml lint)  Run the test / lint engine (see FORMAT 4)\n\n    yaml pull_request  Read PR status. Commit, push and resolve require --allow-pr-mutations.\n\n  Non-executable labels (parsed as config): yaml, frontmatter, json\n\nINLINE CODE FENCE ATTRIBUTES\n  Attributes on the opening fence override YAML block values:\n\n    ```bash exitCode=1 timeout=30\n    exit 1\n    ```\n\n  Supported: exitCode=N (integer), timeout=N (seconds).\n\nVALIDATION SHORTHAND\n  Bullet lists after a code block define validations (joined with \u0026\u0026):\n\n    cel: \u003cexpr\u003e  Raw CEL expression\n    contains: \u003ctext\u003e  stdout.contains(\"\u003ctext\u003e\")\n    regex: \u003cpattern\u003e  stdout.matches(\"\u003cpattern\u003e\")\n    not: contains: \u003ctext\u003e  !stdout.contains(\"\u003ctext\u003e\")\n    not: \u003cexpr\u003e  !(\u003cexpr\u003e)\n\n\nCEL VALIDATION\n  Assertions must evaluate to true. Use CEL for if, wait, and retry predicates.\n  A {$cel: \"...\"} config value keeps the expression's result type.\n\n  Typed step scope\n    outputs, env, steps  Current step outputs, fixture environment, and earlier outputs by id\n    Current outputs and identifier-safe step ids also bind at the top level.\n    For other ids, use steps['read-orders'].rowCount.\n\n  Command variables\n    stdout  string    Process stdout\n    output  string    Alias for process stdout\n    stderr  string    Process stderr\n    exitCode  int       Process exit code\n    json  any       Auto-parsed JSON (when stdout starts with { or [)\n    name  string    Test name\n    sourceDir  string    Directory containing the fixture file\n    expectations  object    Expected values and custom table properties\n    workDir  string    Working directory\n    executablePath  string    Path to the gavel binary\n\n  Auto-injected variables (use as $VAR or {{.VAR}})\n    GIT_ROOT_DIR  string    Nearest parent with .git\n    GO_ROOT_DIR  string    Nearest parent with go.mod\n    ROOT_DIR  string    GIT_ROOT_DIR \u003e GO_ROOT_DIR \u003e workDir\n    CWD  string    Resolved working directory\n    GOOS  string    Go runtime OS (linux, darwin, ...)\n    GOARCH  string    Go runtime arch (amd64, arm64, ...)\n    GOPATH  string    Go workspace path\n\n  ANSI detection\n    ansi.has_color  bool   Output contains ANSI color codes\n    ansi.has_any  bool   Output contains any ANSI escape sequences\n    ansi.has_updates  bool   Output contains cursor movement codes\n\n    ansi.has_cursor_hide  bool   Output hides the cursor\n    ansi.has_cursor_show  bool   Output shows the cursor\n    ansi.has_reset  bool   Output contains an SGR reset\n    ansi.alt_screen  bool   Output switches the alternate screen buffer\n    ansi.stray_controls  bool   Output contains unexpected control bytes\n    ansi.final_text  string Final settled terminal text\n    ansi.duplicate_lines  list   Duplicate settled terminal lines\n    ansi.has_duplicates  bool   Duplicate settled terminal lines were found\n\n  File expansion variables\n    file  string    Relative path to matched file\n    filename  string    Filename without extension\n    dir  string    Directory containing the file\n    absfile  string    Absolute file path\n    absdir  string    Absolute directory\n    basename  string    Full filename with extension\n    ext  string    File extension\n\n  Temp file variables\n  (when temp_files configured)\n    \u003cname\u003e.path  string    Path to temp file\n    \u003cname\u003e.content  string    File content\n    \u003cname\u003e.ext  string    File extension\n    \u003cname\u003e.detected  string    Detected type (text, json, xml, yaml)\n    \u003cname\u003e.json  any       Parsed JSON (if content is JSON)\n\n  Built-in CEL functions\n    string.contains(s)  startsWith(s)  endsWith(s)  matches(regex)\n    has(obj.key)  size(list)  int(value)  string(value)  duration(s)\n    list.all(x, pred)  list.exists(x, pred)  list.exists_one(x, pred)\n    list.filter(x, pred)  list.map(x, expr)\n  ANSI functions\n    has_color(s)  has_ansi(s)  has_cursor_updates(s)  has_alt_screen(s)\n  Extended gomplate functions\n    stdout.JSON()  stdout.JSONArray()  YAML(stdout)  YAMLArray(stdout)\n    stdout.findAll(regex)  list.sortBy(x, key)  math.Abs(n)\n\nTEMPLATE VARIABLES\n  The exec, daemon, build, args, and cwd fields support shell-style $VAR and Go template syntax:\n\n    exec: $executablePath\n    daemon: go run ./server --port {{.port}}\n    args: [--file, \"$file\"]\n    build: go build -o $workDir/myapp\n    cwd: $GIT_ROOT_DIR/testdata\n    port  Free TCP port available to daemon commands and fixture templates\n\n\nFILE EXPANSION\n  Set files in front-matter to replicate each test per matching file:\n\n  ---\n  files: \"**/*.go\"\n  exec: golint\n  args: [\"{{.file}}\"]\n  ---\n\nSETUP\n  setup: declares the environment a file's tests need — dotenv files, environment\n  variables, cloud/Kubernetes connections, and a git checkout or worktree to run in.\n\n  It is a top-level fixture setting (Markdown frontmatter or YAML/JSON document),\n  prepared once, shared by every test or step in the file, and torn down after the\n  last one finishes. A per-test setup: is an error. The worktree is shared within the file.\n\n  Example\n  ---\n  setup:\n    dotenv: [.env.test]\n    envVars:\n      - name: LOG_LEVEL\n        value: debug\n    checkout:\n      mode: local          # none | local | remote\n      worktree:\n        mode: new          # none | new | existing\n        base: HEAD         # commit-ish to branch from\n        uncommitted: clone # clone | skip — staged + unstaged + untracked\n        ignored: clone     # clone | skip — gitignored content\n        keep: false\n    connections:\n      aws: {connection: \"connection://aws/sandbox\", region: us-east-1}\n  build: go build -o ./bin/app\n  exec: ./bin/app\n  ---\n\n  Options\n    cwd  Where the file's commands run (default: the markdown file's directory)\n    baseDir  Where clones and worktrees land (default: a per-file dir under the user cache)\n    dotenv  Dotenv files to load, resolved relative to the markdown file\n    envVars  Explicit name/value (or valueFrom) environment entries\n    checkout  Git checkout: mode none|local|remote, url, ref, path, connection, since\n    checkout.worktree  Disposable worktree: mode none|new|existing, base, uncommitted, ignored, prefix, keep\n    connections  Connections every step is given: a list of them, or cloud/Kubernetes ones by kind\n\n  Guarantees\n    * The source repository is never mutated — nothing is stashed, moved, or restored.\n    * Ordering is setup → build → daemon → tests → daemon stop → setup cleanup, so\n      build: compiles the same tree the tests exercise.\n    * worktree.uncommitted defaults to clone only when base is HEAD; branching\n      elsewhere degrades it to skip with a warning, because uncommitted work is a diff\n      against your HEAD. worktree.ignored defaults to clone so node_modules, .env and\n      build caches come along; set ignored: skip when that tree is large.\n    * $SETUP_DIR (template var and child env var) is the prepared directory, and\n      GIT_ROOT_DIR/ROOT_DIR are re-rooted onto it. {{.setup}} carries commit,\n      worktree, path and dirtyFiles.\n    * Golden @file expectations still resolve next to the markdown, never inside the\n      worktree — the commands move, their expectations do not.\n    * Environment precedence, highest first: fixture env: \u003e setup env \u003e injected roots \u003e\n      the inherited process environment. Setup env is additive, not hermetic.\n\nTRACES\n  traces: arms commons-db trace kinds around a fixture and keeps their records in the\n  run's store, .gavel/traces/\u003crun\u003e (the newest 20 runs are kept). Each kind's summary of the\n  fixture's window is the CEL root named by the kind. Nothing starts unless a fixture asks.\n\n  Surfaces\n  traces: http_proxy                  # one kind, default params, test scope\n  traces: [http_proxy, terminal]      # several\n  traces: []                          # opt out of a file-level or --traces default\n  traces:                             # full form\n    - kind: http_proxy\n      params: {mode: mitm, hosts: [\"*.github.com\"]}\n      scope: test                     # test (default) | file | run\n      require: count \u003e 0              # CEL over the summary; false fails a passing fixture\n\n  Also settable per test (command-block YAML, a Traces table column with the compact form or\n  none, a fixture document or one of its steps) and run-wide with --traces. A per-test value\n  replaces the file's outright. An unknown kind or params the kind refuses fail the parse.\n\n  Kinds\n    http_proxy  Recording proxy every child is pointed at (HTTP(S)_PROXY, CA trust vars under mitm)\n    pg_proxy  Postgres wire proxy in front of dsn (DATABASE_URL, PG* rewritten for children)\n    terminal  Runs the command under a PTY and records it; exports as an asciinema cast\n    http  gavel's own outbound HTTP (feature gavel)\n    sql_statements  gavel's own SQL (connections: [self])\n    process_tree, process_samples  Processes under a root and their CPU/memory\n\n  Scopes\n    * test starts a capture around the fixture; its window is the whole stream.\n    * file and run share one capture across the file or run; each fixture's window is\n      marked before and after it, so overlapping rows of one file see each other's records.\n    * Every process a fixture starts — exec, services, browser — inherits the exports; a\n      variable the setup, front matter or a step sets itself wins.\n\n  Asserting\n  cel: http_proxy.entries == 2 \u0026\u0026 http_proxy.errors == 0\n  cel: http_proxy.requests.filter(r, r.host == \"api.github.com\").size() == 2\n  cel: terminal.exit_code == 0 \u0026\u0026 terminal.duplicates.size() == 0\n  cel: pg_proxy.by_op[\"INSERT\"] == 1 \u0026\u0026 pg_proxy.errors == 0\n\n  A trace's root exists only when it was armed; its result (kind, stream, window, count,\n  summary) rides on the fixture result under traces.\n\n  The store also holds kinds gavel fills itself, which a fixture does not arm: stacks\n  (goroutine/native stack dumps) and goprof (the goProfiles: a command wrote under --profile,\n  listed with the fixture's traces but not a CEL root).\n\nPROFILING AND BENCHMARKS\n  --profile\n  Reads the fixture process tree's CPU, memory and disk I/O from the run's process_tree and\n  process_samples: each step's peaks over its own time, its disk I/O as the delta of the counters.\n  It also hands each command the destinations its goProfiles: declare and ingests what it wrote:\n\n  goProfiles:\n    cpu:\n      file: cpu.pprof                # or directory: — every file written under it\n      env: CPU_PROFILE               # and/or args: [\"-cpuprofile={{.path}}\"]\n\n    * Paths are relative to a per-fixture dir under .gavel/profiles/fixtures/.\n    * The name (cpu, heap, allocs, mutex, block, goroutine) says which profile it is; any\n      other name is read from the profile's sample types. A file not written is logged and skipped;\n      one that is not a Go pprof profile fails the fixture.\n    * Each file is one goprof window; download it as pprof (.pb.gz) for go tool pprof.\n    * SQL_PROFILE_FILE (also set by any --max-sql-* limit) is passed to every command for\n      commons-db's GORM SQL logger to write one JSON line per statement.\n\n  --benchmark\n  Records each fixture's and prerequisite's (setup, build, daemon) duration, with its profile and\n  SQL totals, into .gavel/benchmarks/fixtures/run-\u003ctimestamp\u003e.json. Pass a saved report as\n  --baseline to compare against it. Limits fail individual fixtures:\n\n    --max-time  Duration\n    --max-memory  Peak RSS byte size (512MiB)\n    --max-io-read, --max-io-write  Observed disk byte sizes\n    --max-sql-time, --max-sql-query  Total SQL time, slowest statement\n    --max-sql-queries, --max-slow-sql  Statement counts (zero allowed)\n    --max-deviation-pct  Regression vs --baseline: time, peak RSS, disk I/O, SQL\n\n\nCWD RESOLUTION\n  Working directory is resolved with the following priority:\n\n    1. Test-level CWD (per-test frontmatter or table column)\n    2. File-level CWD (YAML front-matter at top of file)\n    3. Prepared setup (the checkout or worktree from setup:)\n    4. SourceDir (directory containing the fixture file)\n    5. --cwd flag or current working directory\n\n  Relative CWD paths are resolved from the prepared setup when the file declared one,\n  otherwise from SourceDir.\n\nEXECUTION\n  Typed steps run in order. Markdown tests can run in parallel.\n  Gavel uses a 2-minute default timeout per test\n  and 5-minute timeout for the build step. Each file's setup: is prepared\n  first, so the build command — which runs once before any tests —\n  compiles inside the prepared tree. A daemon command, when configured,\n  starts after build, waits for its free port to accept connections, and\n  is stopped after all fixtures finish; setups are torn down last.\n\nOUTPUT OPTIONS\n    -v  Show passed fixture results\n    -vv  Also show executed commands\n    -vvv  Also show CEL variables and stdout/stderr by default\n    --show-passed  Show passed fixture results without increasing log verbosity\n    --show-stdout  When to show stdout: Never, OnFailure, Always\n    --show-stderr  When to show stderr: Never, OnFailure, Always\n    --update-golden  Rewrite mismatched @file stdout/stderr expectations\n\n\nEXAMPLES\n  gavel fixtures tests.md                  # Run a single fixture file\n  gavel fixtures 'fixtures/**/*.fixture.yaml'  # Run with a quoted glob\n  gavel fixtures -v tests.md               # Show passed fixtures\n  gavel fixtures -vv tests.md              # Also show commands\n  gavel fixtures -vvv tests.md             # Also show stdout/stderr\n  gavel fixtures --benchmark tests.md  # Save and show stage durations\n  gavel fixtures --benchmark --baseline .gavel/benchmarks/fixtures/run-...json tests.md\n  gavel fixtures --benchmark --max-time 2s --max-memory 512MiB tests.md\n  gavel fixtures --benchmark --baseline base.json --max-deviation-pct 15 tests.md\n  gavel fixtures --profile --ui tests.md  # Process metrics and declared Go pprof files\n  gavel fixtures --traces http_proxy tests.md  # Record every HTTP exchange; assert http_proxy.*\n  gavel fixtures --no-progress tests.md    # Disable progress display\n  gavel fixtures outline tests.md          # Parse and outline without running fixtures\n  gavel fixtures --schema                  # Print the fixture schema bundle and exit\nCommand flags\n  --addr string  Interface to bind the fixture UI HTTP server (default 0.0.0.0)\n  --allow-pr-mutations  Authorize pull_request steps to commit, push and resolve review threads\n  --attach string  With --remote, forward the UI of a detached run: --attach=\u003crun-id\u003e, or the newest without one\n  --auto-stop duration  With --ui --detach, hard deadline for the detached UI server (default 0s)\n  --baseline string  Compare benchmark metrics with a saved fixture benchmark JSON report (see --max-deviation-pct)\n  --benchmark  Record and show fixture and prerequisite durations in .gavel/benchmarks/fixtures/run-\u003ctimestamp\u003e.json\n  --detach  With --ui, keep serving the completed fixture run in a detached process\n  --dev  With --ui, serve the UI from the testrunner/ui Vite dev server, with clicky-ui from the sibling checkout's source (requires a source checkout)\n  --edit  With --ui, open the fixture editor over the given fixture files or directories (default the working directory) without running them; run files from the editor\n  --facet-runtime string  Page runtime for every form page and facet runtime-mode step, over each step's runtime: (clicky-ui, facet, facet@\u003cversion\u003e or a runtime folder)\n  --from-run string  The run --from-step reuses: a saved run id (run-…) or a snapshot file such as .gavel/running.json (default the newest saved run of the file)\n  --from-step string  Rerun one fixture file from this step id, reusing what the earlier steps left in --from-run instead of running them\n  -h, --help  help for fixtures\n  --idle-timeout duration  With --ui --detach, stop serving after this long without HTTP requests (default 0s)\n  --include stringArray  Partial fixture file (path relative to the current directory, like the fixture paths, or gavel:\u003cname\u003e) merged under every fixture document, below its own include: (repeatable) (default [])\n  --list  With --remote, list the runner workspace's detached fixture runs and their state\n  --max-deviation-pct float64  Fail fixtures whose measured metrics regress beyond this percentage from --baseline (default 0)\n  --max-io-read string  Fail fixtures exceeding this observed disk read byte size\n  --max-io-write string  Fail fixtures exceeding this observed disk write byte size\n  --max-memory string  Fail fixtures exceeding this peak RSS byte size (for example 512MiB)\n  --max-slow-sql int  Fail fixtures exceeding this slow SQL statement count (default 0)\n  --max-sql-queries int  Fail fixtures exceeding this SQL statement count (default 0)\n  --max-sql-query duration  Fail fixtures exceeding this longest SQL query duration (default 0s)\n  --max-sql-time duration  Fail fixtures exceeding this total SQL duration (default 0s)\n  --max-time duration  Fail fixtures taking longer than this duration (default 0s)\n  --param stringArray  Supply a value for the fixture's params: form as key=value (repeatable; typed by the params schema) (default [])\n  --params string  Supply the fixture's params: form from a YAML or JSON file; --param values override it\n  --profile  Record the fixture process tree's CPU, memory and disk I/O, and ingest declared goProfiles pprof files into the run's goprof trace\n  --records string  Record query steps' rows into the named record store .gavel/records/\u003cname\u003e, over each fixture's records:, so a re-run reopens it (default each run's own store)\n  --remote string  Run the fixture on this docker or kubernetes runner, detached from this process: its UI (forms included) is served on the runner and forwarded here; Ctrl-C stops only the forward. `gavel remote stop|update` deletes a kubernetes runner's pod (and recreates a docker runner's container), killing its detached runs\n  --schema  Print the YAML/JSON document and Markdown frontmatter and fence schema bundle and exit\n  --show-passed  Show passed fixture results in output\n  --show-stderr string  When to show stderr: Never, OnFailure, Always (default OnFailure)\n  --show-stdout string  When to show stdout: Never, OnFailure, Always (default OnFailure)\n  --stop string  With --remote, stop a detached run gracefully (its teardown and cleanups run)\n  --traces string  Trace kinds armed, test-scoped with default params, for fixtures that declare no `traces:` of their own: http_proxy, pg_proxy, terminal, http, sql_statements, process_tree, process_samples (comma-separated)\n  --ui  Launch a browser with the live fixture execution tree\n  --update-golden  Rewrite @file stdout/stderr expectations with actual output instead of failing on mismatch\n\nUse gavel --help to show arguments available to all commands."
   },
   "outputs": {
     "pr-commit": {

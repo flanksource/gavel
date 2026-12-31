@@ -46,12 +46,20 @@ type stepEvidence struct {
 	// outputs and state are what `::set-output` and `::save-state` reported.
 	scope          *StepScope
 	outputs, state map[string]string
+	// held is the end of each stream that could be the start of a credential,
+	// raw each stream's current line as it was written.
+	held [2]string
+	raw  [2][]byte
+	// reported are the unredacted values of outputs and state, by command.
+	reported map[string]map[string]string
 
-	lines    [2]evidenceLine
-	filter   workflowFilter
-	groups   []string
-	findings []models.Violation
-	failures []error
+	lines  [2]evidenceLine
+	filter workflowFilter
+	// rawFilter reads the unredacted lines, whose stop-commands state is its own.
+	rawFilter workflowFilter
+	groups    []string
+	findings  []models.Violation
+	failures  []error
 }
 
 // evidenceLine is where one stream is within its current line: pending holds
@@ -72,6 +80,12 @@ func newStepEvidence(ctx context.Context, progress func(done, total int) error) 
 		e.task.SetDetailsProvider(e.snapshot)
 	}
 	return e
+}
+
+// startEvidence starts the record of a new attempt of the step.
+func (s *StepContext) startEvidence(ctx context.Context) {
+	s.evidence = newStepEvidence(ctx, s.Opts.Progress)
+	s.evidence.bindScope(s.Scope)
 }
 
 // recorder is the attempt's record. A StepContext the runner did not start —
@@ -117,7 +131,7 @@ func (e *stepEvidence) setDetail(key string, plain any) {
 // publish sets key on the live view only.
 func (e *stepEvidence) publish(key string, plain any) {
 	if stream, ok := e.live.(*outputStream); ok {
-		stream.setMetadata(key, plain)
+		stream.setMetadata(key, scrubbed(e.scope, plain))
 	}
 }
 
@@ -167,7 +181,7 @@ func (e *stepEvidence) fill(result FixtureResult) FixtureResult {
 		}
 	}
 	// A kind that reported an output of its own did not report the log's.
-	if log := e.log.String(); result.Log == "" && result.Stdout == e.stdout.String() && log != result.Stdout {
+	if log := e.log.String(); result.Log == "" && e.scope.Scrub(result.Stdout) == e.stdout.String() && log != e.stdout.String() {
 		result.Log = log
 	}
 	if len(e.details) > 0 && result.Metadata == nil {
@@ -231,7 +245,7 @@ func (e *stepEvidence) snapshot() any {
 	if e.cwd != "" {
 		details["cwd"] = e.cwd
 	}
-	return details
+	return scrubbed(e.scope, details)
 }
 
 // evidenceStream is Stdout or Stderr: it keeps each write, then streams it to
@@ -258,7 +272,8 @@ func (e *stepEvidence) consume(stderr bool, p []byte, final bool) {
 		buffer = &e.stderr
 	}
 	before := buffer.Len()
-	logged, commands, found := e.scanLocked(stderr, p, final)
+	logged, commands, found := e.scanLocked(stderr, e.scrubLocked(stderr, p, final), final)
+	e.recordRawLocked(stderr, p, final)
 	var kept []byte
 	if e.relay != nil && buffer.Len() > before {
 		kept = bytes.Clone(buffer.Bytes()[before:])
@@ -283,9 +298,78 @@ func (e *stepEvidence) consume(stderr bool, p []byte, final bool) {
 	}
 }
 
+// scrubLocked is what of the stream may be shown now that p was written to it.
+func (e *stepEvidence) scrubLocked(stderr bool, p []byte, final bool) []byte {
+	if e.scope == nil {
+		return p
+	}
+	index := e.scope.secrets.index.Load()
+	if index == nil {
+		return p
+	}
+	held := &e.held[streamIndex(stderr)]
+	var shown string
+	shown, *held = index.scrub(*held+string(p), final)
+	return []byte(shown)
+}
+
+// recordRawLocked reads what `::set-output` and `::save-state` report from the
+// stream as it was written: later steps read the real value, which the lines
+// scanned for the log no longer hold when it is a credential.
+func (e *stepEvidence) recordRawLocked(stderr bool, p []byte, final bool) {
+	raw := &e.raw[streamIndex(stderr)]
+	*raw = append(*raw, p...)
+	for len(*raw) > 0 {
+		end := bytes.IndexByte(*raw, '\n')
+		if end < 0 && !final {
+			return
+		}
+		line, rest := *raw, []byte(nil)
+		if end >= 0 {
+			line, rest = (*raw)[:end], (*raw)[end+1:]
+		}
+		if mayBeWorkflowCommand(line) {
+			if cmd := e.rawFilter.line(string(line)).Command; cmd != nil {
+				e.keepRawLocked(*cmd)
+			}
+		}
+		*raw = rest
+	}
+}
+
+func (e *stepEvidence) keepRawLocked(cmd workflowCommand) {
+	if cmd.Name != "set-output" && cmd.Name != "save-state" {
+		return
+	}
+	if e.reported == nil {
+		e.reported = map[string]map[string]string{"set-output": {}, "save-state": {}}
+	}
+	e.reported[cmd.Name][cmd.Properties["name"]] = cmd.Message
+}
+
+// realValues is recorded, whose credentials are redacted, with the values the
+// step reported under command.
+func (e *stepEvidence) realValuesLocked(command string, recorded map[string]string) map[string]string {
+	values := maps.Clone(recorded)
+	for name := range values {
+		if value, ok := e.reported[command][name]; ok {
+			values[name] = value
+		}
+	}
+	return values
+}
+
+func streamIndex(stderr bool) int {
+	if stderr {
+		return 1
+	}
+	return 0
+}
+
 // Build and sync logs are live diagnostics, never workflow commands or
 // program output for CEL and JSON decoding.
 func (e *stepEvidence) toolOutput(stderr bool, p []byte) {
+	p = scrubbed(e.scope, p)
 	e.writeLive(stderr, p)
 	if e.relay != nil {
 		e.relay(stderr, p)

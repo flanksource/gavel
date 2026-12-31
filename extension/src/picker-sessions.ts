@@ -15,6 +15,7 @@ export function pickerSessions(options: { sessions: AgentSession[] | undefined; 
     ...(session.startedAt ? { startedAt: session.startedAt } : {}),
     ...(session.lastUsedAt ? { lastUsedAt: session.lastUsedAt } : {}),
     ...(session.resumable ? { resumable: true } : {}),
+    ...(session.otherProject ? { otherProject: true } : {}),
     ...(session.status === "ended" || session.inCmux ? (session.status ? { status: session.status } : {}) : { status: "not in cmux" }),
   }));
   if (selectedId && !sessions.some(session => session.id === selectedId)) items.push({ id: selectedId, source: "agent", title: `${selectedId} (not live)`, status: "not live" });

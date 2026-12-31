@@ -106,7 +106,23 @@ steps:
 | `serviceAccount` | A token of a Kubernetes service account |
 | `onePassword` | An `op://vault/item/field` reference |
 
-The file's own are read once, before its first step, and every step sees them. A step's are read when it runs, for each `foreach` item, and a skipped step reads none. For a step on a remote runner, the host reads them and sends the values. A value that cannot be read fails the step and names the variable. The step's result keeps the reference, never the value, but a command that prints the value still puts it in its output. A service entry leaves these variables out of its `env` output.
+The file's own are read once, before its first step, and every step sees them. A step's are read when it runs, for each `foreach` item, and a skipped step reads none. For a step on a remote runner, the host reads them and sends the values. A value that cannot be read fails the step and names the variable. The step's result keeps the reference, never the value, and a command that prints the value has it [redacted](#credentials-in-results). A service entry leaves these variables out of its `env` output.
+
+### Credentials in results
+
+Gavel replaces the credentials a fixture was given with `[REDACTED]` in everything it shows and saves of the run: output, errors, commands, outputs, exports, attempts and the live view. Later steps still read the real values through CEL, templates and exported variables.
+
+It redacts:
+
+- the credentials of connections that a step, the `setup:` or a step's own `connection` uses
+- every `valueFrom` variable, except one read from a config map
+- setup variables from a connection or dotenv file whose names end in `PASSWORD`, `TOKEN`, `SECRET`, `SECRET_ACCESS_KEY`, `API_KEY` or `PRIVATE_KEY`
+- form and `params` answers declared `format: password` or `writeOnly: true`
+- what an `http` step authenticates with, and the cookies it is given
+
+A value is also found trimmed, escaped for JSON or a URL, and as the lines of a PEM key. Any other encoding, such as Base64, is not found. Values shorter than four characters are left alone. A password that is an ordinary word is redacted wherever that word occurs.
+
+Traces, record stores and files that a step writes are not redacted. Text written in the fixture itself, such as a literal in `env:`, is not treated as a credential. Results also quote the lines of the fixture that declare a step, exactly as written, so do not write a password in one.
 
 ### Keep the credential from the command
 

@@ -123,6 +123,8 @@ export type GavelAgentSession = {
   managed?: boolean;
   /** Delivering resumes the ended session instead of failing. */
   resumable?: boolean;
+  /** The session works outside the project's directory; set only by a listing of every project's sessions. */
+  otherProject?: boolean;
   /** How much of the model's context window the session fills; absent when gavel has no reading. */
   context?: { usedTokens: number; windowTokens: number };
 };

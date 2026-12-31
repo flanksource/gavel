@@ -171,6 +171,7 @@ func (r *remoteStep) progress(_ context.Context, snapshot ExecutionSnapshot) err
 }
 
 func (e *stepEvidence) showWorker(worker *ExecutionNode, immediate bool) error {
+	worker.Metadata, worker.Children = scrubbed(e.scope, worker.Metadata), scrubbed(e.scope, worker.Children)
 	report := e.remote
 	phase := "Executing"
 	if reported, ok := worker.Metadata["phase"].(string); ok && reported != "" {

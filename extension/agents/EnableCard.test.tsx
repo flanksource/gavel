@@ -228,6 +228,20 @@ describe("EnableCard selected session", () => {
     expect(screen.queryByRole("region", { name: "Existing sessions" })).toBeNull();
   });
 
+  it("offers sessions of other projects under a warning, which stays while one is in use", async () => {
+    const other = { ...LAYOUT, cwd: "/workspace/other", otherProject: true };
+    const props = card({ sessions: { items: [other, REVIEW], state: "ready" } });
+    const { rerender } = render(<EnableCard {...props} />);
+    fireEvent.click(sessionPicker("Use an existing session"));
+    expect(sessionList().getAllByRole("button")).toHaveLength(1);
+    const elsewhere = within(within(sessionPage()).getByRole("list", { name: "Sessions in other projects" }));
+    expect(within(sessionPage()).getByRole("note").textContent).toContain("another project's folder");
+    fireEvent.click(elsewhere.getByRole("button", { name: /Fix layout.*Other project/ }));
+    await waitFor(() => expect(props.onUse).toHaveBeenCalledWith({ target: "page", session: other }));
+    rerender(<EnableCard {...card({ sessions: { page: other.id, items: [other, REVIEW], state: "ready" } })} />);
+    expect(screen.getByRole("note").textContent).toContain("another project's folder");
+  });
+
   it("returns to the new session draft with Back without saving a selection", () => {
     const props = card();
     render(<EnableCard {...props} />);

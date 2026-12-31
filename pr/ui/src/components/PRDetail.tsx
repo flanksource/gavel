@@ -177,9 +177,8 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
   const workspaces = useMemo(() => (projects ?? []).filter(p => !!p.dir), [projects]);
   const [containerRef, containerWidth] = useContainerWidth<HTMLDivElement>();
 
-  // Below this the header can't lay Approve / Merge / Update / the draft toggle /
-  // New todo out beside a readable title, so they collapse into an overflow
-  // dropdown. The menu-bar window is 760 wide by default (min 520) and the desktop
+  // Below this the header can't lay the merge split button / Update / New todo out
+  // beside a readable title, so they collapse into an overflow dropdown. The menu-bar window is 760 wide by default (min 520) and the desktop
   // split pane can be dragged narrower still, so this tracks the panel's own width,
   // not the viewport.
   const collapsedActions = containerWidth > 0 && containerWidth < 800;
@@ -463,6 +462,7 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
   const isDraft = info?.isDraft ?? pr.isDraft;
   const authorAvatarUrl = pr.authorAvatarUrl || info?.author?.avatarUrl;
   const { label: mergeStatus, block } = prMergeStatus(pr, info);
+  const autoMerge = (info?.state || pr.state) === 'OPEN' ? (info ?? pr).autoMerge : undefined;
   return (
     <div>
       <div className="flex items-start gap-3 mb-2">
@@ -527,6 +527,12 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
               {block ? <MergeSummary block={block} /> : (
                 <span className={mergeStatus === 'MERGEABLE' ? 'text-green-600' : 'text-yellow-600'}>{mergeStatus}</span>
               )}
+            </>
+          )}
+          {autoMerge && (
+            <>
+              <span className="text-muted-foreground/50">|</span>
+              <span className="text-green-600">{`Auto-merge (${autoMerge.mergeMethod.toLowerCase()})`}</span>
             </>
           )}
         </div>

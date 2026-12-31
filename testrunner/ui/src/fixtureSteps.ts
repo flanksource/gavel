@@ -39,6 +39,10 @@ function stepDetail(kind: string, step: Step): string {
       return [text(step.action), text(step.url)].filter(Boolean).join(' ');
     case 'query':
       return firstLine(step.query);
+    case 'http':
+      return [text(step.method), text(step.url) || text(step.connection)].filter(Boolean).join(' ');
+    case 'notification':
+      return firstLine(step.title) || firstLine(step.message);
   }
   return '';
 }

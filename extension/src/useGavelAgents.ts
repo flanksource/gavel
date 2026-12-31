@@ -43,7 +43,7 @@ export function useAgentSessions(client: GavelClient): { sessions: AgentSession[
       do {
         state.again = false;
         try {
-          const next = await client.agentSessions({ signal: state.controller.signal });
+          const next = await client.agentSessions({ all: true, signal: state.controller.signal });
           const key = JSON.stringify(next);
           if (key !== loaded.current) { loaded.current = key; setSessions(next); }
           setError(null);

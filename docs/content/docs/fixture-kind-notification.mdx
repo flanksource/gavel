@@ -1,0 +1,37 @@
+---
+title: Notification
+description: Tell a Slack, Teams, email, webhook or other channel how a fixture went.
+parent: fixture-step-reference
+order: 17
+---
+
+import FixtureKindReference from "../../src/components/site/FixtureKindReference";
+
+A `notification` step sends a message to the channel its `connection` names. With [`failure()`](/docs/fixture-step-policies#run-a-step-after-a-failure) in its `if:`, it reports what went wrong:
+
+```yaml
+kind: Fixture
+connections:
+  alerts: connection://slack/deployments
+steps:
+  - id: deploy
+    exec: ./deploy.sh
+  - id: alert
+    kind: notification
+    if: failure()
+    connection: alerts
+    title: "{{.fixture.failed.step}} failed"
+    message: "{{.fixture.failed.error}}"
+```
+
+`connection` is a saved connection or an inline one, of type `slack`, `teams`, `discord`, `mattermost`, `telegram`, `ntfy`, `pushbullet`, `pushover`, `email`, `webhook` or `generic_webhook`. A webhook receives `title`, `message` and each property as one flat JSON object.
+
+`properties` holds the channel's own options, such as `channel` for Slack, or `to` and `subject` for email. Prefix a key with a channel (`slack.channel`) to have the other channels leave it out, so that one step works whichever connection it is given.
+
+`attachments` lists files relative to the step's directory. Only email carries them; any other channel fails the step instead of dropping them. An email's `message` is HTML.
+
+[Credentials the fixture was given](/docs/connections#credentials-in-results) are redacted from the title and message before they are sent. They are not redacted from `properties` or attachments.
+
+The outputs are `connection`, `channel` (the connection's type) and `attached`. A message that cannot be delivered fails the step; set `continueOnError: true` when that should not fail the fixture. The step always runs on the host, even when the document sets `runsOn`, and it cannot `wait`.
+
+<FixtureKindReference kind="notification" />

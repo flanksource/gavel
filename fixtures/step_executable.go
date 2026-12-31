@@ -13,7 +13,7 @@ func prepareExecutable(ctx context.Context, kind Kind, step *StepContext, runner
 		return func(context.Context) error { return nil }, nil
 	}
 	if step.evidence == nil {
-		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+		step.startEvidence(ctx)
 	}
 	executable, cleanup, err := prepare.PrepareExecutable(ctx, step, runner)
 	if cleanup == nil {

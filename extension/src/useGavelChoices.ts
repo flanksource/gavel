@@ -91,7 +91,7 @@ export function useGavelChoices(dashboard: { server: string; project?: string | 
     setAgentsOff(false);
     if (!dashboard?.project || allowedServer !== dashboard.server) return;
     let cancelled = false;
-    new GavelClient({ server: allowedServer, project: dashboard.project }).agentSessions().then(
+    new GavelClient({ server: allowedServer, project: dashboard.project }).agentSessions({ all: true }).then(
       list => { if (!cancelled) setAgentSessions(list); },
       (cause: unknown) => {
         if (cancelled) return;

@@ -107,6 +107,22 @@ describe('PRRow mobile status', () => {
   });
 });
 
+describe('PRRow auto-merge', () => {
+  const autoMerge = { mergeMethod: 'SQUASH', enabledAt: '2026-01-01T00:00:00Z' };
+
+  it.each([
+    ['on desktop', { autoMerge }, false, true, true],
+    ['on mobile', { autoMerge }, true, true, false],
+    ['when it is off', {}, false, false, false],
+    ['once merged', { autoMerge, state: 'MERGED' }, false, false, false],
+  ])('marks the row %s', (_name, overrides, mobile, icon, text) => {
+    render(<PRRow pr={{ ...pr, ...overrides }} mobile={mobile} selected={false} onClick={() => {}} />);
+
+    expect(screen.queryByRole('img', { name: 'Auto-merge enabled (squash)' }) !== null).toBe(icon);
+    expect(screen.queryByText('AUTO-MERGE') !== null).toBe(text);
+  });
+});
+
 describe('PRRow title', () => {
   it('renders the PR name at normal weight', () => {
     render(<PRRow pr={pr} selected={false} onClick={() => {}} />);

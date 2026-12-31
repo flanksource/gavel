@@ -121,7 +121,7 @@ func reuseStep(kind Kind, step *StepContext, resume Resume) FixtureResult {
 	if restorer, ok := kind.(OutputRestorer); ok && outputs != nil {
 		restored, err := restorer.RestoreOutputs(step, outputs)
 		if err != nil {
-			step.Scope.MarkFailed(id)
+			step.Scope.MarkFailed(StepFailure{Step: id, Error: err.Error()})
 			return stepError(step, fmt.Errorf("resume: step %q: %w", id, err))
 		}
 		outputs = restored
@@ -130,7 +130,7 @@ func reuseStep(kind Kind, step *StepContext, resume Resume) FixtureResult {
 		return stepError(step, fmt.Errorf("resume: step %q: %w", id, err))
 	}
 	if err := reapplyExports(step, prior.Exports); err != nil {
-		step.Scope.MarkFailed(id)
+		step.Scope.MarkFailed(StepFailure{Step: id, Error: err.Error()})
 		return stepError(step, fmt.Errorf("resume: step %q: %w", id, err))
 	}
 	result := FixtureResult{Status: task.StatusPASS}
@@ -150,6 +150,9 @@ func reapplyExports(step *StepContext, exports map[string]ExportRecord) error {
 	sort.Strings(names)
 	for _, name := range names {
 		record := exports[name]
+		if strings.Contains(record.Value, Redacted) {
+			return fmt.Errorf("the saved run does not hold %s, which had a credential in it: resume from step %q or one before it", name, step.Spec.ID)
+		}
 		if err := step.Scope.Env.Export(record.Step, name, record.Value, step.Spec.Override); err != nil {
 			return err
 		}

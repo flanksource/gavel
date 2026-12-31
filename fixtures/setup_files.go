@@ -203,7 +203,7 @@ func (s *fileSetups) afterParams(ctx flanksourceContext.Context, test FixtureTes
 		err = exportSetupEnv(scope, prepared)
 	}
 	if err != nil {
-		scope.MarkFailed(ParamsStepID)
+		scope.MarkFailed(StepFailure{Step: ParamsStepID, Error: "prepare setup: " + err.Error(), Setup: true})
 		return result.Errorf(err, "prepare setup")
 	}
 	return result
@@ -215,6 +215,7 @@ func (s *fileSetups) afterParams(ctx flanksourceContext.Context, test FixtureTes
 const setupExportStep = "setup"
 
 func exportSetupEnv(scope *StepScope, prepared *PreparedSetup) error {
+	prepared.addSecrets(scope)
 	for name, value := range prepared.Env {
 		if err := scope.Env.Export(setupExportStep, name, value, true); err != nil {
 			return err

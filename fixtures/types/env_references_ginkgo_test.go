@@ -69,14 +69,15 @@ steps:
       OWN: {valueFrom: {onePassword: op://v/step/own}}
       BOTH: {valueFrom: {onePassword: op://v/step/both}}
       LITERAL: text
+    cel: stdout == "value-of-v/file/f|value-of-v/step/both|text|value-of-v/step/own"
   - id: later
     exec: sh
     args: ["-c", 'printf "%s|%s" "$BOTH" "$OWN"']
-    cel: env.FILE == "value-of-v/file/f"
+    cel: env.FILE == "value-of-v/file/f" && stdout == "value-of-v/file/both|"
 `)
 		Expect(summary(results)).To(Equal(map[string]string{
-			"own":   "PASS value-of-v/file/f|value-of-v/step/both|text|value-of-v/step/own",
-			"later": "PASS value-of-v/file/both|",
+			"own":   "PASS [REDACTED]|[REDACTED]|text|[REDACTED]",
+			"later": "PASS [REDACTED]|",
 		}))
 		Expect(os.ReadFile(cleaned)).To(Equal([]byte("value-of-v/step/own")))
 	})
@@ -102,9 +103,11 @@ steps:
 	})
 
 	It("reaches markdown commands, from the file and from the block", func() {
-		results := run("doc.fixture.md", "---\nenv:\n  FILE: {valueFrom: {onePassword: op://v/file/f}}\n---\n\n### command: block\n\n```yaml\nenv:\n  OWN: {valueFrom: {onePassword: op://v/block/f}}\n```\n\n```bash\nprintf '%s|%s' \"$FILE\" \"$OWN\"\n```\n\n### command: plain\n\n```bash\nprintf '%s' \"$FILE\"\n```\n")
-		Expect(results["block"].Stdout).To(Equal("value-of-v/file/f|value-of-v/block/f"), results["block"].Error)
-		Expect(results["plain"].Stdout).To(Equal("value-of-v/file/f"), results["plain"].Error)
+		seen := filepath.Join(GinkgoT().TempDir(), "seen")
+		results := run("doc.fixture.md", "---\nenv:\n  FILE: {valueFrom: {onePassword: op://v/file/f}}\n---\n\n### command: block\n\n```yaml\nenv:\n  OWN: {valueFrom: {onePassword: op://v/block/f}}\n```\n\n```bash\nprintf '%s|%s' \"$FILE\" \"$OWN\" | tee "+seen+"\n```\n\n### command: plain\n\n```bash\nprintf '%s' \"$FILE\"\n```\n")
+		Expect(results["block"].Stdout).To(Equal("[REDACTED]|[REDACTED]"), results["block"].Error)
+		Expect(results["plain"].Stdout).To(Equal("[REDACTED]"), results["plain"].Error)
+		Expect(os.ReadFile(seen)).To(Equal([]byte("value-of-v/file/f|value-of-v/block/f")))
 	})
 
 	It("reaches the processes of a test step, from its runtime.env", func() {

@@ -80,9 +80,13 @@ func (r *Runner) addDocumentTasks(group task.TypedGroup[FixtureResult], parent c
 	var scopes []fileScope
 	byNode := map[*FixtureNode]queuedFixture{}
 	rebuild := map[*documentRun]bool{}
+	// A document's outputs may carry a credential to those that need it.
+	secrets := &secretSet{}
 	for _, doc := range docs {
 		doc.scope = NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{doc.node}), r.options.ProcessRuntime.Env, r.fileTraceEnv(file)))
 		doc.scope.recordsFile = nodeFile(file) + "#" + doc.name
+		doc.scope.secrets = secrets
+		r.setups.get(nodeFile(file)).addSecrets(doc.scope)
 		if resume := r.options.Resume; resume != nil {
 			for _, need := range doc.needs {
 				doc.scope.resumed = doc.scope.resumed || rebuild[need]
@@ -132,7 +136,11 @@ func documentStep(doc *documentRun, node *FixtureNode, run fixtureRun, last bool
 			if node.Test.Step != nil {
 				name = stepID(*node.Test)
 			}
-			doc.scope.MarkFailed(name)
+			cause := result.Error
+			if err != nil {
+				cause = err.Error()
+			}
+			doc.scope.MarkFailed(StepFailure{Step: name, Error: cause})
 		}
 		if last {
 			doc.end()
@@ -175,6 +183,7 @@ func (r *Runner) queueFixture(group task.TypedGroup[FixtureResult], parent conte
 func (r *Runner) newFileScope(file *FixtureNode) *StepScope {
 	scope := NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{file}), r.options.ProcessRuntime.Env, r.fileTraceEnv(file)))
 	scope.recordsFile = nodeFile(file)
+	r.setups.get(nodeFile(file)).addSecrets(scope)
 	return scope
 }
 
@@ -223,7 +232,7 @@ func (r *Runner) fixtureTask(node *FixtureNode, env fixtureEnv) func(flanksource
 		if errors.Is(cause, context.DeadlineExceeded) || r.options.ProcessRuntime.Slots.Enabled() && cause != nil {
 			result = cutOffVerdict(result, cause, "")
 			if node.Test.Step != nil && !node.Test.Step.ContinueOnError {
-				env.scope.MarkFailed(stepID(*node.Test))
+				env.scope.MarkFailed(StepFailure{Step: stepID(*node.Test), Error: result.Error})
 			}
 		}
 		return result, errors.Join(err, r.completeFixture(ctx, node, result))
@@ -288,7 +297,7 @@ func (r *Runner) settleFixture(ctx context.Context, q queuedFixture, returned Fi
 	r.cutOff[node] = true
 	r.attachResult(node, result)
 	if node.Test.Step != nil && isFailureStatus(result.Status) && !node.Test.Step.ContinueOnError {
-		q.scope.MarkFailed(stepID(*node.Test))
+		q.scope.MarkFailed(StepFailure{Step: stepID(*node.Test), Error: result.Error})
 	}
 	return node.Results, r.progress.Complete(ctx, node, result)
 }
@@ -352,7 +361,7 @@ func (r *Runner) attachTeardownResults(ctx context.Context, scopes []fileScope) 
 // declared timeout, so the declared one fires first and reads as a timeout.
 const declaredTimeoutGrace = 10 * time.Second
 
-// stepTaskTimeout is the task deadline of a typed step that declares no
+// stepTaskTimeout is the deadline of a typed step that declares no
 // timeout: room for its wait (declared, document default, or built-in) on top
 // of the default fixture timeout.
 func stepTaskTimeout(step StepSpec) time.Duration {

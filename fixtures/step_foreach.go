@@ -51,7 +51,7 @@ func runForeach(ctx context.Context, kind Kind, step *StepContext) FixtureResult
 		if tracked != nil {
 			child.Origin = tracked.node.Origin
 		}
-		runs[i] = foreachItem{step: item, node: child, input: input}
+		runs[i] = foreachItem{step: item, node: child, input: scrubbed(step.Scope, json.RawMessage(input))}
 	}
 	if tracked != nil {
 		if err := tracked.tracker.addIterations(ctx, tracked.node, runs); err != nil {
@@ -103,6 +103,7 @@ func (item *foreachItem) execute(ctx context.Context, kind Kind, tracked *tracke
 		result, item.outputs = runItem(ctx, kind, item.step)
 		item.reported = reportOutputs(kind, item.outputs)
 	}
+	result = item.step.Scope.scrubResult(result)
 	result.Metadata["iteration"] = item.step.Iteration.Index
 	result.Metadata["iterationInput"] = item.input
 	item.node.Results = &result
@@ -167,7 +168,7 @@ func runItem(ctx context.Context, kind Kind, item *StepContext) (FixtureResult, 
 func (s *StepContext) forItem(index int, value any) *StepContext {
 	item := *s
 	item.Iteration = &Iteration{Index: index, Value: value}
-	item.Test.Name = fmt.Sprintf("%d: %s", index, foreachItemName(value))
+	item.Test.Name = fmt.Sprintf("%d: %s", index, foreachItemName(scrubbed(s.Scope, value)))
 	item.evidence, item.given = nil, &given{}
 	return &item
 }

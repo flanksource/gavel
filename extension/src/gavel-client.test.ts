@@ -223,6 +223,14 @@ it("lists the scope's agent sessions, live and ended managed ones", async () => 
   expect(calls[0]?.url.searchParams.get("scope")).toBe(scope);
 });
 
+it("adds the live sessions of other projects when asked, marking them", async () => {
+  const own = { id: "s-1", source: "claude", title: "site work", inCmux: true };
+  const other = { id: "s-2", source: "codex", title: "docs work", inCmux: true };
+  const { calls, client } = fakeDashboard(json([own]), json([own, other]));
+  expect(await client.agentSessions({ all: true })).toEqual([own, { ...other, otherProject: true }]);
+  expect(calls.map(call => Object.fromEntries(call.url.searchParams))).toEqual([{ scope }, { scope, all: "1" }]);
+});
+
 describe("starting a named session without a comment", () => {
   const started = { id: "s-9", source: "claude", title: "gavel-localhost:9092-a1b2c3", inCmux: false, managed: true };
 

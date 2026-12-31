@@ -180,6 +180,9 @@ func (s *StepContext) ResolveEnv(ctx context.Context, references map[string]any)
 		if env[name], err = lookup.GetEnvValueFromCache(variable, ""); err != nil {
 			return nil, fmt.Errorf("env %s: read %s: %w", name, variable.ValueFrom, err)
 		}
+		if variable.ValueFrom.ConfigMapKeyRef == nil {
+			s.Scope.AddSecrets(env[name])
+		}
 	}
 	return env, nil
 }

@@ -157,7 +157,7 @@ func (s *Server) publishPRSummary(row PRRow) {
 		pushed = prHeadAdvanced(item, row.PRListItem)
 		item.CheckStatus, item.State, item.IsDraft = row.CheckStatus, row.State, row.IsDraft
 		item.Title, item.HeadSHA, item.UpdatedAt = row.Title, row.HeadSHA, row.UpdatedAt
-		item.Mergeable, item.ReviewDecision = row.Mergeable, row.ReviewDecision
+		item.Mergeable, item.ReviewDecision, item.AutoMerge = row.Mergeable, row.ReviewDecision, row.AutoMerge
 		if !reflect.DeepEqual(s.prs[index], item) {
 			s.prs = slices.Clone(s.prs)
 			s.prs[index] = item

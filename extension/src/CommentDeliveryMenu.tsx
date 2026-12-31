@@ -31,7 +31,7 @@ export function CommentDeliveryMenu({ target, onChange, targets, sessions, sessi
 }) {
   const all = sessions ?? [];
   const titleOf = (id: string) => all.find(session => session.id === id)?.title ?? `Session ${id.slice(-6)}`;
-  const others = all.filter(session => session.id !== sessionIds.global && session.id !== sessionIds.page);
+  const others = all.filter(session => session.id !== sessionIds.global && session.id !== sessionIds.page && !session.otherProject);
   const mentions = targets.filter(mention => mention.id !== "ai" && !all.some(session => mention.id === `session:${session.id}`));
   const chosen = target?.kind === "run" ? `New ${shortContextModelName(target.runtime.spec.model)}`
     : target?.kind === "mention" ? `@${target.mention.name}`

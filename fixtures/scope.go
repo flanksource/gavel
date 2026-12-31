@@ -40,7 +40,8 @@ type StepScope struct {
 	cleanups   []namedCleanup
 	background []namedBackground
 	tmpDir     string
-	failed     string
+	failed     *StepFailure
+	secrets    *secretSet
 	// cancelled is why the scope's document was cancelled (a failed sibling in
 	// a failFast group); empty while it was not.
 	cancelled string
@@ -118,22 +119,6 @@ func (s *StepScope) beforeResume(id, from string) bool {
 	return !s.resumed && id != ParamsStepID
 }
 
-// MarkFailed records the first typed step that failed; later steps are skipped.
-func (s *StepScope) MarkFailed(step string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.failed == "" {
-		s.failed = step
-	}
-}
-
-// FailedStep is the first typed step that failed, empty while all passed.
-func (s *StepScope) FailedStep() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.failed
-}
-
 // MarkCancelled cancels the scope's document for reason: the steps not yet
 // started are skipped, but for status-aware ones (always(), cancelled()).
 func (s *StepScope) MarkCancelled(reason string) {
@@ -161,7 +146,7 @@ func (s *StepScope) documentSkipped() bool {
 }
 
 // skipReason is why a step is skipped before it runs, empty when it runs: its
-// document was skipped; or, unless the step is status-aware, the document was
+// document was skipped or its setup failed; or, unless the step is status-aware, the document was
 // cancelled or a step before it failed.
 func (s *StepScope) skipReason(statusAware bool) string {
 	s.mu.Lock()
@@ -169,12 +154,14 @@ func (s *StepScope) skipReason(statusAware bool) string {
 	switch {
 	case s.skipped != "":
 		return s.skipped
+	case s.failed != nil && s.failed.Setup:
+		return "step " + s.failed.Step + " failed"
 	case statusAware:
 		return ""
 	case s.cancelled != "":
 		return "cancelled: " + s.cancelled
-	case s.failed != "":
-		return "step " + s.failed + " failed"
+	case s.failed != nil:
+		return "step " + s.failed.Step + " failed"
 	}
 	return ""
 }
@@ -183,7 +170,7 @@ func (s *StepScope) skipReason(statusAware bool) string {
 func (s *StepScope) RunStatus() RunStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return RunStatus{Failed: s.failed != "", Cancelled: s.cancelled != ""}
+	return RunStatus{Failed: s.failed != nil, Cancelled: s.cancelled != ""}
 }
 
 // SetNeeds binds the `needs` root: needed document id → {result, outputs}.
@@ -214,7 +201,7 @@ type namedBackground struct {
 // setup/env).
 func NewStepScope(base []string) *StepScope {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &StepScope{Env: NewEnv(base), outputs: map[string]map[string]any{}, reported: map[string]map[string]any{}, ctx: ctx, cancel: cancel}
+	return &StepScope{Env: NewEnv(base), outputs: map[string]map[string]any{}, reported: map[string]map[string]any{}, secrets: &secretSet{}, ctx: ctx, cancel: cancel}
 }
 
 // Context lives until Teardown: bind processes that outlive the step that

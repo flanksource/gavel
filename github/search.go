@@ -32,6 +32,7 @@ const prSearchQuery = `query($query: String!, $first: Int!, $after: String) {
         isDraft
         reviewDecision
         mergeable
+        autoMergeRequest { mergeMethod enabledAt }
         url
         createdAt
         updatedAt
@@ -62,6 +63,7 @@ const prSearchQueryWithStatus = `query($query: String!, $first: Int!, $after: St
         isDraft
         reviewDecision
         mergeable
+        autoMergeRequest { mergeMethod enabledAt }
         url
         createdAt
         updatedAt
@@ -219,19 +221,20 @@ type searchResult struct {
 }
 
 type searchPRNode struct {
-	HeadSHA        string        `json:"headRefOid"`
-	Number         int           `json:"number"`
-	Title          string        `json:"title"`
-	Author         graphQLAuthor `json:"author"`
-	HeadRefName    string        `json:"headRefName"`
-	BaseRefName    string        `json:"baseRefName"`
-	State          string        `json:"state"`
-	IsDraft        bool          `json:"isDraft"`
-	ReviewDecision string        `json:"reviewDecision"`
-	Mergeable      string        `json:"mergeable"`
-	URL            string        `json:"url"`
-	CreatedAt      time.Time     `json:"createdAt"`
-	UpdatedAt      time.Time     `json:"updatedAt"`
+	HeadSHA        string               `json:"headRefOid"`
+	Number         int                  `json:"number"`
+	Title          string               `json:"title"`
+	Author         graphQLAuthor        `json:"author"`
+	HeadRefName    string               `json:"headRefName"`
+	BaseRefName    string               `json:"baseRefName"`
+	State          string               `json:"state"`
+	IsDraft        bool                 `json:"isDraft"`
+	ReviewDecision string               `json:"reviewDecision"`
+	Mergeable      string               `json:"mergeable"`
+	AutoMerge      *model.AutoMergeInfo `json:"autoMergeRequest"`
+	URL            string               `json:"url"`
+	CreatedAt      time.Time            `json:"createdAt"`
+	UpdatedAt      time.Time            `json:"updatedAt"`
 	Repository     struct {
 		NameWithOwner string `json:"nameWithOwner"`
 		HomepageURL   string `json:"homepageUrl"`
@@ -257,16 +260,18 @@ type PRListItem struct {
 	RepoAvatarURL   string `json:"repoAvatarUrl,omitempty"`
 	RepoHomepageURL string `json:"repoHomepageUrl,omitempty"`
 	// RepoDefaultBranch lets a row leave out a target that is just the default.
-	RepoDefaultBranch string    `json:"repoDefaultBranch,omitempty"`
-	Source            string    `json:"source"`
-	Target            string    `json:"target"`
-	State             string    `json:"state"`
-	IsDraft           bool      `json:"isDraft"`
-	ReviewDecision    string    `json:"reviewDecision,omitempty"`
-	Mergeable         string    `json:"mergeable,omitempty"`
-	URL               string    `json:"url"`
-	CreatedAt         time.Time `json:"createdAt,omitzero"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	RepoDefaultBranch string `json:"repoDefaultBranch,omitempty"`
+	Source            string `json:"source"`
+	Target            string `json:"target"`
+	State             string `json:"state"`
+	IsDraft           bool   `json:"isDraft"`
+	ReviewDecision    string `json:"reviewDecision,omitempty"`
+	Mergeable         string `json:"mergeable,omitempty"`
+	// AutoMerge is set while GitHub is to merge the PR on its own once its requirements pass.
+	AutoMerge *model.AutoMergeInfo `json:"autoMerge,omitempty"`
+	URL       string               `json:"url"`
+	CreatedAt time.Time            `json:"createdAt,omitzero"`
+	UpdatedAt time.Time            `json:"updatedAt"`
 	// AuthorIsApp is true when the author is a GitHub App bot (GraphQL
 	// __typename "Bot"), whose login lacks the "[bot]" suffix that the search
 	// API needs to match it. Lets callers build a correct `-author:` exclusion.
@@ -499,6 +504,7 @@ func (page searchResult) items(searchOpts PRSearchOptions) PRSearchResults {
 			IsDraft:           node.IsDraft,
 			ReviewDecision:    node.ReviewDecision,
 			Mergeable:         node.Mergeable,
+			AutoMerge:         node.AutoMerge,
 			URL:               node.URL,
 			CreatedAt:         node.CreatedAt,
 			UpdatedAt:         node.UpdatedAt,

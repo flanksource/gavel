@@ -15,6 +15,7 @@ Every typed step has a common envelope alongside its kind-specific fields. These
 | `kind` | Required registered kind, such as `exec`, `services`, or `test` |
 | `id` | Reference name for later `steps.<id>` CEL expressions |
 | `name` | Human-readable result label |
+| `if` | CEL condition over the environment and earlier step results. False skips the step. `always()` and `failure()` [run it after a failure](#run-a-step-after-a-failure) |
 | `cel` | Verdict over current outputs, environment, and earlier step results |
 | `export` | Environment names mapped to templates over outputs |
 | `override` | Explicitly permit replacing an earlier export |
@@ -26,6 +27,30 @@ Every typed step has a common envelope alongside its kind-specific fields. These
 | `timeout` | Execution deadline |
 | `wait` | Poll observable state until a verdict or deadline |
 | `retry` | Repeat execution when its configured failed-result predicate holds |
+
+## Run a step after a failure
+
+A step whose `if:` calls `always()`, `failure()` or `cancelled()` [still runs after a failure](/docs/fixture-step-reference#gates-and-failures), so it can report the failure or clean up after it:
+
+```yaml
+kind: Fixture
+steps:
+  - id: migrate
+    exec: ./migrate.sh
+  - id: logs
+    if: always()
+    exec: ./collect-logs.sh
+  - id: report
+    if: failure()
+    exec: echo
+    args: ["{{.fixture.failed.step}}: {{.fixture.failed.error}}"]
+```
+
+`{{.fixture.failed.step}}` and `{{.fixture.failed.error}}` describe the first failure. `{{.fixture.failed}}` is null while nothing has failed, so a step that runs either way tests it with `{{if .fixture.failed}}`. A failed step marked `continueOnError` does not count.
+
+Such a step does not run when the file's `setup:` failed, because there is no prepared directory or environment to run it in, or when the run itself is cancelled. Use an `exec` step's `cleanup` for work that must happen then.
+
+The fixture's `monitors` do not guard it, so it also runs after a monitor stopped the fixture. Its own `monitors` still do.
 
 ## Outputs and exports
 
@@ -114,6 +139,8 @@ The steps before it are not run, however they ended:
 | Ran in the background, or started a service | Not started; its recorded outputs are available |
 
 In a file that runs its [documents as a DAG](/docs/fixture-step-reference#documents-as-a-dag), every document that needs the step's document, directly or through others, runs again in full. All other documents are reused.
+
+A saved run does not hold [credentials](/docs/connections#credentials-in-results). Resuming after a step that exported one fails and names the variable: start at that step or before it. An output that held one is reused with `[REDACTED]` in it, and a password given in a form is asked again.
 
 A step that reads an output the earlier run does not have fails on reading it. An id the file does not have is an error, because nothing would run.
 

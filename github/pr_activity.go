@@ -36,6 +36,7 @@ func (*incompleteActivityError) Error() string { return "incomplete PR activity 
 
 const prActivityFields = `
   number title state isDraft reviewDecision mergeable mergeStateStatus headRefOid baseRefName updatedAt
+  autoMergeRequest { mergeMethod enabledAt }
   baseRef { target { oid } }
   commits(last: 1) { nodes { commit { id oid statusCheckRollup { contexts(first: 100) {
     pageInfo { hasNextPage endCursor }

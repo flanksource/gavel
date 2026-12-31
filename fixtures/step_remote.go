@@ -90,7 +90,7 @@ func placeStep(ctx context.Context, kind Kind, step *StepContext) (string, error
 // too, against the seeded scope, so `{{.fixture.dir}}` and `{{.tmp}}` are the
 // runner's paths rather than the host's.
 func runRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn string) (result FixtureResult) {
-	step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+	step.startEvidence(ctx)
 	ctx = runnerapi.WithToolOutput(ctx, step.evidence.toolOutput)
 	step.evidence.remote = &RunsOnReport{Runner: runsOn}
 	defer func() { step.evidence.remote.stamp(&result) }()
@@ -429,7 +429,16 @@ func (r *remoteStep) applyScope(event workerEvent) error {
 	scope := r.step.Scope
 	var errs []error
 	for id, outputs := range event.Outputs {
-		errs = append(errs, scope.SetOutputs(id, outputs, reportOutputs(r.kind, outputs)))
+		reported := reportOutputs(r.kind, outputs)
+		if id == r.step.Spec.ID {
+			// The worker redacted credentials that only the runner was given.
+			for _, result := range event.Results {
+				if own, ok := result.Metadata["outputs"].(map[string]any); ok && !isTeardownResult(result) {
+					reported = own
+				}
+			}
+		}
+		errs = append(errs, scope.SetOutputs(id, outputs, reported))
 	}
 	for name, export := range event.Exports {
 		// The runner's own setup (its runsOn: remote connections) holds its

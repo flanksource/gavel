@@ -197,7 +197,8 @@ var _ = Describe("fixtures UI command", func() {
 		})
 
 		It("runs only the file it names", func() {
-			Expect(rerun(`{"fixture":` + quoteJSON(filepath.Join(dir, "two.fixture.yaml")) + `}`).Code).To(Equal(http.StatusAccepted))
+			rec := rerun(`{"fixture":` + quoteJSON(filepath.Join(dir, "two.fixture.yaml")) + `}`)
+			Expect(rec.Code).To(Equal(http.StatusAccepted), rec.Body.String())
 			Eventually(func() bool { return uiServer.Snapshot().Status.Running }).WithTimeout(2 * time.Minute).Should(BeFalse())
 			Eventually(func() []string {
 				var files []string

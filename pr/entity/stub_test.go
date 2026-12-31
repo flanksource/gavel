@@ -112,6 +112,11 @@ func (c stubClient) SetDraft(_ context.Context, number int, draft bool) error {
 	return nil
 }
 
+func (c stubClient) DisableAutoMerge(_ context.Context, number int) error {
+	c.s.record(fmt.Sprintf("disable-auto-merge #%d", number))
+	return nil
+}
+
 // refusedRun is the workflow run the stub refuses to rerun.
 const refusedRun = 500
 

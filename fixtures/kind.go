@@ -228,7 +228,10 @@ type StepOutcome struct {
 // what the run produced (Stdout, Stderr, SetDetail, SetCommand, Progress): the
 // runner folds that into the step's result whether Execute succeeded or not.
 type StepContext struct {
-	guards  []*liveMonitor
+	guards []*liveMonitor
+	// unguarded keeps the fixture's monitors off a step that runs after a failure.
+	unguarded bool
+
 	Test    FixtureTest
 	Spec    StepSpec
 	Opts    RunOptions
@@ -316,7 +319,7 @@ func (s *StepContext) vars() map[string]any {
 		vars["needs"] = needs
 	}
 	vars["tmp"] = s.TmpDir
-	vars["fixture"] = map[string]any{"dir": s.Test.SourceDir}
+	vars["fixture"] = map[string]any{"dir": s.Test.SourceDir, "failed": s.Scope.Failure().templateValue()}
 	if location, err := s.RecordsLocation(); err == nil {
 		vars["records"] = map[string]any{"run": location.Run, "store": location.StoreName()}
 	}

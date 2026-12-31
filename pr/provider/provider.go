@@ -47,6 +47,8 @@ type Client interface {
 	ApprovePR(ctx context.Context, number int, body string) error
 	// SetDraft converts PR number to a draft, or marks it ready for review when draft is false.
 	SetDraft(ctx context.Context, number int, draft bool) error
+	// DisableAutoMerge stops PR number from merging on its own once its requirements pass.
+	DisableAutoMerge(ctx context.Context, number int) error
 	// UpdateBranch rebases PR number's head branch onto its base, refusing a head that moved
 	// from headSHA when it is set.
 	UpdateBranch(ctx context.Context, number int, headSHA string) error

@@ -3,6 +3,10 @@ package types
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/flanksource/clicky/task"
@@ -34,4 +38,34 @@ var _ = Describe("Fixture command slots", func() {
 		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
 		Expect(results[0].Stdout).To(Equal("finished"))
 	}, Entry("pipe", ""), Entry("PTY", "pty"))
+
+	It("records the command without the fixture's credentials", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv(slots.HeldEnv, "")
+		cache := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_CACHE_HOME", cache)
+		dir := GinkgoT().TempDir()
+		nodes := parseYAMLDocument("kind: Fixture\nconnections:\n  api: {type: http, url: 'http://127.0.0.1:1', password: slot-secret-1}\nsteps:\n  - kind: exec\n    connections: [{connection: api, env: {TOKEN: password}}]\n    exec: printf\n    args: ['%s', slot-secret-1]\n    cel: stdout == 'slot-secret-1'\n")
+		results, _, err := fixtures.RunNodes(context.Background(), nodes, fixtures.RunOptions{WorkDir: dir, ProcessRuntime: processruntime.Options{Slots: slots.Limits{Global: 1}}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+		var recorded strings.Builder
+		Expect(filepath.WalkDir(os.Getenv("HOME"), func(path string, entry fs.DirEntry, err error) error {
+			return appendFile(&recorded, path, entry, err)
+		})).To(Succeed())
+		Expect(filepath.WalkDir(cache, func(path string, entry fs.DirEntry, err error) error {
+			return appendFile(&recorded, path, entry, err)
+		})).To(Succeed())
+		Expect(recorded.String()).To(ContainSubstring("printf %s [REDACTED]"))
+		Expect(recorded.String()).NotTo(ContainSubstring("slot-secret-1"))
+	})
 })
+
+func appendFile(out *strings.Builder, path string, entry fs.DirEntry, err error) error {
+	if err != nil || !entry.Type().IsRegular() {
+		return err
+	}
+	content, err := os.ReadFile(path)
+	out.Write(content)
+	return err
+}
