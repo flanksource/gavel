@@ -56,10 +56,7 @@ type Provider struct {
 	// columns off the per-row query path.
 	phasesMu    sync.RWMutex
 	phasesCache map[uuid.UUID]map[uuid.UUID]types.PhaseRuns
-	// listRunTotals holds the run totals an organization listing loaded for all
-	// its workspaces.
-	listRunTotals map[uuid.UUID]types.RunTotals
-	listAliases   map[uuid.UUID][]native.Alias
+	listAliases map[uuid.UUID][]native.Alias
 }
 
 var _ todos.Provider = (*Provider)(nil)
@@ -360,7 +357,11 @@ func (p *Provider) List(ctx context.Context, filters todos.DiscoveryFilters) (ty
 	if err != nil {
 		return nil, err
 	}
-	return p.listIssues(ctx, filters, issues)
+	listed, err := p.listIssues(ctx, filters, issues)
+	if err != nil {
+		return nil, err
+	}
+	return listed, p.addRunTotals(ctx, listed...)
 }
 
 func (p *Provider) listIssues(ctx context.Context, filters todos.DiscoveryFilters, issues []native.Issue) (types.TODOS, error) {
@@ -373,13 +374,6 @@ func (p *Provider) listIssues(ctx context.Context, filters todos.DiscoveryFilter
 			return nil, err
 		}
 	}
-	totals := p.listRunTotals
-	if totals == nil {
-		var err error
-		if totals, err = p.repository.ListRunTotals(ctx, native.RunTotalsSelection{WorkspaceIDs: []uuid.UUID{p.workspace.ID}}); err != nil {
-			return nil, err
-		}
-	}
 	result := make(types.TODOS, 0, len(issues))
 	for index := range issues {
 		todo, err := p.todoFromIssue(ctx, &issues[index], p.workDir, false)
@@ -387,7 +381,6 @@ func (p *Provider) listIssues(ctx context.Context, filters todos.DiscoveryFilter
 			return nil, fmt.Errorf("decode native TODO %s: %w", issues[index].ID, err)
 		}
 		todo.ExternalIssue = externalIssueFrom(links[issues[index].ID])
-		todo.RunTotals = runTotalsOf(totals, issues[index].ID)
 		if filters.Matches(todo) {
 			result = append(result, todo)
 		}
@@ -396,13 +389,27 @@ func (p *Provider) listIssues(ctx context.Context, filters todos.DiscoveryFilter
 	return result, nil
 }
 
-// runTotalsOf is the issue's entry in totals, nil when it never ran.
-func runTotalsOf(totals map[uuid.UUID]types.RunTotals, issueID uuid.UUID) *types.RunTotals {
-	total, ok := totals[issueID]
-	if !ok {
-		return nil
+// addRunTotals sets what the runs of each of the items came to, in one query. An
+// item that never ran keeps none.
+func (p *Provider) addRunTotals(ctx context.Context, items ...*types.TODO) error {
+	ids := make([]uuid.UUID, len(items))
+	for index, todo := range items {
+		id, err := uuid.Parse(todo.ID)
+		if err != nil {
+			return fmt.Errorf("native TODO has invalid ID %q: %w", todo.ID, err)
+		}
+		ids[index] = id
 	}
-	return &total
+	totals, err := p.repository.ListRunTotals(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for index, todo := range items {
+		if total, ok := totals[ids[index]]; ok {
+			todo.RunTotals = &total
+		}
+	}
+	return nil
 }
 
 func (p *Provider) Get(ctx context.Context, ref string) (*types.TODO, error) {

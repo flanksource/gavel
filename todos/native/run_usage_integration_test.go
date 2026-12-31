@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -86,7 +87,7 @@ func TestRunUsage(t *testing.T) {
 			byRun[row.PromptRunID] = row
 		}
 		// The table's rows and the list's total are two queries over one history.
-		totals, err := repo.ListRunTotals(ctx, native.RunTotalsSelection{WorkspaceIDs: []uuid.UUID{workspace.ID}})
+		totals, err := repo.ListRunTotals(ctx, []uuid.UUID{issueID})
 		require.NoError(t, err)
 		var cost float64
 		var duration int64
@@ -170,9 +171,57 @@ func TestRunUsage(t *testing.T) {
 		assert.Equal(t, before, usageOf(t, issue.ID)[runID].DurationMS)
 	})
 
+	t.Run("leaves out the time a run waited, however it went on", func(t *testing.T) {
+		approval := func(runID uuid.UUID, from, to time.Duration) {
+			t.Helper()
+			require.NoError(t, db.Exec(`
+				INSERT INTO captain_turn_requests (session_id, prompt_run_id, tool_call_id, kind, state, created_at, resolved_at)
+				SELECT session_id, id, ?, 'tool_approval', 'approved', ?, ? FROM captain_prompt_runs WHERE id = ?`,
+				uuid.NewString(), start.Add(from), start.Add(to), runID).Error)
+		}
+		event := func(issueID, runID uuid.UUID, kind, status string, at time.Duration) {
+			t.Helper()
+			require.NoError(t, db.Exec(`
+				INSERT INTO todo_issue_events (issue_id, sequence, kind, payload, created_at)
+				VALUES (?, (SELECT COALESCE(max(sequence), 0) + 1 FROM todo_issue_events WHERE issue_id = ?), ?,
+				        jsonb_build_object('promptRunId', ?::text, 'status', ?::text), ?)`,
+				issueID, issueID, kind, runID.String(), status, start.Add(at)).Error)
+		}
+		issue := createIssue(t, repo, workspace.ID, "waited")
+		approved := linkTranscriptRun(t, db, issue.ID, 0, "usage-approved", start, time.Hour)
+		approval(approved, 10*time.Minute, 30*time.Minute)
+		approval(approved, 20*time.Minute, 40*time.Minute) // overlaps the first
+		approval(approved, 50*time.Minute, 2*time.Hour)    // ends after the run does
+
+		answered := linkTranscriptRun(t, db, issue.ID, 1, "usage-answered", start, time.Hour)
+		event(issue.ID, answered, lifecycle.EventLifecycleOutcome, "ask", 5*time.Minute)
+		event(issue.ID, answered, native.EventAskAnswered, "", 45*time.Minute)
+		event(issue.ID, answered, lifecycle.EventLifecycleOutcome, "completed", time.Hour)
+
+		cancelled := linkTranscriptRun(t, db, issue.ID, 2, "usage-cancelled", start, time.Hour)
+		event(issue.ID, cancelled, lifecycle.EventLifecycleOutcome, "ask", time.Minute)
+		require.NoError(t, db.Exec(`UPDATE captain_prompt_runs SET state = 'cancelled' WHERE id = ?`, cancelled).Error)
+
+		usage := usageOf(t, issue.ID)
+		for runID, worked := range map[uuid.UUID]time.Duration{approved: 20 * time.Minute, answered: 20 * time.Minute, cancelled: time.Minute} {
+			assert.Equal(t, worked.Milliseconds(), usage[runID].DurationMS)
+			assert.Equal(t, (time.Hour - worked).Milliseconds(), usage[runID].WaitedMS)
+		}
+	})
+
+	t.Run("totals only the issues asked for", func(t *testing.T) {
+		asked, other := createIssue(t, repo, workspace.ID, "asked for"), createIssue(t, repo, workspace.ID, "filtered out")
+		linkPhaseRun(t, db, asked.ID, native.StepRun, 0)
+		linkPhaseRun(t, db, other.ID, native.StepRun, 0)
+		totals, err := repo.ListRunTotals(ctx, []uuid.UUID{asked.ID})
+		require.NoError(t, err)
+		assert.Len(t, totals, 1)
+		assert.Contains(t, totals, asked.ID)
+	})
+
 	t.Run("omits an issue that never ran", func(t *testing.T) {
 		issue := createIssue(t, repo, workspace.ID, "no runs")
-		totals, err := repo.ListRunTotals(ctx, native.RunTotalsSelection{WorkspaceIDs: []uuid.UUID{workspace.ID}})
+		totals, err := repo.ListRunTotals(ctx, []uuid.UUID{issue.ID})
 		require.NoError(t, err)
 		assert.NotContains(t, totals, issue.ID)
 	})

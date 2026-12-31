@@ -11,15 +11,18 @@ import (
 
 // RunUsage is what one of an issue's prompt runs spent.
 type RunUsage struct {
-	PromptRunID      uuid.UUID `json:"-"`
-	DurationMS       int64     `json:"durationMs"`
-	CostUSD          float64   `json:"costUsd"`
-	InputTokens      int64     `json:"inputTokens"`
-	OutputTokens     int64     `json:"outputTokens"`
-	ReasoningTokens  int64     `json:"reasoningTokens"`
-	CacheReadTokens  int64     `json:"cacheReadTokens"`
-	CacheWriteTokens int64     `json:"cacheWriteTokens"`
-	TotalTokens      int64     `json:"totalTokens"`
+	PromptRunID uuid.UUID `json:"-"`
+	// DurationMS is the time the run worked, and WaitedMS the time it was held up
+	// on an answer or an approval. Together they are its elapsed time.
+	DurationMS       int64   `json:"durationMs"`
+	WaitedMS         int64   `json:"waitedMs"`
+	CostUSD          float64 `json:"costUsd"`
+	InputTokens      int64   `json:"inputTokens"`
+	OutputTokens     int64   `json:"outputTokens"`
+	ReasoningTokens  int64   `json:"reasoningTokens"`
+	CacheReadTokens  int64   `json:"cacheReadTokens"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens"`
+	TotalTokens      int64   `json:"totalTokens"`
 	// ContextTokens and ContextWindow describe the run's last model call, and
 	// are zero when no call reported its context.
 	ContextTokens int64 `json:"contextTokens"`
@@ -33,20 +36,49 @@ type RunUsage struct {
 // never reported a session falls back to its admission session. Runs that resumed
 // one another share a root, so a sum over threads must count each root once.
 //
-// A run's time stops when it finishes, and while it waits for an answer.
+// A run's time leaves out what it spent waiting: on an approval or a question
+// (Captain's turn requests), and parked on an ask until its answer was recorded
+// (the issue's history). Waits can overlap, as parallel tool calls each raise an
+// approval, so they are merged before they are subtracted.
 const issueRunThreads = `
 	runs AS MATERIALIZED (
 		SELECT link.issue_id, run.id AS run_id,
-		       GREATEST(0, EXTRACT(EPOCH FROM COALESCE(
-		           run.finished_at,
-		           CASE WHEN run.state = 'waiting' THEN run.updated_at END,
-		           statement_timestamp()) - run.started_at) * 1000) AS duration_ms,
+		       GREATEST(0, EXTRACT(EPOCH FROM clock.until - run.started_at) - waited.seconds) * 1000 AS duration_ms,
+		       waited.seconds * 1000 AS waited_ms,
 		       COALESCE(run.started_at, run.queued_at) AS began_at,
 		       COALESCE(root.id, run.session_id) AS root_id
 		FROM selected
 		JOIN todo_issue_prompt_runs AS link ON link.issue_id = selected.id
 		JOIN captain_prompt_runs AS run ON run.id = link.prompt_run_id
 		JOIN captain_sessions AS admission ON admission.id = run.session_id
+		CROSS JOIN LATERAL (
+			SELECT GREATEST(run.started_at, COALESCE(
+				run.finished_at,
+				CASE WHEN run.state = 'waiting' THEN run.updated_at END,
+				statement_timestamp())) AS until
+		) AS clock
+		CROSS JOIN LATERAL (
+			SELECT COALESCE(sum(EXTRACT(EPOCH FROM upper(gap) - lower(gap))), 0) AS seconds
+			FROM unnest((
+				SELECT range_agg(tstzrange(run.started_at, clock.until)
+				                 * tstzrange(wait.began_at, GREATEST(wait.began_at, COALESCE(wait.ended_at, 'infinity'))))
+				FROM (
+					SELECT request.created_at AS began_at, request.resolved_at AS ended_at
+					FROM captain_turn_requests AS request
+					WHERE request.prompt_run_id = run.id AND request.kind <> 'prompt'
+					UNION ALL
+					SELECT parked.created_at, (
+						SELECT min(next.created_at) FROM todo_issue_events AS next
+						WHERE next.issue_id = parked.issue_id AND next.sequence > parked.sequence
+						  AND next.kind IN ('ask_answered', 'lifecycle_outcome')
+						  AND next.payload->>'promptRunId' = run.id::text)
+					FROM todo_issue_events AS parked
+					WHERE parked.issue_id = link.issue_id AND parked.kind = 'lifecycle_outcome'
+					  AND parked.payload->>'status' = 'ask' AND parked.payload->>'promptRunId' = run.id::text
+				) AS wait
+				WHERE run.started_at IS NOT NULL
+			)) AS gap
+		) AS waited
 		LEFT JOIN LATERAL (
 			SELECT identity.id
 			FROM captain_sessions AS identity
@@ -131,7 +163,7 @@ func (r *Repository) ListRunUsage(ctx context.Context, issueID uuid.UUID) ([]Run
 			FROM calls GROUP BY run_id
 		)
 		SELECT runs.run_id AS prompt_run_id,
-		       COALESCE(runs.duration_ms, 0)::bigint AS duration_ms,
+		       COALESCE(runs.duration_ms, 0)::bigint AS duration_ms, runs.waited_ms::bigint AS waited_ms,
 		       COALESCE(spent.cost_usd, 0) AS cost_usd,
 		       COALESCE(spent.input_tokens, 0)::bigint AS input_tokens,
 		       COALESCE(spent.output_tokens, 0)::bigint AS output_tokens,
@@ -184,24 +216,14 @@ func (r *Repository) ListRunCosts(ctx context.Context, session, runID uuid.UUID)
 	return costs, err
 }
 
-// RunTotalsSelection selects the issues ListRunTotals totals.
-type RunTotalsSelection struct {
-	WorkspaceIDs []uuid.UUID
-	// IssueID, when set, keeps only that issue.
-	IssueID *uuid.UUID
-}
-
-// ListRunTotals returns what all of each issue's runs came to, by issue. An issue
-// that never ran is absent.
+// ListRunTotals returns what all the runs of each of the named issues came to, by
+// issue. An issue that never ran is absent.
 //
 // It reads Captain's per-session sums rather than each model call, so a listing
 // stays one cheap query however long the histories are.
-func (r *Repository) ListRunTotals(ctx context.Context, selection RunTotalsSelection) (map[uuid.UUID]types.RunTotals, error) {
-	where := `issue.workspace_id IN ? AND ` + inOrgWorkspace("issue.workspace_id")
-	args := []any{selection.WorkspaceIDs, r.org}
-	if selection.IssueID != nil {
-		where += ` AND issue.id = ?`
-		args = append(args, *selection.IssueID)
+func (r *Repository) ListRunTotals(ctx context.Context, issueIDs []uuid.UUID) (map[uuid.UUID]types.RunTotals, error) {
+	if len(issueIDs) == 0 {
+		return nil, nil
 	}
 	var rows []struct {
 		IssueID    uuid.UUID
@@ -211,7 +233,7 @@ func (r *Repository) ListRunTotals(ctx context.Context, selection RunTotalsSelec
 	}
 	if err := r.db.WithContext(ctx).Raw(`
 		WITH RECURSIVE selected AS (
-			SELECT issue.id FROM todo_issues AS issue WHERE `+where+`
+			SELECT issue.id FROM todo_issues AS issue WHERE issue.id IN ? AND `+inOrgWorkspace("issue.workspace_id")+`
 		),`+issueRunThreads+`,
 		spent AS (
 			SELECT thread.root_id, sum(session.cost_usd) AS cost_usd
@@ -231,7 +253,7 @@ func (r *Repository) ListRunTotals(ctx context.Context, selection RunTotalsSelec
 		       COALESCE(sum(runs.duration_ms), 0)::bigint AS duration_ms
 		FROM runs
 		LEFT JOIN costs ON costs.issue_id = runs.issue_id
-		GROUP BY runs.issue_id`, args...,
+		GROUP BY runs.issue_id`, issueIDs, r.org,
 	).Scan(&rows).Error; err != nil {
 		return nil, err
 	}

@@ -113,7 +113,10 @@ export interface TodoLandResponse {
 // share an agent session; each still counts only its own model calls, so the
 // runs of a todo add up to its runTotals.
 export interface TodoRunUsage {
+  // The time the run worked, without the time it waited for an answer or an
+  // approval (waitedMs).
   durationMs: number;
+  waitedMs: number;
   costUsd: number;
   inputTokens: number;
   outputTokens: number;

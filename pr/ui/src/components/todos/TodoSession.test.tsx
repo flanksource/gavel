@@ -335,6 +335,17 @@ describe('TodoSession', () => {
     expect(cells(screen.getByRole('rowheader', { name: 'Total of 3 runs' }).closest('tr')!)).toEqual(['Total of 3 runs', '$7.75', '6m 00s', '', '3.5k', '']);
   });
 
+  it('leaves the time a resumed run waited out of its live clock', async () => {
+    const startedAt = new Date(Date.now() - 3_600_000).toISOString();
+    stubServer(statsRoute({}), [
+      attempt(2, { ...spent, finishedAt: undefined, state: 'running', status: 'running', startedAt, usage: runUsage({ durationMs: 60_000, waitedMs: 3_540_000 }) }), threeRuns[2]!,
+    ]);
+    renderSession();
+
+    await screen.findByRole('table', { name: 'Runs' });
+    expect(cells(row(2))[3]).toMatch(/^1m 0\ds/);
+  });
+
   it('opens a run directly under its own row, one at a time', async () => {
     stubServer(statsRoute({ state: 'completed', inProgress: false }), threeRuns);
     renderSession();

@@ -71,5 +71,5 @@ func (p *Provider) ListOrg(ctx context.Context, opts OrgListOptions) (types.TODO
 		result = append(result, items...)
 	}
 	result.Sort()
-	return result, nil
+	return result, p.addRunTotals(ctx, result...)
 }

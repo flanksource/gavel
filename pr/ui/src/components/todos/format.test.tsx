@@ -112,6 +112,15 @@ describe('TodoRow', () => {
     expect(screen.getByTitle('Done · total of 4 runs').textContent).toBe('40m 00s$9.754 runs');
   });
 
+  it('stops the clock while the run waits for the user', () => {
+    const live = {
+      ...baseTodo, sessionId: SESSION_ID, runTotals: { runs: 1, costUsd: 0, durationMs: 77_000 },
+      sessionSummary: { found: true, inProgress: true, state: 'approval', durationMs: RUN_MS, costUsd: 0, updatedAt: new Date(Date.now() - 3_600_000).toISOString() },
+    };
+    render(<TodoRow todo={{ ...live, executionState: 'waiting' }} dir="/repo" active={false} onSelect={() => {}} />);
+    expect(screen.getByTitle(/agent session/).textContent).toBe('1m 17s');
+  });
+
   it.each([false, true])('shows what earlier runs came to when the active one reported no session (mobile: %s)', mobile => {
     render(<TodoRow
       todo={{ ...baseTodo, status: 'failed', runTotals: { runs: 2, costUsd: 3.5, durationMs: 10 * 60_000 } }}

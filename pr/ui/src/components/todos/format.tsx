@@ -280,22 +280,25 @@ export function isLiveRun(todo: TodoItem): boolean {
 // `variant="meta"` is the phone row's form: the row already leads with its status
 // icon, so the run contributes only its elapsed time and cost to the meta line,
 // and nothing until the session has reported.
-export function SessionBadge({ stats, totals, status, live, variant = 'badge' }: {
+export function SessionBadge({ stats, totals, status, live, waiting = false, variant = 'badge' }: {
   stats?: TodoItem['sessionSummary'];
   totals?: TodoItem['runTotals'];
   status: TodoStatus | string;
   live: boolean;
+  // The run is held up on the user, which its time leaves out.
+  waiting?: boolean;
   variant?: 'badge' | 'meta';
 }) {
+  const ticking = !!stats?.inProgress && !waiting;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!stats?.inProgress) return;
+    if (!ticking) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [stats?.inProgress]);
+  }, [ticking]);
   // The state is the active run's; the time and the cost are every run's.
   const spent = totals ?? stats;
-  const elapsedMs = (spent?.durationMs ?? 0) + (stats?.inProgress ? Math.max(0, now - Date.parse(stats.updatedAt)) : 0);
+  const elapsedMs = (spent?.durationMs ?? 0) + (ticking ? Math.max(0, now - Date.parse(stats.updatedAt)) : 0);
   const cost = spent ? formatCost(spent.costUsd) : '';
   const runs = totals && totals.runs > 1 ? `${totals.runs} runs` : '';
   if (variant === 'meta') {
@@ -626,7 +629,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
   const hasRun = !!dir && (!!todo.sessionId || !!todo.runTotals);
   const ages = mobile || inbox ? <TodoAges todo={todo} short anchor="updated" /> : <TodoAges todo={todo} short={compact} />;
   const run = (mobile || inbox) && hasRun
-    ? <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} variant="meta" />
+    ? <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} waiting={todo.executionState === 'waiting'} variant="meta" />
     : null;
   return (
     <ListMenuItem
@@ -663,7 +666,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
           {inbox && todo.status === 'draft' ? (
             <span className="inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground" role="img" aria-label="Draft"><UiEdit /></span>
           ) : hasRun && !mobile && !inbox ? (
-            <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} />
+            <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} waiting={todo.executionState === 'waiting'} />
           ) : (
             <StatusIcon status={todo.status} />
           )}

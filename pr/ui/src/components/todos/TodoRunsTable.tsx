@@ -245,7 +245,7 @@ const isTicking = (attempt: TodoSessionAttempt) => !attempt.finishedAt && !!atte
 
 /** The run's own time: live while it works, and as the server counted it otherwise. */
 function runDurationMs(attempt: TodoSessionAttempt, now: number) {
-  return isTicking(attempt) ? Math.max(0, now - Date.parse(attempt.startedAt!)) : attempt.usage.durationMs;
+  return isTicking(attempt) ? Math.max(0, now - Date.parse(attempt.startedAt!) - attempt.usage.waitedMs) : attempt.usage.durationMs;
 }
 
 function useNow(ticking: boolean) {

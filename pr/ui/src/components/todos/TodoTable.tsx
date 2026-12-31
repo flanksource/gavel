@@ -278,7 +278,7 @@ function TodoStatusCell({ todo }: { todo: TodoItem }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       {todo.sessionId || todo.runTotals ? (
-        <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} />
+        <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} waiting={todo.executionState === 'waiting'} />
       ) : (
         <StatusIcon status={todo.status} />
       )}
