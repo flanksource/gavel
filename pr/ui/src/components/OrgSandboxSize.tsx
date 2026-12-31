@@ -34,7 +34,7 @@ export function OrgSandboxSizePanel() {
       className="flex flex-col gap-2 text-sm"
       header={(
         <>
-          <h3 className="text-xl font-semibold tracking-tight">Sandbox size</h3>
+          <h3 className="text-lg font-semibold tracking-tight">Sandbox size</h3>
           <p className="leading-relaxed text-muted-foreground">
             The CPU and memory substrate gives each of this organization's sandbox environments, and holds it to.
             Runs started from now on get the new size; runs already going keep theirs.

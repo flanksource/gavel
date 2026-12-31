@@ -98,7 +98,7 @@ export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, fil
         >
           {open ? <UiChevronDown className="text-muted-foreground text-xs" /> : <UiChevronRight className="text-muted-foreground text-xs" />}
           {inbox ? (
-            <span className="truncate text-[13px] font-semibold text-muted-foreground" title={workspace.dir}>{repoShort || workspace.name}</span>
+            <span className="truncate text-sm font-semibold text-muted-foreground" title={workspace.dir}>{repoShort || workspace.name}</span>
           ) : repo ? (
             <>
               {onFocusStatus ? <UiFolderGit2 className="size-4 text-muted-foreground" /> : <RepoIcon repo={repo} size={16} />}

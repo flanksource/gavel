@@ -32,17 +32,17 @@ export function OrgSandboxTemplatePanel() {
 
   return (
     <section className="flex flex-col gap-2 text-sm">
-      <h3 className="font-medium">Sandbox template</h3>
-      <p className="text-[13px] text-muted-foreground">
+      <h3 className="font-semibold">Sandbox template</h3>
+      <p className="text-xs text-muted-foreground">
         The substrate template this organization's sandbox environments are created from. A new size makes a new
         template, since a template can't change; gavel deletes the old one once nothing runs from it.
       </p>
       {data && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px] leading-5 [&>dt]:text-sm [&>dt]:font-medium">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 [&>dt]:font-medium">
           <dt className="text-muted-foreground">Template</dt>
           <dd className="flex flex-col">
             <span>{data.name}</span>
-            <span className="text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {data.uid ? `UID ${data.uid}` : 'Not made yet: the next run or sticky sandbox makes it.'}
             </span>
           </dd>
@@ -57,7 +57,7 @@ export function OrgSandboxTemplatePanel() {
             <ul aria-label="Hosts runs can reach" className="flex flex-wrap gap-x-3">
               {data.egress.map(host => <li key={host}>{host}</li>)}
             </ul>
-            <span className="text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               Over TLS on port 443, besides the APIs of the organization's model keys. Every other host is refused.
             </span>
           </dd>
