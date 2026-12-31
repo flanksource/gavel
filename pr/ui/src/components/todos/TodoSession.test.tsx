@@ -1,41 +1,35 @@
+import { useState } from 'react';
 import type React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionCollectionInput, SessionCollectionItem, SessionMetadataSummary, SessionPendingTool, SessionToolDecision } from '@flanksource/clicky-ui/ai';
+import type { SessionMetadataSummary, SessionPendingTool, SessionToolDecision } from '@flanksource/clicky-ui/ai';
 import type { TodoItem, TodoSessionAttempt } from '../../types';
 import { TodoSession, useSessionStatus } from './TodoSession';
 import { SessionErrorDetails } from './SessionErrorDetails';
 import { queryTestWrapper } from './queryTestWrapper';
 import { todoQueryKeys } from './todoQueries';
+import { runUsage } from './runUsageFixture';
 
 interface InspectorDouble {
-  session?: SessionCollectionInput;
   src?: string;
   layout?: string;
   metadata?: SessionMetadataSummary;
   toolbarActions?: React.ReactNode;
   transcriptProps?: { pendingTools?: SessionPendingTool[]; onPendingToolDecision?: (decision: SessionToolDecision) => Promise<void> };
-  renderSessionActions?: (item: SessionCollectionItem) => React.ReactNode;
-  selectedSessionIds?: readonly string[];
-  onSelectedSessionIdsChange?: (ids: string[]) => void;
 }
 
-// The inspector itself is clicky-ui's (it fetches each item's `src`); the
-// double exposes what TodoSession hands it and drives its callbacks the way the
-// real attempt picker and transcript do.
+// The inspector itself is clicky-ui's (it fetches its `src`); the double exposes
+// what TodoSession hands it and drives its callbacks the way the real transcript
+// does.
 vi.mock('@flanksource/clicky-ui/ai', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   SessionInspector: (props: InspectorDouble) => {
     const decide = (decision: SessionToolDecision) => void props.transcriptProps?.onPendingToolDecision?.(decision);
-    const items = props.session?.sessions ?? [];
     return (
       <div
         data-testid="session-inspector"
         data-src={props.src}
-        data-current={props.session?.currentSessionId}
-        data-items={JSON.stringify(items.map(({ id, label, status, src }) => ({ id, label, status, src })))}
-        data-selected={(props.selectedSessionIds ?? []).join(',')}
         data-pending={JSON.stringify(props.transcriptProps?.pendingTools ?? [])}
         data-layout={props.layout}
         data-provider={props.metadata?.provider}
@@ -43,15 +37,9 @@ vi.mock('@flanksource/clicky-ui/ai', async (importOriginal) => ({
         data-model={props.metadata?.model}
         data-effort={props.metadata?.reasoningEffort}
         data-context={props.metadata?.context?.freePercent}
+        data-cost={props.metadata?.cost?.inputCost}
       >
         {props.toolbarActions}
-        {items.map(item => (
-          <span key={item.id}>
-            {/* oxlint-disable-next-line clicky-ui/prefer-clicky-components -- test control standing in for the attempt picker. */}
-            <button type="button" onClick={() => props.onSelectedSessionIdsChange?.([item.id])}>{`Pick ${item.label}`}</button>
-            {props.renderSessionActions?.(item)}
-          </span>
-        ))}
         {/* oxlint-disable-next-line clicky-ui/prefer-clicky-components -- test control for the transcript decision callback. */}
         <button type="button" onClick={() => decide({ event: { id: 'question-1', kind: 'tool', tool: 'AskUserQuestion' }, allow: true, message: 'Proceed' })}>Answer question</button>
         {/* A decision whose event carries an approvalId is a live tool-approval
@@ -252,7 +240,7 @@ describe('TodoSession', () => {
   function attempt(ordinal: number, overrides: Partial<TodoSessionAttempt> = {}): TodoSessionAttempt {
     return {
       promptRunId: `run-${ordinal}`,
-      ordinal,
+      ordinal, usage: runUsage(),
       step: 'implement',
       requested: {},
       resolved: {},
@@ -315,42 +303,116 @@ describe('TodoSession', () => {
   function renderSession(props: Partial<React.ComponentProps<typeof TodoSession>> = {}, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
     const invalidateQueries = vi.spyOn(client, 'invalidateQueries');
     const onChanged = vi.fn();
-    render(<TodoSession dir="/repo" sessionId="session-1" active todo={todo} onChanged={onChanged} {...props} />, {
+    // The todo detail view owns which run is open; this stands in for it.
+    function Host() {
+      const [openRunId, setOpenRunId] = useState(props.openRunId);
+      return <TodoSession dir="/repo" sessionId="session-1" active todo={todo} onChanged={onChanged} {...props} openRunId={openRunId} onOpenRunChange={setOpenRunId} />;
+    }
+    render(<Host />, {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     return { client, invalidateQueries, onChanged };
   }
 
-  const items = (inspector: HTMLElement) => JSON.parse(inspector.getAttribute('data-items') ?? '[]');
+  const row = (ordinal: number) => screen.getByRole('button', { name: new RegExp(`^Open run #${ordinal} `) }).closest('tr')!;
+  const cells = (tableRow: HTMLElement) => [...tableRow.querySelectorAll('th, td')].map(cell => cell.textContent);
+  const open = (ordinal: number) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^Open run #${ordinal} `) }));
+  const back = () => fireEvent.click(screen.getByRole('button', { name: 'Back to all runs' }));
+  const inspected = () => screen.queryByTestId('session-inspector')?.getAttribute('data-src');
 
-  it('hands the inspector one attempt per prompt run, each loaded from its admission session', async () => {
-    stubServer(statsRoute({}));
+  const spent = {
+    finishedAt: '2026-08-02T10:10:00Z', startedAt: '2026-08-02T10:00:00Z', provider: 'anthropic', runtimeMode: 'agent', model: 'claude-opus-5', effort: 'high',
+  };
+  const threeRuns = [
+    attempt(3, { ...spent, providerSessionId: 'session-1', usage: runUsage({ costUsd: 1.25, durationMs: 60_000, totalTokens: 2_000, inputTokens: 1_500, outputTokens: 500, contextTokens: 50_000, contextWindow: 200_000 }) }),
+    attempt(2, { ...spent, status: 'failed', usage: runUsage({ costUsd: 2, durationMs: 120_000, totalTokens: 1_000, contextTokens: 180_000, contextWindow: 200_000 }) }),
+    attempt(1, { ...spent, usage: runUsage({ costUsd: 4.5, durationMs: 180_000, totalTokens: 500, contextTokens: 20_000, contextWindow: 200_000 }) }),
+  ];
+
+  it('shows the same figures for every run, and their total', async () => {
+    stubServer(statsRoute({ state: 'completed', inProgress: false }), threeRuns);
     renderSession();
 
-    const inspector = await screen.findByTestId('session-inspector');
-    await waitFor(() => expect(items(inspector)).toEqual([
-      { id: 'run-2', label: 'Attempt #2', status: 'running', src: '/api/v1/sessions/admission-2' },
-      { id: 'run-1', label: 'Attempt #1', status: 'completed', src: '/api/v1/sessions/admission-1' },
-    ]));
-    expect(inspector.getAttribute('data-current')).toBe('run-2');
+    await screen.findByRole('table', { name: 'Runs' });
+    const figures = [3, 2, 1].map(ordinal => cells(row(ordinal)));
+    expect(figures.map(([, status, cost, time, model, effort, tokens]) => [status, cost, time?.slice(0, 5), model, effort, tokens])).toEqual([
+      ['Completed', '$1.25', '01:00', 'claude-opus-5', 'High', '252.0k'],
+      ['Failed', '$2.00', '02:00', 'claude-opus-5', 'High', '901.0k'],
+      ['Completed', '$4.50', '03:00', 'claude-opus-5', 'High', '10500'],
+    ]);
+    expect(cells(screen.getByRole('rowheader', { name: 'Total of 3 runs' }).closest('tr')!)).toEqual(['Total of 3 runs', '$7.75', '06:00', '', '3.5k', '']);
   });
 
-  it('reports a picked attempt so the view can route it to ?sessions=', async () => {
-    stubServer(statsRoute({}));
-    const onSessionIdsChange = vi.fn();
-    renderSession({ sessionIds: ['run-2'], onSessionIdsChange });
+  it('leaves the time a resumed run waited out of its live clock', async () => {
+    const startedAt = new Date(Date.now() - 3_600_000).toISOString();
+    stubServer(statsRoute({}), [
+      attempt(2, { ...spent, finishedAt: undefined, state: 'running', status: 'running', startedAt, usage: runUsage({ durationMs: 60_000, waitedMs: 3_540_000 }) }), threeRuns[2]!,
+    ]);
+    renderSession();
 
-    const inspector = await screen.findByTestId('session-inspector');
-    await waitFor(() => expect(items(inspector)).toHaveLength(2));
-    expect(inspector.getAttribute('data-selected')).toBe('run-2');
-    fireEvent.click(screen.getByRole('button', { name: 'Pick Attempt #1' }));
+    await screen.findByRole('table', { name: 'Runs' });
+    expect(cells(row(2))[3]).toMatch(/^01:0\d/);
+  });
 
-    expect(onSessionIdsChange).toHaveBeenCalledWith(['run-1']);
+  it('shows the first line of why a run failed in its row, and all of it on its page', async () => {
+    const error = 'verification failed: 2 of 5 checks\nsee the log';
+    stubServer(statsRoute({ state: 'completed', inProgress: false }), [threeRuns[0]!, { ...threeRuns[1]!, error }, { ...threeRuns[2]!, status: 'cancelled', error: 'stopped by the user' }]);
+    renderSession();
+
+    await screen.findByRole('table', { name: 'Runs' });
+    expect([3, 2, 1].map(ordinal => cells(row(ordinal))[1])).toEqual(['Completed', 'Failedverification failed: 2 of 5 checks', 'Cancelled']);
+    open(2);
+    expect(screen.getByText(/verification failed/).textContent).toBe(error);
+  });
+
+  it('opens a run on its own page in place of the table, and goes back', async () => {
+    stubServer(statsRoute({ state: 'completed', inProgress: false }), threeRuns);
+    renderSession();
+
+    await screen.findByRole('table', { name: 'Runs' });
+    expect(inspected()).toBeUndefined();
+
+    open(1);
+    expect(inspected()).toBe('/api/v1/sessions/admission-1?run=run-1');
+    expect(screen.getByTestId('session-inspector').getAttribute('data-cost')).toBe('4.5');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Answer the agent#1');
+    expect(screen.queryByRole('table')).toBeNull();
+
+    back();
+    fireEvent.click(row(3).querySelectorAll('td')[2]!);
+    expect(inspected()).toBe('/api/v1/sessions/admission-3?run=run-3');
+  });
+
+  it('opens a todo\'s only run on its own page too, never under its row', async () => {
+    stubServer(statsRoute({}), [current]);
+    renderSession();
+    await screen.findByRole('table', { name: 'Runs' });
+    expect(inspected()).toBeUndefined();
+
+    open(2);
+    expect(inspected()).toBe('/api/v1/sessions/admission-2?run=run-2');
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('keeps a question with the run that asked it, and points to it from the table and from another run', async () => {
+    stubServer(url => {
+      if (url.includes('/session/stats')) return Response.json(sessionStats);
+      return url === '/api/v1/sessions/admission-2' ? Response.json({ id: 'admission-2', messages: [] }) : undefined;
+    });
+    renderSession();
+    const pending = () => JSON.parse(screen.getByTestId('session-inspector').getAttribute('data-pending') ?? '[]');
+    expect((await screen.findByRole('status')).textContent).toContain('Run #2 is waiting for you');
+
+    open(1);
+    expect(pending()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Show it' }));
+    expect(pending()).toHaveLength(1);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('uses the compact inspector with the attempt runtime identity and live context', async () => {
     stubServer(statsRoute({ agent: 'claude', model: 'claude-opus-5', effort: 'high', contextTokens: 14_000, contextWindow: 100_000 }));
-    renderSession();
+    renderSession({ openRunId: 'run-2' });
 
     const inspector = await screen.findByTestId('session-inspector');
     await waitFor(() => expect(inspector.getAttribute('data-context')).toBe('86'));
@@ -372,7 +434,7 @@ describe('TodoSession', () => {
       });
       return undefined;
     });
-    renderSession();
+    renderSession({ openRunId: 'run-2' });
 
     const inspector = await screen.findByTestId('session-inspector');
     await waitFor(() => expect(JSON.parse(inspector.getAttribute('data-pending') ?? '[]')).toEqual([
@@ -383,7 +445,7 @@ describe('TodoSession', () => {
 
   it('offers no answer to a question already answered from Captain and says where the turn continues', async () => {
     const fetchMock = stubServer(url => url.includes('/session/stats') ? Response.json(sessionStats) : undefined);
-    renderSession({ todo: { ...todo, status: 'in_progress', answeredFromCaptain: true } });
+    renderSession({ openRunId: 'run-2', todo: { ...todo, status: 'in_progress', answeredFromCaptain: true } });
 
     const inspector = await screen.findByTestId('session-inspector');
     await waitFor(() => expect(fetchMock.mock.calls.map(call => String(call[0]))).toContainEqual(expect.stringContaining('/session/stats')));
@@ -420,10 +482,17 @@ describe('TodoSession', () => {
     client.setQueryData(todoQueryKeys.launch('/repo', 'todo-1'), { status: 'preparing', step: 'run', requestedSpec: { model: 'gpt-5.5' } });
     renderSession({ sessionId: undefined, todo: { ...todo, sessionId: undefined } }, client);
 
-    const inspector = screen.getByTestId('session-inspector');
-    expect(inspector.getAttribute('data-current')).toBe('pending-launch');
-    expect(inspector.getAttribute('data-layout')).toBe('default');
-    expect(items(inspector)).toEqual([{ id: 'pending-launch', label: 'Attempt #1', status: 'starting' }]);
+    expect(screen.getByRole('table', { name: 'Runs' }).textContent).toContain('#1runStarting');
+  });
+
+  it('lists a run being launched above the others', async () => {
+    stubServer(statsRoute({}), threeRuns);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(todoQueryKeys.launch('/repo', 'todo-1'), { status: 'preparing', step: 'run' });
+    renderSession({}, client);
+    await screen.findByRole('button', { name: /^Open run #3 / });
+    expect(screen.getAllByRole('row')[1]!.textContent).toContain('#4runStarting');
+    expect(inspected()).toBeUndefined();
   });
 
   // An API-mode attempt that failed before the provider reported a session
@@ -435,10 +504,10 @@ describe('TodoSession', () => {
     stubServer(() => undefined, [failed]);
     renderSession({ sessionId: undefined, todo: { ...todo, status: 'failed', sessionId: undefined, attempts: 1 } });
 
-    const inspector = await screen.findByTestId('session-inspector');
-    await waitFor(() => expect(items(inspector)).toEqual([
-      { id: 'run-1', label: 'Attempt #1', status: 'failed', src: '/api/v1/sessions/admission-1' },
-    ]));
+    await screen.findByRole('table', { name: 'Runs' });
+    expect(row(1).textContent).toContain('Failed');
+    open(1);
+    expect(inspected()).toBe('/api/v1/sessions/admission-1?run=run-1');
   });
 
   it('reads a session no attempt owns straight from Captain by its provider id', async () => {
@@ -461,7 +530,7 @@ describe('TodoSession', () => {
         { headers: { 'Content-Type': 'text/event-stream' } },
       );
     });
-    const { invalidateQueries, onChanged } = renderSession();
+    const { invalidateQueries, onChanged } = renderSession({ openRunId: 'run-2' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Answer question' }));
 
@@ -471,6 +540,26 @@ describe('TodoSession', () => {
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: todoQueryKeys.sessionDetail('/repo', 'todo-1') });
   });
 
+  it.each(['run-3', 'run-4'])('stays with the work when an answer resumes it as %s', async promptRunId => {
+    let attempts = [attempt(3, { ...spent, finishedAt: undefined, state: 'waiting', status: 'ask', providerSessionId: 'session-1' }), threeRuns[1]!, threeRuns[2]!];
+    stubServer(url => {
+      if (url.startsWith('/api/todos/session/detail')) return Response.json({ attempts });
+      if (url.includes('/session/stats')) return Response.json({ ...sessionStats, state: 'working', inProgress: true });
+      if (url !== '/api/todos/answer') return undefined;
+      if (promptRunId === 'run-4') attempts = [attempt(4, { state: 'running', status: 'running' }), ...attempts];
+      return new Response(
+        `event: resolved\ndata: ${JSON.stringify({ spec: {}, specYaml: '{}\n', step: 'run' })}\n\nevent: admitted\ndata: ${JSON.stringify({ todo, status: 'resumed', promptRunId, sessionId: 'session-1' })}\n\n`,
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    });
+    const { onChanged } = renderSession({ openRunId: 'run-3' });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer question' }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    await waitFor(() => expect(inspected()).toContain(`?run=${promptRunId}`));
+  });
+
   it('denies a pending approval with a reason, posting the new approve/deny/respond body', async () => {
     const fetchMock = stubServer((url, init) => {
       if (url.includes('/session/stats')) return Response.json({ ...sessionStats, state: 'approval' });
@@ -478,7 +567,7 @@ describe('TodoSession', () => {
       expect(JSON.parse(init?.body as string)).toEqual({ approvalId: 'approval-9', action: 'deny', message: 'Looks risky' });
       return Response.json({ resolved: true });
     });
-    renderSession();
+    renderSession({ openRunId: 'run-2' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Deny with reason' }));
 
@@ -495,7 +584,7 @@ describe('TodoSession', () => {
       expect(JSON.parse(init?.body as string)).toEqual({ approvalId: 'approval-9', action: 'deny' });
       return Response.json({ resolved: true });
     });
-    renderSession();
+    renderSession({ openRunId: 'run-2' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Reject answered question' }));
 
@@ -523,7 +612,7 @@ describe('TodoSession', () => {
     async function posted(click: string, approvals: unknown[] = [{ approvalId: 'approval-9', sessionId: 'session-1', tool: 'exec_command', kind: 'command', request }]) {
       let body: unknown;
       stubApprovals(approvals, sent => { body = sent; });
-      renderSession();
+      renderSession({ openRunId: 'run-2' });
       fireEvent.click(await screen.findByRole('button', { name: click }));
       await waitFor(() => expect(body).toBeDefined());
       return body;
@@ -531,7 +620,7 @@ describe('TodoSession', () => {
 
     it('hands the approval kind and request to the transcript as a typed pending tool', async () => {
       stubApprovals([{ approvalId: 'approval-9', sessionId: 'session-1', toolUseId: 'appr_1', tool: 'exec_command', kind: 'command', request }]);
-      renderSession();
+      renderSession({ openRunId: 'run-2' });
 
       const inspector = await screen.findByTestId('session-inspector');
       await waitFor(() => expect(JSON.parse(inspector.getAttribute('data-pending') ?? '[]')).toEqual([{
@@ -541,7 +630,7 @@ describe('TodoSession', () => {
 
     it('hands an approval with no kind or request over as the old pending tool shape', async () => {
       stubApprovals([{ approvalId: 'approval-9', sessionId: 'session-1', toolUseId: 'toolu_1', tool: 'Bash', input: { command: 'ls' } }]);
-      renderSession();
+      renderSession({ openRunId: 'run-2' });
 
       const inspector = await screen.findByTestId('session-inspector');
       await waitFor(() => expect(JSON.parse(inspector.getAttribute('data-pending') ?? '[]')).toEqual([{
@@ -571,13 +660,13 @@ describe('TodoSession', () => {
     });
   });
 
-  it('stops the attempt from its picker row and invalidates the attempt and session caches', async () => {
+  it('stops the attempt from its row and invalidates the attempt and session caches', async () => {
     stubServer(url => {
       if (url.includes('/session/stats')) return Response.json({ ...sessionStats, state: 'working', inProgress: true });
       if (url.includes('/session/stop')) return Response.json({ status: 'stopping', promptRunId: 'run-2' });
       return undefined;
     });
-    const { invalidateQueries } = renderSession();
+    const { invalidateQueries } = renderSession({ openRunId: 'run-2' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Stop attempt #2' }));
 

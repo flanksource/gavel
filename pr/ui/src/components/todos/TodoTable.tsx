@@ -18,6 +18,7 @@ import {
   TodoDiffBadge,
   TodoDisplayControls,
   TodoPlanIndicator,
+  TodoRunsCost,
   TodoVerificationIndicator,
   countsFromItems,
   isLiveRun,
@@ -222,6 +223,15 @@ export function todoTableColumns(
       render: (_value, row) => <TodoPhaseCell todo={row.todo} phase={phase} />,
     })),
     {
+      key: 'cost',
+      label: 'Cost',
+      sortable: false,
+      shrink: true,
+      align: 'right',
+      accessor: row => (row.todo.runTotals ?? row.todo.sessionSummary)?.costUsd,
+      render: (_value, row) => <TodoRunsCost todo={row.todo} />,
+    },
+    {
       key: 'tags',
       label: 'Tags',
       sortable: false,
@@ -277,8 +287,8 @@ export function ParentHint({ title }: { title: string | undefined }) {
 function TodoStatusCell({ todo }: { todo: TodoItem }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      {todo.sessionId ? (
-        <SessionBadge stats={todo.sessionSummary} status={todo.status} live={isLiveRun(todo)} />
+      {todo.sessionId || todo.runTotals ? (
+        <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} waiting={todo.executionState === 'waiting'} />
       ) : (
         <StatusIcon status={todo.status} />
       )}

@@ -42,12 +42,14 @@ type todoListResponse struct {
 
 type todoSummary struct {
 	SessionSummary *types.SessionSummary `json:"sessionSummary,omitempty"`
-	PR             *types.PR             `json:"pr,omitempty"`
-	Ref            string                `json:"ref"`
-	ID             string                `json:"id,omitempty"`
-	ShortID        string                `json:"shortId,omitempty"`
-	Version        int64                 `json:"version,omitempty"`
-	WorkspaceID    string                `json:"workspaceId,omitempty"`
+	// RunTotals sums every run; absent on a todo that never ran.
+	RunTotals   *types.RunTotals `json:"runTotals,omitempty"`
+	PR          *types.PR        `json:"pr,omitempty"`
+	Ref         string           `json:"ref"`
+	ID          string           `json:"id,omitempty"`
+	ShortID     string           `json:"shortId,omitempty"`
+	Version     int64            `json:"version,omitempty"`
+	WorkspaceID string           `json:"workspaceId,omitempty"`
 	// Dir is the todo's workspace, as the projects list names it: set on the flat
 	// list of every workspace's todos, which the dashboard groups by it.
 	Dir            string       `json:"dir,omitempty"`
@@ -172,6 +174,7 @@ func summarizeTodo(todo *types.TODO, detail bool) todoSummary {
 		ExternalIssue:  todo.ExternalIssue,
 		Phases:         todo.PhaseRuns,
 		SessionSummary: todo.SessionSummary,
+		RunTotals:      todo.RunTotals,
 	}
 	if todo.LLM != nil {
 		out.SessionID = todo.LLM.SessionId

@@ -1,20 +1,30 @@
 import { useEffect, useState } from 'react';
 import { currentAuthMode } from '../../query';
-import type { TodoChildDisposition, TodoItem, TodoPriority, TodoRunOptions, TodoStatus, TodoVisibility } from '../../types';
+import type { TodoChildDisposition, TodoItem, TodoPriority, TodoRunOptions, TodoSessionAttempt, TodoStatus, TodoVisibility } from '../../types';
+import type { TodoDetailView } from '../../routes';
 import { openChildrenOf } from './todoFamily';
 import type { TodoDetailProps } from './TodoDetail';
 import { loadLastTodoRunOptions, normalizeRunOptions, rememberTodoRunOptions, requestStepFor, runRequestRuntime, runSpec, useTodoRun, useTodoRunContext } from './run';
 import { loadPromptRunOptions, rememberPromptRunOptions, verificationSpec } from './PromptRunButton';
 import type { PhaseRunOptions } from './TodoPhaseButton';
 import type { TodoDetailTabKey } from './TodoDetailTabs';
-import { useTodoSessionDetail } from './TodoSessionDetail';
+import { selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
 import { verificationAttempts, verificationBadge } from './verificationReport';
 import { TodoMutationError, useDeleteTodoMutation, useGithubPushTodoMutation, useTodoSessionStop, useTodoVerificationRun, useTransferTodoMutation, useUpdateTodoMutation } from './todoMutations';
 import { useTodoTagCounts, useTodoTagIndex } from './tagQueries';
-import { useTodoLaunchProgress } from './todoLaunch';
+import { useTodoLaunchProgress, type TodoLaunchProgress } from './todoLaunch';
 import { todoVisibleLabels } from './tagResolve';
 import type { LineCommentPatch } from './lineComments';
 import { postSessionMessage } from '../sessions/sessionChat';
+
+// openRun is the run whose own page the Session tab shows: the one the view names,
+// or, before the view names anything, the one a todo was opened by. A run that has
+// just been launched has its page before the server lists it.
+function openRun(attempts: TodoSessionAttempt[], view: TodoDetailView, launch: TodoLaunchProgress | null, lookupSessionId: string | undefined) {
+  if (!view.tab && !view.sessionIds?.length && lookupSessionId) return selectAttempt(attempts, lookupSessionId)?.promptRunId;
+  const launchedId = launch?.status === 'admitted' ? launch.promptRunId : undefined;
+  return view.sessionIds?.find(id => id === launchedId || attempts.some(attempt => attempt.promptRunId === id));
+}
 
 export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = [], onTransferred, view, onViewChange, childTodos = [] }: TodoDetailProps) {
   const [advancedMode, setAdvancedMode] = useState<string | null>(null);
@@ -68,6 +78,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
   const viewSessionId = launch?.status === 'admitted' && launch.promptRunId
     ? launch.promptRunId
     : todo?.lookupSessionId || todo?.sessionId;
+  const openRunId = tab === 'session' ? openRun(verificationDetail?.attempts ?? [], view, launch, todo?.lookupSessionId) : undefined;
   const viewingHistoricalSession = !!todo?.lookupSessionId && todo.lookupSessionId !== todo.sessionId;
   const headerSessionStats = todo?.sessionSummary;
   const sessionInProgress = !!todo && !!todo.sessionId && (headerSessionStats?.inProgress || (!headerSessionStats?.found && todo.status === 'in_progress'));
@@ -362,7 +373,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
     draftBody, setDraftBody, copyState, runBusy, runError, runContext,
     busy, transferTargets, closed, body, events, verificationDetail, verificationError,
     verification, sessionAttemptCount, verificationRun, sessionStop, stoppableAttempt, fullTodoId, visibleLabels,
-    tagIndex, tagCounts, viewSessionId, viewingHistoricalSession, sessionInProgress,
+    tagIndex, tagCounts, viewSessionId, openRunId, viewingHistoricalSession, sessionInProgress,
     awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch, comment,
     startEditTitle, startEditBody, saveTitle, saveBody, transferTo, pushToGithub,
     archived, archiveTodo, unarchiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive: () => setArchivePrompt(null),

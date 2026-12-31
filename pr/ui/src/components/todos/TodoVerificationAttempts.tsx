@@ -133,20 +133,20 @@ function AttemptRow({ entry, selected, onSelect }: { entry: VerificationAttemptE
 }
 
 function AttemptEvidence({ entry }: { entry: VerificationAttemptEntry }) {
-  const sessionId = entry.attempt.executionSessionId || entry.attempt.providerSessionId;
+  const hasSession = !!(entry.attempt.executionSessionId || entry.attempt.providerSessionId);
   const [tab, setTab] = useState<EvidenceTab>('results');
-  const active = tab === 'session' && sessionId ? 'session' : 'results';
+  const active = tab === 'session' && hasSession ? 'session' : 'results';
 
   return (
     <div className="border-t border-border">
-      {sessionId && (
+      {hasSession && (
         <div className="flex flex-nowrap gap-1 border-b border-border px-3 pt-2">
           <EvidenceTabButton label="Results" isActive={active === 'results'} onClick={() => setTab('results')} />
           <EvidenceTabButton label="Session" isActive={active === 'session'} onClick={() => setTab('session')} />
         </div>
       )}
-      {active === 'session' && sessionId ? (
-        <VerificationAttemptSession sessionId={sessionId} />
+      {active === 'session' && hasSession ? (
+        <VerificationAttemptSession attempt={entry.attempt} />
       ) : (
         <VerificationResults
           report={entry.report}

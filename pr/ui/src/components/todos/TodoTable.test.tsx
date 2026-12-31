@@ -66,7 +66,7 @@ describe('todoTableColumns', () => {
   it('covers every requested dimension', () => {
     expect(todoTableColumns({ groupBy: 'none' }).map(column => column.key)).toEqual([
       'status', 'title', 'workspace', 'priority',
-      'phase.plan', 'phase.triage', 'phase.run', 'phase.verify',
+      'phase.plan', 'phase.triage', 'phase.run', 'phase.verify', 'cost',
       'tags', 'created', 'updated', 'signals',
     ]);
   });

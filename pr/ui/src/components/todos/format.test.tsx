@@ -101,6 +101,38 @@ describe('TodoRow', () => {
     render(<TodoRow todo={{ ...baseTodo, pr }} density={density} active={false} onSelect={() => {}} />);
     expect(screen.getByTitle(pr.url).textContent).toBe('PR #27');
   });
+  it('shows what every run came to, beside the active run\'s state', () => {
+    render(<TodoRow
+      todo={{
+        ...baseTodo, sessionId: SESSION_ID, runTotals: { runs: 4, costUsd: 9.75, durationMs: 40 * 60_000 },
+        sessionSummary: { found: true, inProgress: false, state: 'completed', durationMs: RUN_MS, costUsd: RUN_COST, updatedAt: new Date().toISOString() },
+      }}
+      dir="/repo" active={false} onSelect={() => {}}
+    />);
+    expect(screen.getByTitle('Done · total of 4 runs').textContent).toBe('40:00');
+    expect(screen.getByTitle('Cost of 4 runs').textContent).toBe('$9.75');
+    expect(screen.getByText('Ship the feature').parentElement!.textContent).not.toContain('$');
+  });
+
+  it('stops the clock while the run waits for the user', () => {
+    const live = {
+      ...baseTodo, sessionId: SESSION_ID, runTotals: { runs: 1, costUsd: 0, durationMs: 77_000 },
+      sessionSummary: { found: true, inProgress: true, state: 'approval', durationMs: RUN_MS, costUsd: 0, updatedAt: new Date(Date.now() - 3_600_000).toISOString() },
+    };
+    render(<TodoRow todo={{ ...live, executionState: 'waiting' }} dir="/repo" active={false} onSelect={() => {}} />);
+    expect(screen.getByTitle(/agent session/).textContent).toBe('01:17');
+  });
+
+  it.each([false, true])('shows what earlier runs came to when the active one reported no session (mobile: %s)', mobile => {
+    render(<TodoRow
+      todo={{ ...baseTodo, status: 'failed', runTotals: { runs: 2, costUsd: 3.5, durationMs: 10 * 60_000 } }}
+      dir="/repo" mobile={mobile} active={false} onSelect={() => {}}
+    />);
+    expect(screen.getByTitle(/total of 2 runs/i).textContent).toBe(mobile ? '10:00$3.50' : '10:00');
+    expect(screen.getByText('$3.50')).toBeTruthy();
+    expect(screen.getByRole('img', { name: /failed/i })).toBeTruthy();
+  });
+
   it('shows a plan indicator when hasPlan is true', () => {
     render(<TodoRow todo={{ ...baseTodo, hasPlan: true, hasVerification: false }} active={false} onSelect={() => {}} />);
 
@@ -155,8 +187,8 @@ describe('TodoRow session badge', () => {
     );
 
     const badge = screen.getByTitle('Done · agent session');
-    expect(badge.textContent).toContain('5m 15s');
-    expect(badge.textContent).toContain('$1.54');
+    expect(badge.textContent).toBe('05:15');
+    expect(screen.getByTitle('Run cost').textContent).toBe('$1.54');
     expect(screen.queryByTitle('draft')).toBeNull();
   });
 
@@ -232,27 +264,26 @@ describe('TodoRow on a phone', () => {
 
     const titleLine = screen.getByText('Ship the feature').parentElement!;
     expect(titleLine.firstElementChild?.getAttribute('aria-label')).toBe('review');
-    expect(titleLine.textContent).not.toContain('5m 15s');
+    expect(titleLine.textContent).not.toContain('05:15');
     expect(screen.queryByTitle('Done · agent session')).toBeNull();
-    const run = screen.getByTitle('Agent run: 5m 15s, $1.54');
-    expect(run.textContent).toBe('5m 15s$1.54');
+    const run = screen.getByTitle('Agent run: 05:15, $1.54');
+    expect(run.textContent).toBe('05:15$1.54');
     expect(titleLine.contains(run)).toBe(false);
   });
 
-  it('shows one compact last-activity age and keeps the created age in its tooltip', () => {
+  it.each([[true, '3d'], [false, '3d ago']])('shows only the last-activity age and keeps the created one in its tooltip (mobile: %s)', (mobile, label) => {
     render(
       <TodoRow
         todo={{ ...baseTodo, created: daysAgo(10), lastRun: daysAgo(3) }}
         active={false}
         onSelect={() => {}}
-        mobile
+        mobile={mobile}
       />,
     );
 
-    const age = screen.getByText('3d');
+    const age = screen.getByText(label);
     expect(age.closest('[title]')?.getAttribute('title')).toMatch(/^Updated .+\nCreated .+$/);
-    expect(screen.queryByText(/ago/)).toBeNull();
-    expect(screen.queryByText('1w')).toBeNull();
+    expect(screen.queryByText(/^1w/)).toBeNull();
   });
 
   it('drops the severity edge so the status icon is the row\'s one indicator', () => {

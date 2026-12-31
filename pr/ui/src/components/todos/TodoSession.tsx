@@ -1,4 +1,5 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button } from '@flanksource/clicky-ui/components';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SessionInspector, fetchRemoteSession, questionsFromToolInput, type SessionInspectorTab, type SessionMetadataSummary, type SessionPendingTool, type SessionToolDecision, type SessionUIMessage } from '@flanksource/clicky-ui/ai';
 import type { SessionStats, TodoItem, TodoRunOptions, TodoSessionAttempt, TodoSessionDetailResponse } from '../../types';
@@ -9,7 +10,9 @@ import { TodoSessionStart } from './TodoSessionStart';
 import { SessionErrorDetails, type SessionError } from './SessionErrorDetails';
 import { VerificationFailureStatus } from './VerificationFailureStatus';
 import { reusableRunBranch } from './runBranchChoice';
-import { AttemptStopAction, AttemptWorkspaceSummary, CopyAllDetailsButton, PENDING_LAUNCH_ID, attemptCollection, captainSessionUrl, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
+import { TodoRunHeader } from './TodoRunHeader';
+import { TodoRunsTable } from './TodoRunsTable';
+import { CopyAllDetailsButton, PENDING_LAUNCH_ID, captainSessionUrl, runSessionUrl, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
 import type { TodoRunAction } from './run';
 import { invalidateTodoCaches, setTodoCaches, todoMutationJSON, useTodoSessionStop } from './todoMutations';
 import { sessionStatsQueryOptions, todoQueryKeys } from './todoQueries';
@@ -80,8 +83,8 @@ export function TodoSession({
   runDisabled,
   sessionTab,
   onSessionTabChange,
-  sessionIds,
-  onSessionIdsChange,
+  openRunId,
+  onOpenRunChange,
 }: {
   dir: string;
   sessionId?: string;
@@ -99,21 +102,18 @@ export function TodoSession({
   onPlanOptionsChange?: (options: TodoRunOptions) => void;
   runBusy?: boolean;
   runDisabled?: boolean;
-  // The inspector's tab and selected attempts, owned by the todo detail view
-  // (routed through the URL on the dashboard).
+  // The inspector's tab and the run whose page is open, owned by the todo detail
+  // view (routed through the URL on the dashboard). With no run open, the tab
+  // lists them all.
   sessionTab?: SessionInspectorTab;
   onSessionTabChange?: (tab: SessionInspectorTab) => void;
-  sessionIds?: string[];
-  onSessionIdsChange?: (ids: string[]) => void;
+  openRunId?: string;
+  onOpenRunChange?: (id: string | undefined) => void;
 }) {
   const queryClient = useQueryClient();
   const inspectorTabProps = {
     ...(sessionTab ? { tab: sessionTab } : {}),
     ...(onSessionTabChange ? { onTabChange: onSessionTabChange } : {}),
-  };
-  const inspectorSelectionProps = {
-    ...(sessionIds ? { selectedSessionIds: sessionIds } : {}),
-    ...(onSessionIdsChange ? { onSelectedSessionIdsChange: onSessionIdsChange } : {}),
   };
   const launch = useTodoLaunchProgress(dir, todo.ref);
   const activeLaunch = launch && launch.status !== 'failed' ? launch : null;
@@ -129,10 +129,14 @@ export function TodoSession({
   // stats endpoint resolves to the run: that is how a verification failure shows.
   const statusSessionId = followedSessionId || (activeLaunch ? launchAttempt : attempt)?.admissionSessionId;
   const { stats, state, error: statusError, inProgress, approvals, approve } = useSessionStatus(dir, statusSessionId, active);
-  const collection = useMemo(
-    () => currentId ? attemptCollection({ todoRef: todo.ref, attempts, currentId, launch: activeLaunch }) : undefined,
-    [activeLaunch, attempts, currentId, todo.ref],
-  );
+  // An answer can resume the agent in a new run: the answered run's page moves on
+  // to it. As an effect, it follows only while that page is still on screen.
+  const [resumed, setResumed] = useState<{ from: string; to: string }>();
+  useEffect(() => {
+    if (!resumed) return;
+    setResumed(undefined);
+    if (openRunId === resumed.from && resumed.to !== resumed.from) onOpenRunChange?.(resumed.to);
+  }, [resumed, openRunId, onOpenRunChange]);
   // The blocking-question fallback needs the question's own input, which lives
   // in the transcript: read it from Captain only while the session asks.
   // A question answered from Captain stays the transcript's last word until
@@ -146,8 +150,9 @@ export function TodoSession({
   });
   const answerMutation = useMutation({
     mutationKey: ['todos', 'session', 'answer', { dir: dir.trim(), ref: todo.ref }],
-    mutationFn: async (decision: SessionToolDecision) => {
-      if (!followedSessionId) throw new Error('Could not resume the agent session: there is no session to answer');
+    // The session is named by the caller: the launch onMutate records stops this
+    // view following it.
+    mutationFn: async ({ decision, answeredSessionId }: { decision: SessionToolDecision; answeredSessionId: string; answeredRunId?: string }) => {
       const data = await todoMutationStream<{ todo?: TodoItem; status?: string; promptRunId?: string; sessionId?: string }>(
         '/api/todos/answer',
         {
@@ -156,7 +161,7 @@ export function TodoSession({
           body: JSON.stringify({
             dir,
             ref: todo.ref,
-            sessionId: followedSessionId,
+            sessionId: answeredSessionId,
             answer: decision.message || (decision.allow ? formatDecisionAnswers(decision.answers, decision.event.toolInput) : ''),
             ...(decision.allow ? { answers: decision.answers } : {}),
             rejected: !decision.allow,
@@ -169,14 +174,17 @@ export function TodoSession({
       if (!data.promptRunId) throw new Error('Could not resume the agent session: response did not include the prompt run ID');
       return data;
     },
-    onMutate: () => setTodoLaunchProgress(queryClient, dir, todo.ref, { status: 'preparing', step: 'resume' }),
-    onSuccess: async ({ todo: updated, promptRunId, sessionId }) => {
+    onMutate: () => {
+      setTodoLaunchProgress(queryClient, dir, todo.ref, { status: 'preparing', step: 'resume' });
+    },
+    onSuccess: async ({ todo: updated, promptRunId, sessionId }, { answeredSessionId, answeredRunId }) => {
       if (!updated) throw new Error('Could not resume the agent session: response did not include the updated todo');
       updateTodoLaunchProgress(queryClient, dir, todo.ref, previous => ({ ...previous, status: 'admitted', promptRunId, sessionId }));
       await setTodoCaches(queryClient, dir, updated);
+      if (answeredRunId && promptRunId) setResumed({ from: answeredRunId, to: promptRunId });
       onChanged?.(updated);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: todoQueryKeys.sessionStats(dir, statusSessionId ?? '') }),
+        queryClient.invalidateQueries({ queryKey: todoQueryKeys.sessionStats(dir, answeredSessionId) }),
         queryClient.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail(dir, todo.ref) }),
       ]);
     },
@@ -232,9 +240,9 @@ export function TodoSession({
         await approve(approvalId, approvalAnswer(decision, approvals.find(item => item.approvalId === approvalId)));
         return;
       }
-      await answerMutation.mutateAsync(decision);
+      await answerMutation.mutateAsync({ decision, answeredSessionId: followedSessionId, answeredRunId: attempt?.promptRunId });
     },
-    [answerMutation.mutateAsync, approvals, approve, followedSessionId]
+    [answerMutation.mutateAsync, approvals, approve, attempt?.promptRunId, followedSessionId]
   );
 
   const stopAttempt = useCallback(
@@ -247,7 +255,6 @@ export function TodoSession({
     return <><SessionErrorDetails errors={launchErrors} /><TodoSessionStart dir={dir} todo={todo} onRun={onRun} onAdvanced={onAdvanced} runOptions={runOptions} planOptions={planOptions} onRunOptionsChange={onRunOptionsChange} onPlanOptionsChange={onPlanOptionsChange} runBusy={runBusy} runDisabled={runDisabled} branchChoice={todo.pr ? undefined : reusableRunBranch(attempts, todo.events ?? [])} /></>;
   }
 
-  const metadata = todoSessionMetadata({ attempt, stats, sessionId: followedSessionId });
   const sessionErrors: SessionError[] = [
     ...launchErrors,
     ...(askQuery.error ? [{ source: 'Session transcript', message: askQuery.error.message }] : []),
@@ -257,45 +264,54 @@ export function TodoSession({
     ...(answerMutation.error ? [{ source: 'Session answer', message: answerMutation.error.message }] : []),
     ...(stopMutation.error ? [{ source: 'Session stop', message: stopMutation.error.message }] : []),
   ];
-  const toolbarActions = <SessionToolbarActions detail={detail} attempt={attempt} />;
-  const transcriptProps = { pendingTools, onPendingToolDecision: decide, showHeader: false, className: 'text-xs' };
+  const launching = activeLaunch && !launchAttempt ? { ordinal: attempts.length + 1, step: activeLaunch.step, status: 'starting' } : undefined;
+  const shown = attempts.find(item => item.promptRunId === openRunId);
+  const waiting = pendingTools.length > 0 && !!attempt && openRunId !== attempt.promptRunId ? attempt : undefined;
+
+  // Only the followed session has live stats and can be waiting on the user;
+  // any other run is read as it was recorded.
+  const renderInspector = (src: string, target: TodoSessionAttempt | undefined) => {
+    const followed = target === attempt;
+    return (
+      <SessionInspector
+        key={src}
+        src={src}
+        className="min-h-0 flex-1 text-xs"
+        layout="compact"
+        metadata={todoSessionMetadata({ attempt: target, stats: followed ? stats : undefined, sessionId: followed ? followedSessionId : target?.providerSessionId })}
+        toolbarActions={<SessionToolbarActions detail={detail} attempt={target} />}
+        transcriptProps={{ pendingTools: followed ? pendingTools : [], onPendingToolDecision: decide, showHeader: false, className: 'text-xs' }}
+        {...inspectorTabProps}
+      />
+    );
+  };
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/20">
+      {openRunId && <TodoRunHeader title={todo.title} attempt={shown} onBack={() => onOpenRunChange?.(undefined)} onStop={stopAttempt} />}
       <SessionErrorDetails errors={sessionErrors} />
-      <VerificationFailureStatus stats={stats} onOpen={onVerification} />
+      {(!openRunId || shown === attempt) && <VerificationFailureStatus stats={stats} onOpen={onVerification} />}
       {todo.answeredFromCaptain && state === 'ask' && (
         <p role="status" className="shrink-0 border-b bg-background px-3 py-2 text-xs text-muted-foreground">
           Answered from Captain: the agent's turn continues in Captain's session, so this question can't be answered here.
         </p>
       )}
-      {collection ? (
-        <SessionInspector
-          session={collection}
-          className="h-full"
-          layout={activeLaunch && !launchAttempt ? 'default' : 'compact'}
-          metadata={metadata}
-          toolbarActions={toolbarActions}
-          transcriptProps={transcriptProps}
-          renderSessionActions={item => {
-            const target = attempts.find(candidate => candidate.promptRunId === item.id);
-            return target ? <><AttemptWorkspaceSummary attempt={target} /><AttemptStopAction attempt={target} onStop={stopAttempt} /></> : null;
-          }}
-          {...inspectorTabProps}
-          {...inspectorSelectionProps}
-        />
+      {waiting && (
+        <p role="status" className="flex shrink-0 items-center gap-2 border-b bg-background px-3 py-1.5 text-xs">
+          Run #{waiting.ordinal} is waiting for you.
+          <Button variant="outline" size="sm" type="button" onClick={() => onOpenRunChange?.(waiting.promptRunId)}>Show it</Button>
+        </p>
+      )}
+      {currentId ? (
+        !openRunId ? (
+          <TodoRunsTable attempts={attempts} launching={launching} onOpen={id => onOpenRunChange?.(id)} onStop={stopAttempt} />
+        ) : shown ? renderInspector(runSessionUrl(shown), shown) : (
+          <p className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground"><Spinner /> Starting the run…</p>
+        )
       ) : detail && sessionId ? (
         // A session no attempt owns (recorded before attempts were linked) is
         // still Captain's to read by its provider id.
-        <SessionInspector
-          src={captainSessionUrl(sessionId)}
-          className="min-h-0 flex-1 text-xs"
-          layout="compact"
-          metadata={metadata}
-          toolbarActions={toolbarActions}
-          transcriptProps={transcriptProps}
-          {...inspectorTabProps}
-        />
+        renderInspector(captainSessionUrl(sessionId), undefined)
       ) : !detailError ? (
         <p className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
           <Spinner /> Loading attempts…
@@ -310,16 +326,19 @@ function todoSessionMetadata({ attempt, stats, sessionId }: { attempt: TodoSessi
   const executionMode = attempt?.runtimeMode;
   const model = stats?.model || attempt?.model;
   const reasoningEffort = stats?.effort || attempt?.effort;
-  const contextPercent = stats?.contextWindow ? Math.min(100, Math.max(0, stats.contextTokens / stats.contextWindow * 100)) : undefined;
+  const context = stats?.contextWindow ? stats : attempt?.usage;
+  const contextPercent = context?.contextWindow ? Math.min(100, Math.max(0, context.contextTokens / context.contextWindow * 100)) : undefined;
+  // A run's own figures, not its session's: a session can hold several runs.
+  const usage = attempt?.usage ?? (stats ? { ...stats, cacheWriteTokens: stats.cacheCreationTokens } : undefined);
   return {
     ...(sessionId ? { sessionId } : {}),
     ...(provider ? { provider } : {}),
     ...(executionMode ? { executionMode } : {}),
     ...(model ? { model } : {}),
     ...(reasoningEffort ? { reasoningEffort } : {}),
-    ...(contextPercent !== undefined ? { context: { usedTokens: stats?.contextTokens, windowTokens: stats?.contextWindow, freePercent: 100 - contextPercent } } : {}),
-    ...(stats ? { usage: { inputTokens: stats.inputTokens, outputTokens: stats.outputTokens, cacheReadTokens: stats.cacheReadTokens, cacheWriteTokens: stats.cacheCreationTokens, totalTokens: stats.totalTokens } } : {}),
-    ...(stats?.costUsd ? { cost: { inputCost: stats.costUsd } } : {}),
+    ...(contextPercent !== undefined ? { context: { usedTokens: context?.contextTokens, windowTokens: context?.contextWindow, freePercent: 100 - contextPercent } } : {}),
+    ...(usage?.totalTokens ? { usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens, totalTokens: usage.totalTokens } } : {}),
+    ...(usage?.costUsd ? { cost: { inputCost: usage.costUsd } } : {}),
   };
 }
 

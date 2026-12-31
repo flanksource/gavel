@@ -2,8 +2,9 @@ import type React from 'react';
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TodoSessionAttempt } from '../../types';
-import { AttemptWorkspaceSummary, attemptCollection, captainSessionUrl, CopyAllDetailsButton, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
+import { AttemptWorkspaceSummary, CopyAllDetailsButton, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
 import { queryTestWrapper } from './queryTestWrapper';
+import { runUsage } from './runUsageFixture';
 
 vi.mock('@flanksource/clicky-ui/components', () => ({
   Button: ({ children, variant: _variant, size: _size, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string }) => (
@@ -21,7 +22,7 @@ afterEach(() => {
 function attempt(ordinal: number, overrides: Partial<TodoSessionAttempt> = {}): TodoSessionAttempt {
   return {
     promptRunId: `run-${ordinal}`,
-    ordinal,
+    ordinal, usage: runUsage(),
     step: 'run',
     requested: {},
     resolved: {},
@@ -79,74 +80,6 @@ describe('useTodoSessionDetail', () => {
   });
 });
 
-describe('attemptCollection', () => {
-  const current = attempt(2, {
-    mode: 'plan',
-    provider: 'anthropic',
-    runtimeMode: 'agent',
-    model: 'claude-opus-4-8',
-    effort: 'high',
-    admissionSessionId: 'admission/2',
-    executionSessionId: 'execution-2',
-    providerSessionId: 'provider-2',
-    durationMs: 60_000,
-  });
-  const providerOnly = attempt(1, { providerSessionId: 'provider-1', pid: 4242, stopping: true });
-  const unstarted = attempt(3, { status: 'queued', phase: 'queued' });
-
-  // Captain folds an admission session onto the transcript it executed in, so the
-  // admission id is the one identity every attempt has — before the provider
-  // reports a session, in API mode (no transcript), and after.
-  it('loads every attempt from its admission session', () => {
-    const collection = attemptCollection({ todoRef: 'todo-1', attempts: [unstarted, current, providerOnly], currentId: 'run-2', launch: null });
-
-    expect(collection).toEqual({
-      kind: 'session-collection',
-      id: 'todo-attempts:todo-1',
-      currentSessionId: 'run-2',
-      sessions: [
-        {
-          id: 'run-3', label: 'Attempt #3', mode: 'run', status: 'queued',
-          summary: { mode: 'run', status: 'queued', updatedAt: unstarted.updatedAt },
-          src: '/api/v1/sessions/admission-3',
-        },
-        {
-          id: 'run-2', label: 'Attempt #2', mode: 'plan', status: 'completed',
-          summary: {
-            provider: 'anthropic', modelMode: 'agent', model: 'claude-opus-4-8', effort: 'high',
-            mode: 'plan', status: 'completed', durationMs: 60_000, updatedAt: current.updatedAt,
-          },
-          src: '/api/v1/sessions/admission%2F2',
-        },
-        {
-          id: 'run-1', label: 'Attempt #1', mode: 'run', status: 'stopping',
-          summary: { mode: 'run', status: 'stopping', pid: 4242, updatedAt: providerOnly.updatedAt },
-          src: '/api/v1/sessions/admission-1',
-        },
-      ],
-    });
-  });
-
-  it('leads with the launching attempt until the server lists it', () => {
-    const launching = attemptCollection({
-      todoRef: 'todo-1', attempts: [current], currentId: 'run-new',
-      launch: { status: 'admitted', step: 'run', promptRunId: 'run-new' },
-    });
-    expect(launching.currentSessionId).toBe('run-new');
-    expect(launching.sessions.map(item => [item.id, item.label, item.status])).toEqual([
-      ['run-new', 'Attempt #2', 'running'],
-      ['run-2', 'Attempt #2', 'completed'],
-    ]);
-    expect(launching.sessions[0]?.session).toEqual({ id: 'run-new', messages: [] });
-
-    const listed = attemptCollection({
-      todoRef: 'todo-1', attempts: [attempt(3, { promptRunId: 'run-new' }), current], currentId: 'run-new',
-      launch: { status: 'admitted', step: 'run', promptRunId: 'run-new' },
-    });
-    expect(listed.sessions.map(item => item.id)).toEqual(['run-new', 'run-2']);
-  });
-});
-
 describe('selectAttempt', () => {
   const newest = attempt(2, { executionSessionId: 'execution-2', providerSessionId: 'provider-2' });
   const older = attempt(1, { executionSessionId: 'execution-1', providerSessionId: 'provider-1' });
@@ -180,7 +113,7 @@ describe('CopyAllDetailsButton', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy all session details' }));
 
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(captainSessionUrl('admission-2'));
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/v1/sessions/admission-2?run=run-2');
     expect(JSON.parse(writeText.mock.calls[0]?.[0] as string)).toEqual({ attempts: [selected], session });
   });
 

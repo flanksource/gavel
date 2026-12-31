@@ -4,6 +4,7 @@ import type { VerifyReport } from '@flanksource/clicky-ui/data';
 import type { TodoItem, TodoSessionAttempt } from '../../types';
 import { TodoSession } from './TodoSession';
 import { queryTestWrapper } from './queryTestWrapper';
+import { runUsage } from './runUsageFixture';
 
 vi.mock('@flanksource/clicky-ui/ai', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -21,7 +22,7 @@ describe('TODO session verification failure', () => {
   const todo: TodoItem = { ref: 'todo-1', title: 'Failed checks', status: 'unverified', priority: 'medium', sessionId: 'provider-session', executionState: 'verification_failed' };
   const attempt: TodoSessionAttempt = {
     promptRunId: 'failed-run', admissionSessionId: 'admission', providerSessionId: todo.sessionId,
-    ordinal: 1, step: 'run', requested: {}, resolved: {}, status: 'failed', processActive: false,
+    ordinal: 1, usage: runUsage(), step: 'run', requested: {}, resolved: {}, status: 'failed', processActive: false,
     state: 'failed', phase: 'verify', queuedAt: '2026-10-11T10:00:00Z',
     createdAt: '2026-10-11T10:00:00Z', updatedAt: '2026-10-11T10:01:00Z', verification: report,
   };
@@ -68,7 +69,7 @@ describe('TODO session verification failure', () => {
     { state: 'error', verification: report, error: 'Agent connection failed' },
   ])('keeps $state independent of a failed report', async stats => {
     stubStats(stats);
-    render(<TodoSession dir="/repo" sessionId={todo.sessionId} active todo={todo} />, { wrapper: queryTestWrapper() });
+    render(<TodoSession dir="/repo" sessionId={todo.sessionId} active todo={todo} openRunId={attempt.promptRunId} />, { wrapper: queryTestWrapper() });
     await screen.findByTestId('session-inspector');
     await waitFor(() => expect(screen.queryByText('Session error') !== null).toBe(stats.state === 'error'));
     expect(screen.queryByText('Verification failed')).toBeNull();

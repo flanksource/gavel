@@ -195,7 +195,7 @@ func (s *Server) hostedSession(ctx context.Context, store captainSessionStore, s
 func (s *Server) captainSessionRead(local http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hosted {
-			s.serveSession(w, r, local)
+			s.serveRunSession(w, r, local)
 			return
 		}
 		if s.workspaces == nil {
@@ -222,7 +222,7 @@ func (s *Server) captainSessionRead(local http.Handler) http.Handler {
 			}
 			return s.requireSessionAccess(ctx, session.ID, false)
 		})
-		s.serveSession(w, r.WithContext(ctx), http.StripPrefix("/api/v1/sessions", captaincli.SessionReader(captain)))
+		s.serveRunSession(w, r.WithContext(ctx), http.StripPrefix("/api/v1/sessions", captaincli.SessionReader(captain)))
 	})
 }
 

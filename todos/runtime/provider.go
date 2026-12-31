@@ -357,7 +357,11 @@ func (p *Provider) List(ctx context.Context, filters todos.DiscoveryFilters) (ty
 	if err != nil {
 		return nil, err
 	}
-	return p.listIssues(ctx, filters, issues)
+	listed, err := p.listIssues(ctx, filters, issues)
+	if err != nil {
+		return nil, err
+	}
+	return listed, p.addRunTotals(ctx, listed...)
 }
 
 func (p *Provider) listIssues(ctx context.Context, filters todos.DiscoveryFilters, issues []native.Issue) (types.TODOS, error) {
@@ -383,6 +387,29 @@ func (p *Provider) listIssues(ctx context.Context, filters todos.DiscoveryFilter
 	}
 	result.Sort()
 	return result, nil
+}
+
+// addRunTotals sets what the runs of each of the items came to, in one query. An
+// item that never ran keeps none.
+func (p *Provider) addRunTotals(ctx context.Context, items ...*types.TODO) error {
+	ids := make([]uuid.UUID, len(items))
+	for index, todo := range items {
+		id, err := uuid.Parse(todo.ID)
+		if err != nil {
+			return fmt.Errorf("native TODO has invalid ID %q: %w", todo.ID, err)
+		}
+		ids[index] = id
+	}
+	totals, err := p.repository.ListRunTotals(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for index, todo := range items {
+		if total, ok := totals[ids[index]]; ok {
+			todo.RunTotals = &total
+		}
+	}
+	return nil
 }
 
 func (p *Provider) Get(ctx context.Context, ref string) (*types.TODO, error) {

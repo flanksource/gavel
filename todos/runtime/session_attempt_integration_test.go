@@ -69,3 +69,44 @@ func TestSessionAttemptResolvesRunStepThatReachedVerification(t *testing.T) {
 	_, err = provider.SessionAttempt(t.Context(), todo, "")
 	assert.ErrorIs(t, err, native.ErrInvalidInput)
 }
+
+// A todo carries what all its runs came to, however it was read.
+func TestTodoCarriesRunTotals(t *testing.T) {
+	provider := newTestProvider(t, "gavel_todo_run_totals")
+	never, err := provider.Create(t.Context(), todos.CreateRequest{Title: "Never ran", Body: "Wait", Status: types.StatusPending})
+	require.NoError(t, err)
+	todo, err := provider.Create(t.Context(), todos.CreateRequest{Title: "Ran once", Body: "Run", Status: types.StatusPending})
+	require.NoError(t, err)
+	preparation, err := runtimetest.Admit(t.Context(), provider, todo, todos.RunPreparation{
+		Mode: types.ModeRun, ExecutorName: "headless-codex",
+		Requested: captaindb.PromptRunRuntimeSelection{Provider: "openai", Mode: "agent", Model: "gpt-5.6-sol", Effort: "high"},
+	}, promptrun.Completed{
+		Runtime: api.RuntimeOf(api.OpenAI, api.ModeAgent), Model: "gpt-5.6-sol", ProviderSessionID: "019fa17d-622a-7ef3-b8ad-d8b1d7cd3838",
+		Outcome: promptrun.Outcome{State: captaindb.PromptRunStateWaiting, Phase: captaindb.PromptRunPhaseGenerate},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { provider.ownership.stop(preparation.PromptRunID) })
+
+	runs := func(todo *types.TODO) int {
+		if todo.RunTotals == nil {
+			return 0
+		}
+		return todo.RunTotals.Runs
+	}
+	listed, err := provider.List(t.Context(), todos.DiscoveryFilters{})
+	require.NoError(t, err)
+	organization, err := provider.ListOrg(t.Context(), OrgListOptions{})
+	require.NoError(t, err)
+	for _, items := range []types.TODOS{listed, organization} {
+		byID := map[string]int{}
+		for _, item := range items {
+			byID[item.ID] = runs(item)
+		}
+		assert.Equal(t, map[string]int{todo.ID: 1, never.ID: 0}, byID)
+	}
+	for id, want := range map[string]int{todo.ID: 1, never.ID: 0} {
+		read, err := provider.Get(t.Context(), id)
+		require.NoError(t, err)
+		assert.Equal(t, want, runs(read))
+	}
+}

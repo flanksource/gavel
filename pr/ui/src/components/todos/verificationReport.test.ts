@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { VerifyReport } from '@flanksource/clicky-ui/data';
 import type { TodoSessionAttempt, TodoSessionDetailResponse } from '../../types';
 import { verificationAttempts, verificationBadge } from './verificationReport';
+import { runUsage } from './runUsageFixture';
 
 function attempt(ordinal: number, overrides: Partial<TodoSessionAttempt> = {}): TodoSessionAttempt {
   return {
     promptRunId: `run-${ordinal}`,
-    ordinal,
+    ordinal, usage: runUsage(),
     step: 'verify',
     requested: {},
     resolved: {},

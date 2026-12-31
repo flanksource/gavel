@@ -10,6 +10,7 @@ import type { TodoDetailView } from '../../routes';
 import type { ComponentProps } from 'react';
 import type { TodoRunAdvancedDialog } from './TodoRunAdvancedDialog';
 import { readRunChoiceState } from './runChoiceStorage';
+import { runUsage } from './runUsageFixture';
 
 const execution = vi.hoisted(() => ({ run: vi.fn(), verify: vi.fn(), reset: vi.fn(), step: 'verify', spec: undefined as Record<string, unknown> | undefined }));
 const session = vi.hoisted(() => ({ stop: vi.fn(), detail: undefined as TodoSessionDetailResponse | undefined }));
@@ -43,16 +44,17 @@ vi.mock('./TodoTimeline', () => ({ TodoTimeline: () => null }));
 vi.mock('./CreateTodoDialog', () => ({ useOpenCreateTodo: () => vi.fn() }));
 vi.mock('./TodoRunBranch', () => ({ TodoRunBranch: () => null }));
 vi.mock('./TodoSession', () => ({
-  TodoSession: ({ sessionTab, sessionIds, onSessionTabChange, onSessionIdsChange }: {
+  TodoSession: ({ sessionTab, openRunId, onSessionTabChange, onOpenRunChange }: {
     sessionTab?: string;
-    sessionIds?: string[];
+    openRunId?: string;
     onSessionTabChange: (tab: string) => void;
-    onSessionIdsChange: (ids: string[]) => void;
+    onOpenRunChange: (id?: string) => void;
   }) => (
     <div>
-      <div data-testid="session-view">{`${sessionTab ?? 'default'}|${(sessionIds ?? []).join(',')}`}</div>
+      <div data-testid="session-view">{`${sessionTab ?? 'default'}|${openRunId ?? ''}`}</div>
       <Button onClick={() => onSessionTabChange('metadata')}>Inspector metadata</Button>
-      <Button onClick={() => onSessionIdsChange(['run-b'])}>Select run-b</Button>
+      <Button onClick={() => onOpenRunChange('run-b')}>Open run-b</Button>
+      <Button onClick={() => onOpenRunChange(undefined)}>Close run</Button>
     </div>
   ),
 }));
@@ -124,17 +126,29 @@ describe('TodoDetail routed view', () => {
     expect(screen.getByTestId('session-view').textContent).toBe('default|');
   });
 
-  it('hands the routed inspector tab and attempts to the session, pushing tab changes and replacing selections', async () => {
+  it('gives an open run the whole pane, and brings the todo back when it closes', async () => {
     const onViewChange = vi.fn();
+    session.detail = { attempts: ['run-b', 'run-a'].map(promptRunId => ({ promptRunId, step: 'run', verification: null })) } as never;
     const view: TodoDetailView = { tab: 'session', sessionTab: 'costs', sessionIds: ['run-a'] };
     await openDetail(view, onViewChange);
     expect(screen.getByTestId('session-view').textContent).toBe('costs|run-a');
+    expect(screen.queryByRole('button', { name: 'Overview' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Inspector metadata' }));
     expect(onViewChange).toHaveBeenLastCalledWith({ ...view, sessionTab: 'metadata' }, undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Open run-b' }));
+    expect(onViewChange).toHaveBeenLastCalledWith({ ...view, sessionTab: 'metadata', sessionIds: ['run-b'] }, undefined);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select run-b' }));
-    expect(onViewChange).toHaveBeenLastCalledWith({ ...view, sessionTab: 'metadata', sessionIds: ['run-b'] }, 'replace');
+    fireEvent.click(screen.getByRole('button', { name: 'Close run' }));
+    expect(onViewChange).toHaveBeenLastCalledWith({ ...view, sessionTab: 'metadata', sessionIds: [] }, undefined);
+    expect(screen.getByRole('button', { name: 'Overview' })).toBeTruthy();
+  });
+
+  it('shows the todo when the view names a run it does not have', async () => {
+    session.detail = { attempts: [{ promptRunId: 'run-a', step: 'run', verification: null }] } as never;
+    await openDetail({ tab: 'session', sessionIds: ['run-gone'] });
+    expect(screen.getByTestId('session-view').textContent).toBe('default|');
+    expect(screen.getByRole('button', { name: 'Overview' })).toBeTruthy();
   });
 
   it('opens the Session tab for a new run and drops earlier attempt picks', async () => {
@@ -165,7 +179,7 @@ describe('TodoDetail stop control', () => {
     { processActive: true, canStop: false },
   ])('uses canStop=$canStop when processActive=$processActive', async ({ processActive, canStop }) => {
     const attempt = {
-      promptRunId: 'active-run', admissionSessionId: 'admission-session', ordinal: 1, step: 'run',
+      promptRunId: 'active-run', admissionSessionId: 'admission-session', ordinal: 1, usage: runUsage(), step: 'run',
       requested: {}, resolved: {}, state: 'running', status: 'running', phase: 'generate',
       queuedAt: '2026-10-05T09:24:56Z', createdAt: '2026-10-05T09:24:56Z', updatedAt: '2026-10-05T09:24:56Z',
       verification: null, processActive, canStop,

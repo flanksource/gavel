@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { TodoEvent, TodoRunWorkspace, TodoSessionAttempt } from '../../types';
 import { continueBranchLabel, reusableRunBranch } from './runBranchChoice';
+import { runUsage } from './runUsageFixture';
 
 function attempt(ordinal: number, workspace?: TodoRunWorkspace, step = 'run'): TodoSessionAttempt {
   return {
-    promptRunId: `run-${ordinal}`, ordinal, step, requested: {}, resolved: {}, status: 'completed', processActive: false,
+    promptRunId: `run-${ordinal}`, ordinal, usage: runUsage(), step, requested: {}, resolved: {}, status: 'completed', processActive: false,
     state: 'succeeded', phase: 'finished', queuedAt: '2026-09-14T10:00:00Z', admissionSessionId: `admission-${ordinal}`,
     createdAt: '2026-09-14T10:00:00Z', updatedAt: '2026-09-14T10:01:00Z', verification: null, workspace,
   };

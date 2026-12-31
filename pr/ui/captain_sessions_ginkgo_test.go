@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/internal/database/databasetest"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/flanksource/gavel/todos/runtime/runtimetest"
@@ -21,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gorm.io/gorm"
 )
 
 // The Session tab reads a run's transcript from Captain's own session handler,
@@ -39,6 +41,8 @@ var _ = Describe("todo sessions served through Captain", Ordered, func() {
 		promptR uuid.UUID
 		execID  uuid.UUID
 		emptyID uuid.UUID
+		captain *captaindb.DB
+		db      *gorm.DB
 	)
 
 	BeforeAll(func(ctx SpecContext) {
@@ -63,7 +67,11 @@ var _ = Describe("todo sessions served through Captain", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		previous := openTodoProvider
 		openTodoProvider = func(context.Context, string) (todos.Provider, error) { return provider, nil }
-		DeferCleanup(func() { openTodoProvider = previous })
+		previousGlobal := openGlobalTodoProvider
+		openGlobalTodoProvider = func(context.Context) (todos.GlobalReferenceProvider, error) {
+			return todoruntime.NewGlobalForOrg(opened.Gorm(), tenant.Local().OrgID)
+		}
+		DeferCleanup(func() { openTodoProvider, openGlobalTodoProvider = previous, previousGlobal })
 
 		todo, err = provider.Create(ctx, todos.CreateRequest{Title: "Plan the shadow report", Status: types.StatusPending})
 		Expect(err).NotTo(HaveOccurred())
@@ -74,7 +82,7 @@ var _ = Describe("todo sessions served through Captain", Ordered, func() {
 			todos.RunPreparation{Mode: types.ModePlan, Prompt: "plan", ExecutorName: "claude"},
 			runtimetest.Started(providerSessionID))
 		Expect(err).NotTo(HaveOccurred())
-		promptR = admission.PromptRunID
+		promptR, captain, db = admission.PromptRunID, provider.Captain(), opened.Gorm()
 		// The admitted run stays running for every spec here; ending it afterwards stops this
 		// process's heartbeat on it before the database closes.
 		DeferCleanup(func(ctx SpecContext) {
@@ -141,6 +149,42 @@ var _ = Describe("todo sessions served through Captain", Ordered, func() {
 			}
 		}
 		Expect(texts).To(ContainElement(transcriptText))
+	})
+
+	It("serves a run's own cost, not that of every run in its session", func(ctx SpecContext) {
+		run, err := captain.GetPromptRun(ctx, promptR)
+		Expect(err).NotTo(HaveOccurred())
+		costOf := func(query string) session.Session {
+			GinkgoHelper()
+			recorder := get("/api/v1/sessions/" + run.SessionID.String() + query)
+			Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
+			var detail session.Session
+			Expect(json.Unmarshal(recorder.Body.Bytes(), &detail)).To(Succeed())
+			Expect(detail.Messages).NotTo(BeEmpty())
+			return detail
+		}
+		// The run that resumed this session made the second call.
+		resumed := uuid.New()
+		Expect(db.Exec(`INSERT INTO captain_prompt_runs (id, session_id, root_session_id, execution_session_id, origin, state, phase, queued_at, started_at, finished_at)
+			SELECT ?, session_id, root_session_id, execution_session_id, origin, 'succeeded', 'finished', now() + interval '1 hour', now() + interval '1 hour', now() + interval '2 hours'
+			FROM captain_prompt_runs WHERE id = ?`, resumed, promptR).Error).To(Succeed())
+		Expect(db.Exec(`INSERT INTO todo_issue_prompt_runs (issue_id, prompt_run_id, step_kind, ordinal) VALUES (?, ?, 'plan', 1)`, todo.ID, resumed).Error).To(Succeed())
+		for index, cost := range []float64{0.16, 0.05} {
+			turn := uuid.New()
+			Expect(db.Exec(`INSERT INTO captain_turns (id, session_id, turn_index, status) VALUES (?, ?, ?, 'ended')`, turn, execID, 100+index).Error).To(Succeed())
+			Expect(db.Exec(`INSERT INTO captain_model_calls (turn_id, call_index, model, input_tokens, input_cost, currency, started_at)
+				VALUES (?, 0, 'claude-opus-5-5', 10, ?, 'USD', now() + ? * interval '90 minutes')`, turn, cost, index).Error).To(Succeed())
+		}
+
+		Expect(costOf("").Cost.Total()).To(BeNumerically("~", 0.21, 1e-9))
+		for id, want := range map[uuid.UUID]float64{promptR: 0.16, resumed: 0.05} {
+			detail := costOf("?tail=100&run=" + id.String())
+			Expect(detail.Cost.Total()).To(BeNumerically("~", want, 1e-9))
+			Expect(detail.Usage.InputTokens).To(Equal(10))
+			Expect(detail.ToolCosts).To(HaveLen(1))
+			Expect(detail.ToolCosts[0].Total()).To(BeNumerically("~", want, 1e-9))
+		}
+		Expect(get("/api/v1/sessions/" + run.SessionID.String() + "?run=" + uuid.NewString()).Code).To(Equal(http.StatusNotFound))
 	})
 
 	It("answers an unknown session with Captain's 404", func() {

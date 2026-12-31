@@ -8,6 +8,7 @@ import type { LatestRunWorkspace } from './runWorkspace';
 import { todoQueryKeys } from './todoQueries';
 import { aiMergeBlockedReason, TodoRunLandActions } from './TodoRunLandActions';
 import { setAuthMode } from '../../query';
+import { runUsage } from './runUsageFixture';
 
 /* oxlint-disable clicky-ui/prefer-clicky-components --
    These raw <button>s ARE the test doubles for clicky-ui's Button/SplitButton: the
@@ -50,7 +51,7 @@ const committed: TodoRunWorkspace = {
 
 function latestRun(workspace: TodoRunWorkspace, landing?: TodoRunLanding): LatestRunWorkspace {
   const attempt: TodoSessionAttempt = {
-    promptRunId: 'run-2', ordinal: 2, step: 'run', requested: {}, resolved: {},
+    promptRunId: 'run-2', ordinal: 2, usage: runUsage(), step: 'run', requested: {}, resolved: {},
     status: 'completed', processActive: false, state: 'succeeded', phase: 'finished',
     queuedAt: '2026-09-14T10:00:00Z', admissionSessionId: 'admission-2',
     createdAt: '2026-09-14T10:00:00Z', updatedAt: '2026-09-14T10:01:00Z',

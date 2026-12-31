@@ -9,6 +9,7 @@ import { TodoVerification } from './TodoVerification';
 import { queryTestWrapper } from './queryTestWrapper';
 import { todoQueryKeys } from './todoQueries';
 import { setAuthMode } from '../../query';
+import { runUsage } from './runUsageFixture';
 
 const fixtureEditorCalls = vi.hoisted(() => ({
   props: [] as FixtureEditorProps[],
@@ -388,7 +389,7 @@ describe('TodoVerification', () => {
       attempts: [
         {
           promptRunId: 'run-1',
-          ordinal: 1,
+          ordinal: 1, usage: runUsage(),
           step: 'verify',
           requested: {},
           resolved: {},

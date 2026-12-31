@@ -5,6 +5,7 @@ import type { VerificationResultsProps, VerifyReport } from '@flanksource/clicky
 import type { TodoSessionAttempt, TodoSessionDetailResponse } from '../../types';
 import { TodoVerificationAttempts } from './TodoVerificationAttempts';
 import { queryTestWrapper } from './queryTestWrapper';
+import { runUsage } from './runUsageFixture';
 
 const verificationResultsCalls = vi.hoisted(() => ({ props: [] as VerificationResultsProps[] }));
 
@@ -50,15 +51,15 @@ vi.mock('@flanksource/clicky-ui/data', () => ({
 }));
 
 vi.mock('./VerificationAttemptSession', () => ({
-  VerificationAttemptSession: ({ sessionId }: { sessionId: string }) => (
-    <div data-testid="attempt-session">{sessionId}</div>
+  VerificationAttemptSession: ({ attempt }: { attempt: TodoSessionAttempt }) => (
+    <div data-testid="attempt-session">{attempt.promptRunId}</div>
   ),
 }));
 
 function attempt(ordinal: number, overrides: Partial<TodoSessionAttempt> = {}): TodoSessionAttempt {
   return {
     promptRunId: `run-${ordinal}`,
-    ordinal,
+    ordinal, usage: runUsage(),
     step: 'verify',
     requested: {},
     resolved: {},
@@ -181,7 +182,7 @@ describe('TodoVerificationAttempts', () => {
     renderAttempts(detail);
 
     fireEvent.click(screen.getByRole('button', { name: /^Session$/ }));
-    expect(screen.getByTestId('attempt-session').textContent).toBe('session-abc');
+    expect(screen.getByTestId('attempt-session').textContent).toBe('run-1');
   });
 
   it('has no session tab when the attempt recorded no session', () => {

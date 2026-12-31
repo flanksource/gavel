@@ -100,7 +100,11 @@ func (p *Provider) todoFromIssue(
 	lastActivity := issue.UpdatedAt
 	todo.LastRun = &lastActivity
 	todo.CWD = sourceDir
+	// A listing reads the run totals of all it lists at once. See List.
 	if includeEvents {
+		if err := p.addRunTotals(ctx, todo); err != nil {
+			return nil, err
+		}
 		events, err := p.repository.ListEvents(ctx, issue.ID)
 		if err != nil {
 			return nil, err

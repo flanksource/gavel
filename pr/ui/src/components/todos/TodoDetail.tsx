@@ -81,7 +81,7 @@ export function TodoDetail(props: TodoDetailProps) {
     draftBody, setDraftBody, copyState, runBusy, runError, runContext,
     busy, transferTargets, closed, body, events, verificationDetail, verificationError,
     verification, sessionAttemptCount, verificationRun, sessionStop, stoppableAttempt, fullTodoId, visibleLabels,
-    tagIndex, tagCounts, viewSessionId, viewingHistoricalSession, sessionInProgress,
+    tagIndex, tagCounts, viewSessionId, openRunId, viewingHistoricalSession, sessionInProgress,
     awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch, comment,
     startEditTitle, startEditBody, saveTitle, saveBody, transferTo, pushToGithub,
     archived, archiveTodo, unarchiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive,
@@ -136,6 +136,31 @@ export function TodoDetail(props: TodoDetailProps) {
   const cmuxSession = isCmuxMode(viewedAttempt?.runtimeMode) && viewedAttempt?.providerSessionId
     ? { sessionId: viewedAttempt.providerSessionId, resumeDisabled: busy || runBusy || sessionInProgress || viewingHistoricalSession }
     : undefined;
+
+  const sessionView = (
+    <TodoSession
+      dir={dir}
+      sessionId={viewSessionId}
+      active={tab === 'session'}
+      todo={todo}
+      onChanged={onChanged}
+      onVerification={() => setTab('verification')}
+      onRun={runTodo}
+      onAdvanced={setAdvancedMode}
+      runOptions={runSelections.run}
+      planOptions={runSelections.plan}
+      onRunOptionsChange={options => setRunSelections(previous => ({ ...previous, run: options }))}
+      onPlanOptionsChange={options => setRunSelections(previous => ({ ...previous, plan: options }))}
+      runBusy={runBusy}
+      runDisabled={busy || runBusy || awaitingHumanAction}
+      sessionTab={view.sessionTab}
+      onSessionTabChange={sessionTab => onViewChange({ ...view, sessionTab })}
+      openRunId={openRunId}
+      onOpenRunChange={id => onViewChange({ ...view, tab: 'session', sessionIds: id ? [id] : [] })}
+    />
+  );
+  // A run's page takes the whole pane: its own title and tabs replace the todo's.
+  if (openRunId) return <div className="flex h-full flex-col bg-muted/30">{sessionView}</div>;
 
   return (
     <div className="todo-detail flex h-full flex-col">
@@ -410,26 +435,7 @@ export function TodoDetail(props: TodoDetailProps) {
       <TodoDetailTabs tab={tab} onSelect={setTab} verification={verification} sessionAttempts={sessionAttemptCount} sandbox={sandboxRunsVisible(currentAuthMode()) && !!todo.id} />
       <div key={tab} className="todo-content flex min-h-0 flex-1 flex-col bg-muted/30">
         {tab === 'session' ? (
-          <TodoSession
-            dir={dir}
-            sessionId={viewSessionId}
-            active={tab === 'session'}
-            todo={todo}
-            onChanged={onChanged}
-            onVerification={() => setTab('verification')}
-            onRun={runTodo}
-            onAdvanced={setAdvancedMode}
-            runOptions={runSelections.run}
-            planOptions={runSelections.plan}
-            onRunOptionsChange={options => setRunSelections(previous => ({ ...previous, run: options }))}
-            onPlanOptionsChange={options => setRunSelections(previous => ({ ...previous, plan: options }))}
-            runBusy={runBusy}
-            runDisabled={busy || runBusy || awaitingHumanAction}
-            sessionTab={view.sessionTab}
-            onSessionTabChange={sessionTab => onViewChange({ ...view, sessionTab })}
-            sessionIds={view.sessionIds}
-            onSessionIdsChange={sessionIds => onViewChange({ ...view, sessionIds }, 'replace')}
-          />
+          sessionView
         ) : tab === 'plan' ? (
           <TodoPlan dir={dir} todo={todo} active={tab === 'plan'} onChanged={onChanged} />
         ) : tab === 'sandbox' && sandboxRunsVisible(currentAuthMode()) && todo.id ? (

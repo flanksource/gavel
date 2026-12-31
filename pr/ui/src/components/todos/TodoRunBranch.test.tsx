@@ -6,6 +6,7 @@ import { TodoRunBranch } from './TodoRunBranch';
 import { latestRunWorkspace } from './runWorkspace';
 import { queryTestWrapper } from './queryTestWrapper';
 import { isListingRequest, listingResponse } from '../../testSupport/cacheResponse';
+import { runUsage } from './runUsageFixture';
 
 vi.mock('@flanksource/clicky-ui/components', () => ({
   Button: ({ children, variant: _variant, size: _size, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string }) => (
@@ -35,7 +36,7 @@ const HEAD = 'd0b5c966aaaa1111bbbb2222cccc3333dddd4444';
 function attempt(ordinal: number, overrides: Partial<TodoSessionAttempt> = {}): TodoSessionAttempt {
   return {
     promptRunId: `run-${ordinal}`,
-    ordinal,
+    ordinal, usage: runUsage(),
     step: 'run',
     requested: {},
     resolved: {},
