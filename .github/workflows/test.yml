@@ -75,9 +75,9 @@ jobs:
         run: |
           set -euo pipefail
           go test -run '^$' -exec true ./... > /dev/null
-          if [ -f sdk/go.mod ]; then
-            (cd sdk && go test -run '^$' -exec true ./... > /dev/null)
-          fi
+          for module in sdk builder; do
+            (cd "$module" && go test -run '^$' -exec true ./... > /dev/null)
+          done
 
       - name: List the build outputs
         id: paths
