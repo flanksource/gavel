@@ -35,6 +35,22 @@ const queryClient = new QueryClient({
 
 const root = createRoot(document.getElementById("root")!);
 
+// Clerk renders menus and dialogs outside the app shell. Use the same root
+// theme variables there and in the embedded organization profile.
+const clerkAppearance = {
+  variables: {
+    colorBackground: "var(--card)",
+    colorForeground: "var(--card-foreground)",
+    colorNeutral: "var(--foreground)",
+    colorMuted: "var(--muted)",
+    colorMutedForeground: "var(--muted-foreground)",
+    colorInput: "var(--background)",
+    colorInputForeground: "var(--foreground)",
+    colorPrimary: "var(--primary)",
+    colorPrimaryForeground: "var(--primary-foreground)",
+  },
+};
+
 // render mounts the app for the server's sign-in mode. In clerk mode the gate wraps
 // App from outside, so pages App returns early for are gated too.
 function render(auth: AuthConfig) {
@@ -80,7 +96,7 @@ function render(auth: AuthConfig) {
   );
   root.render(
     hosted ? (
-      <ClerkProvider publishableKey={auth.publishableKey ?? ""} afterSignOutUrl="/" routerPush={clerkPush} routerReplace={clerkReplace}>
+      <ClerkProvider publishableKey={auth.publishableKey ?? ""} appearance={clerkAppearance} afterSignOutUrl="/" routerPush={clerkPush} routerReplace={clerkReplace}>
         {app}
       </ClerkProvider>
     ) : (
