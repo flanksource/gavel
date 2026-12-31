@@ -18,6 +18,7 @@ var _ = DescribeTable("says what a runner does", func(phase Phase, state, senten
 	Entry("further back", Phase{Name: PhaseQueue, Queue: &workspace.Queue{Ahead: 3, Limit: 2}}, testui.RemoteQueued, "Waiting for builder: 2 of 2 slots busy, 3 ahead of you"),
 	Entry("queued on a builder that does not say where", Phase{Name: PhaseQueue}, testui.RemoteQueued, "Waiting for a free slot on builder"),
 	Entry("preparing", Phase{Name: PhasePrepare}, testui.RemotePreparing, "Preparing the workspace on builder"),
+	Entry("preparing for long", Phase{Name: PhasePrepare, Detail: "Downloading image layer 3 of 9: 120 of 812 MB"}, testui.RemotePreparing, "Preparing the workspace on builder: Downloading image layer 3 of 9: 120 of 812 MB"),
 	Entry("running", Phase{Name: PhaseRunning}, testui.RemoteRunning, "Running on builder"),
 	Entry("sending the result", Phase{Name: PhaseResult, Detail: "3KB"}, testui.RemoteRunning, "Running on builder"),
 	Entry("stopping", Phase{Name: PhaseShutdown}, testui.RemoteRunning, "Running on builder"),

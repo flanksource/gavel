@@ -74,6 +74,23 @@ var _ = Describe("the state of remote work", func() {
 		Expect(server.Snapshot().Status.RemoteWork).To(Equal(saved.Status.RemoteWork))
 	})
 
+	It("shows each step of a long preparation, and logs only one now and then", func() {
+		server, shown := testui.NewServer(), step("remote:builder")
+		progress := (&remoteOffload{ui: server}).progress(&remoteJob{runner: "builder", job: job.Job{Kind: job.KindTest}}, shown.Task(), nil)
+		preparing := func(detail string) {
+			progress.onPhase(remote.Phase{Name: remote.PhasePrepare, Detail: detail}, func() {})
+		}
+		lines := plainLines(func() {
+			preparing("layer 1")
+			preparing("layer 2")
+			Expect(server.Snapshot().Status.RemoteWork).To(HaveExactElements(HaveField("Message", "Preparing the workspace on builder: layer 2")))
+			progress.status.saidPreparing = time.Now().Add(-sayPreparingEvery)
+			preparing("layer 3")
+			progress.onPhase(remote.Phase{Name: remote.PhaseRunning}, func() {})
+		})
+		Expect(lines).To(HaveExactElements(ContainSubstring("layer 1"), ContainSubstring("layer 3"), ContainSubstring("Running on builder")))
+	})
+
 	It("tells how long a run waited for a slot, of the work that waited longest", func() {
 		o := &remoteOffload{}
 		Expect(o.waitedFor()).To(BeEmpty())

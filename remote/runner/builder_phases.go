@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/builder/client"
 	builderapi "github.com/flanksource/gavel/builder/workspace"
 	"github.com/flanksource/gavel/remote"
@@ -95,12 +96,22 @@ func (b *builderPhases) notice(line string) bool {
 	return true
 }
 
+// maxPhaseDetail is how many characters of a line of the log a phase shows.
+const maxPhaseDetail = 120
+
 // progress reads a line of the log of a workspace that is being made: any but
-// the notice comes after the wait.
+// the notice comes after the wait, and says what the builder does. It can come
+// from the repository's own preparation.
 func (b *builderPhases) progress(line string) {
-	if !b.notice(line) {
-		b.enter(remote.Phase{Name: remote.PhasePrepare})
+	line = strings.TrimSpace(line)
+	if line == "" || b.notice(line) {
+		return
 	}
+	detail := []rune(logger.StripSecretsFromCommand(line))
+	if len(detail) > maxPhaseDetail {
+		detail = append(detail[:maxPhaseDetail], '…')
+	}
+	b.enter(remote.Phase{Name: remote.PhasePrepare, Detail: string(detail)})
 }
 
 func (b *builderPhases) state(job client.Job) {
