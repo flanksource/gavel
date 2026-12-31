@@ -27,10 +27,12 @@ import (
 	dbcontext "github.com/flanksource/commons-db/context"
 	cdbmodels "github.com/flanksource/commons-db/models"
 	cdbquery "github.com/flanksource/commons-db/query"
+	"github.com/flanksource/commons-db/query/datasources"
 	_ "github.com/flanksource/commons-db/query/providers"
 	cdbexec "github.com/flanksource/commons-db/query/providers/exec"
 
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/findings"
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
 	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/models"
@@ -165,7 +167,7 @@ func (Kind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		AutoDiagnose: r.autoDiagnose, OnSession: live.session, OnSample: live.sample, OnSampleError: live.sampleError})
 	outputs, violations, response, err := r.execute(cdbquery.WithDiagnosticSink(cdbquery.WithBatchObserver(r.resolved.Context, live.batch), diagnostics), step)
 	record, finalErr := live.final(diagnostics)
-	result := findingsResult(step, violations)
+	result := findings.Apply(fixtures.FixtureResult{Name: stepName(step), Type: "query", Status: task.StatusPASS}, violations)
 	result.Metadata = map[string]any{}
 	if response != nil && !response.Recorded {
 		result.Metadata[fixtures.ViewMetadataKey] = formatters.NewClickyDocument(responseView(r.profile, response))
@@ -216,12 +218,21 @@ func (Kind) Observe(ctx context.Context, step *fixtures.StepContext, handle any)
 	return outputs, err
 }
 
+// DataSources makes the data source plugins on this host providers, the first
+// time a query step runs; nil when there are none to use.
+var DataSources func() error
+
 func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
+	if DataSources != nil {
+		if err := DataSources(); err != nil {
+			return nil, err
+		}
+	}
 	cfg, err := loadConfig(step)
 	if err != nil {
 		return nil, err
 	}
-	findings, err := parseFindings(cfg.Findings)
+	spec, err := parseFindings(cfg.Findings)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +274,7 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &run{profile: profile, params: params, resolved: resolved, findings: findings, target: target, autoDiagnose: autoDiagnose,
+	return &run{profile: profile, params: params, resolved: resolved, findings: spec, target: target, autoDiagnose: autoDiagnose,
 		threshold: threshold, recordKind: recordKind, limit: cfg.Limit, transform: cfg.Transform}, nil
 }
 
@@ -284,7 +295,13 @@ func resolveConnection(ctx context.Context, step *fixtures.StepContext, cfg Conf
 	case profile.Provider.Connection != "":
 		return conns.Resolve(profile.Provider.Connection)
 	}
-	types := connectionTypes(profile)
+	types, plugged, err := datasources.ConnectionTypes(ctx, profile.Provider.Type)
+	if err != nil {
+		return nil, err
+	}
+	if !plugged {
+		types = connectionTypes(profile)
+	}
 	if len(types) == 0 {
 		return conns.Unbound(), nil
 	}
@@ -405,7 +422,7 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 			return nil, nil, result, err
 		}
 	}
-	violations, err := r.addFindings(step, outputs)
+	violations, err := r.addFindings(step, outputs, result.Warnings)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -465,20 +482,19 @@ func (r *run) outputs(result *cdbquery.Result) (map[string]any, error) {
 	return outputs, addBatches(outputs, result.Batches)
 }
 
-// addFindings evaluates the step's findings over its outputs, keeping the
-// first maxFindingOutputs of them under `findings` and their number under
-// `findingCount`.
-func (r *run) addFindings(step *fixtures.StepContext, outputs map[string]any) ([]models.Violation, error) {
+// addFindings evaluates the step's findings over its outputs and records them
+// there. What the provider warned of is a warning finding too, or rows it left
+// out would go unseen.
+func (r *run) addFindings(step *fixtures.StepContext, outputs map[string]any, warnings []cdbquery.Warning) ([]models.Violation, error) {
 	violations, err := r.findings.evaluate(step, outputs)
 	if err != nil {
 		return nil, err
 	}
-	plain, err := fixtures.PlainValue(violations[:min(len(violations), maxFindingOutputs)])
-	if err != nil {
-		return nil, err
+	for _, warning := range warnings {
+		violations = append(violations, models.Violation{Message: &warning.Message, Source: warning.Source,
+			Rule: &models.Rule{Method: r.profile.Provider.Type}, Severity: models.SeverityWarning})
 	}
-	outputs["findings"], outputs["findingCount"] = plain, len(violations)
-	return violations, nil
+	return violations, findings.Record(outputs, violations)
 }
 
 // connectionOutput names the connection and where it points — host, port,

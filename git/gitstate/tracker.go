@@ -77,6 +77,7 @@ type Options struct {
 // schedules within the idle interval.
 type Tracker struct {
 	store              *Store
+	snapshots          snapshots
 	ctx                context.Context
 	hot, idle, maxIdle time.Duration
 	debounce           time.Duration

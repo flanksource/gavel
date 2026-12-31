@@ -330,7 +330,11 @@ func NewServer(ctx gavelctx.Context, interval time.Duration, ghOpts github.Optio
 	go s.refreshAuthProbe()
 	go s.authProbeLoop()
 	go s.procMetricsLoop()
-	go s.taskHistoryImportLoop()
+	// The sweep reads the spools of this machine's project folders. A hosted
+	// server's projects are repositories, listed per organization, so it has none.
+	if !tenant.Hosted() {
+		go s.taskHistoryImportLoop()
+	}
 	return s
 }
 

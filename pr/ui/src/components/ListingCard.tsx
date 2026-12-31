@@ -42,6 +42,7 @@ export function ListingCard({ icon, status, title, titleHint, titleBadges, meta,
   return (
     <div
       ref={setCard}
+      role="presentation"
       data-testid="listing-card"
       className={cn(
         'group flex min-w-0 items-center border-b border-border/50 hover:bg-muted/50',

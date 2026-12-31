@@ -1,6 +1,8 @@
 package dbconn
 
 import (
+	"context"
+
 	"github.com/flanksource/clicky/schemaform"
 	"github.com/flanksource/commons-db/models"
 	. "github.com/onsi/ginkgo/v2"
@@ -13,7 +15,7 @@ var _ = Describe("PickerOption", func() {
 
 	DescribeTable("describes where a connection points and how it is reached, never its credentials",
 		func(connection *models.Connection, description string, badges types.GomegaMatcher) {
-			option := PickerOption(connection, []*models.Connection{tunnel, connection})
+			option := PickerOption(context.Background(), connection, []*models.Connection{tunnel, connection})
 			Expect(option.Description).To(Equal(description))
 			Expect(option.Badges).To(badges)
 			Expect(option.Description).NotTo(ContainSubstring("s3cret"))
@@ -32,7 +34,7 @@ var _ = Describe("PickerOption", func() {
 	)
 
 	It("labels, icons and groups the option by its type", func() {
-		option := PickerOption(&models.Connection{Name: "erp", Namespace: "ops", Type: "sql_server"}, nil)
+		option := PickerOption(context.Background(), &models.Connection{Name: "erp", Namespace: "ops", Type: "sql_server"}, nil)
 		Expect([]string{option.Value, option.Label, option.Icon, option.Group}).To(Equal([]string{"connection://ops/erp", "ops/erp (sql_server)", "sqlserver", "Sql Server"}))
 	})
 })

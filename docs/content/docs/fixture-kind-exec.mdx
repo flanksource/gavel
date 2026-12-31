@@ -129,6 +129,23 @@ With `terminal: pty`, `input` answers an interactive command the way a person at
 
 The step fails when the command exits before an expectation appears, and the error ends with the output the command did print. `input` without `terminal: pty` is an error.
 
+## Findings
+
+`findings:` turns what a command reports into gavel lint violations (`models.Violation`). It is a CEL expression over the step's outputs that returns a list of maps with `severity` (`error`, `warning` or `info`), `message` and optionally `rule`, `code` and `locations`, as on a [`query` step](/docs/fixture-kind-query). Use it for a tool that prints its results as JSON:
+
+```yaml
+- id: doctor
+  kind: exec
+  script: my-tool doctor --json
+  findings: >-
+    json.checks.filter(c, c.status != "ok").map(c, {
+      "severity": c.status == "blocked" ? "error" : "warning", "rule": c.name, "message": c.detail})
+```
+
+Each finding is a child of the step. An error finding fails the step, a warning or info finding warns it, and a warned step still evaluates its `cel:` and exports. `cel:` can read them as `findings` and `findingCount`.
+
+The expression runs whatever the exit code, so the findings of a tool that exits 1 explain the failure. They never hide it: a command that does not exit with `exitCode` (default 0) fails the step even without findings. `findings:` cannot be combined with `wait:`. Use `retry:` instead.
+
 ## Workflow commands
 
 A step reports progress, status and findings by printing GitHub Actions workflow commands, each on a line of its own: `::name key=value,key=value::message`. Gavel reads them from stdout and stderr as the command runs, so the live view updates while the step is still going. The same commands work in CI, where GitHub reads them the same way. Every kind reads them from what it streams, not only `exec`.

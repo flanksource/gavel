@@ -222,6 +222,11 @@ var _ = Describe("todo listing", func() {
 			slices.Sort(ids)
 			return ids
 		}
+		held := func() map[string]string { return todoTitles(ctx, w.listings.Todos, tenant.LocalOrgID) }
+		renamed := "Fresh again"
+		_, err := w.repository.UpdateIssue(ctx, fresh.ID, fresh.Version, native.IssuePatch{Title: &renamed, Actor: "test"})
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(held, 5*time.Second).Should(Equal(map[string]string{fresh.ID.String(): renamed}), "a workspace change re-reads only the todos in the window")
 		inWindow := time.Now().Add(-todoWindow + time.Hour)
 		Eventually(func() []string { return list(inWindow) }).WithTimeout(10 * time.Second).Should(Equal([]string{fresh.ID.String()}))
 		Consistently(func() []string { return list(inWindow) }).WithTimeout(time.Second).Should(Equal([]string{fresh.ID.String()}))
@@ -230,5 +235,34 @@ var _ = Describe("todo listing", func() {
 		slices.Sort(all)
 		Expect(list(time.Time{})).To(Equal(all))
 		Expect(list(time.Now().Add(-60 * 24 * time.Hour))).To(Equal(all))
+	})
+
+	It("holds a todo updated before the window once its run finishes within it", func(ctx SpecContext) {
+		old := time.Now().UTC().Add(-30 * 24 * time.Hour)
+		issues := map[string]uuid.UUID{}
+		runs := map[string]uuid.UUID{}
+		w := startListedWorkspace("listing_todos_run_window", func(repository *native.Repository, workspace uuid.UUID, db *gorm.DB) {
+			for _, title := range []string{"Finishing", "Finished long ago"} {
+				issue, err := repository.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: workspace, Title: title})
+				Expect(err).NotTo(HaveOccurred())
+				session, run := uuid.New(), uuid.New()
+				issues[title], runs[title] = issue.ID, run
+				Expect(db.Exec(`INSERT INTO captain_sessions (id, source, provider, host_id, updated_at) VALUES (?, 'gavel', 'test', 'local', ?)`, session, old).Error).To(Succeed())
+				Expect(db.Exec(`INSERT INTO captain_prompt_runs (id, session_id, root_session_id, origin, phase, state, version, queued_at, started_at, updated_at)
+					VALUES (?, ?, ?, 'gavel-test', 'generate', 'running', 0, ?, ?, ?)`, run, session, session, old, old, old).Error).To(Succeed())
+				Expect(db.Exec(`INSERT INTO todo_issue_prompt_runs (issue_id, prompt_run_id, step_kind, ordinal) VALUES (?, ?, 'run', 0)`, issue.ID, run).Error).To(Succeed())
+				Expect(db.Exec(`UPDATE todo_issues SET active_prompt_run_id = ?, updated_at = ? WHERE id = ?`, run, old, issue.ID).Error).To(Succeed())
+			}
+		})
+		finish := func(title string, at time.Time) {
+			Expect(w.server.workspaceData.db.Exec(`UPDATE captain_prompt_runs SET state = 'succeeded', finished_at = ?, updated_at = ? WHERE id = ?`, at, at, runs[title]).Error).To(Succeed())
+		}
+		finish("Finished long ago", old.Add(time.Hour))
+		Expect(w.server.syncTodoListing(ctx, w.workspace)).To(Succeed())
+		Expect(todoTitles(ctx, w.listings.Todos, tenant.LocalOrgID)).To(BeEmpty())
+
+		finish("Finishing", time.Now().UTC())
+		Expect(w.server.syncTodoListing(ctx, w.workspace)).To(Succeed())
+		Expect(todoTitles(ctx, w.listings.Todos, tenant.LocalOrgID)).To(Equal(map[string]string{issues["Finishing"].String(): "Finishing"}))
 	})
 })

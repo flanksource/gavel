@@ -65,11 +65,14 @@ func placeStep(ctx context.Context, kind Kind, step *StepContext) (string, error
 	if step.Spec.Sync != nil && (hostKind || !runnerapi.IsRemote(runsOn)) {
 		return "", fmt.Errorf("sync requires a step that executes on a remote runner")
 	}
-	if err := validateRunsOn(runsOn, step.Opts.Runners); err != nil {
-		return "", err
-	}
 	if !runnerapi.IsRemote(runsOn) {
 		return "", nil
+	}
+	if _, ok := kind.(HostOnlyKind); ok {
+		return "", fmt.Errorf("runsOn: %s: kind %q only runs on this host; set runsOn: local on the step", runsOn, kind.Name())
+	}
+	if err := validateRunsOn(runsOn, step.Opts.Runners); err != nil {
+		return "", err
 	}
 	if !hostKind {
 		return runsOn, nil

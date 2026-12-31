@@ -93,6 +93,7 @@ func (r *Runner) addDocumentTasks(group task.TypedGroup[FixtureResult], parent c
 					rebuild[doc] = true
 				}
 			})
+			doc.reused = !rebuild[doc]
 		}
 		scopes = append(scopes, fileScope{file: doc.node, scope: doc.scope, doc: doc})
 	}
@@ -218,8 +219,9 @@ func (r *Runner) fixtureTask(node *FixtureNode, env fixtureEnv) func(flanksource
 		env.setup = r.setups.get(env.file)
 		result, err := r.executeFixture(runContext, *node.Test, env)
 		result = r.setups.afterParams(runContext, *node.Test, env.file, env.scope, result)
-		if r.options.ProcessRuntime.Slots.Enabled() && ctx.Err() != nil {
-			result = cutOffVerdict(result, context.Cause(ctx), "")
+		cause := context.Cause(ctx)
+		if errors.Is(cause, context.DeadlineExceeded) || r.options.ProcessRuntime.Slots.Enabled() && cause != nil {
+			result = cutOffVerdict(result, cause, "")
 			if node.Test.Step != nil && !node.Test.Step.ContinueOnError {
 				env.scope.MarkFailed(stepID(*node.Test))
 			}

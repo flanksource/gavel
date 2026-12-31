@@ -24,7 +24,7 @@ while read -r line; do
   method=$(printf '%s' "$line" | sed 's/.*"method":"\([^"]*\)".*/\1/')
   echo "$method" >> "$here/journal"
   case "$method $line" in
-    initialize*) result='{"protocol":"flanksource.connections/v1","type":"acme","capabilities":["temporary","lease"]}' ;;
+    initialize*) result='{"protocol":"flanksource.connections/v1","type":"acme","label":"Acme Cloud","icon":"acme-mark","capabilities":["temporary","lease"]}' ;;
     connections/describe*acme/uat*) result='{"ref":"connection://acme/uat","name":"uat","type":"acme","properties":{"country":"kenya"},"children":[{"name":"db","type":"postgres","ref":"connection://acme/uat/db"}]}' ;;
     connections/describe*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"no such environment","data":{"reason":"not_found"}}}\n' "$id"; continue ;;
     credentials/request*) result='{"connection":{"type":"postgres","url":{"value":"postgres://db.example/app"},"username":{"value":"short"}},"lease":{"id":"one","expiresAt":"2999-01-01T00:00:00Z"}}' ;;
@@ -79,6 +79,20 @@ var _ = Describe("a plugin's connections", func() {
 		children, err := db.Load()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(children).To(HaveKeyWithValue("host", "db.example"))
+	})
+
+	It("are listed under the plugin's own label and icon, and one beneath it under its type's", func(ctx SpecContext) {
+		listed := func(entry plugin.Entry) []string {
+			GinkgoHelper()
+			connection, err := entry.Model()
+			Expect(err).NotTo(HaveOccurred())
+			option := PickerOption(ctx, connection, nil)
+			return []string{option.Value, option.Icon, option.Group, option.Description}
+		}
+		Expect(listed(plugin.Entry{Ref: "connection://acme/uat", Name: "uat", Type: "acme", URL: "https://uat.example.com/api"})).To(Equal([]string{
+			"connection://acme/uat", "acme-mark", "Acme Cloud", "uat.example.com"}))
+		Expect(listed(plugin.Entry{Ref: "connection://acme/uat/db", Name: "db", Type: "postgres"})).To(Equal([]string{
+			"connection://acme/uat/db", TypeIcon("postgres"), "Postgres", ""}))
 	})
 
 	It("are found by their short name, after what is stored under it", func() {

@@ -89,17 +89,30 @@ func useDAGKind() *dagRecorder {
 // returns every step's result by name.
 func runDAGFile(body string) map[string]FixtureResult {
 	GinkgoHelper()
+	return resumeDAGFile(body, nil)
+}
+
+// resumeDAGFile is runDAGFile resumed from an earlier run, when resume is set.
+func resumeDAGFile(body string, resume *Resume) map[string]FixtureResult {
+	GinkgoHelper()
 	path := writeDocument("dag.fixture.yaml", body)
-	runner, err := NewRunner(RunnerOptions{Paths: []string{path}, WorkDir: filepath.Dir(path), MaxWorkers: 4})
+	runner, err := NewRunner(RunnerOptions{Paths: []string{path}, WorkDir: filepath.Dir(path), MaxWorkers: 4, Resume: resume})
 	Expect(err).NotTo(HaveOccurred())
 	tree, _ := runner.Run()
 	results := map[string]FixtureResult{}
-	tree.Walk(func(node *FixtureNode) {
+	collectResults([]*FixtureNode{tree}, results)
+	return results
+}
+
+// collectResults adds every result under nodes by name, including a document's
+// own, which FixtureNode.Walk leaves out for having no Test.
+func collectResults(nodes []*FixtureNode, results map[string]FixtureResult) {
+	for _, node := range nodes {
 		if node.Results != nil && node.Type == TestNode {
 			results[node.Results.Name] = *node.Results
 		}
-	})
-	return results
+		collectResults(node.Children, results)
+	}
 }
 
 var _ = Describe("fixture documents as a DAG", func() {

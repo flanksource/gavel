@@ -88,22 +88,32 @@ func (p *runnerProxy) sessionCall(sess ssh.Session, req proxyRequest, stdin io.R
 }
 
 type proxyAdminRequest struct {
-	Op, Repo, Ref, ID string
+	Op, Repo, Ref, SHA, ID string
 	// A client-supplied fingerprint is ignored. SSH provides the verified key.
 	Fingerprint string
+	Argv        []string
+	Env         map[string]string
 	Base        *job.SourceBase
 	Apply       bool
 	Force       bool
 }
 
 func (p *runnerProxy) handleAdmin(sess ssh.Session, fingerprint string) int {
+	in := bufio.NewReaderSize(sess, proxyHeaderSize)
 	var req proxyAdminRequest
-	if err := readProxyHeader(bufio.NewReaderSize(sess, proxyHeaderSize), &req); err != nil {
+	if err := readProxyHeader(in, &req); err != nil {
 		fmt.Fprintln(sess.Stderr(), err)
 		return remote.ExecRefusedExitCode
 	}
+	var stdin io.Reader
 	switch req.Op {
-	case "status", "templates", "warm", "prune", "artifact-list", "artifact-get", "artifact-trends":
+	case "run":
+		stdin = in
+	case "status", "templates", "inspect", "preview", "warm", "promote", "prune", "artifact-list", "artifact-get", "artifact-trends":
+		if req.SHA != "" || len(req.Argv) != 0 || len(req.Env) != 0 {
+			fmt.Fprintf(sess.Stderr(), "%s operation %q does not accept a commit, command or environment\n", proxyCommand, req.Op)
+			return remote.ExecRefusedExitCode
+		}
 	default:
 		fmt.Fprintf(sess.Stderr(), "unsupported %s operation %q\n", proxyCommand, req.Op)
 		return remote.ExecRefusedExitCode
@@ -114,8 +124,9 @@ func (p *runnerProxy) handleAdmin(sess ssh.Session, fingerprint string) int {
 		return remote.ExecRefusedExitCode
 	}
 	return p.sessionCall(sess, proxyRequest{
-		Op: req.Op, Fingerprint: fingerprint, Repo: repo, Ref: req.Ref, ID: req.ID, Base: req.Base, Apply: req.Apply, Force: req.Force,
-	}, nil)
+		Op: req.Op, Fingerprint: fingerprint, Repo: repo, Ref: req.Ref, SHA: req.SHA, ID: req.ID,
+		Argv: req.Argv, Env: req.Env, Base: req.Base, Apply: req.Apply, Force: req.Force,
+	}, stdin)
 }
 
 func readProxyHeader(in *bufio.Reader, out any) error {

@@ -27,6 +27,8 @@ type documentRun struct {
 	errs     []error
 	result   string
 	outputs  map[string]any
+	// reused is set when a resumed run takes every step from the earlier run.
+	reused bool
 }
 
 // documentGroupRun is the documents of one DocumentGroup.
@@ -200,11 +202,15 @@ func (d *documentRun) end() {
 	d.ended.Do(func() {
 		d.outputs = map[string]any{}
 		d.result = d.settle()
-		if d.scope.documentSkipped() || d.result == "cancelled" {
+		if d.scope.documentSkipped() {
 			return
 		}
+		unrun := d.reused || d.result == "cancelled"
 		for name, text := range d.spec.Outputs {
 			value, err := d.renderOutput(text)
+			if err != nil && unrun {
+				continue
+			}
 			if err != nil {
 				d.fail(fmt.Errorf("outputs.%s: %w", name, err))
 				d.result = "failure"

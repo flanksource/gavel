@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 
 	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/slots"
@@ -84,12 +83,9 @@ func loadLimits() (slots.ToolLimits, error) {
 	if cfg.Slots.Go == nil || (cfg.Slots.Go.Compile == nil && cfg.Slots.Go.Link == nil) {
 		return slots.ToolLimits{}, fmt.Errorf("%s: configure slots.go.compile or slots.go.link", path)
 	}
-	cores := runtime.NumCPU()
-	if cfg.Slots.Go.Adaptive {
-		cores, err = slots.EffectiveCPUs()
-		if err != nil {
-			return slots.ToolLimits{}, err
-		}
+	cores, err := slots.CPUs(slots.Config{Go: cfg.Slots.Go, Global: cfg.Slots.Global})
+	if err != nil {
+		return slots.ToolLimits{}, err
 	}
 	return cfg.Slots.ToolLimits(cores)
 }

@@ -124,8 +124,10 @@ A YAML file runs its documents in order, sharing one scope, until a document dec
 - Every document gets its own scope (env, step outputs and teardown). Step ids stay unique across the file.
 - A document runs once the documents in its `needs` are done. Documents that need nothing run side by side when `--max-concurrent` allows it; without the flag fixtures run one at a time, in an order that respects `needs`.
 - `needs.<id>.result` is `success`, `failure`, `cancelled` or `skipped`, and `needs.<id>.outputs.<name>` reads a needed document's `outputs`. Outputs are rendered when the document ends, from Go templates over its steps or `${{ }}` expressions.
+- A document's result is settled when its last step ends, and nothing changes it afterwards. An `if` that does not evaluate, or an output that does not render, makes it a `failure`. An output of a cancelled document is left unset when it does not render.
 - A document is skipped when a need did not succeed, unless its `if` is status-aware. A false document `if` skips every step, status-aware ones included.
-- `group` schedules documents together, as a matrix's cells: `maxParallel` caps how many run at once in file order, and `failFast` cancels the others once one fails.
+- In a document's `if`, the status functions read how its needs ended: `cancelled()` is true when one was cancelled, `failure()` when one failed and none was cancelled, and `success()` when every need succeeded. A skipped need makes none of them true.
+- `group` schedules documents together, as a matrix's cells: `maxParallel` caps how many run at once in file order, and `failFast` cancels the unfinished others once one fails.
 
 ```yaml
 kind: Fixture

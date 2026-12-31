@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SessionTail } from '@flanksource/clicky-ui/ai';
+import { SessionTailDialog } from './sessions/SessionTailDialog';
 import { Button, DropdownMenu, Modal, SegmentedControl, SplitButton, type DropdownMenuItem, type SegmentedOption } from '@flanksource/clicky-ui/components';
 import { UiDotsVertical, UiGitBranch, UiGitMerge, UiRefresh, UiSparkles } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, HttpError, mutationJSON, queryKeys } from '../query';
@@ -142,6 +142,8 @@ export function CheckoutSwitch({ projectName, git, items = [], branch: selected 
       run.follow(runId);
       return client.invalidateQueries({ queryKey: planKey, refetchType: 'none' });
     },
+    // Not returned: the mutation would stay pending until the refetches finish.
+    onError: () => { void refresh(); },
   });
   if (git.baseCheckedOut && git.upstreamBehind === 0) {
     return <>
@@ -260,7 +262,7 @@ function CheckoutSwitchConflictPanel({ conflict, plan, merging, run, resolving, 
           <p className="text-muted-foreground">An agent is resolving the conflict. Gavel makes {plan.current} the new {plan.branch} when the run succeeds.</p>
           <div className="flex items-center gap-2 text-xs">
             {run.sessionId
-              ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(run.sessionId)}`} className="min-w-0 flex-1" />
+              ? <SessionTailDialog sessionId={run.sessionId} />
               : <span className="min-w-0 flex-1 text-muted-foreground">Starting agent…</span>}
             <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onStop}>Stop</Button>
           </div>

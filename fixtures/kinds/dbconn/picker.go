@@ -1,13 +1,17 @@
 package dbconn
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/flanksource/clicky/schemaform"
+	"github.com/flanksource/commons-db/connection/plugin"
 	"github.com/flanksource/commons-db/models"
 	cdbschema "github.com/flanksource/commons-db/query/schema"
+
+	"github.com/flanksource/gavel/fixtures"
 )
 
 // Trait badge icons, runtime names the clicky-ui icon provider resolves.
@@ -64,13 +68,30 @@ func TypeLabel(connectionType string) string {
 // `name (type)` label, type icon and group, the endpoint it reaches (host,
 // port and database — never credentials) as the description, and how it is
 // reached (proxy, svc, via <connection>) as badges. all are the connections
-// listed beside it, which a `connection://` delegation is followed through.
-func PickerOption(connection *models.Connection, all []*models.Connection) schemaform.Option {
+// listed beside it, which a `connection://` delegation is followed through. A
+// type a plugin adds has the plugin's own label and icon.
+func PickerOption(ctx context.Context, connection *models.Connection, all []*models.Connection) schemaform.Option {
 	description, badges := targetOf(connection, all, map[string]bool{})
-	return schemaform.Option{
+	option := schemaform.Option{
 		Value: PickerValue(connection), Label: PickerLabel(connection), Icon: TypeIcon(connection.Type),
 		Description: description, Badges: badges, Group: TypeLabel(connection.Type),
 	}
+	reference, answered := plugin.ReferenceOf(connection)
+	if !answered || reference.Type != connection.Type {
+		return option
+	}
+	// A plugin that cannot say is already listed with why.
+	info, err := fixtures.PluginRegistry().Info(ctx, reference.Type)
+	if err != nil {
+		return option
+	}
+	if info.Label != "" {
+		option.Group = info.Label
+	}
+	if info.Icon != "" {
+		option.Icon = info.Icon
+	}
+	return option
 }
 
 func targetOf(connection *models.Connection, all []*models.Connection, seen map[string]bool) (string, []schemaform.Badge) {
