@@ -45,13 +45,6 @@ func isGone(err error) bool {
 	return errors.As(err, &marked)
 }
 
-// SessionOptions are the workspace a Session's jobs run on.
-type SessionOptions struct {
-	Source JobSource
-	// OnPhase is called as OpenSession connects and syncs.
-	OnPhase func(remote.Phase)
-}
-
 // Session is one runner for the length of a run: one connection, one synced
 // worktree and any number of jobs in it. Connect opens it, Load may be asked
 // for from then on, Sync makes it ready for Run, and Close ends it.
@@ -93,17 +86,15 @@ type syncCall struct {
 	released error // of the workspace it took too late, valid once done is closed
 }
 
-// OpenSession connects to the named runner and syncs opts.Source to it. The
+// OpenSession connects to the named runner and syncs source to it. The
 // caller must Close the session.
-func OpenSession(ctx context.Context, resolver JobResolver, name string, opts SessionOptions) (*Session, error) {
-	phases := RunJobOptions{OnPhase: opts.OnPhase}
-	phases.phase(remote.PhaseConnect, name)
+func OpenSession(ctx context.Context, resolver JobResolver, name string, source JobSource) (*Session, error) {
+	source.phase(remote.Phase{Name: remote.PhaseConnect, Detail: name})
 	session, err := Connect(ctx, resolver, name)
 	if err != nil {
 		return nil, err
 	}
-	phases.phase(PhaseSync, session.runner.Syncer())
-	if err := session.Sync(ctx, opts.Source); err != nil {
+	if err := session.Sync(ctx, source); err != nil {
 		return nil, errors.Join(err, session.Close(ctx))
 	}
 	return session, nil
@@ -147,6 +138,7 @@ func (s *Session) Sync(ctx context.Context, source JobSource) error {
 		return fmt.Errorf("runner %s: %w", s.name, err)
 	}
 	defer close(call.done)
+	source.phase(remote.Phase{Name: remote.PhaseSync, Detail: s.runner.Syncer()})
 	workspace, release, err := s.runner.Job(ctx, source)
 	if err == nil {
 		if closing := s.keep(workspace, release); closing != nil {

@@ -66,7 +66,7 @@ func checkVerbKind(verb, name, kind string) error {
 func addRemoteLifecycleCommands(cmd *cobra.Command) {
 	start := clicky.AddNamedCommandWithContext("start", cmd, RemoteStartOptions{}, runRemoteStart)
 	start.Short, start.Example = "Start a docker or kubernetes runner's container or pod", "  gavel remote start linux\n  gavel remote start linux --recreate"
-	stop := clicky.AddNamedCommandWithContext("stop", cmd, RemoteStatusOptions{}, runRemoteStop)
+	stop := clicky.AddNamedCommandWithContext("stop", cmd, RemoteNameOptions{}, runRemoteStop)
 	stop.Short = "Stop a docker or kubernetes runner (a container stops, a pod is deleted, killing its detached fixture runs)"
 	sync := clicky.AddNamedCommandWithContext("sync", cmd, RemoteSyncOptions{}, runRemoteSync)
 	sync.Short = "Sync the workspace to its workspace on a runner, or its outputs back"
@@ -133,7 +133,7 @@ func runnerFor(verb, name, workspace string) (verbRunner, error) {
 
 // statusReport is the runner's status as a one-row report.
 func (r verbRunner) statusReport(ctx context.Context) provision.StatusReport {
-	row := containerStatus(r.resolver)(ctx, r.name)
+	row := r.resolver.ContainerStatus(ctx, r.name)
 	row.Name, row.Kind = r.name, r.kind
 	return provision.StatusReport{row}
 }
@@ -144,7 +144,7 @@ func runRemoteStart(ctx context.Context, opts RemoteStartOptions) (any, error) {
 	})
 }
 
-func runRemoteStop(ctx context.Context, opts RemoteStatusOptions) (any, error) {
+func runRemoteStop(ctx context.Context, opts RemoteNameOptions) (any, error) {
 	return runLifecycle(ctx, "stop", opts.Args, func(driver runner.Driver) error { return driver.Stop(ctx) })
 }
 
@@ -186,35 +186,6 @@ func recreateRunner(ctx context.Context, name string) (any, error) {
 		return nil, err
 	}
 	return r.statusReport(ctx), nil
-}
-
-// containerStatus reads a docker or kubernetes runner's state; a running one
-// is probed for its platform and syncer. A failure is the row's error.
-func containerStatus(resolver *runner.Resolver) provision.ContainerStatus {
-	return func(ctx context.Context, name string) provision.StatusRow {
-		driver, err := resolver.Open(ctx, name)
-		if err != nil {
-			return provision.StatusRow{State: provision.StateError, Error: err.Error()}
-		}
-		status, err := driver.Status(ctx)
-		if err != nil {
-			return provision.StatusRow{State: provision.StateError, Error: err.Error()}
-		}
-		row := provision.StatusRow{State: status.State, Ref: status.Ref}
-		if status.Stale() {
-			row.Hint = fmt.Sprintf("started from spec %s, config wants %s: run gavel remote start %s --recreate", status.Spec, status.Want, name)
-		}
-		if status.State != runner.StateRunning {
-			return row
-		}
-		remote, err := resolver.Attach(ctx, driver)
-		if err != nil {
-			row.Error = err.Error()
-			return row
-		}
-		row.Platform, row.Sync = remote.Platform().OS+"/"+remote.Platform().Arch, remote.Syncer()
-		return row
-	}
 }
 
 func runRemoteSync(ctx context.Context, opts RemoteSyncOptions) (any, error) {

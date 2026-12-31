@@ -808,6 +808,7 @@ func runSingleRoot(opts RunOptions) (any, error) {
 	var streamer *TestStreamer
 	if opts.Updates != nil {
 		streamer = NewSharedTestStreamer(opts.Updates)
+		streamer.workDir = opts.WorkDir
 		defer streamer.Done()
 	}
 
@@ -1297,6 +1298,7 @@ func (o *TestOrchestrator) runSelectedPackages(frameworks []Framework, packagesB
 				outline = append(outline, parsers.Test{
 					Name:        pkg,
 					PackagePath: pkg,
+					WorkDir:     o.WorkDir,
 					Framework:   fw,
 					Pending:     true,
 				})

@@ -23,6 +23,12 @@ type extraTestSlot struct {
 type remoteTests struct {
 	runner, part string
 	tests        []parsers.Test
+	// settled says that tests are the part's result.
+	settled bool
+	// packages are what a routed shard was given of the run's own packages, which
+	// are in the repository at root.
+	packages map[packageRef]bool
+	root     string
 }
 
 var extraTests extraTestSlot
@@ -62,15 +68,17 @@ func (s *extraTestSlot) finishHook(idx int, dur time.Duration, output string, ru
 	}
 }
 
-// setRemote replaces the tests of a part of a runner's work, or adds them.
-func (s *extraTestSlot) setRemote(runner, part string, tests []parsers.Test) {
+// setRemote replaces the tests of a part of a runner's work, or adds them. A
+// part keeps the packages it was first given.
+func (s *extraTestSlot) setRemote(part remoteTests) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if i := slices.IndexFunc(s.remote, func(t remoteTests) bool { return t.runner == runner && t.part == part }); i >= 0 {
-		s.remote[i].tests = tests
+	if i := slices.IndexFunc(s.remote, func(t remoteTests) bool { return t.runner == part.runner && t.part == part.part }); i >= 0 {
+		part.packages, part.root = s.remote[i].packages, s.remote[i].root
+		s.remote[i] = part
 		return
 	}
-	s.remote = append(s.remote, remoteTests{runner: runner, part: part, tests: tests})
+	s.remote = append(s.remote, part)
 }
 
 // dropRemote forgets a part whose work goes elsewhere.
@@ -104,8 +112,9 @@ func (s *extraTestSlot) merge(batch []parsers.Test) []parsers.Test {
 		return batch
 	}
 	merged := make([]parsers.Test, 0, len(s.hooks)+len(s.remote)+len(batch))
+	remote, batch := handedOut(s.remote, batch)
 	merged = append(merged, s.hooks...)
-	merged = append(merged, remoteTestTrees(s.remote)...)
+	merged = append(merged, remoteTestTrees(remote)...)
 	return append(merged, batch...)
 }
 

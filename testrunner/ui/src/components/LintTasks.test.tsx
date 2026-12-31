@@ -50,3 +50,11 @@ describe('LintTasks', () => {
     expect(container.innerHTML).toBe('');
   });
 });
+
+describe('LintTasks with colored status text', () => {
+  it('renders the colors instead of the escape codes', () => {
+    render(<LintTasks tests={[promptGroup([task('a', 'running', '\u001b[32mreading\u001b[0m files')])]} />);
+
+    expect(screen.getByRole('listitem').textContent).toBe('areading files');
+  });
+});

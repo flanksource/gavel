@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/gavel/builder/client"
 	builderapi "github.com/flanksource/gavel/builder/workspace"
 
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/slots"
@@ -115,6 +116,43 @@ var _ = Describe("a gavel-proxy builder", func() {
 			Expect(session.Close(ctx)).To(Succeed())
 			Expect(f.sessions).To(BeEmpty(), "the workspace is released")
 		})
+
+		DescribeTable("says each change of what it does, and that a job runs only once it does", func(tells bool, waits string) {
+			f.set(func() { f.tells, f.used = tells, f.limit })
+			f.finishJobs()
+			local := localRepo()
+			var mu sync.Mutex
+			var said []string
+			say := func(text string) {
+				mu.Lock()
+				defer mu.Unlock()
+				said = append(said, text)
+			}
+			latest := func() string {
+				mu.Lock()
+				defer mu.Unlock()
+				return said[len(said)-1]
+			}
+			ended := make(chan error, 1)
+			say("start")
+			go func() {
+				_, _, err := RunJob(ctx, f.resolver(local), "builder", testJob, RunJobOptions{GitRoot: local, Stderr: &remote.LineWriter{Emit: say},
+					OnPhase: func(phase remote.Phase) { say(phase.Sentence("builder")) }})
+				ended <- err
+			}()
+			Eventually(latest, "10s").Should(Equal(waits))
+			f.set(func() { f.used = 0 })
+			Eventually(ended, "20s").Should(Receive(BeNil()))
+			want := []string{"start", "Connecting to builder", "Sending your changes to builder", waits, "Preparing the workspace on builder", "Running on builder"}
+			Expect(said[:len(want)]).To(Equal(want))
+			if f.runner.SSH.UsesAPI() {
+				Expect(said[len(want)]).To(MatchRegexp(`^to follow it again: gavel remote attach job\d+ --runner builder$`))
+			}
+			Expect(said).NotTo(ContainElement(ContainSubstring("free job slot")))
+		},
+			Entry("on a builder that tells the place in line", true, "Waiting for builder: 2 of 2 slots busy, you're next"),
+			Entry("on an older one", false, "Waiting for a free slot on builder"),
+		)
 
 		It("reaches the job's UI with the UI's own token, from this process and from a browser", func() {
 			session := synced()

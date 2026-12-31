@@ -11,6 +11,7 @@ import { DebugConsoleButton, EntityConsole } from '@flanksource/clicky-ui/devtoo
 import { TaskManager, TaskManagerButton } from '@flanksource/clicky-ui/data';
 import { ChatButton } from '@flanksource/clicky-ui/ai';
 import { ActivityView } from './components/ActivityView';
+import { RunnersView } from './components/runners/RunnersView';
 import { CommentsDetailPane } from './components/comments/CommentsView';
 import { CommentsSidebar } from './components/comments/CommentsSidebar';
 import { GitScanContext, type GitScan } from './components/gitScanStatus';
@@ -61,7 +62,7 @@ import { useAppQueries } from './useAppQueries';
 import { useAppMutations } from './useAppMutations';
 import { usePRDetailStream } from './usePRDetailStream';
 import { useIsMobile } from './useIsMobile';
-import { UiActivity, UiAdd, UiArrowLeft, UiChatDots, UiCheck, UiCog, UiCopy, UiDotsVertical, UiFolder, UiGitPr, UiJson, UiListChecks, UiMarkdown, UiOrganization, UiPlayCircle, UiRobotAi, UiSearch, UiTerminal } from '@flanksource/clicky-ui/icons';
+import { UiActivity, UiAdd, UiArrowLeft, UiChatDots, UiCheck, UiCog, UiCopy, UiDotsVertical, UiFolder, UiGitPr, UiJson, UiListChecks, UiMarkdown, UiOrganization, UiPlayCircle, UiRobotAi, UiSearch, UiServer, UiTerminal } from '@flanksource/clicky-ui/icons';
 import { SessionsDetailPane, SessionsSidebar } from './components/sessions/SessionsView';
 import { MenubarView } from './components/mobile/MenubarView';
 import { MobilePRList } from './components/mobile/MobilePRList';
@@ -1009,6 +1010,8 @@ export function App() {
             selectedId={selectedPath}
             onNavigate={navigatePrompt}
           />
+        ) : activeTab === 'runners' ? (
+          <RunnersView />
         ) : (
           <ActivityView />
         )}
@@ -1043,6 +1046,7 @@ const allTabs: { id: Tab; label: string; icon: ComponentType<IconProps> }[] = [
   { id: 'sessions', label: 'Sessions', icon: UiTerminal },
   { id: 'tasks', label: 'Tasks', icon: UiListChecks },
   { id: 'prompts', label: 'Prompts', icon: UiRobotAi },
+  { id: 'runners', label: 'Runners', icon: UiServer },
   { id: 'activity', label: 'Activity', icon: UiActivity },
   { id: 'platform', label: 'Platform', icon: UiOrganization },
 ];

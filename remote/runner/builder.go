@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"time"
@@ -33,12 +34,15 @@ type builderTiming struct {
 	// shutdownPause is the first pause before a job is told again that its result
 	// is in.
 	shutdownPause time.Duration
+	// queued is how long a job waits for a slot before that is said, when only its
+	// state tells.
+	queued time.Duration
 }
 
 const maxPushPause, maxShutdownPause = 10 * time.Second, 5 * time.Second
 
 var defaultBuilderTiming = builderTiming{renewal: builderapi.SessionRenewal, ttl: builderapi.SessionTTL,
-	pushPause: 500 * time.Millisecond, pushLimit: 5 * time.Minute, cancel: 10 * time.Second, shutdownPause: 200 * time.Millisecond}
+	pushPause: 500 * time.Millisecond, pushLimit: 5 * time.Minute, cancel: 10 * time.Second, shutdownPause: 200 * time.Millisecond, queued: 3 * time.Second}
 
 // builder is a gavel-proxy builder a Session runs jobs on, through its own
 // client: over its HTTPS API when the runner names one, else over ssh.
@@ -173,13 +177,17 @@ func (b *builder) Job(ctx context.Context, source JobSource) (JobWorkspace, func
 	if snapshot.Base != (job.SourceBase{}) {
 		request.Base = &builderapi.Base{SHA: snapshot.Base.SHA, Main: snapshot.Base.Main}
 	}
+	phases := &builderPhases{report: source.phase, running: remote.PhasePrepare, patience: b.timing.queued}
+	defer phases.end()
+	phases.later(b.timing.queued/6, remote.Phase{Name: remote.PhasePrepare}) // it may have to wait first
+	request.OnQueue = phases.queue
 	progress := &outputTail{prefix: b.name}
-	made, err := b.client.CreateWorkspace(ctx, request, progress)
+	made, err := b.client.CreateWorkspace(ctx, request, io.MultiWriter(progress, &remote.LineWriter{Emit: phases.progress}))
 	if err != nil {
 		return nil, nil, builderError(b.name, fmt.Errorf("make a workspace of %s: %w%s", repo, err, progress))
 	}
 	w := b.hold(ctx, made)
-	if err := w.prepare(ctx, source.Prepare); err != nil {
+	if err := w.prepare(ctx, source.Prepare, phases); err != nil {
 		return nil, nil, errors.Join(err, w.release(ctx))
 	}
 	return w, w.release, nil

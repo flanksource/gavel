@@ -119,7 +119,7 @@ var _ = Describe("docker runners", Label("docker"), Ordered, func() {
 	}
 	session := func(ctx context.Context, name string, r *Remote, local string) *Session {
 		GinkgoHelper()
-		s, err := OpenSession(ctx, loadResolver{r}, name, SessionOptions{Source: JobSource{Root: local}})
+		s, err := OpenSession(ctx, loadResolver{r}, name, JobSource{Root: local})
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { _ = s.Close(ctx) })
 		return s

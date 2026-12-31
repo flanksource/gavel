@@ -29,6 +29,15 @@ describe('dashboard project scope routes', () => {
   });
 });
 
+describe('runners route', () => {
+  it('is a top-level tab of its own', () => {
+    const parsed = parseRoute(new URL('http://localhost:9092/runners') as unknown as Location);
+
+    expect(parsed).toEqual({ ...emptyRouteState(), tab: 'runners' });
+    expect(buildRoute(parsed)).toBe('/runners');
+  });
+});
+
 describe('project routes', () => {
   it('round-trips a selected project as a dedicated top-level tab', () => {
     const location = new URL('http://localhost:9092/projects/Clicky%20UI');

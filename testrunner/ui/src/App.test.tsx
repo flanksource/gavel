@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App, sourceUrl } from './App';
 import type { Snapshot, Test } from './types';
+import { at, BUSY_MESSAGE, doneSnapshot, waitingSnapshot } from './remoteWork.fixtures';
 
 
 class FakeEventSource {
@@ -496,5 +497,64 @@ describe('App', () => {
 
       expect(navigate).toHaveBeenCalledWith(testRun.href);
     });
+  });
+});
+
+describe('App with work on runners', () => {
+  beforeEach(() => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', '/');
+  });
+
+  const where = () => screen.queryByRole('region', { name: 'Where this runs' });
+  const runningTest: Test = { name: 'TestSlow', framework: 'go test', running: true, package_path: './pkg' };
+
+  it('leaves the page as it was for a snapshot without remote work or routes', async () => {
+    const testGroup: Test = { name: 'Running tests across packages', framework: 'task', context: { status: 'running' } };
+    serve(snapshot({ status: { running: true }, tests: [testGroup, passing, runningTest], metadata: { sequence: 1, started: at(0) } }));
+    open('/');
+
+    expect(await screen.findByText('Running tests...')).toBeTruthy();
+    expect(where()).toBeNull();
+    expect(document.querySelector('[data-summary-outcome="passed"]')).toBeTruthy();
+    expect(screen.queryByText(/^Waiting/)).toBeNull();
+  });
+
+  it('says it waits for the builder, in the header and in place of the test tree', async () => {
+    serve(waitingSnapshot);
+    open('/');
+
+    await waitFor(() => expect(where()).toBeTruthy());
+    expect(screen.queryByText('Running tests...')).toBeNull();
+    expect(screen.queryByText('Waiting for test results...')).toBeNull();
+    expect(screen.getAllByText(BUSY_MESSAGE).length).toBeGreaterThan(1);
+  });
+
+  it('shows waiting instead of a 0% summary while the listed tests all wait', async () => {
+    serve({ ...waitingSnapshot, tests: [{ name: 'TestLater', framework: 'go test', pending: true }] });
+    open('/');
+
+    const header = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-runner-header]');
+      if (!found) throw new Error('no runner header');
+      return found;
+    });
+    expect(header.textContent).toContain(BUSY_MESSAGE);
+    expect(header.textContent).toContain('Waiting ·');
+    expect(header.textContent).not.toContain('0%');
+  });
+
+  it('keeps the strip on a finished run', async () => {
+    serve(doneSnapshot);
+    open('/');
+
+    await waitFor(() => expect(where()).toBeTruthy());
+    expect(where()!.textContent).toContain('18 packages');
+    expect(where()!.textContent).toContain('1m 40s');
+    expect(screen.getByText('Test run complete')).toBeTruthy();
   });
 });

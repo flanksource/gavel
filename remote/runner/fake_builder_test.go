@@ -44,10 +44,13 @@ type fakeBuilder struct {
 
 	mu          sync.Mutex
 	limit, used int
-	pushes      []string // the refs pushed, and "busy" for a refused one
-	busyPushes  int      // how many pushes to refuse
-	renewals    int
-	renewError  string
+	// tells is whether a request that waits is told its place in line, which an
+	// older builder does not.
+	tells      bool
+	pushes     []string // the refs pushed, and "busy" for a refused one
+	busyPushes int      // how many pushes to refuse
+	renewals   int
+	renewError string
 	// failing is the step that a preparation fails in.
 	failing  string
 	prepared []job.Preparation
@@ -246,6 +249,7 @@ func (f *fakeBuilder) open(req builderapi.Request, out *fakeFrames) builderapi.F
 	if exec.Command("git", "-C", f.git, "cat-file", "-e", req.SHA+"^{commit}").Run() != nil {
 		return refuse(builderapi.ReasonInvalid, "commit "+req.SHA+" was not pushed")
 	}
+	f.await(out, f.hasSlot)
 	var id string
 	f.set(func() {
 		f.next++
@@ -270,14 +274,10 @@ func (f *fakeBuilder) exec(session context.Context, req builderapi.Request, in i
 	if refused != nil && !prepares {
 		return *refused
 	}
-	for !f.takeSlot() {
-		if req.NoWait {
-			return refuse(builderapi.ReasonBusy, "all job slots are in use")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !f.admit(req, out) {
+		return refuse(builderapi.ReasonBusy, "all job slots are in use")
 	}
 	defer f.set(func() { f.used-- })
-	f.name(out)
 	workspace := filepath.Join(f.dir, strings.Split(req.Dir, "/")[5])
 	if !prepares {
 		fork, err := os.MkdirTemp(f.dir, "fork-")
@@ -345,11 +345,50 @@ func (f *fakeBuilder) takeSlot() bool {
 	return true
 }
 
+// admit takes a slot for req. A request that may wait is named before.
+func (f *fakeBuilder) admit(req builderapi.Request, out *fakeFrames) bool {
+	if !req.NoWait {
+		f.name(out)
+		f.await(out, f.takeSlot)
+	} else if !f.takeSlot() {
+		return false
+	} else {
+		f.name(out)
+	}
+	_ = out.send(builderapi.Frame{State: builderapi.StateRunning})
+	return true
+}
+
+// await says that a request waits until it is admitted.
+func (f *fakeBuilder) await(out *fakeFrames, admitted func() bool) {
+	if admitted() {
+		return
+	}
+	f.mu.Lock()
+	tells, limit := f.tells, f.limit
+	f.mu.Unlock()
+	_, _ = fmt.Fprintf(fakeStderr{out}, "Waiting for a free job slot, all %d are in use\n", limit)
+	if tells {
+		_ = out.send(builderapi.Frame{Queue: &builderapi.Queue{Limit: limit}})
+	}
+	for !admitted() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if tells {
+		_ = out.send(builderapi.Frame{Queue: &builderapi.Queue{Limit: limit, Over: true}})
+	}
+}
+
+func (f *fakeBuilder) hasSlot() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.used < f.limit
+}
+
 func (f *fakeBuilder) name(out *fakeFrames) {
 	var id string
 	f.set(func() { f.next++; id = fmt.Sprintf("job%d", f.next) })
 	_ = out.send(builderapi.Frame{Job: id})
-	_ = out.send(builderapi.Frame{State: builderapi.StateRunning})
 }
 
 // recorded is a command's input, whose first line says what the client asked for.

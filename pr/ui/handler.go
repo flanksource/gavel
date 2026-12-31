@@ -30,6 +30,7 @@ import (
 	"github.com/flanksource/gavel/modelkeys"
 	prcreate "github.com/flanksource/gavel/pr/create"
 	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/remote/provision"
 	"github.com/flanksource/gavel/tenant"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/google/uuid"
@@ -160,6 +161,8 @@ type Server struct {
 	// session's tools beside the entity operations, and the "gavel" catalog
 	// prompt runs select from. Nil in hosted mode.
 	toolCatalog ToolCatalog
+	// runnerMonitor checks this host's remote runners while a client watches. Nil in hosted mode.
+	runnerMonitor *provision.Monitor
 	// listings are the cached listings served at cacheDataPrefix; nil serves none.
 	listings     *Listings
 	sessionCache *sessioncache.Service

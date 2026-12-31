@@ -234,40 +234,38 @@ var _ = Describe("a gavel-proxy builder", func() {
 			saved.URL, f.handshaker.info = builderURL, info
 			rows, err := f.p.Status(ctx(), StatusOptions{Runners: map[string]verify.RemoteRunner{"builder": {SSH: &saved}}})
 			Expect(err).NotTo(HaveOccurred())
-			Expect([]any{rows[0].Proxy, rows[0].API, rows[0].Hint, rows[0].Row()["kind"]}).To(Equal([]any{true, saved.API, wantHint, wantKind}))
+			Expect([]any{rows[0].Proxy, rows[0].API, rows[0].Hint, rows[0].kind()}).To(Equal([]any{true, saved.API, wantHint, wantKind}))
 			Expect(f.store.upserted).To(BeEmpty())
 		},
 		Entry("not saved as one", verify.SSHRunner{}, answer(&remote.ProxyInfo{APIPort: 2224}),
-			"to save that it is a gavel-proxy builder, run gavel remote add builder me@builder.lan --port 2223", "ssh (gavel-proxy)"),
+			"To save that it is a gavel-proxy builder, run gavel remote add builder me@builder.lan --port 2223", "ssh (gavel-proxy)"),
 		Entry("without its API", verify.SSHRunner{Proxy: true}, answer(&remote.ProxyInfo{APIPort: 2224}),
-			"to save its API, run gavel remote add builder me@builder.lan --port 2223", "ssh (gavel-proxy)"),
+			"To save its API, run gavel remote add builder me@builder.lan --port 2223", "ssh (gavel-proxy)"),
 		Entry("saved in full", verify.SSHRunner{Proxy: true, API: "https://builder.lan:2224"}, answer(&remote.ProxyInfo{APIPort: 2224}), "", "ssh (gavel-proxy)"),
 		Entry("known only from its config", verify.SSHRunner{Proxy: true}, answer(nil), "", "ssh (gavel-proxy)"),
 		Entry("an old one on Kubernetes", verify.SSHRunner{}, remote.RunnerInfo{Version: "v1.2.2", Protocol: job.ProtocolVersion, Proxy: &remote.ProxyInfo{Kubernetes: true}},
-			"local v1.2.3: upgrade the gavel-proxy Helm chart on its cluster. To save that it is a gavel-proxy builder, run gavel remote add builder me@builder.lan --port 2223",
+			"To save that it is a gavel-proxy builder, run gavel remote add builder me@builder.lan --port 2223",
 			"ssh (gavel-proxy on Kubernetes)"),
 	)
 })
 
 var _ = Describe("status of a builder's jobs", func() {
 	DescribeTable("asks the builder over its API, or over ssh when that lets us in",
-		func(saved verify.SSHRunner, handshake, builder error, wantJobs, wantText string) {
+		func(saved verify.SSHRunner, handshake, builder error, wantSlots string, wantHealth Health, wantText string) {
 			f := newProvisionFixture(linuxSudoProbe)
 			saved.URL, f.handshaker.info, f.handshaker.err = builderURL, remote.RunnerInfo{Version: "v1.2.3", Protocol: job.ProtocolVersion, Proxy: &remote.ProxyInfo{}}, handshake
 			rows, err := f.p.Status(ctx(), StatusOptions{Runners: map[string]verify.RemoteRunner{"builder": {SSH: &saved}},
-				Builder: func(context.Context, string) (BuilderSlots, []BuilderJob, error) {
-					return BuilderSlots{Used: 2, Limit: 2, Queued: 1}, []BuilderJob{{ID: "job7", State: "running", Command: "gavel __run-job", Created: time.Now()}}, builder
+				Builder: func(context.Context, string) (BuilderReading, error) {
+					return BuilderReading{Slots: BuilderSlots{Used: 2, Limit: 2, Queued: 1}, Jobs: []BuilderJob{{ID: "job7", State: JobRunning, Description: "gavel lint", Created: time.Now()}}}, builder
 				}})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(rows[0].Row()["jobs"]).To(Equal(wantJobs))
-			if wantText != "" {
-				Expect(rows.Pretty().String()).To(ContainSubstring(wantText))
-			}
+			Expect([]any{rows[0].Slots.String(), rows[0].Health()}).To(Equal([]any{wantSlots, wantHealth}))
+			Expect(plain(rows.Pretty())).To(ContainSubstring(wantText))
 		},
-		Entry("over ssh", verify.SSHRunner{}, nil, nil, "2/2, 1 queued", "job job7 running for 0s"),
-		Entry("over its API, though ssh does not answer", verify.SSHRunner{Proxy: true, API: "https://builder.lan:2224"}, errors.New("connection refused"), nil, "2/2, 1 queued", ""),
-		Entry("not when ssh does not answer and it has no API", verify.SSHRunner{Proxy: true}, errors.New("connection refused"), nil, "", ""),
-		Entry("and says why it cannot tell", verify.SSHRunner{Proxy: true}, nil, errors.New("access denied"), "", "its job slots could not be read: access denied"),
+		Entry("over ssh", verify.SSHRunner{}, nil, nil, "2 of 2", Health{HealthOK, "Online"}, "running    job7  gavel lint  0s"),
+		Entry("over its API, though ssh does not answer", verify.SSHRunner{Proxy: true, API: "https://builder.lan:2224"}, errors.New("connection refused"), nil, "2 of 2", Health{HealthWarning, "Online, but not over ssh"}, "Connection refused"),
+		Entry("not when ssh does not answer and it has no API", verify.SSHRunner{Proxy: true}, errors.New("connection refused"), nil, "", Health{HealthError, "Unreachable"}, "Check that its host is on and that this machine can reach it"),
+		Entry("and says why it cannot tell", verify.SSHRunner{Proxy: true}, nil, errors.New("access denied"), "", Health{HealthWarning, "Online, job slots unknown"}, "Access denied"),
 	)
 })
 

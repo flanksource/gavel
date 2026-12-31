@@ -190,7 +190,7 @@ var _ = Describe("Status", func() {
 			rows, err := f.p.Status(ctx(), StatusOptions{Runners: map[string]verify.RemoteRunner{"builder": {SSH: &verify.SSHRunner{URL: url, DashboardPort: 58817}}}})
 			Expect(err).NotTo(HaveOccurred())
 			want.DashboardPort = 58817
-			Expect(rows[0].Row()["dashboardPort"]).To(Equal("58817"))
+			Expect(rows[0].DashboardURL()).To(Equal("http://builder.lan:58817"))
 			want.Name, want.Kind, want.URL = "builder", verify.RunnerSSH, url
 			if handshakeErr != nil {
 				want.Error = handshakeErr.Error()
@@ -198,15 +198,15 @@ var _ = Describe("Status", func() {
 			Expect(rows).To(Equal(StatusReport{want}))
 		},
 		Entry("not authorized", remote.RunnerInfo{}, fmt.Errorf("ssh builder.lan:2222 as me: %w", remote.ErrNotAuthorized),
-			StatusRow{Reachable: true, Match: MatchNotAuthorized, Hint: "run gavel remote add builder <host> to authorize this client's key"}),
+			StatusRow{Reachable: true, Match: MatchNotAuthorized, Hint: "Run gavel remote add builder <host> to authorize this client's key"}),
 		Entry("unreachable", remote.RunnerInfo{}, errors.New("connect builder.lan:2222: connection refused"),
-			StatusRow{Match: MatchUnreachable}),
+			StatusRow{Match: MatchUnreachable, Hint: "Check that its host is on and that this machine can reach it"}),
 		Entry("protocol mismatch", remote.RunnerInfo{Version: "v1.2.3", Commit: "abc1234", Built: "2026-12-01T10:00:00Z", Protocol: job.ProtocolVersion + 1, OS: "linux", Arch: "amd64"}, nil,
 			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.3", Commit: "abc1234", Built: "2026-12-01T10:00:00Z", Protocol: job.ProtocolVersion + 1, Platform: "linux/amd64",
-				Match: MatchProtocol, Hint: fmt.Sprintf("local protocol %d: run gavel remote update builder", job.ProtocolVersion)}),
+				Match: MatchProtocol, Hint: fmt.Sprintf("Run gavel remote update builder: it speaks protocol %d, this gavel %d", job.ProtocolVersion+1, job.ProtocolVersion)}),
 		Entry("version mismatch", remote.RunnerInfo{Version: "v1.2.2", Protocol: job.ProtocolVersion, OS: "linux", Arch: "amd64"}, nil,
 			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.2", Protocol: job.ProtocolVersion, Platform: "linux/amd64",
-				Match: MatchVersion, Hint: "local v1.2.3: run gavel remote update builder"}),
+				Match: MatchVersion, Hint: "Run gavel remote update builder to give it this gavel's version, v1.2.3"}),
 		Entry("matching version", remote.RunnerInfo{Version: "v1.2.3", Protocol: job.ProtocolVersion, OS: "linux", Arch: "amd64"}, nil,
 			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.3", Protocol: job.ProtocolVersion, Platform: "linux/amd64", Match: MatchOK}),
 	)

@@ -474,6 +474,11 @@ func configureLocalDashboard(ctx context.Context, srv *ui.Server, runtime serveR
 		return err
 	}
 	srv.SetToolCatalog(catalog)
+	runners, err := newRunnerMonitor()
+	if err != nil {
+		return err
+	}
+	srv.SetRunnerMonitor(runners)
 	// Surface the backend build metadata to the dashboard (window.__GAVEL__).
 	ui.Build = ui.BuildInfo{Version: version, Commit: commit, Date: date}
 	if runtime.IngestStats != nil {

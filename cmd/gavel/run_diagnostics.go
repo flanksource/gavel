@@ -271,20 +271,31 @@ func printDiagnosticsProcess(w io.Writer, children map[string][]tracedprocess.No
 // timeout: whichever subsystem noticed the deadline first (a fixture build, a
 // package, a remote job) reports only a consequence of it. The subsystem's
 // error stays underneath for errors.Is and the saved run.
-func runTimeoutError(ctx context.Context, timeout time.Duration, err error) error {
+func runTimeoutError(ctx context.Context, limit runLimit, err error) error {
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return err
 	}
-	return &timedOutError{timeout: timeout, cause: err}
+	return &timedOutError{limit: limit, cause: err}
+}
+
+// runLimit is a run's --timeout, which goes on while the run waits for a slot.
+type runLimit struct {
+	Timeout time.Duration
+	// Waited says how much of it that took, if any (remoteOffload.waitedFor).
+	Waited string
 }
 
 type timedOutError struct {
-	timeout time.Duration
-	cause   error
+	limit runLimit
+	cause error
 }
 
 func (e *timedOutError) Error() string {
-	return fmt.Sprintf("timed out after %s (--timeout)", e.timeout)
+	text := fmt.Sprintf("timed out after %s (--timeout)", e.limit.Timeout)
+	if e.limit.Waited != "" {
+		text += ", " + e.limit.Waited
+	}
+	return text
 }
 
 func (e *timedOutError) Unwrap() error { return e.cause }

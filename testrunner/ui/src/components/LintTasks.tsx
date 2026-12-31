@@ -1,4 +1,4 @@
-import { Icon } from '@flanksource/clicky-ui/data';
+import { AnsiHtml, Icon } from '@flanksource/clicky-ui/data';
 import { UiCircleOutline, UiLoader } from '@flanksource/clicky-ui/icons';
 import type { Test } from '../types';
 import { liveTaskGroups } from '../utils';
@@ -30,7 +30,7 @@ export function LintTasks({ tests, remote = [] }: { tests: Test[]; remote?: Test
                   <li key={row.task_id ?? row.name} className="flex items-center gap-2">
                     <Icon icon={running ? UiLoader : UiCircleOutline} className={running ? 'animate-spin text-blue-500' : 'text-muted-foreground'} />
                     <span className="truncate font-medium">{row.name}</span>
-                    <span className="truncate text-muted-foreground">{row.message || statusOf(row)}</span>
+                    <AnsiHtml as="span" text={row.message || statusOf(row)} className="truncate text-muted-foreground" />
                   </li>
                 );
               })}

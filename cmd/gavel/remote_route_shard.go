@@ -30,15 +30,19 @@ type routedShard struct {
 // runShard runs a shard as a job of the runner's session, shown as a step of
 // the test or lint tasks: a task would wait for one of clicky's workers, while
 // the router counts it as running.
-func (r *offloadRouter) runShard(ctx context.Context, t *routedRunner, session runnerSession, shard router.Shard) (router.Report, error) {
-	j := &remoteJob{runner: t.name, session: session, job: r.shardJob(shard, t.env), name: shardName(t.name, shard), part: fmt.Sprintf("shard-%d", r.parts.Add(1))}
+func (r *offloadRouter) runShard(ctx context.Context, t *routedRunner, session runnerSession, shard router.Shard, route int) (router.Report, error) {
+	j := &remoteJob{runner: t.name, session: session, job: r.shardJob(shard, t.env), name: t.name + " · " + shardWork(shard), what: shardWork(shard), route: route, part: fmt.Sprintf("shard-%d", r.parts.Add(1))}
 	group := r.group(j.job.Kind)
 	step := group.StartStep(j.name)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(step.Task().Context(), cancel)()
 	started := time.Now()
-	progress := &jobProgress{job: j, task: step.Task(), group: group}
+	progress := r.offload.progress(j, step.Task(), group)
+	if j.job.Kind == job.KindTest {
+		extraTests.setRemote(remoteTests{runner: j.runner, part: j.part, packages: shardPackages(shard, r.offload.gitRoot), root: r.offload.gitRoot})
+		r.offload.poke()
+	}
 	result, err := r.offload.runJob(ctx, progress)
 	var report router.Report
 	if err == nil {
@@ -49,6 +53,7 @@ func (r *offloadRouter) runShard(ctx context.Context, t *routedRunner, session r
 		extraTests.dropRemote(j.runner, j.part)
 		r.offload.poke()
 	}
+	progress.status.end(err)
 	step.Task().SetName(shardOutcome(progress, result, err))
 	step.Finish(stepError(err))
 	return report, err
@@ -129,21 +134,20 @@ func pathsWithin(selected []string, root string) []string {
 	return within
 }
 
-// shardName is a shard's task name: where it runs, what, and why there.
-func shardName(runner string, shard router.Shard) string {
+// shardWork names what a shard runs. Why it runs there is its route's Reason.
+func shardWork(shard router.Shard) string {
 	first := shard.Units[0]
-	what := fmt.Sprintf("%s %s", first.Name, first.Path)
 	switch {
 	case first.Kind == job.KindLint:
 		var names []string
 		for _, unit := range shard.Units {
 			names = append(names, unit.Name)
 		}
-		what = strings.Join(names, ", ")
+		return strings.Join(names, ", ")
 	case len(shard.Units) > 1:
-		what = fmt.Sprintf("%s %d packages", first.Name, len(shard.Units))
+		return fmt.Sprintf("%d packages", len(shard.Units))
 	}
-	return fmt.Sprintf("%s · #%d %s · %s", remoteNodeName(runner), shard.ID, what, shard.Reason)
+	return first.Name + " " + first.Path
 }
 
 func shardOutcome(progress *jobProgress, result remoteJobResult, err error) string {

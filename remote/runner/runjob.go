@@ -28,10 +28,6 @@ const RunJobCommand = "__run-job"
 // stdin.
 const PrepareCommand = "__prepare"
 
-// PhaseSync is the phase that syncs the workspace to an exec runner; Detail
-// is its syncer.
-const PhaseSync = "sync"
-
 // JobResolver resolves the runners a job may run on, and tells an https
 // runner, which has no runnerapi.Runner, from the others.
 type JobResolver interface {
@@ -65,6 +61,14 @@ type JobSource struct {
 	// Prepare is what the jobs need, for a runner that prepares the workspace
 	// once for all of them; nil prepares it for every test and linter.
 	Prepare *job.Preparation
+	// OnPhase, when set, is called as it is synced and prepared.
+	OnPhase func(remote.Phase)
+}
+
+func (s JobSource) phase(phase remote.Phase) {
+	if s.OnPhase != nil {
+		s.OnPhase(phase)
+	}
 }
 
 func (s JobSource) snapshot(ctx context.Context) (remote.WorkingTreeSnapshot, error) {
@@ -86,7 +90,8 @@ type RunJobOptions struct {
 	GitOutput io.Writer
 	// HTTPClient reaches an https runner's run API; nil uses http.DefaultClient.
 	HTTPClient *http.Client
-	// OnPhase is called as each phase starts; a failed job fails in the last one.
+	// OnPhase is called as each phase starts, and whenever the place in line
+	// changes; a failed job fails in the last one. Calls do not overlap.
 	OnPhase func(remote.Phase)
 	// OnPushDone is called once an https push's output has been delivered.
 	OnPushDone func(error)
@@ -164,7 +169,7 @@ func RunJob(ctx context.Context, resolver JobResolver, name string, j job.Job, o
 		return nil, 0, err
 	}
 	prepare := job.PreparationFor(j)
-	session, err := OpenSession(ctx, resolver, name, SessionOptions{Source: JobSource{Root: opts.GitRoot, Prepare: &prepare}, OnPhase: opts.OnPhase})
+	session, err := OpenSession(ctx, resolver, name, JobSource{Root: opts.GitRoot, Prepare: &prepare, OnPhase: opts.OnPhase})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -197,7 +202,7 @@ var errNoResult = errors.New("without a result")
 
 // runWorkspaceJob runs j in w and returns its result and exit code.
 func runWorkspaceJob(ctx context.Context, w JobWorkspace, j job.Job, opts RunJobOptions) (*testui.Snapshot, int, error) {
-	started, err := startJob(ctx, w, j, opts.Stderr)
+	started, err := startJob(ctx, w, j, opts)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -209,10 +214,6 @@ func runWorkspaceJob(ctx context.Context, w JobWorkspace, j job.Job, opts RunJob
 func finishJob(started *startedJob, opts RunJobOptions) (*testui.Snapshot, int, error) {
 	client := jobClient{job: started, opts: opts}
 	defer client.closeRelays()
-	if started.ref.Job != "" && opts.OnJob != nil {
-		opts.OnJob(started.ref)
-	}
-	opts.phase(remote.PhaseRunning, "")
 	snapshot, eventsErr := readJobEvents(started.events, client.onUI, client.onResult)
 	_ = started.events.Close() // the job may still write events, which nobody reads now
 	sendErr := started.finish()

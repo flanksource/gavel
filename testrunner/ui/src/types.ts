@@ -371,6 +371,62 @@ export interface RunMeta {
   // (its file, or blob URL), which copied briefs and AI prompts cite.
   saved_run?: string;
   saved_run_path?: string;
+  // builder_jobs are the jobs the run started on gavel-proxy builders.
+  builder_jobs?: BuilderJob[];
+  // routes are the shards remote.router placed, on this machine and on runners.
+  routes?: Route[];
+}
+
+export type RemoteKind = 'test' | 'lint';
+
+export interface BuilderJob {
+  runner: string;
+  job: string;
+  kind: RemoteKind;
+}
+
+export type RemoteWorkState = 'queued' | 'preparing' | 'running' | 'done' | 'failed';
+
+/** A place in a builder's line for a job slot. */
+export interface RemoteQueue {
+  /** How many requests are before this one, 0 for the next in line. */
+  ahead: number;
+  limit: number;
+  over?: boolean;
+}
+
+/** What a run has one runner do now: a whole job, or one shard of a routed run (Go testui.RemoteWork). */
+export interface RemoteWork {
+  id: string;
+  runner: string;
+  kind: RemoteKind;
+  state: RemoteWorkState;
+  /** The state in one sentence for people, as the terminal prints it. */
+  message: string;
+  queue?: RemoteQueue;
+  /** RFC3339; when `state` began. */
+  since: string;
+  job?: string;
+  /** The id of its Route in a routed run. */
+  route?: number;
+}
+
+export type RouteOutcome = 'running' | 'done' | 'busy' | 'lost' | 'failed' | 'cancelled';
+
+/** What happened to one shard of a routed run (Go sdk/status.Route). */
+export interface Route {
+  id: number;
+  /** A runner, or "local". */
+  target?: string;
+  kind?: RemoteKind;
+  /** "<kind>|<framework or linter>|<path>"; a runner lost without a shard on it has none. */
+  units?: string[];
+  slots?: number;
+  reason?: string;
+  outcome: RouteOutcome;
+  error?: string;
+  started?: string;
+  finished?: string;
 }
 
 export interface SnapshotGit {
@@ -381,6 +437,8 @@ export interface SnapshotGit {
 
 export interface SnapshotStatus {
   remote_tasks?: Test[];
+  // remote_work is what the run's runners do, in the order it was given to them.
+  remote_work?: RemoteWork[];
   read_only?: boolean;
   running: boolean;
   lint_run?: boolean;

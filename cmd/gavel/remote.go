@@ -37,7 +37,8 @@ type RemoteUpdateOptions struct {
 	Skip         string   `json:"skip,omitempty" flag:"skip" help:"ssh: skip these comma-separated steps of binary, install, config"`
 }
 
-type RemoteStatusOptions struct {
+// RemoteNameOptions are of the commands that take a runner's name at most.
+type RemoteNameOptions struct {
 	Args []string `json:"-" args:"true"`
 }
 
@@ -57,12 +58,12 @@ func init() {
 	add.Aliases, add.Short, add.Example = []string{"create"}, "Add a runner: install gavel on a host over ssh, or configure a container, pod or https endpoint", remoteAddExample
 	edit := clicky.AddNamedCommandWithContext("edit", remoteCmd, RemoteEditOptions{}, runRemoteEdit)
 	edit.Short, edit.Example = "Change a runner's configuration, starting from its current one", remoteEditExample
-	list := clicky.AddNamedCommandWithContext("list", remoteCmd, RemoteStatusOptions{}, runRemoteList)
+	list := clicky.AddNamedCommandWithContext("list", remoteCmd, RemoteNameOptions{}, runRemoteList)
 	list.Short = "List the configured runners without contacting them"
 	update := clicky.AddNamedCommandWithContext("update", remoteCmd, RemoteUpdateOptions{}, runRemoteUpdate)
 	update.Short, update.Example = "Converge a runner onto this gavel: rebuild and upload over ssh, or recreate a container or pod", remoteUpdateExample
 	status := clicky.AddNamedCommandWithContext("status", remoteCmd, RemoteStatusOptions{}, runRemoteStatus)
-	status.Short, status.Example = "Show every runner's state: ssh handshake, a builder's job slots and your jobs, container or pod state, https config", remoteStatusExample
+	status.Short, status.Example = "Show which runners can take work, their job slots and queue, and your jobs there", remoteStatusExample
 	doctorCmd := clicky.AddNamedCommandWithContext("doctor", remoteCmd, RemoteDoctorOptions{}, runRemoteDoctor)
 	doctorCmd.Short, doctorCmd.Example = "Check that runners can run this checkout's test frameworks and linters, or probe a container's tools", remoteDoctorExample
 	rm := clicky.AddNamedCommandWithContext("rm", remoteCmd, RemoteRemoveOptions{}, runRemoteRemove)
@@ -214,34 +215,6 @@ func sshOnlyFlags(name, kind string, set map[string]bool) error {
 	}
 	slices.Sort(flags)
 	return fmt.Errorf("remote runner %s is %s: %s: only for ssh runners", name, kind, strings.Join(flags, ", "))
-}
-
-func runRemoteStatus(ctx context.Context, opts RemoteStatusOptions) (any, error) {
-	if len(opts.Args) > 1 {
-		return nil, fmt.Errorf("usage: gavel remote status [name], got %d arguments", len(opts.Args))
-	}
-	runners, err := configuredRunners()
-	if err != nil {
-		return nil, err
-	}
-	p, err := newProvisioner()
-	if err != nil {
-		return nil, err
-	}
-	resolver, err := newRunnerResolver(".")
-	if err != nil {
-		return nil, err
-	}
-	status := provision.StatusOptions{Runners: runners, Container: containerStatus(resolver), Builder: builderStatus(resolver)}
-	if len(opts.Args) == 1 {
-		status.Name = opts.Args[0]
-	}
-	// An untyped nil keeps clicky from rendering an empty table above the error.
-	report, err := p.Status(ctx, status)
-	if err != nil {
-		return nil, err
-	}
-	return report, nil
 }
 
 func runRemoteRemove(ctx context.Context, opts RemoteRemoveOptions) (any, error) {

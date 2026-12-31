@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/remote/runner"
@@ -100,7 +102,13 @@ func (t *routedRunner) session(ctx context.Context) (runnerSession, error) {
 			case <-ctx.Done():
 			}
 		}()
-		return t.router.offload.connect(ctx, t.name)
+		var session runnerSession
+		err := t.stage(ctx, "connect", func(ctx context.Context, say func(remote.Phase)) (err error) {
+			say(remote.Phase{Name: remote.PhaseConnect})
+			session, err = t.router.offload.connect(ctx, t.name)
+			return err
+		})
+		return session, err
 	})
 }
 
@@ -134,7 +142,9 @@ func (t *routedRunner) Open(ctx context.Context) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		if err := session.Sync(runCtx, runner.JobSource{Root: t.router.offload.gitRoot, Snapshot: &snapshot, Prepare: t.preparation()}); err != nil {
+		if err := t.stage(runCtx, "prepare", func(ctx context.Context, say func(remote.Phase)) error {
+			return session.Sync(ctx, runner.JobSource{Root: t.router.offload.gitRoot, Snapshot: &snapshot, Prepare: t.preparation(), OnPhase: say})
+		}); err != nil {
 			return struct{}{}, err
 		}
 		unit := t.openUnit()
@@ -142,6 +152,30 @@ func (t *routedRunner) Open(ctx context.Context) error {
 		return struct{}{}, nil
 	})
 	return t.noted(err)
+}
+
+// stage does what the runner must do before it can take shards, shown as a step
+// of its own while it lasts. Stopping the step ends the ctx of work.
+func (t *routedRunner) stage(ctx context.Context, name string, work func(ctx context.Context, say func(remote.Phase)) error) error {
+	kind := job.KindLint
+	if t.preparation().Tests {
+		kind = job.KindTest
+	}
+	offload := t.router.offload
+	step := t.router.group(kind).StartStep(t.name + " · " + name)
+	ctx, cancel := context.WithCancel(ctx)
+	stopped := context.AfterFunc(step.Task().Context(), cancel)
+	status := &remoteStatus{offload: offload, task: step.Task(), work: testui.RemoteWork{ID: t.name, Runner: t.name, Kind: kind}}
+	err := work(ctx, status.phase)
+	stopped() // the connection outlives the step
+	if err != nil && ctx.Err() == nil {
+		status.end(err)
+		step.Task().SetName(fmt.Sprintf("%s · %s failed", t.name, name))
+	} else {
+		offload.dropWork(status.work.ID)
+	}
+	step.Finish(stepError(err))
+	return err
 }
 
 // preparation is what the work that may come to the runner needs.
@@ -167,12 +201,12 @@ func (t *routedRunner) OpenCost() time.Duration {
 	return t.router.history.Estimate(t.name, t.openUnit()).Duration
 }
 
-func (t *routedRunner) Run(ctx context.Context, shard router.Shard) (router.Report, error) {
+func (t *routedRunner) run(ctx context.Context, shard router.Shard, route int) (router.Report, error) {
 	session, err := t.session(ctx)
 	if err != nil {
 		return router.Report{}, t.noted(err)
 	}
-	report, err := t.router.runShard(ctx, t, session, shard)
+	report, err := t.router.runShard(ctx, t, session, shard, route)
 	return report, t.noted(err)
 }
 

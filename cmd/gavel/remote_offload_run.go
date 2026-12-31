@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
+	clickytext "github.com/flanksource/clicky/text"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/lint"
@@ -64,6 +66,7 @@ func (o *remoteOffload) runJob(ctx context.Context, progress *jobProgress) (remo
 		GitRoot: o.gitRoot, Stderr: log, GitOutput: gitLog, OnUI: onUI,
 		OnJob: func(started testui.BuilderJob) {
 			j.builderJobs = append(j.builderJobs, started)
+			progress.status.startedJob(started.Job)
 			o.startedOnBuilder(started)
 		},
 		OnPushDone: func(err error) {
@@ -133,6 +136,7 @@ func (j *remoteJob) failure(err error) error {
 type jobProgress struct {
 	job                  *remoteJob
 	task                 *clickytask.Task
+	status               *remoteStatus
 	group                *clickytask.Group
 	push                 *clickytask.Step
 	stopPushCancellation func() bool
@@ -140,6 +144,17 @@ type jobProgress struct {
 	phase                remote.Phase
 	token                string
 	children             map[string]*clickytask.ManagedRun
+}
+
+func (o *remoteOffload) progress(j *remoteJob, t *clickytask.Task, group *clickytask.Group) *jobProgress {
+	id, about := j.job.Kind, j.what
+	if j.session != nil {
+		id = j.part
+	} else {
+		about = strings.Join(append(slices.Clone(j.job.Frameworks), j.job.Linters...), ", ")
+	}
+	return &jobProgress{job: j, task: t, group: group, status: &remoteStatus{offload: o, task: t, about: about,
+		work: testui.RemoteWork{ID: j.runner + "/" + id, Runner: j.runner, Kind: j.job.Kind, Route: j.route}}}
 }
 
 func (p *jobProgress) updatePush(line string) bool {
@@ -182,18 +197,12 @@ func (p *jobProgress) onPhase(phase remote.Phase, cancelRun context.CancelFunc) 
 	p.mu.Lock()
 	p.phase = phase
 	p.mu.Unlock()
-	p.task.SetDescription(phase.String())
+	p.status.phase(phase)
 }
 
-// running shows streamed progress; the description shows it only while the
-// job is in its running phase, so a late stream snapshot cannot hide a later phase.
+// running shows streamed progress.
 func (p *jobProgress) running(done, total int) {
 	p.task.SetProgress(done, total)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.phase.Name == remote.PhaseRunning && total > 0 {
-		p.task.SetDescription(fmt.Sprintf("running: %d/%d", done, total))
-	}
 }
 
 // failedName is the task name of a job that failed, e.g. "remote:builder (go test) ✗ push failed".
@@ -306,7 +315,7 @@ func (o *remoteOffload) publish(progress *jobProgress, snapshot *testui.Snapshot
 	node := remoteTestTree(j.runner, snapshot.Tests)
 	sum := parsers.Tests(collectLeaves(node.Children, func(parsers.Test) bool { return true })).Sum()
 	progress.running(sum.Total-sum.Pending-sum.Running, sum.Total)
-	extraTests.setRemote(j.runner, j.part, node.Children)
+	extraTests.setRemote(remoteTests{runner: j.runner, part: j.part, tests: node.Children, settled: !snapshot.Status.Running})
 	o.poke()
 }
 
@@ -387,7 +396,7 @@ func newRemoteLog(t *clickytask.Task, runner string) *remote.LineWriter {
 	if clicky.Flags.NoProgress {
 		return newRunnerLog(runner)
 	}
-	return &remote.LineWriter{Emit: func(line string) { t.Infof("%s", line) }}
+	return &remote.LineWriter{Emit: func(line string) { t.Infof("%s", clickytext.StripANSI(line)) }}
 }
 
 func newRunnerLog(runner string) *remote.LineWriter {

@@ -59,12 +59,6 @@ func scopedTaskTest(snapshot task.TaskSnapshot, byID map[string]task.TaskSnapsho
 		node.Pending, node.Running = false, true
 	}
 	node.CanStop = false
-	if snapshot.Error != "" {
-		node.Message = snapshot.Error
-	}
-	if snapshot.Error == "" && snapshot.Description != "" {
-		node.Message = snapshot.Description
-	}
 	var waiting []string
 	for _, id := range snapshot.DependencyIDs {
 		dependency, ok := byID[id]

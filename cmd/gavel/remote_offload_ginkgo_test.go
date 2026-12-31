@@ -173,8 +173,8 @@ var _ = Describe("remote offload", func() {
 		extraTests.reset()
 		DeferCleanup(extraTests.reset)
 		extraTests.appendRunningHook("pre", "deps", "make deps")
-		extraTests.setRemote("builder", "", []parsers.Test{{Name: "A", Pending: true}})
-		extraTests.setRemote("builder", "", []parsers.Test{{Name: "A", Passed: true}})
+		extraTests.setRemote(remoteTests{runner: "builder", tests: []parsers.Test{{Name: "A", Pending: true}}})
+		extraTests.setRemote(remoteTests{runner: "builder", tests: []parsers.Test{{Name: "A", Passed: true}}})
 		merged := extraTests.merge([]parsers.Test{{Name: "TestLocal", Passed: true}})
 		Expect(merged).To(Equal([]parsers.Test{
 			{Name: "deps", Package: "hook:pre", Framework: parsers.Framework("hook"), Command: "make deps", Pending: true},
@@ -214,7 +214,7 @@ var _ = Describe("remote offload", func() {
 		DeferCleanup(server.Close)
 		clicky.StartTask("watch", func(_ commonsContext.Context, t *clickytask.Task) (any, error) {
 			o := &remoteOffload{}
-			o.watch(context.Background(), &jobProgress{job: &remoteJob{runner: "builder", job: job.Job{Kind: job.KindLint}}, task: t}, runner.UI{URL: server.URL, Client: server.Client()})
+			o.watch(context.Background(), o.progress(&remoteJob{runner: "builder", job: job.Job{Kind: job.KindLint}}, t, nil), runner.UI{URL: server.URL, Client: server.Client()})
 			return nil, nil
 		})
 		Eventually(asked.Load, "10s").Should(Equal(int32(3)))

@@ -152,6 +152,8 @@ func (s *Server) registerDashboardRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/activity/stream", s.handleActivityStream)
 	mux.HandleFunc("/api/activity/reset", s.handleActivityReset)
 	mux.HandleFunc("/api/activity/cache", s.handleActivityCache)
+	mux.HandleFunc("GET /api/runners", s.handleRunners)
+	mux.HandleFunc("GET /api/runners/stream", s.handleRunnersStream)
 	mux.HandleFunc("/api/tests", s.handleTestRuns)
 	mux.HandleFunc("/api/tests/stream", s.handleTestRunsStream)
 	mux.HandleFunc("/api/tests/run", s.handleTestRun)

@@ -311,20 +311,22 @@ var _ = Describe("runTimeoutError", func() {
 		ctx, cancel := newMonitoredStopContext(context.Background(), monitoredStopOptions{Timeout: time.Millisecond})
 		defer cancel()
 		<-ctx.Done()
-		err := runTimeoutError(ctx, timeout, cause)
+		err := runTimeoutError(ctx, runLimit{Timeout: timeout}, cause)
 		Expect(err).To(MatchError("timed out after 2m28s (--timeout)"))
 		Expect(errors.Is(err, cause)).To(BeTrue())
+		err = runTimeoutError(ctx, runLimit{Timeout: timeout, Waited: "2m1s of it waiting for a free slot on builder"}, cause)
+		Expect(err).To(MatchError("timed out after 2m28s (--timeout), 2m1s of it waiting for a free slot on builder"))
 	})
 
 	It("leaves an error alone when the run was stopped rather than timed out", func() {
 		ctx, cancel := newMonitoredStopContext(context.Background(), monitoredStopOptions{})
 		cancel()
-		Expect(runTimeoutError(ctx, timeout, cause)).To(BeIdenticalTo(cause))
+		Expect(runTimeoutError(ctx, runLimit{Timeout: timeout}, cause)).To(BeIdenticalTo(cause))
 	})
 
 	It("leaves an error alone while the run is still within its deadline", func() {
 		ctx, cancel := newMonitoredStopContext(context.Background(), monitoredStopOptions{Timeout: time.Hour})
 		defer cancel()
-		Expect(runTimeoutError(ctx, timeout, cause)).To(BeIdenticalTo(cause))
+		Expect(runTimeoutError(ctx, runLimit{Timeout: timeout}, cause)).To(BeIdenticalTo(cause))
 	})
 })

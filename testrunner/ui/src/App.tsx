@@ -56,6 +56,8 @@ import { RunHistory } from './components/RunHistory';
 import { RunProcesses } from './components/RunProcesses';
 import { RunSwitcher } from './components/RunSwitcher';
 import { ShardFilter, type ResultsShards } from './components/ShardFilter';
+import { WaitingBadge, WaitingForRunner, WhereItRuns } from './components/WhereItRuns';
+import { waitingWork } from './remoteWork';
 import { apiBase, apiUrl } from './config';
 import { fetchProcessMetricsFromSamples } from './processMetrics';
 import { useProcessTrace } from './hooks/use-process-trace';
@@ -77,7 +79,7 @@ import {
   type TabKey,
 } from './routes';
 import { rebaseTraces, processMount, processSources, withProcessSource } from './traces';
-import type { RerunRequest, Test, TestEditAction, TestEditScope } from './types';
+import type { RemoteWork, RerunRequest, Test, TestEditAction, TestEditScope } from './types';
 import { withExportPaths } from './exportPaths';
 import { replaceNode, useDeferredDetail } from './hooks/use-deferred-detail';
 import { isLintOnlyPhase, processLinksByPid, stripTestTaskGroup, type ProcessStepLink } from './utils';
@@ -200,10 +202,10 @@ function PageHeader({ icon, title, status, actions }: { icon: typeof UiBeaker; t
   );
 }
 
-function Waiting({ done }: { done: boolean }) {
+function Waiting({ done, work }: { done: boolean; work: RemoteWork | undefined }) {
   return (
     <div className="flex h-full items-center justify-center p-8 text-center text-sm text-muted-foreground">
-      {done ? 'No tests were run' : (
+      {done ? 'No tests were run' : work ? <WaitingForRunner work={work} /> : (
         <div>
           <Icon icon={UiLoader} className="animate-spin text-3xl text-blue-500" />
           <p className="mt-2">Waiting for test results...</p>
@@ -334,6 +336,9 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     [tests, snapshotStatus.running],
   );
   const totals = useMemo(() => aggregateStatusCounts(displayedTests), [displayedTests]);
+  const waiting = useMemo(() => (snapshot ? waitingWork(snapshot) : undefined), [snapshot]);
+  // Nothing has a result yet and nothing runs, so the summary could only read 0%.
+  const idle = totals.passed + totals.failed + totals.skipped + totals.warned + totals.aborted + totals.timedout === 0 ? waiting : undefined;
   const listedTests = useMemo(
     () => annotateRoutePaths(collapseSingleChildChains(withExportPaths(filterTests(withOwnNames(displayedTests), route.filters.status, route.filters.framework)))),
     [displayedTests, route.filters],
@@ -698,6 +703,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       />
     </>
   );
+  const whereItRuns = snapshot && <WhereItRuns snapshot={snapshot} now={now} />;
   // The editor's server runs nothing until asked, so it has no run to report on.
   const neverRan = fixtureEdit.enabled && tests.length === 0 && !snapshotStatus.running && !runError;
   const detailStatus = selectedDetail.error
@@ -731,11 +737,12 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
 
       <div className="min-h-0 flex-1">
         {route.tab === 'tests' && <div className="flex h-full flex-col">
+          {whereItRuns}
           <LintTasks tests={[]} remote={remoteTasks.filter(task => task.context && 'kind' in task.context && task.context.kind === 'test')} />
           <div className="min-h-0 flex-1">{displayedTests.length === 0 ? (
           <div className="flex h-full flex-col">
             <PageHeader icon={UiBeaker} title="Test Results" status={status} actions={runActions} />
-            <div className="min-h-0 flex-1"><Waiting done={done} /></div>
+            <div className="min-h-0 flex-1"><Waiting done={done} work={waiting} /></div>
           </div>
         ) : (
           <TestRunner
@@ -762,12 +769,14 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
             {...(!selectedRemoteTest ? { fetchProcessMetrics } : {})}
             adapters={registry}
             onOpenFile={onOpenFile}
-            headerSlot={runActions}
+            showSummary={!idle}
+            headerSlot={idle ? <><WaitingBadge work={idle} now={now} />{runActions}</> : runActions}
           />
         )}</div></div>}
 
         {route.tab === 'lint' && (
           <div className="flex h-full flex-col">
+            {whereItRuns}
             <LintTasks tests={tests} remote={remoteTasks.filter(task => task.context && 'kind' in task.context && task.context.kind === 'lint')} />
             <div className="min-h-0 flex-1">
               <LintResults

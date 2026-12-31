@@ -33,6 +33,7 @@ import (
 
 	"github.com/flanksource/gavel/builder/client"
 	builderapi "github.com/flanksource/gavel/builder/workspace"
+	"github.com/flanksource/gavel/remote"
 )
 
 func knownHostLine(address string, key gossh.PublicKey) string {
@@ -47,6 +48,8 @@ type fakeAPI struct {
 	hangUp  func()
 	// refusal is what every job is refused with.
 	refusal *client.Failure
+	// elsewhere are the jobs that it tells with the builder, nil for a builder that does not.
+	elsewhere []client.Job
 	// uiRequests counts those for the live UI of a job.
 	uiRequests atomic.Int32
 
@@ -141,6 +144,7 @@ func (a *fakeAPI) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /api/v1/builder", func(w http.ResponseWriter, r *http.Request) {
 		builder, err := a.inner.Builder(r.Context(), r.URL.Query().Get("repo"))
+		builder.Jobs = a.elsewhere
 		reply(w, []client.Builder{builder}, err)
 	})
 	mux.HandleFunc("POST /api/v1/workspace", a.createWorkspace)
@@ -259,13 +263,25 @@ func (a *fakeAPI) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, err)
 		return
 	}
-	made, err := a.inner.CreateWorkspace(r.Context(), req, io.Discard)
+	var send func(id, name string, data any) error
+	emit := func(name string, data any) {
+		if send == nil {
+			send = stream(w)
+		}
+		_ = send("", name, data)
+	}
+	req.OnQueue = func(place builderapi.Queue) {
+		data, _ := json.Marshal(place)
+		emit(client.EventQueue, data)
+	}
+	progress := &remote.LineWriter{Emit: func(line string) { emit(client.EventProgress, line) }}
+	made, err := a.inner.CreateWorkspace(r.Context(), req, progress)
 	if err != nil {
 		reply(w, nil, err)
 		return
 	}
 	data, _ := json.Marshal(made)
-	_ = stream(w)("", client.EventWorkspace, data)
+	emit(client.EventWorkspace, data)
 }
 
 func (a *fakeAPI) events(w http.ResponseWriter, r *http.Request) {

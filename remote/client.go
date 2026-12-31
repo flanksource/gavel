@@ -26,29 +26,6 @@ import (
 	"golang.org/x/term"
 )
 
-// Phase is one phase of an offloaded run.
-type Phase struct {
-	Name   string
-	Detail string
-}
-
-// The phases of an offloaded run, in order.
-const (
-	PhaseConnect   = "connect"   // dial the runner and handshake; Detail is host:port
-	PhaseHandshake = "handshake" // the runner answered; Detail is its gavel version
-	PhasePush      = "push"      // push the job's commit to its offload ref
-	PhaseRunning   = "running"   // the job runs on the runner
-	PhaseResult    = "result"    // the result arrived; Detail is its compressed size
-	PhaseShutdown  = "shutdown"  // the runner was told to stop the job
-)
-
-func (p Phase) String() string {
-	if p.Detail == "" {
-		return p.Name
-	}
-	return p.Name + " " + p.Detail
-}
-
 // runnerEndpoint is a parsed runner URL.
 type runnerEndpoint struct {
 	host, user, repo string

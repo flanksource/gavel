@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/gavel/builder/workspace"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/router"
 	"github.com/flanksource/gavel/remote/runner"
@@ -36,8 +38,9 @@ type fakeSession struct {
 	root    string
 	lacks   []string          // linters
 	onRun   func(n int) error // the nth job, from 1
-	os      string            // "" is this machine's
-	started chan struct{}     // closed by the first job
+	onSync  func(runner.JobSource)
+	os      string        // "" is this machine's
+	started chan struct{} // closed by the first job
 	// jobSlots makes it a builder whose every job takes that many slots.
 	jobSlots int
 	once     sync.Once
@@ -59,6 +62,9 @@ func (s *fakeSession) Load(context.Context) (serve.RunnerStatus, error) {
 func (s *fakeSession) Sync(_ context.Context, source runner.JobSource) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.onSync != nil {
+		s.onSync(source)
+	}
 	s.syncs++
 	s.prepare = source.Prepare
 	if source.Snapshot == nil || source.Root != s.root {
@@ -80,6 +86,7 @@ func (s *fakeSession) Run(_ context.Context, j job.Job, opts runner.RunJobOption
 	n := len(s.jobs)
 	s.mu.Unlock()
 	s.once.Do(func() { close(s.started) })
+	opts.OnPhase(remote.Phase{Name: remote.PhaseRunning})
 	if s.jobSlots > 0 {
 		opts.OnJob(testui.BuilderJob{Runner: "builder", Job: fmt.Sprintf("job%d", n), Kind: j.Kind})
 	}
@@ -237,6 +244,41 @@ var _ = Describe("remote.router", func() {
 		Expect(err).To(MatchError("no saved run started job nope: name its builder with --runner (builder, other)"))
 		_, err = builderOfJob("job1", map[string]verify.RemoteRunner{"plain": two["plain"]}, root)
 		Expect(err).To(MatchError(ContainSubstring("over ssh a job ends with the command that started it")))
+	})
+
+	It("shows live what the runner does and which tests it has", func() {
+		server := testui.NewServer()
+		server.BeginRun("initial")
+		var syncing, running testui.Snapshot
+		builder.jobSlots = 8
+		builder.onSync = func(source runner.JobSource) {
+			source.OnPhase(remote.Phase{Name: remote.PhaseQueue, Queue: &workspace.Queue{Limit: 2}})
+			syncing = server.Snapshot()
+		}
+		builder.onRun = func(n int) error {
+			if n == 1 {
+				running = server.Snapshot()
+			}
+			return nil
+		}
+		o := planned(nil)
+		Expect(o.start(context.Background(), server)).To(Succeed())
+		localTasks := clicky.StartGroup[struct{}](testui.TestTaskGroupName).StartStep("go test")
+		var local []string
+		Expect(o.dispatcher().Dispatch(context.Background(), packages(24), here(&local))).To(Succeed())
+		localTasks.Finish(nil)
+
+		Expect(syncing.Status.RemoteWork).To(HaveExactElements(And(HaveField("ID", "builder"), HaveField("Kind", job.KindTest), HaveField("State", testui.RemoteQueued),
+			HaveField("Message", "Waiting for builder: 2 of 2 slots busy, you're next"))))
+		Expect(running.Status.RemoteWork).To(HaveExactElements(And(HaveField("ID", "builder/shard-1"), HaveField("State", testui.RemoteRunning), HaveField("Job", "job1"))))
+		route := running.Metadata.Routes[running.Status.RemoteWork[0].Route-1]
+		Expect(route).To(And(HaveField("Target", "builder"), HaveField("Outcome", router.RouteRunning), HaveField("Reason", Not(BeEmpty()))))
+		Expect(running.Metadata.BuilderJobs).To(ConsistOf(testui.BuilderJob{Runner: "builder", Job: "job1", Kind: job.KindTest}))
+		Expect(running.Tests).To(HaveExactElements(And(HaveField("Name", testui.TestTaskGroupName), HaveField("Children", ConsistOf(
+			HaveField("Name", "builder · connect"), HaveField("Name", "builder · prepare"),
+			And(HaveField("Name", fmt.Sprintf("builder · %d packages", len(route.Units))), HaveField("Message", "Running on builder")),
+			HaveField("Name", "go test"))))), "the groups of this machine and of the runner are one")
+		Expect(server.Snapshot().Status.RemoteWork).To(And(HaveLen(len(builder.jobs)), HaveEach(HaveField("State", testui.RemoteDone))))
 	})
 
 	It("finishes the run here when the runner is lost with work on it", func() {

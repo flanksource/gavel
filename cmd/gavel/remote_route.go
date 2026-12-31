@@ -109,20 +109,47 @@ func routedTestJob(j job.Job) job.Job {
 
 // Dispatch implements router.Dispatcher.
 func (r *offloadRouter) Dispatch(ctx context.Context, units []router.Unit, local func(context.Context, router.Shard) (router.Report, error)) error {
-	opts, err := r.options(units, local)
+	call := &dispatch{router: r, seen: map[int]int{}}
+	call.local = &localTarget{router: r, kind: units[0].Kind, run: local, route: call.route}
+	defer call.local.giveUp()
+	opts, err := r.options(units, call)
 	if err != nil {
 		return err
 	}
 	r.mu.Lock()
 	r.tests = r.tests || units[0].Kind == job.KindTest
 	r.mu.Unlock()
-	seen := map[int]int{} // this call's route IDs to places in r.routes, which other calls add to
-	opts.OnRoute = func(route router.Route) { r.record(seen, route) }
+	opts.OnRoute = call.record
 	_, err = router.Run(ctx, opts)
 	return err
 }
 
-func (r *offloadRouter) record(seen map[int]int, route router.Route) {
+// dispatch is one Dispatch, whose shards the router numbers from 1.
+type dispatch struct {
+	router *offloadRouter
+	seen   map[int]int // route IDs to places in router.routes, which other calls add to
+	local  *localTarget
+}
+
+// dispatchedRunner is a runner to one Dispatch.
+type dispatchedRunner struct {
+	*routedRunner
+	call *dispatch
+}
+
+func (t dispatchedRunner) Run(ctx context.Context, shard router.Shard) (router.Report, error) {
+	return t.run(ctx, shard, t.call.route(shard.ID))
+}
+
+// route is the ID the run's status has for one of the call's routes.
+func (d *dispatch) route(id int) int {
+	d.router.mu.Lock()
+	defer d.router.mu.Unlock()
+	return d.seen[id] + 1
+}
+
+func (d *dispatch) record(route router.Route) {
+	r, seen := d.router, d.seen
 	r.mu.Lock()
 	defer r.mu.Unlock() // published under it too, or an older list could come last
 	at, known := seen[route.ID]
@@ -134,9 +161,12 @@ func (r *offloadRouter) record(seen map[int]int, route router.Route) {
 	route.ID = at + 1
 	r.routes[at] = route
 	r.status.SetRoutes(slices.Clone(r.routes))
+	if r.offload.ui != nil {
+		r.offload.ui.SetRoutes(r.routes)
+	}
 }
 
-func (r *offloadRouter) options(units []router.Unit, local func(context.Context, router.Shard) (router.Report, error)) (router.Options, error) {
+func (r *offloadRouter) options(units []router.Unit, call *dispatch) (router.Options, error) {
 	opts := router.Options{Local: verify.LocalRunner, MinGain: r.minGain, Estimator: r.history, Suits: r.suitsUnit,
 		Warn: func(message string) { logger.Warnf("%s", message) }}
 	used := map[string]bool{}
@@ -150,11 +180,11 @@ func (r *offloadRouter) options(units []router.Unit, local func(context.Context,
 		opts.Units = append(opts.Units, unit)
 	}
 	if used[verify.LocalRunner] {
-		opts.Targets = append(opts.Targets, localTarget{router: r, kind: units[0].Kind, run: local})
+		opts.Targets = append(opts.Targets, call.local)
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.runners)) {
 		if used[name] {
-			opts.Targets = append(opts.Targets, r.runners[name])
+			opts.Targets = append(opts.Targets, dispatchedRunner{routedRunner: r.runners[name], call: call})
 		}
 	}
 	return opts, nil
@@ -239,7 +269,7 @@ func unitPaths(unit router.Unit) []string {
 
 // Preview implements router.Dispatcher: it prints where each unit would go.
 func (r *offloadRouter) Preview(ctx context.Context, units []router.Unit) error {
-	opts, err := r.options(units, nil)
+	opts, err := r.options(units, &dispatch{router: r, local: &localTarget{router: r, kind: units[0].Kind}})
 	if err != nil {
 		return err
 	}
@@ -271,29 +301,4 @@ func (r *offloadRouter) close() {
 	if err := r.history.Save(); err != nil {
 		logger.Warnf("%v", err)
 	}
-}
-
-// localTarget is this machine to the router.
-type localTarget struct {
-	router *offloadRouter
-	kind   string
-	run    func(context.Context, router.Shard) (router.Report, error)
-}
-
-func (t localTarget) Name() string               { return verify.LocalRunner }
-func (t localTarget) Open(context.Context) error { return nil }
-func (t localTarget) OpenCost() time.Duration    { return 0 }
-
-func (t localTarget) Run(ctx context.Context, shard router.Shard) (router.Report, error) {
-	return t.run(ctx, shard)
-}
-
-func (t localTarget) Load(ctx context.Context) (router.Load, error) {
-	load := router.Load{Slots: 1, Free: 1, OS: runtime.GOOS, Arch: runtime.GOARCH}
-	if t.kind == job.KindLint {
-		return load, nil // linters here run one at a time
-	}
-	available, err := slots.Available(ctx, slots.Request{Limits: t.router.limits, WorkDir: t.router.workDir, Command: "gavel test"})
-	load.Slots, load.Free = available.Limit, available.Free
-	return load, err
 }

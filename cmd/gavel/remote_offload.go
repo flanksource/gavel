@@ -51,6 +51,9 @@ type remoteOffload struct {
 	takeSnapshot sharedCall[remote.WorkingTreeSnapshot]
 	builderMu    sync.Mutex
 	builderJobs  []testui.BuilderJob // of the whole run, finished or not
+	workMu       sync.Mutex
+	work         []testui.RemoteWork // in the order it was given out
+	longestWait  slotWait
 	// connect opens a runner's session (runner.Connect).
 	connect func(ctx context.Context, name string) (runnerSession, error)
 }
@@ -64,10 +67,12 @@ type remoteJob struct {
 	view   testui.RemoteRunRef
 	// builderJobs are what it started on a gavel-proxy builder.
 	builderJobs []testui.BuilderJob
-	// session, name and part are set for a routed shard: the session it runs
-	// in, its task's name, and its key among the runner's live tests.
-	session    runnerSession
-	name, part string
+	// The rest is set for a routed shard: the session it runs in, its task's
+	// name, what it is, its key among the runner's live tests, and the ID of its
+	// route.
+	session          runnerSession
+	name, what, part string
+	route            int
 }
 
 type remoteJobResult struct {
@@ -297,7 +302,10 @@ func (o *remoteOffload) start(ctx context.Context, ui *testui.Server) error {
 			groups[j.job.Kind] = group
 		}
 		j.task = group.Add(j.label(), func(_ commonsContext.Context, t *clickytask.Task) (remoteJobResult, error) {
-			return o.runJob(o.ctx, &jobProgress{job: j, task: t, group: group.Group})
+			progress := o.progress(j, t, group.Group)
+			result, err := o.runJob(o.ctx, progress)
+			progress.status.end(err)
+			return result, err
 		}, clickytask.WithRetryConfig(clickytask.RetryConfig{Retryable: func(error) bool { return false }}))
 	}
 	go func() {

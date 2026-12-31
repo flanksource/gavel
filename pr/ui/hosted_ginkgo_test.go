@@ -43,6 +43,8 @@ var _ = Describe("hosted mode routes", func() {
 		for _, route := range []struct{ method, path string }{
 			{http.MethodGet, "/api/activity"},
 			{http.MethodGet, "/api/activity/cache"},
+			{http.MethodGet, "/api/runners"},
+			{http.MethodGet, "/api/runners/stream"},
 			{http.MethodPost, "/api/v1/sessions/abc/message"},
 			{http.MethodGet, "/api/v1/sessions"},
 			{http.MethodGet, "/api/v1/sessions/changes"},

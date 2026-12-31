@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
-	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/gavel/remote"
 )
 
@@ -161,120 +159,4 @@ func stepsText(steps []StepResult, dryRun bool) api.Text {
 		}
 	}
 	return text.NewLine().Append(fmt.Sprintf("%d %s, %d unchanged, %d skipped", counts[StateChanged], changed, counts[StateUnchanged], counts[StateSkipped]))
-}
-
-// Pretty renders the runners as a table, then each runner's url, container
-// or pod with the fix to run or the error.
-func (r StatusReport) Pretty() api.Text {
-	text := api.Text{}.Add(api.NewTableFrom(r))
-	for _, row := range r {
-		detail := row.Hint
-		if detail == "" {
-			detail = row.Error
-		}
-		where := row.URL
-		if where == "" {
-			where = row.Ref
-		}
-		if where == "" && detail == "" {
-			continue
-		}
-		text = text.NewLine().Append(row.Name, "font-bold").Space().Append(where, "text-blue-500")
-		if detail != "" {
-			text = text.Append(": ").Append(detail, "text-muted")
-		}
-		if row.SlotsError != "" {
-			text = text.NewLine().Append("  its job slots could not be read: "+row.SlotsError, "text-red-600")
-		}
-		for _, job := range row.Jobs {
-			text = text.NewLine().Append(fmt.Sprintf("  job %s %s for %s", job.ID, job.State, time.Since(job.Created).Round(time.Second))).Space().Append(job.Command, "text-muted")
-		}
-	}
-	return text
-}
-
-// String is the jobs that run of those that may, and how many wait.
-func (s *BuilderSlots) String() string {
-	switch {
-	case s == nil:
-		return ""
-	case s.Queued > 0:
-		return fmt.Sprintf("%d/%d, %d queued", s.Used, s.Limit, s.Queued)
-	}
-	return fmt.Sprintf("%d/%d", s.Used, s.Limit)
-}
-
-// Columns is the status table schema.
-func (StatusRow) Columns() []api.ColumnDef {
-	return []api.ColumnDef{
-		clicky.Column("status").Label("Status").Build(),
-		clicky.Column("name").Label("Runner").Build(),
-		clicky.Column("kind").Label("Kind").Build(),
-		clicky.Column("version").Label("Version").Build(),
-		clicky.Column("commit").Label("Commit").Build(),
-		clicky.Column("built").Label("Built").Build(),
-		clicky.Column("protocol").Label("Protocol").Build(),
-		clicky.Column("platform").Label("OS/Arch").Build(),
-		clicky.Column("jobs").Label("Jobs").Build(),
-		clicky.Column("dashboardPort").Label("Dashboard port").Build(),
-		clicky.Column("sync").Label("Sync").Build(),
-	}
-}
-
-// Row is one runner's status table row.
-func (r StatusRow) Row() map[string]any {
-	port := ""
-	if r.DashboardPort != 0 {
-		port = fmt.Sprint(r.DashboardPort)
-	}
-	protocol := ""
-	if r.Protocol != 0 {
-		protocol = fmt.Sprint(r.Protocol)
-	}
-	kind := r.Kind
-	switch {
-	case r.Kubernetes:
-		kind += " (gavel-proxy on Kubernetes)"
-	case r.Proxy:
-		kind += " (gavel-proxy)"
-	}
-	return map[string]any{
-		"status": r.marker(), "name": clicky.Text(r.Name, "font-bold"), "kind": kind,
-		"version": r.Version, "commit": r.Commit, "built": r.Built, "protocol": protocol,
-		"jobs": r.Slots.String(), "platform": r.Platform, "sync": r.Sync, "dashboardPort": port,
-	}
-}
-
-// marker is an ssh runner's match, else the other kinds' state.
-func (r StatusRow) marker() api.Text {
-	if r.Match != "" {
-		return matchMarker(r.Match)
-	}
-	switch r.State {
-	case StateRunning:
-		return api.Text{}.Add(icons.Success).Space().Append(r.State, "text-green-600")
-	case StateStopped:
-		return api.Text{}.Add(icons.Warning).Space().Append(r.State, "text-yellow-600")
-	case StateAbsent, StateConfigured:
-		return api.Text{}.Append(r.State, "text-muted")
-	case StateError:
-		return api.Text{}.Add(icons.Error).Space().Append(r.State, "text-red-600")
-	}
-	panic(fmt.Sprintf("provision: runner %s has neither a match nor a known state (%q)", r.Name, r.State))
-}
-
-func matchMarker(match string) api.Text {
-	switch match {
-	case MatchOK:
-		return api.Text{}.Add(icons.Success).Space().Append("match", "text-green-600")
-	case MatchVersion:
-		return api.Text{}.Add(icons.Warning).Space().Append("version mismatch", "text-yellow-600")
-	case MatchProtocol:
-		return api.Text{}.Add(icons.Error).Space().Append("protocol mismatch", "text-red-600")
-	case MatchNotAuthorized:
-		return api.Text{}.Add(icons.Lock).Space().Append("not authorized", "text-red-600")
-	case MatchUnreachable:
-		return api.Text{}.Add(icons.Error).Space().Append("unreachable", "text-red-600")
-	}
-	panic(fmt.Sprintf("provision: unknown status match %q", match))
 }

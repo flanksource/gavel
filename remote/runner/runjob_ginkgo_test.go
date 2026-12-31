@@ -159,7 +159,7 @@ var _ = Describe("RunJob", func() {
 		Expect(uiURL).To(HavePrefix("http://127.0.0.1:"), "the UI is a local relay, not the runner's port")
 		_, err = http.Get(uiURL)
 		Expect(err).To(HaveOccurred(), "the relay closes with the job")
-		Expect(phases).To(Equal([]string{remote.PhaseConnect, PhaseSync, remote.PhaseRunning, remote.PhaseResult, remote.PhaseShutdown}))
+		Expect(phases).To(Equal([]string{remote.PhaseConnect, remote.PhaseSync, remote.PhaseRunning, remote.PhaseResult, remote.PhaseShutdown}))
 	})
 
 	It("keeps a finished job's result when releasing its workspace fails, warning on the job's stderr", func() {

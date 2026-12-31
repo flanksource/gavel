@@ -436,6 +436,7 @@ describe('mobile shell', () => {
       ['Sessions', '/sessions?project=gavel', 'page'],
       ['Tasks', '/tasks?project=gavel', null],
       ['Prompts', '/prompts?project=gavel', null],
+      ['Runners', '/runners?project=gavel', null],
       ['Activity', '/activity?project=gavel', null],
     ]);
   });
