@@ -483,6 +483,15 @@ describe('TodoSession', () => {
     expect(screen.getByTestId('run-detail').textContent).toContain('Starting the run');
   });
 
+  it('lands on the table when the launched run has since finished', async () => {
+    stubServer(statsRoute({}), threeRuns);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(todoQueryKeys.launch('/repo', 'todo-1'), { status: 'admitted', step: 'run', promptRunId: 'run-3' });
+    renderSession({}, client);
+    await screen.findByRole('button', { name: /^Run #3 / });
+    expect(screen.queryByTestId('run-detail')).toBeNull();
+  });
+
   it('keeps a launching run closed once it is admitted', async () => {
     const admitted = attempt(3, { promptRunId: 'run-new', status: 'running', state: 'running' });
     let attempts = [older];

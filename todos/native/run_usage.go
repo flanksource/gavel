@@ -38,7 +38,10 @@ type RunUsage struct {
 //
 // A run's time leaves out what it spent waiting: on an approval or a question
 // (Captain's turn requests), and parked on an ask until its answer was recorded
-// (the issue's history). Waits can overlap, as parallel tool calls each raise an
+// (the issue's history). An ask answered from Captain is noticed only when gavel
+// next reads the run, which is also when gavel ends it: that wait ends when
+// Captain recorded the answer, and what follows the turn's end is idle too.
+// Waits can overlap, as parallel tool calls each raise an
 // approval, so they are merged before they are subtracted.
 const issueRunThreads = `
 	runs AS MATERIALIZED (
@@ -54,7 +57,11 @@ const issueRunThreads = `
 		CROSS JOIN LATERAL (
 			SELECT GREATEST(run.started_at, COALESCE(
 				run.finished_at,
-				CASE WHEN run.state = 'waiting' THEN run.updated_at END,
+				CASE WHEN run.state = 'waiting' AND NOT EXISTS (
+					SELECT 1 FROM todo_issue_events AS answered
+					WHERE answered.issue_id = link.issue_id AND answered.kind = 'ask_answered' AND answered.source = 'captain'
+					  AND answered.payload->>'promptRunId' = run.id::text AND answered.created_at >= run.updated_at
+				) THEN run.updated_at END,
 				statement_timestamp())) AS until
 		) AS clock
 		CROSS JOIN LATERAL (
@@ -68,13 +75,35 @@ const issueRunThreads = `
 					WHERE request.prompt_run_id = run.id AND request.kind <> 'prompt'
 					UNION ALL
 					SELECT parked.created_at, (
-						SELECT min(next.created_at) FROM todo_issue_events AS next
+						SELECT min(COALESCE(answer.recorded_at, next.created_at)) FROM todo_issue_events AS next
+						LEFT JOIN captain_messages AS answer ON answer.id = CASE
+							WHEN next.kind = 'ask_answered' AND next.source = 'captain'
+							THEN split_part(next.source_id, ':', 3)::uuid END
 						WHERE next.issue_id = parked.issue_id AND next.sequence > parked.sequence
 						  AND next.kind IN ('ask_answered', 'lifecycle_outcome')
 						  AND next.payload->>'promptRunId' = run.id::text)
 					FROM todo_issue_events AS parked
 					WHERE parked.issue_id = link.issue_id AND parked.kind = 'lifecycle_outcome'
 					  AND parked.payload->>'status' = 'ask' AND parked.payload->>'promptRunId' = run.id::text
+					UNION ALL
+					SELECT turn.finished_at, (
+						SELECT min(next.created_at) FROM todo_issue_events AS next
+						WHERE next.issue_id = answered.issue_id AND next.sequence > answered.sequence
+						  AND next.kind = 'lifecycle_outcome' AND next.payload->>'promptRunId' = run.id::text)
+					FROM todo_issue_events AS answered
+					JOIN LATERAL (
+						SELECT sent.finished_at FROM captain_prompt_runs AS sent
+						WHERE sent.session_id = run.execution_session_id AND sent.origin = 'captain'
+						  AND answered.body = '**Answer (Captain):** ' || btrim(sent.prompt_markdown, E' \t\r\n')
+						  AND sent.created_at > (
+							SELECT max(parked.created_at) FROM todo_issue_events AS parked
+							WHERE parked.issue_id = answered.issue_id AND parked.sequence < answered.sequence
+							  AND parked.kind = 'lifecycle_outcome' AND parked.payload->>'status' = 'ask'
+							  AND parked.payload->>'promptRunId' = run.id::text)
+						ORDER BY sent.created_at, sent.id LIMIT 1
+					) AS turn ON turn.finished_at IS NOT NULL
+					WHERE answered.issue_id = link.issue_id AND answered.kind = 'ask_answered'
+					  AND answered.source = 'captain' AND answered.payload->>'promptRunId' = run.id::text
 				) AS wait
 				WHERE run.started_at IS NOT NULL
 			)) AS gap

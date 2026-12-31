@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -223,6 +224,41 @@ func TestRunUsage(t *testing.T) {
 			assert.Equal(t, (time.Hour - worked).Milliseconds(), usage[runID].WaitedMS)
 		}
 	})
+
+	// Gavel learns of an answer given in Captain when it next reads the run, which is also when it
+	// ends the run: both times say when gavel looked, not when the agent worked.
+	for name, noticed := range map[string]time.Duration{"while the turn ran": 12 * time.Minute, "after the turn ended": 2 * time.Hour} {
+		t.Run("counts a turn resumed from Captain, noticed "+name, func(t *testing.T) {
+			provider := "usage-external-" + strings.ReplaceAll(name, " ", "-")
+			issue := createIssue(t, repo, workspace.ID, provider)
+			runID := linkTranscriptRun(t, db, issue.ID, 0, provider, start, 2*time.Hour)
+			session, message, turn := insertTranscript(t, db, provider, nil), uuid.New(), uuid.New()
+			require.NoError(t, db.Exec(`UPDATE captain_prompt_runs SET execution_session_id = ? WHERE id = ?`, session, runID).Error)
+			require.NoError(t, db.Exec(`
+				INSERT INTO captain_messages (id, session_id, provider_message_id, sequence, role, parts, recorded_at)
+				VALUES (?, ?, 'answer', 5, 'user', '[{"type":"text","text":"use the second"}]', ?)`,
+				message, session, start.Add(11*time.Minute)).Error)
+			require.NoError(t, db.Exec(`
+				INSERT INTO captain_prompt_runs (id, session_id, root_session_id, origin, prompt_markdown, runtime, state, phase, queued_at, started_at, finished_at, created_at)
+				SELECT ?, ?, ?, 'captain', E'use the second\n', runtime, 'succeeded', 'finished', ?, ?, ?, ? FROM captain_prompt_runs WHERE id = ?`,
+				turn, session, session, start.Add(11*time.Minute), start.Add(11*time.Minute), start.Add(16*time.Minute), start.Add(16*time.Minute), runID).Error)
+			for i, event := range []struct {
+				kind, status, source, sourceID, body string
+				at                                   time.Duration
+			}{
+				{kind: lifecycle.EventLifecycleOutcome, status: "ask", source: "gavel", at: time.Minute},
+				{kind: native.EventAskAnswered, source: "captain", sourceID: "ask-answer:" + runID.String() + ":" + message.String(), body: "**Answer (Captain):** use the second", at: noticed},
+				{kind: lifecycle.EventLifecycleOutcome, status: "completed", source: "gavel", at: 2 * time.Hour},
+			} {
+				require.NoError(t, db.Exec(`
+					INSERT INTO todo_issue_events (issue_id, sequence, kind, source, source_id, body, payload, created_at)
+					VALUES (?, (SELECT max(sequence) + 1 FROM todo_issue_events WHERE issue_id = ?), ?, ?, NULLIF(?, ''), ?,
+					        jsonb_build_object('promptRunId', ?::text, 'status', ?::text), ?)`,
+					issue.ID, issue.ID, event.kind, event.source, event.sourceID, event.body, runID.String(), event.status, start.Add(event.at)).Error, "event %d", i)
+			}
+			assert.Equal(t, (6 * time.Minute).Milliseconds(), usageOf(t, issue.ID)[runID].DurationMS, "one minute before the ask, five after the answer")
+		})
+	}
 
 	t.Run("totals only the issues asked for", func(t *testing.T) {
 		asked, other := createIssue(t, repo, workspace.ID, "asked for"), createIssue(t, repo, workspace.ID, "filtered out")

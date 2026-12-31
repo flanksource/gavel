@@ -134,7 +134,10 @@ export function TodoSession({
   // itself only when it is the only one, is still going or was asked for, and
   // then stays open when it finishes, until the user closes it or opens another.
   const [autoOpenId, setAutoOpenId] = useState<string>();
-  const autoOpens = !!activeLaunch || attempts.length === 1 || !!todo.lookupSessionId || (!!attempt && UNFINISHED_STATES.has(attempt.state));
+  // A launch stays cached after its run finishes, so it opens only a run that has
+  // not been listed yet.
+  const launching = !!activeLaunch && !launchAttempt && (!activeLaunch.promptRunId || !!detail);
+  const autoOpens = launching || attempts.length === 1 || !!todo.lookupSessionId || (!!attempt && UNFINISHED_STATES.has(attempt.state));
   const [closedFor, setClosedFor] = useState<string>();
   if (currentId && autoOpens && autoOpenId !== currentId) {
     setAutoOpenId(currentId);
