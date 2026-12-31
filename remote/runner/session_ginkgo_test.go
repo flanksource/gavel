@@ -77,7 +77,7 @@ var _ = Describe("a session's failures", func() {
 		return func() error {
 			s := newSSHServe()
 			root := edit(&s)
-			_, err := OpenSession(ctx, s.resolver(root, sshTestVersion), "builder", SessionOptions{Source: JobSource{Root: root}})
+			_, err := OpenSession(ctx, s.resolver(root, sshTestVersion), "builder", JobSource{Root: root})
 			return err
 		}
 	}

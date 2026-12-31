@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
-	testui "github.com/flanksource/gavel/testrunner/ui"
 )
 
 // JobWorkspace is a synced workspace that jobs run in: a runnerapi.Runner,
@@ -22,9 +22,10 @@ type JobWorkspace interface {
 	SourceDir() string
 }
 
-// jobStarter is a JobWorkspace that starts its jobs itself.
+// jobStarter is a JobWorkspace that starts its jobs itself, and reports their
+// phases until they run.
 type jobStarter interface {
-	startJob(ctx context.Context, j job.Job, stderr io.Writer) (*startedJob, error)
+	startJob(ctx context.Context, j job.Job, opts RunJobOptions) (*startedJob, error)
 }
 
 // leasedWorkspace is a JobWorkspace that can end before it is released.
@@ -36,8 +37,6 @@ type leasedWorkspace interface {
 // Its errors that mean the runner went away are marked gone.
 type startedJob struct {
 	runner string
-	// ref names a builder's job, for following it again; zero on other runners.
-	ref testui.BuilderJob
 	// events are its job.Events. They end when it does, and may be closed first.
 	events io.ReadCloser
 	// shutdown tells it that its result is in.
@@ -71,12 +70,13 @@ type execExit struct {
 }
 
 // startJob starts j in w.
-func startJob(ctx context.Context, w JobWorkspace, j job.Job, stderr io.Writer) (*startedJob, error) {
+func startJob(ctx context.Context, w JobWorkspace, j job.Job, opts RunJobOptions) (*startedJob, error) {
 	switch w := w.(type) {
 	case jobStarter:
-		return w.startJob(ctx, j, stderr)
+		return w.startJob(ctx, j, opts)
 	case runnerapi.Runner:
-		return startExecJob(ctx, w, j, stderr)
+		opts.phase(remote.PhaseRunning, "")
+		return startExecJob(ctx, w, j, opts.Stderr)
 	}
 	return nil, fmt.Errorf("runner %s: a %T cannot run jobs", w.Name(), w)
 }

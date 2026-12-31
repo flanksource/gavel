@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/gavel/builder/client"
 	builderapi "github.com/flanksource/gavel/builder/workspace"
 
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )
@@ -91,7 +92,7 @@ func (w *builderWorkspace) release(ctx context.Context) error {
 }
 
 // prepare prepares the workspace itself, before the first copy of it is made.
-func (w *builderWorkspace) prepare(ctx context.Context, what *job.Preparation) error {
+func (w *builderWorkspace) prepare(ctx context.Context, what *job.Preparation, phases *builderPhases) error {
 	request := job.Preparation{Tests: true, Lint: true}
 	if what != nil {
 		request = *what
@@ -108,7 +109,7 @@ func (w *builderWorkspace) prepare(ctx context.Context, what *job.Preparation) e
 		return fmt.Errorf("prepare the workspace: %w", err)
 	}
 	output := &outputTail{prefix: w.name}
-	job := w.follow(ctx, started, output)
+	job := w.follow(ctx, started, &jobOutput{stderr: output, phases: phases})
 	_, _ = io.Copy(output, job.events)
 	exit := <-job.exited
 	switch {
@@ -158,7 +159,7 @@ func (w *builderWorkspace) notRun(err error, started bool) error {
 
 // startJob runs j in a copy of the workspace. A job the router gave slots
 // must find a free one now; any other waits for it.
-func (w *builderWorkspace) startJob(ctx context.Context, j job.Job, stderr io.Writer) (*startedJob, error) {
+func (w *builderWorkspace) startJob(ctx context.Context, j job.Job, opts RunJobOptions) (*startedJob, error) {
 	j.Prepared = true
 	stdin, err := json.Marshal(j)
 	if err != nil {
@@ -170,26 +171,38 @@ func (w *builderWorkspace) startJob(ctx context.Context, j job.Job, stderr io.Wr
 	if err != nil {
 		return nil, err
 	}
-	followed := w.follow(ctx, started, stderr)
-	followed.ref = testui.BuilderJob{Runner: w.name, Job: started.ID, Kind: j.Kind}
-	if w.attachable {
-		fmt.Fprintf(stderr, "job %s runs on %s; to follow it again: gavel remote attach %s --runner %s\n", started.ID, w.name, started.ID, w.name)
+	if opts.OnJob != nil {
+		opts.OnJob(testui.BuilderJob{Runner: w.name, Job: started.ID, Kind: j.Kind})
 	}
-	return followed, nil
+	output := w.output(opts)
+	if w.attachable {
+		output.hint = fmt.Sprintf("to follow it again: gavel remote attach %s --runner %s", started.ID, w.name)
+	}
+	return w.follow(ctx, started, output), nil
 }
 
 // errJobLeft ends following a job that nobody waits for anymore.
 var errJobLeft = errors.New("the job was given up")
 
+// output passes on what a job writes and does as opts ask.
+func (w *builderWorkspace) output(opts RunJobOptions) *jobOutput {
+	report := opts.OnPhase
+	if report == nil {
+		report = func(remote.Phase) {}
+	}
+	return &jobOutput{stderr: opts.Stderr, phases: &builderPhases{report: report, running: remote.PhaseRunning, patience: w.timing.queued}}
+}
+
 // follow reads a job's events from the first one on, until it has ended. The
 // builder is told to cancel a job that is given up before.
-func (w *builderWorkspace) follow(caller context.Context, started client.Job, stderr io.Writer) *startedJob {
+func (w *builderWorkspace) follow(caller context.Context, started client.Job, output *jobOutput) *startedJob {
 	ctx, stop := context.WithCancelCause(caller)
 	eventsR, eventsW := io.Pipe()
 	exited := make(chan execExit, 1)
-	output := &jobOutput{stdout: eventsW, stderr: stderr}
+	output.stdout = eventsW
 	go func() {
 		final, err := w.client.Follow(ctx, started.ID, 0, func(event client.Event) error { return output.relay(event) })
+		output.phases.end()
 		exit := w.jobExit(final)
 		if err != nil {
 			exit = w.leaveJob(ctx, started.ID, err)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { githubScopeVisible, hostControlsVisible, runtimeChoiceVisible, tabFor, todoVisibilityVisible, visibleTabs } from './hostedUI';
 import type { Tab } from './routes';
 
-const allTabs: Tab[] = ['prs', 'projects', 'todos', 'comments', 'sessions', 'tasks', 'prompts', 'activity', 'runs', 'platform'];
+const allTabs: Tab[] = ['prs', 'projects', 'todos', 'comments', 'sessions', 'tasks', 'prompts', 'runners', 'activity', 'runs', 'platform'];
 
 describe('hosted UI', () => {
   it('keeps every tab but the sandbox runs and the platform dashboard, and every host control, locally', () => {

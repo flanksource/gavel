@@ -13,9 +13,9 @@ export type ExportFormat = 'json' | 'md';
 // platform dashboard; its selection is the organization it shows alone. Settings is a hosted
 // organization's settings page, opened from the organization menu rather than the tab bar; its
 // selection is the section Clerk shows.
-export type Tab = 'prs' | 'projects' | 'processes' | 'todos' | 'comments' | 'sessions' | 'activity' | 'tasks' | 'prompts' | 'runs' | 'platform' | 'settings';
+export type Tab = 'prs' | 'projects' | 'processes' | 'todos' | 'comments' | 'sessions' | 'activity' | 'tasks' | 'prompts' | 'runners' | 'runs' | 'platform' | 'settings';
 
-const SPA_TABS: readonly Tab[] = ['projects', 'processes', 'todos', 'comments', 'sessions', 'activity', 'tasks', 'prompts', 'runs', 'platform', 'settings'];
+const SPA_TABS: readonly Tab[] = ['projects', 'processes', 'todos', 'comments', 'sessions', 'activity', 'tasks', 'prompts', 'runners', 'runs', 'platform', 'settings'];
 // The comment inbox's include/exclude facets and their query params. Its
 // project facet is `projects`: `project` is the dashboard-wide scope.
 const commentFacetParams = [['status', 'status'], ['phase', 'phase'], ['author', 'author'], ['kind', 'kind'], ['project', 'projects']] as const;

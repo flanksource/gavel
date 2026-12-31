@@ -8,22 +8,18 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/builder/client"
 )
 
-// queuedNotice is how long a job waits for a slot before its log says so: every
-// job is queued for a moment.
-const queuedNotice = 3 * time.Second
-
 // jobOutput passes on what a builder's job writes.
 type jobOutput struct {
 	// stdout may be closed, once nobody reads it anymore.
 	stdout, stderr io.Writer
-	mu             sync.Mutex // of stderr
-	queued         *time.Timer
+	phases         *builderPhases
+	// hint is said once the job runs.
+	hint string
 }
 
 func (o *jobOutput) relay(event client.Event) error {
@@ -34,14 +30,17 @@ func (o *jobOutput) relay(event client.Event) error {
 		}
 		return nil
 	case client.EventStderr:
+		if o.phases.notice(string(event.Data)) {
+			return nil
+		}
 		return o.log("%s\n", event.Data)
 	case client.EventState:
 		var now client.Job
 		if err := json.Unmarshal(event.Data, &now); err != nil {
 			return fmt.Errorf("decode the job's state: %w", err)
 		}
-		o.wait(now.State == client.StateQueued)
-		return nil
+		o.phases.state(now)
+		return o.runs(now)
 	case client.EventTruncated:
 		var dropped client.Truncated
 		if err := json.Unmarshal(event.Data, &dropped); err != nil {
@@ -49,32 +48,23 @@ func (o *jobOutput) relay(event client.Event) error {
 		}
 		return o.log("the builder dropped %d lines of the job's output here\n", dropped.Events)
 	case client.EventDone:
-		o.wait(false)
 		return nil
 	}
 	return fmt.Errorf("unknown builder event %q", event.Name)
 }
 
 func (o *jobOutput) log(format string, args ...any) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
 	_, err := fmt.Fprintf(o.stderr, format, args...)
 	return err
 }
 
-// wait says that the job is queued if it still is after queuedNotice.
-func (o *jobOutput) wait(queued bool) {
-	if o.queued != nil {
-		o.queued.Stop()
-		o.queued = nil
+func (o *jobOutput) runs(now client.Job) error {
+	if now.State != client.StateRunning || o.hint == "" {
+		return nil
 	}
-	if queued {
-		o.queued = time.AfterFunc(queuedNotice, func() {
-			if err := o.log("waiting for a free job slot on the builder\n"); err != nil {
-				logger.V(1).Infof("report a queued job: %v", err)
-			}
-		})
-	}
+	hint := o.hint
+	o.hint = ""
+	return o.log("%s\n", hint)
 }
 
 const prepareStepStart, prepareStepEnd = "===== prepare: ", " ====="

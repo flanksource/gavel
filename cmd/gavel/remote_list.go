@@ -47,7 +47,7 @@ func (r RunnerRow) Row() map[string]any {
 	return map[string]any{"name": clicky.Text(r.Name, "font-bold"), "kind": r.Kind, "where": r.Where, "workdir": r.WorkDir, "sync": r.Sync, "dashboardPort": port}
 }
 
-func runRemoteList(_ context.Context, opts RemoteStatusOptions) (any, error) {
+func runRemoteList(_ context.Context, opts RemoteNameOptions) (any, error) {
 	if len(opts.Args) > 0 {
 		return nil, fmt.Errorf("usage: gavel remote list, got %d arguments", len(opts.Args))
 	}

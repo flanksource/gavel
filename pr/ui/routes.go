@@ -28,6 +28,7 @@ const (
 	viewTabComments = "comments"
 	viewTabSessions = "sessions"
 	viewTabRuns     = "runs"
+	viewTabRunners  = "runners"
 	viewTabPlatform = "platform"
 	viewTabSettings = "settings"
 )
@@ -246,7 +247,7 @@ func parseRouteRequest(r *http.Request) (routeRequest, bool) {
 	// selected-node segments so a hard load such as /projects/{project}/runs/{runId}
 	// serves the app. Settings is the organization settings page, whose sections Clerk routes.
 	switch tabSeg {
-	case viewTabProjects, viewTabTodos, viewTabActivity, viewTabTasks, viewTabPrompts, viewTabSessions, viewTabRuns, viewTabComments, viewTabPlatform, viewTabSettings:
+	case viewTabProjects, viewTabTodos, viewTabActivity, viewTabTasks, viewTabPrompts, viewTabSessions, viewTabRuns, viewTabRunners, viewTabComments, viewTabPlatform, viewTabSettings:
 		req.Tab = tabSeg
 		return req, true
 	}

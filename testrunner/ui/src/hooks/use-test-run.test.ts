@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { LinterResult, Snapshot, Test } from '../types';
 import { deriveStatusText, useTestRun } from './use-test-run';
+import { BUSY_MESSAGE, routedSnapshot, waitingSnapshot } from '../remoteWork.fixtures';
 
 // A controllable fake EventSource so tests can drive `message`/`done`/`error`
 // frames deterministically without a real network connection.
@@ -354,5 +355,22 @@ describe('deriveStatusText', () => {
     const metadata = { sequence: 3, kind: 'rerun' as const };
     expect(deriveStatusText(snapshot({ status: { running: true, lint_run: true }, tests: lintTasks, metadata }))).toBe('Running rerun #3...');
     expect(deriveStatusText(snapshot({ status: { running: false, lint_run: true }, tests: [], metadata }))).toBe('Rerun complete');
+  });
+});
+
+describe('deriveStatusText with work on runners', () => {
+  it('says what the run waits for instead of "Running tests..."', () => {
+    expect(deriveStatusText(waitingSnapshot)).toBe(BUSY_MESSAGE);
+    expect(deriveStatusText({ ...waitingSnapshot, metadata: { sequence: 2, kind: 'rerun' } })).toBe(BUSY_MESSAGE);
+  });
+
+  it('keeps the running wording once something runs', () => {
+    const testGroup: Test = { name: 'Running tests across packages', framework: 'task', context: { status: 'running' } };
+    expect(deriveStatusText({ ...routedSnapshot, tests: [testGroup] })).toBe('Running tests...');
+  });
+
+  it('says tests run while only a runner runs them, which has no local task group', () => {
+    expect(deriveStatusText({ ...routedSnapshot, tests: [] })).toBe('Running tests...');
+    expect(deriveStatusText({ ...routedSnapshot, metadata: { sequence: 1 }, tests: [] })).toBe('Running tests...');
   });
 });

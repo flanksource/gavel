@@ -149,7 +149,7 @@ var _ = Describe("step tasks", func() {
 })
 
 var _ = Describe("Status tasks", func() {
-	It("handshakes with every runner concurrently, one task per runner named by its match", func() {
+	It("handshakes with every runner concurrently, one task per runner that only warns of a problem", func() {
 		const delay = 300 * time.Millisecond
 		f := newProvisionFixture(linuxSudoProbe)
 		f.handshaker.delay = delay
@@ -162,8 +162,8 @@ var _ = Describe("Status tasks", func() {
 		Expect(time.Since(started)).To(BeNumerically("<", 2*delay))
 		Expect([]string{rows[0].Match, rows[1].Match}).To(Equal([]string{MatchOK, MatchVersion}))
 		Expect(groupTasks("remote status")).To(Equal([]taskLine{
-			{"builder ✓ match", success},
-			{"mac ⚠ version-mismatch", warning},
+			{"builder: Online", success},
+			{"mac: Online, gavel version differs", success},
 		}))
 	})
 
@@ -193,7 +193,7 @@ var _ = Describe("Status tasks", func() {
 			{Name: "proxied", Kind: verify.RunnerProxy, State: StateError, Error: "a proxy runner has no container", DashboardPort: 58817},
 		}))
 		Expect(groupTasks("remote status")).To(Equal([]taskLine{
-			{"builder ✓ match", success}, {"hosted ✓ configured", success}, {"linux ✓ running", success}, {"pods ✗ error", warning}, {"proxied ✗ error", warning},
+			{"builder: Online", success}, {"hosted: Configured, not checked", success}, {"linux: Running", success}, {"pods: Check failed", warning}, {"proxied: Check failed", warning},
 		}))
 	})
 

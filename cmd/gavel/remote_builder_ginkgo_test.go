@@ -8,8 +8,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/flanksource/gavel/builder/client"
-
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/verify"
 )
@@ -48,13 +46,6 @@ var _ = Describe("remote rm of a gavel-proxy builder", func() {
 		_, found, err := verify.ReadRunner(path, "builder")
 		Expect([]any{found, err}).To(Equal([]any{true, nil}))
 	})
-})
-
-var _ = Describe("remote status of a gavel-proxy builder", func() {
-	DescribeTable("says what each job runs", func(job client.Job, want string) { Expect(describeBuilderJob(job)).To(Equal(want)) },
-		Entry("a job", client.Job{Command: "gavel __run-job --stdio", Description: "gavel test ./remote --frameworks=ginkgo"}, "gavel test ./remote --frameworks=ginkgo"),
-		Entry("a preparation", client.Job{Command: "gavel __prepare", Description: "gavel __prepare"}, "prepare the workspace of the jobs to come"),
-	)
 })
 
 var _ = Describe("ssh install --strict", func() {

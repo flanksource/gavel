@@ -1,5 +1,5 @@
 import type { LinterResult, Snapshot } from '@flanksource/clicky-ui/data';
-import type { TracesStatus } from '@flanksource/gavel/testrunner';
+import type { RemoteWork, Route, TracesStatus } from '@flanksource/gavel/testrunner';
 import { queryOptions } from '@tanstack/react-query';
 
 // TestRunView mirrors the Go pr/ui.testRunView served by /api/tests.
@@ -33,10 +33,11 @@ export interface TestRunsResponse {
 // RunSnapshot is the clicky test-runner Snapshot plus gavel's lint section,
 // which the clicky type omits. `lint` is gavel's linters.LinterResult JSON, as
 // /api/tests/run returns it, in the shape clicky's LintResults renders.
-export interface RunSnapshot extends Omit<Snapshot, 'status' | 'tests'> {
+export interface RunSnapshot extends Omit<Snapshot, 'status' | 'tests' | 'metadata'> {
+  metadata?: Snapshot['metadata'] & { routes?: Route[] };
   // traces carries the run's trace stores with their mounts as the server that
   // returned the snapshot serves them (relative to a run server, under /api/project-runs/<id>).
-  status: Snapshot['status'] & { lint_run?: boolean; traces?: TracesStatus };
+  status: Snapshot['status'] & { lint_run?: boolean; traces?: TracesStatus; remote_work?: RemoteWork[] };
   // Go marshals a nil tests slice as null for lint-only runs.
   tests: Snapshot['tests'] | null;
   lint?: LinterResult[];

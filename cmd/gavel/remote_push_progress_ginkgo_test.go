@@ -27,7 +27,7 @@ var _ = Describe("Remote Git push task", func() {
 		DeferCleanup(func() { parent.Finish(nil) })
 		runContext, cancelRun = context.WithCancel(GinkgoT().Context())
 		DeferCleanup(cancelRun)
-		progress = &jobProgress{group: group.Group, task: parent.Task(), job: &remoteJob{runner: "builder", job: job.Job{Kind: job.KindLint, Linters: []string{"yaml"}}}}
+		progress = (&remoteOffload{}).progress(&remoteJob{runner: "builder", job: job.Job{Kind: job.KindLint, Linters: []string{"yaml"}}}, parent.Task(), group.Group)
 		DeferCleanup(func() { progress.finishPush(nil) })
 	})
 
@@ -48,7 +48,7 @@ var _ = Describe("Remote Git push task", func() {
 			HaveField("Description", "Resolving deltas: 50% (1/2)"), HaveField("Progress", 1), HaveField("MaxValue", 2)))
 		Expect(testui.NewServer().Snapshot().Tests).To(ContainElement(HaveField("Children", ContainElement(SatisfyAll(
 			HaveField("TaskID", step.ID()), HaveField("Message", "Resolving deltas: 50% (1/2)"),
-			HaveField("Progress", &parsers.TestProgress{Phase: "Resolving deltas: 50% (1/2)", Done: 1, Total: 2}),
+			HaveField("Progress", &parsers.TestProgress{Done: 1, Total: 2}),
 		)))))
 		Expect(progress.updatePush("remote: error: permission denied")).To(BeFalse())
 		Expect(progress.group.GetTasks()).To(HaveLen(2))

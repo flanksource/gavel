@@ -9,14 +9,16 @@ import (
 	"github.com/flanksource/gavel/builder/client"
 	builderapi "github.com/flanksource/gavel/builder/workspace"
 
+	"github.com/flanksource/gavel/remote"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
 )
 
 // BuilderRoom is a gavel-proxy builder's room for jobs, in jobs, and the
-// caller's jobs of the work dir's repository that have not ended.
+// caller's jobs that have not ended: in every repository, or only the work dir's from
+// a builder that does not tell the others (client.Builder.Jobs).
 type BuilderRoom struct {
-	Slots builderapi.Slots
+	builderapi.Capacity
 	// Jobs are listed only by a builder with an API: over ssh a connection
 	// knows its own alone.
 	Jobs []client.Job
@@ -33,21 +35,29 @@ func (r *Resolver) BuilderRoom(ctx context.Context, name string) (BuilderRoom, e
 		return BuilderRoom{}, err
 	}
 	defer b.client.Close()
+	return b.room(ctx)
+}
+
+func (b *builder) room(ctx context.Context) (BuilderRoom, error) {
 	repo, err := b.repo(ctx)
 	if err != nil {
 		return BuilderRoom{}, err
 	}
 	info, err := b.client.Builder(ctx, repo)
 	if err != nil {
-		return BuilderRoom{}, builderError(name, err)
+		return BuilderRoom{}, builderError(b.name, err)
 	}
-	room := BuilderRoom{Slots: info.Capacity.Slots}
+	room := BuilderRoom{Capacity: info.Capacity}
 	if !b.attachable {
+		return room, nil
+	}
+	if info.Jobs != nil {
+		room.Jobs = info.Jobs
 		return room, nil
 	}
 	jobs, err := b.client.Jobs(ctx, repo)
 	if err != nil {
-		return BuilderRoom{}, builderError(name, fmt.Errorf("list your jobs: %w", err))
+		return BuilderRoom{}, builderError(b.name, fmt.Errorf("list your jobs: %w", err))
 	}
 	room.Jobs = slices.DeleteFunc(jobs, client.Job.Done)
 	return room, nil
@@ -64,7 +74,7 @@ func (r *Resolver) AttachJob(ctx context.Context, name, id string, opts RunJobOp
 	case opts.Stderr == nil:
 		return nil, 0, fmt.Errorf("runner %s: RunJobOptions.Stderr is required", name)
 	case cfg.Kind() != verify.RunnerSSH || !cfg.SSH.UsesAPI():
-		return nil, 0, fmt.Errorf("runner %s has no HTTPS API to follow a job with: over ssh a job ends with the command that started it. gavel remote status says whether the runner is a builder with an API that is not saved yet", name)
+		return nil, 0, noAPI(name)
 	}
 	b, err := r.builder(ctx, name, cfg)
 	if err != nil {
@@ -87,7 +97,14 @@ func (r *Resolver) AttachJob(ctx context.Context, name, id string, opts RunJobOp
 	if job.Done() {
 		opts.OnUI = nil // its events name a UI that has ended with it
 	}
-	snapshot, code, err := finishJob(w.follow(ctx, job, opts.Stderr), opts)
+	if opts.OnPhase == nil && job.State == client.StateQueued {
+		opts.OnPhase = func(phase remote.Phase) {
+			if phase.Name == remote.PhaseQueue {
+				fmt.Fprintln(opts.Stderr, phase.Sentence(name))
+			}
+		}
+	}
+	snapshot, code, err := finishJob(w.follow(ctx, job, w.output(opts)), opts)
 	if err != nil && errors.Is(err, context.Canceled) {
 		return nil, code, fmt.Errorf("stopped following job %s, which goes on for as long as the command that started it does: %w", id, err)
 	}

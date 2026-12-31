@@ -278,7 +278,7 @@ var _ = Describe("an ssh runner through gavel ssh serve", func() {
 			GinkgoHelper()
 			snapshot, err := remote.SnapshotCommit(ctx, local)
 			Expect(err).NotTo(HaveOccurred())
-			session, err := OpenSession(ctx, s.resolver(local, sshTestVersion), "builder", SessionOptions{Source: JobSource{Root: local, Snapshot: &snapshot}})
+			session, err := OpenSession(ctx, s.resolver(local, sshTestVersion), "builder", JobSource{Root: local, Snapshot: &snapshot})
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(func() { _ = session.Close(ctx) })
 			return session

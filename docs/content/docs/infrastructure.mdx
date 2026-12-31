@@ -243,7 +243,7 @@ The allowlist limits the protocol surface; it is not a sandbox. A key the server
 ```bash
 gavel remote add builder me@builder.lan   # set up a runner named builder
 gavel remote update builder               # ship a new gavel to it
-gavel remote status                       # handshake with every configured runner
+gavel remote status                       # which runners can take work
 gavel remote doctor builder --fix         # check (and provision) its toolchains and linters
 gavel remote rm builder --uninstall       # remove the service and the config entry
 ```
@@ -319,7 +319,27 @@ By default the service is user-level with its data in `~/.gavel`: LaunchAgent `c
 
 When a later step fails after the binary was replaced, the update is undone: the previous gavel is put back, and its service runs it again, or is stopped again if it was stopped before. When that fails too, the error gives the commands to run on the runner.
 
-`gavel remote status [name]` handshakes with each configured runner, or just the named one, and shows a table of each runner's status, version, commit, build date, protocol, OS and architecture, then each runner's url with the fix to run or the handshake error. The status is one of `match`, `version-mismatch`, `protocol-mismatch` (run `gavel remote update <name>`), `not-authorized` (the runner refused this client's key) or `unreachable`. `--format json` prints the same fields.
+`gavel remote status [name]` shows whether each configured runner, or just the named one, can take work. Runners appear as they answer, and one that does not answer is given up after 10 seconds without holding up the others:
+
+```text
+  Status                         Runner       Slots   Queue
+✗ Incompatible gavel version     beta
+    Run gavel remote update beta: it speaks protocol 3, this gavel 4
+✓ Online, gavel version differs  builder      2 of 2  1 waiting
+    running    7f3a2c91  gavel test git commit  flanksource/gavel  2m
+    queued     81bc02de  gavel lint  flanksource/gavel  5s, you're next
+✗ Unreachable                    mac-builder
+    Connect 192.168.1.2:2222: dial tcp 192.168.1.2:2222: connect: network is unreachable
+    Check that its host is on and that this machine can reach it
+```
+
+- `✓` can take work, also when only its gavel version differs from this one. `⚠` works in part, and `✗` cannot take work. The lines beneath say why, and what to do about it.
+- Slots, the queue and your jobs are a [gavel-proxy builder's](#gavel-proxy-builders). A builder lists your jobs of the repository you are in. Slots that none of them has are used by others, by another repository, or by a workspace being prepared, and the status says so.
+- `--details` adds each runner's gavel version, commit, build date, protocol, platform and addresses, and shows whole errors.
+- `--watch` keeps the status up to date until Ctrl-C. It needs a terminal, and cannot be combined with `--format`.
+- `--format json` always has every field. There, `match` is `match`, `version-mismatch`, `protocol-mismatch`, `not-authorized` or `unreachable` for an ssh runner, and `timedOut` marks one that did not answer in time.
+
+The dashboard of `gavel serve` shows the same at `/runners`, and checks the runners only while the page is open.
 
 `gavel remote doctor [name]` checks whether each configured runner, or just the named one, can run this checkout's test frameworks and linters. It snapshots the working tree and pushes it to an offload ref, as an offloaded run does, then opens a `gavel-doctor` SSH session. The runner checks the commit out into a temporary directory, runs `gavel doctor` there, and sends the report back as JSON. The runner's log streams to stderr. `gavel doctor` runs the same checks on this host. Both detect the frameworks and linters the way `gavel test` and `gavel lint` do, then report:
 
@@ -425,9 +445,10 @@ With `api`, jobs go over the builder's HTTPS API. It logs in with the same SSH k
 | | HTTPS API | ssh |
 |---|---|---|
 | Connection lost during a job | The job goes on and gavel reconnects, until the workspace expires after two minutes | The job ends |
-| `gavel remote status` | Free job slots and your jobs | Free job slots |
-| `gavel remote attach <job>` | Follows a job again, running or ended | Not available |
+| `gavel remote status` | Job slots, queue and your jobs | Job slots and queue |
+| `gavel remote attach [job]` | Follows a job again, running or ended | Not available |
 
+- `gavel remote attach` without a job follows your only job of this repository that runs or waits. With several it asks which one, or lists the command for each when there is no terminal. The start of a job's ID is enough, as `gavel remote status` shows it.
 - `gavel remote update <name>` updates a builder on a plain host with the `gavel-proxy` program, which must be installed on this machine. It refuses while jobs run, and restores the previous version when the new one does not start. A builder on Kubernetes is updated with its Helm chart, and the command says so without changing anything.
 - The builder runs no more jobs at once than its organization allows. The router only gives it work for free job slots, and other runs wait for one.
 - The image for jobs must have the tools a run needs. The default image has no `git`.

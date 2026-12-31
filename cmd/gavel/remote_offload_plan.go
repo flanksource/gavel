@@ -368,7 +368,13 @@ func remoteTestTree(runner string, tests []parsers.Test) parsers.Test {
 			node.Children = append(node.Children, test)
 		}
 	}
+	return rolledUp(node)
+}
+
+// rolledUp gives a node the status of its children.
+func rolledUp(node parsers.Test) parsers.Test {
 	sum := node.Sum()
+	node.Pending, node.Failed, node.Passed, node.Skipped = false, false, false, false
 	switch {
 	case sum.Pending+sum.Running > 0:
 		node.Pending = true

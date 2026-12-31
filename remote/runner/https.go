@@ -121,6 +121,10 @@ func (p *httpsPush) line(line string) {
 		}
 		return
 	}
+	if p.id == "" && strings.HasPrefix(strings.TrimPrefix(line, "remote: "), queueNotice) {
+		p.opts.phase(remote.PhaseQueue, "")
+		return
+	}
 	if _, err := fmt.Fprintln(p.opts.gitOutput(), line); err != nil {
 		p.err = errors.Join(p.err, fmt.Errorf("write Git push output: %w", err))
 	}

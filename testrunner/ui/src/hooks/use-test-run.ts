@@ -9,6 +9,7 @@ import type {
   Test,
   TestEditRequest,
 } from '../types';
+import { runsTestShards, waitingWork } from '../remoteWork';
 import { isLintOnlyPhase, isLintOnlyRun, lintStatusCounts } from '../utils';
 
 // useTestRun is the reusable client for gavel's testrunner HTTP handlers. It is
@@ -126,13 +127,15 @@ export function deriveStatusText(snap: Snapshot): string {
     }
     return 'Test run complete';
   }
+  const waiting = waitingWork(snap);
+  if (waiting) return waiting.message;
   if (snap.metadata?.kind === 'rerun') {
     return `Running rerun #${snap.metadata.sequence || 1}...`;
   }
   if (snap.performance || tests.some(test => test.framework === 'fixture' && (test.running || test.waiting || test.pending))) {
     return 'Running fixtures...';
   }
-  if (isLintOnlyPhase(tests, status.running)) {
+  if (isLintOnlyPhase(tests, status.running) && !runsTestShards(snap)) {
     if (!snap.lint?.length) return 'Running linters...';
     const { running, done, failed } = lintStatusCounts(snap.lint);
     return `Running linters... (${running} running · ${done} done · ${failed} failed)`;

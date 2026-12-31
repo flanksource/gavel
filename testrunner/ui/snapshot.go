@@ -74,7 +74,9 @@ type SnapshotStatus struct {
 	// kept none.
 	Traces      *TracesStatus  `json:"traces,omitempty"`
 	RemoteTasks []parsers.Test `json:"remote_tasks,omitempty"`
-	ReadOnly    bool           `json:"read_only,omitempty"`
+	// RemoteWork is what the run's runners do, in the order it was given to them.
+	RemoteWork []RemoteWork `json:"remote_work,omitempty"`
+	ReadOnly   bool         `json:"read_only,omitempty"`
 	// Records are the record stores a step's detail pane opened, by name,
 	// each served read-only at RecordsMount/<store>.
 	Records           map[string]RecordStore `json:"records,omitempty"`

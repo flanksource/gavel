@@ -18,8 +18,9 @@ import { Button } from '@flanksource/clicky-ui/components';
 import { UiAdd, UiBeaker, UiTerminal, UiWarningTriangle, type IconProps } from '@flanksource/clicky-ui/icons';
 import { CreateTodoFromRunDialog } from './CreateTodoFromRunDialog';
 import { buildRunFailureCandidates } from './RunFailureCandidates';
-import { RunProcesses, fetchProcessMetricsFromSamples, processLinksByPid } from '@flanksource/gavel/testrunner';
+import { RunProcesses, WhereItRuns, fetchProcessMetricsFromSamples, processLinksByPid } from '@flanksource/gavel/testrunner';
 import type { ProcessStepLink, Test as GavelTest, TracesStatus } from '@flanksource/gavel/testrunner';
+import { useNow } from '../../useNow';
 import { runRegistry, useRunProcesses } from './runTraces';
 import type { RunSnapshot } from './types';
 
@@ -109,11 +110,19 @@ function RunResults({
     setView(hasTests ? 'tests' : 'lint');
   }, [hasTests]);
 
-  if (!hasTests && !hasLint) return <Centered>{emptyMessage}</Centered>;
+  if (!hasTests && !hasLint) {
+    return (
+      <div className="flex h-full flex-col">
+        <Placement snapshot={snapshot} />
+        <div className="min-h-0 flex-1"><Centered>{emptyMessage}</Centered></div>
+      </div>
+    );
+  }
 
   return (
     <>
       <div className="flex h-full flex-col">
+        <Placement snapshot={snapshot} />
         {(hasTests && hasLint || processes.available || canCreateTodo) && (
           <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
             {(hasTests && hasLint || processes.available) && (
@@ -199,6 +208,11 @@ function RunResults({
       />
     </>
   );
+}
+
+// Its own component, so that the clock re-renders nothing else.
+function Placement({ snapshot }: { snapshot: RunSnapshot }) {
+  return <WhereItRuns snapshot={snapshot} now={useNow()} />;
 }
 
 function summaryTotal(snapshot: RunSnapshot): number {

@@ -12,7 +12,8 @@ vi.mock('@flanksource/clicky-ui/data', async importOriginal => ({
   TestRunner: () => <div>Test results</div>,
 }));
 
-vi.mock('@flanksource/clicky-ui/components', () => ({
+vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@flanksource/clicky-ui/components')>()),
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props}>{children}</button>,
 }));
 
@@ -157,5 +158,35 @@ describe('TestRunResults processes view', () => {
     render(<TestRunResults snapshot={failedSnapshot} done runKey="run-1" projectName="gavel" projectDir="/work/gavel" />);
 
     expect(screen.queryByRole('button', { name: /Processes/ })).toBeNull();
+  });
+});
+
+describe('TestRunResults on runners', () => {
+  const props = { runKey: 'run-1', projectName: 'gavel', projectDir: '/work/gavel' };
+
+  it('says where the shards of a saved run ran', () => {
+    const routes = [{
+      id: 1, target: 'builder', kind: 'test' as const, units: ['test|go test|./git'], outcome: 'done' as const,
+      reason: '2 free slots', started: '2026-12-31T08:00:00Z', finished: '2026-12-31T08:01:40Z',
+    }];
+    render(<TestRunResults {...props} snapshot={{ ...failedSnapshot, metadata: { sequence: 1, routes } }} done />);
+
+    const strip = screen.getByRole('region', { name: 'Where this runs' });
+    expect(strip.textContent).toContain('builder');
+    expect(strip.textContent).toContain('1m 40s');
+  });
+
+  it('shows what a run waits for before it has any tests', () => {
+    const message = "Waiting for builder: 2 of 2 slots busy, you're next";
+    const work = { id: 'a', runner: 'builder', kind: 'test' as const, state: 'queued' as const, message, since: '2026-12-31T08:00:00Z' };
+    render(<TestRunResults {...props} snapshot={{ status: { running: true, remote_work: [work] }, tests: null }} done={false} />);
+
+    expect(screen.getByRole('region', { name: 'Where this runs' }).textContent).toContain(message);
+  });
+
+  it('adds nothing to a run on this machine alone', () => {
+    render(<TestRunResults {...props} snapshot={failedSnapshot} done />);
+
+    expect(screen.queryByRole('region', { name: 'Where this runs' })).toBeNull();
   });
 });

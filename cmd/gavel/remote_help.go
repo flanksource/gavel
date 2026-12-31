@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 )
@@ -12,20 +14,17 @@ const (
 	remoteHelpMuted   = "text-muted"
 )
 
-// helpSection appends a heading followed by "  term  description" rows.
+// remoteHelpSection appends a heading followed by "  term  description" rows.
 func remoteHelpSection(doc api.Text, heading string, rows [][2]string) api.Text {
 	doc = doc.NewLine().Append(heading, remoteHelpHeading).NewLine()
+	width := 0
 	for _, row := range rows {
-		doc = doc.Append("  ").Append(remoteHelpPad(row[0], 10), remoteHelpValue).Append(row[1]).NewLine()
+		width = max(width, len(row[0]))
+	}
+	for _, row := range rows {
+		doc = doc.Append("  ").Append(fmt.Sprintf("%-*s  ", width, row[0]), remoteHelpValue).Append(row[1]).NewLine()
 	}
 	return doc
-}
-
-func remoteHelpPad(s string, width int) string {
-	for len(s) < width {
-		s += " "
-	}
-	return s
 }
 
 var remoteSteps = [][2]string{
@@ -53,7 +52,7 @@ func remoteIntro() api.Text {
 		{"add", "ssh: install gavel over your normal ssh and save the runner; others: write its config"},
 		{"edit", "change a runner's config; list shows them all"},
 		{"update", "ssh: rebuild or download gavel, restarting only on change; docker: recreate and provision; kubernetes: recreate from the image"},
-		{"status", "ssh handshake, a gavel-proxy builder's job slots and your jobs on it, container or pod state, https config, in one table"},
+		{"status", "which runners can take work, a gavel-proxy builder's job slots, queue and your jobs on it; --watch keeps it up to date"},
 		{"attach", "follow a job on a gavel-proxy builder again, running or ended; needs its HTTPS API"},
 		{"start/stop", "docker/kubernetes: start or stop the container or pod"},
 		{"sync/exec", "sync into the origin+branch workspace or run a command there (standalone SSH runs Gavel subcommands). Shell supports hosted SSH, Docker and Kubernetes"},
@@ -160,15 +159,19 @@ gavel remote update builder --binary ./gavel_linux_amd64
 gavel remote update linux`
 
 func (RemoteStatusOptions) Help() api.Textable {
-	return clicky.Text("Show every configured runner, or just ").Append("[name]", remoteHelpValue).Append(", in one table. ").
-		Append("ssh runners handshake: reachable and authorized, version, commit, build time, protocol and os/arch, marked ").
-		Append("✓ match", "text-green-600").Append(", ").Append("⚠ version mismatch", "text-amber-600").
-		Append(", ").Append("✗ protocol mismatch", "text-red-600").Append(", ").Append("not authorized", "text-red-600").
-		Append(" or ").Append("unreachable", "text-red-600").Append(". docker and kubernetes runners show their container or pod state, ").
-		Append("and when running their os/arch and syncer; https runners show their configured url. A gavel-proxy builder is marked as one, with the command that saves what the config lacks.")
+	return clicky.Text("Show whether every configured runner, or just ").Append("[name]", remoteHelpValue).Append(", can take work: ").
+		Append("✓", "text-green-600").Append(" it can, also when only its gavel version differs, ").Append("⚠", "text-amber-600").Append(" in part, ").
+		Append("✗", "text-red-600").Append(" it cannot, with the reason and what to do about it beneath. A runner that does not answer is given up after 10 seconds.").NewLine().NewLine().
+		Append("A gavel-proxy builder also has its job slots in use, how many jobs wait for one, and your jobs of this repository with their place in line. ").
+		Append("Follow one with ").Append("gavel remote attach <job>", remoteHelpCommand).Append(".").NewLine().NewLine().
+		Append("--details", remoteHelpValue).Append(" adds each runner's gavel version, commit, build date, protocol, platform and addresses, and whole errors. ").
+		Append("--watch", remoteHelpValue).Append(" keeps the status up to date until Ctrl-C, on a terminal only. ").
+		Append("--format json", remoteHelpValue).Append(" always has every field.")
 }
 
 const remoteStatusExample = `gavel remote status
+gavel remote status --watch
+gavel remote status --details
 gavel remote status builder
 gavel remote status --format json`
 

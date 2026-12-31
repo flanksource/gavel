@@ -1,6 +1,7 @@
 package testrunner
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -14,6 +15,9 @@ type TestStreamer struct {
 	updates          chan<- []parsers.Test
 	closeUpdates     bool
 	closed           bool
+	// workDir is what the paths of the packages are relative to, for tests that do
+	// not say so themselves.
+	workDir string
 }
 
 func NewTestStreamer(updates chan<- []parsers.Test) *TestStreamer {
@@ -58,6 +62,9 @@ func (s *TestStreamer) UpdatePackageProgress(pkgPath string, framework parsers.F
 			progress.Framework = framework
 			if progress.Name == "" {
 				progress.Name = p.Name
+			}
+			if progress.WorkDir == "" {
+				progress.WorkDir = p.WorkDir
 			}
 			s.pendingPkgs[i] = progress
 			s.buildAndSendLocked()
@@ -109,10 +116,22 @@ func (s *TestStreamer) UpdateFixtures(tests []parsers.Test) {
 }
 
 func (s *TestStreamer) buildAndSendLocked() {
-	tree := s.completedResults.Tree()
+	tree := inWorkDir(s.completedResults.Tree(), s.workDir)
 	tree = append(tree, s.pendingPkgs...)
 	tree = append(tree, s.fixtureTests...)
 	s.sendLocked(tree)
+}
+
+// inWorkDir copies tests, whose children other updates share.
+func inWorkDir(tests []parsers.Test, workDir string) []parsers.Test {
+	tests = slices.Clone(tests)
+	for i := range tests {
+		if tests[i].WorkDir == "" {
+			tests[i].WorkDir = workDir
+		}
+		tests[i].Children = inWorkDir(tests[i].Children, workDir)
+	}
+	return tests
 }
 
 func (s *TestStreamer) sendLocked(tree []parsers.Test) {

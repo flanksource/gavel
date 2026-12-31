@@ -96,6 +96,9 @@ func (o *remoteOffload) startedOnBuilder(started testui.BuilderJob) {
 	o.builderMu.Lock()
 	defer o.builderMu.Unlock()
 	o.builderJobs = append(o.builderJobs, started)
+	if o.ui != nil {
+		o.ui.SetBuilderJobs(o.builderJobs)
+	}
 }
 
 // startedOn are the jobs the run started on one builder.
@@ -117,6 +120,7 @@ func (o *remoteOffload) attachRemoteRuns(snapshot *testui.Snapshot) {
 	o.builderMu.Lock()
 	snapshot.Metadata.BuilderJobs = slices.Clone(o.builderJobs)
 	o.builderMu.Unlock()
+	snapshot.Status.RemoteWork = o.remoteWork()
 	for _, job := range o.jobs {
 		if job.view.ID != "" {
 			snapshot.Metadata.RemoteRuns = append(snapshot.Metadata.RemoteRuns, job.view)

@@ -1,6 +1,7 @@
 package testui
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -55,6 +56,7 @@ type Server struct {
 	gitRoot    string
 	traceRuns  map[string]*servedTraces
 	remoteRuns map[string]remoteRunView
+	remoteWork []RemoteWork
 	// recordStores are the record stores served at RecordsMount, by name.
 	recordStores map[string]*servedRecords
 	// processSessions are the running process capture's sessions, nil once
@@ -114,6 +116,7 @@ func (s *Server) BeginRun(kind string) {
 	meta.Started = time.Now().UTC()
 	meta.Ended = time.Time{}
 	meta.SavedRun, meta.SavedRunPath = "", ""
+	meta.Routes, meta.BuilderJobs, s.remoteWork = nil, nil, nil
 	s.done = false
 	s.fixtureBenchmark = nil
 	s.replayed = false
@@ -237,6 +240,7 @@ func (s *Server) LoadSnapshot(snapshot Snapshot) {
 	s.logTail = snapshot.LogTail
 	s.metadata = cloneSnapshotMetadata(snapshot.Metadata)
 	s.remoteRuns = remoteRuns
+	s.remoteWork = snapshot.Status.RemoteWork
 	s.git = cloneSnapshotGit(snapshot.Git)
 	s.done = !snapshot.Status.Running
 	s.replayed = true
@@ -651,6 +655,7 @@ func (s *Server) snapshotWithTasks(taskTests []parsers.Test, taskRunning bool) S
 			LintRun:           s.lintRun,
 			Traces:            s.tracesStatusLocked(),
 			RemoteTasks:       s.remoteTasksLocked(),
+			RemoteWork:        s.remoteWork,
 			ReadOnly:          s.readOnly,
 			Records:           s.recordsStatusLocked(),
 			StopSupported:     !s.readOnly && s.stopFn != nil,
@@ -670,44 +675,38 @@ func (s *Server) snapshotWithTasks(taskTests []parsers.Test, taskRunning bool) S
 	}
 }
 
+// virtualTaskTests are the live task groups as tests, those of one name as one:
+// a run has a group of its own for what it runs here and for what runners do.
+// clicky gives a group its name as ID, so that is all their tasks say too.
 func virtualTaskTests() []parsers.Test {
-	snapshots := clickytask.SnapshotAll(liveTaskGroupNames...)
-	if len(snapshots) == 0 {
-		return nil
-	}
-
-	childrenByGroup := make(map[string][]parsers.Test)
-	groupOrder := make([]string, 0, 2)
-	groups := make(map[string]clickytask.TaskSnapshot)
-
-	for _, snap := range snapshots {
-		if snap.Type == "group" {
-			if snap.Status != "running" && snap.Status != "pending" {
-				continue
-			}
-			groups[snap.ID] = snap
-			groupOrder = append(groupOrder, snap.ID)
-			continue
-		}
-		if snap.Group == "" {
-			continue
-		}
-		childrenByGroup[snap.Group] = append(childrenByGroup[snap.Group], taskSnapshotToTest(snap))
-	}
-
 	var out []parsers.Test
-	for _, id := range groupOrder {
-		group, ok := groups[id]
-		if !ok {
+	places, tasks := map[string]int{}, map[string][]parsers.Test{}
+	for _, snap := range clickytask.SnapshotAll(liveTaskGroupNames...) {
+		if snap.Type != "group" {
+			tasks[snap.Group] = append(tasks[snap.Group], taskSnapshotToTest(snap))
 			continue
 		}
-		test := taskSnapshotToTest(group)
-		test.Children = childrenByGroup[id]
-		out = append(out, test)
+		if snap.Status != "running" && snap.Status != "pending" {
+			continue
+		}
+		group := taskSnapshotToTest(snap)
+		at, known := places[snap.Name]
+		switch {
+		case !known:
+			places[snap.Name] = len(out)
+			out = append(out, group)
+		case group.Running && !out[at].Running:
+			out[at] = group
+		}
+	}
+	for i := range out {
+		out[i].Children = tasks[out[i].Name]
 	}
 	return out
 }
 
+// taskSnapshotToTest leaves the task's log out of its message, which would be
+// its latest line, whatever that is about: Stderr has all of it.
 func taskSnapshotToTest(snap clickytask.TaskSnapshot) parsers.Test {
 	t := parsers.Test{
 		Name:      snap.Name,
@@ -718,15 +717,9 @@ func taskSnapshotToTest(snap clickytask.TaskSnapshot) parsers.Test {
 		t.TaskID = snap.ID
 		t.CanStop = snap.Status == "running" || snap.Status == "pending"
 	}
-	if snap.Message != "" {
-		t.Message = snap.Message
-	} else if snap.Error != "" {
-		t.Message = snap.Error
-	} else {
-		t.Message = snap.Description
-	}
+	t.Message = cmp.Or(snap.Error, snap.Description)
 	if snap.MaxValue > 0 {
-		t.Progress = &parsers.TestProgress{Phase: snap.Description, Done: snap.Progress, Total: snap.MaxValue}
+		t.Progress = &parsers.TestProgress{Done: snap.Progress, Total: snap.MaxValue}
 	}
 	if len(snap.Logs) > 0 {
 		lines := make([]string, 0, len(snap.Logs))

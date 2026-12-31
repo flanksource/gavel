@@ -46,6 +46,7 @@ export { StepProcesses } from './adapters/StepProcesses';
 export { ResourcesPanel } from './adapters/ResourcesPanel';
 export { BenchView } from './components/BenchView';
 export { FixtureBenchView } from './components/FixtureBenchView';
+export { WhereItRuns } from './components/WhereItRuns';
 export { RunActions, TimeoutPills } from './components/RunActions';
 export { CopyAIPromptButton, DownloadMenu } from './components/ExportControls';
 

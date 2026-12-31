@@ -293,6 +293,13 @@ func (o *TestOrchestrator) executeGoBatch(ctx commonsCtx.Context, process *exec.
 		deadlines = newGoPackageDeadlines(budget, process, func() { deadlineKill.Store(true); _ = process.KillTree() })
 		process.Stream(deadlines, io.Discard)
 	}
+	progress, err := o.newGoBatchProgress(plan)
+	if err != nil {
+		return packageResult{}, err
+	}
+	if progress != nil {
+		process.Stream(progress, io.Discard)
+	}
 	var watch testPressureWatch
 	if plan.runtime.Slots.Adaptive {
 		watch = func(ctx context.Context, running func() bool) error {

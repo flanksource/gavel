@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/traces"
 )
@@ -128,6 +129,30 @@ func sortedRemoteRuns(runs map[string]remoteRunView) []string {
 		return strings.Compare(a, b)
 	})
 	return ids
+}
+
+// SetRemoteWork replaces what the page shows of the work the run's runners do.
+func (s *Server) SetRemoteWork(work []RemoteWork) {
+	defer s.notify()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.remoteWork = slices.Clone(work)
+}
+
+// SetRoutes replaces the shards remote.router placed so far.
+func (s *Server) SetRoutes(routes []status.Route) {
+	defer s.notify()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureMetadataLocked().Routes = slices.Clone(routes)
+}
+
+// SetBuilderJobs replaces the jobs the run started on builders so far.
+func (s *Server) SetBuilderJobs(jobs []BuilderJob) {
+	defer s.notify()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureMetadataLocked().BuilderJobs = slices.Clone(jobs)
 }
 
 type remoteRunCredential struct {
