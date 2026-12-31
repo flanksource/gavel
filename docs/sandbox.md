@@ -115,7 +115,9 @@ created from the runner image. The environment is deleted once the job exits or 
   todo's commit (or its PR's head) out of serve's copy of the repository, and runs
   `gavel runner run-task`, which rebuilds the step's hooks there and runs it. Its events, tool
   calls and approvals come back to serve over the environment's stdout and stdin; its log is the
-  run's log, its transcripts are ingested as it works (an API-mode step's from the transcript
+  run's log, its transcripts are ingested as it works, each into a session of the run's
+  organization's whichever serve keeps it, so a serve that takes the run over counts its calls once
+  (an API-mode step's from the transcript
   captain writes on serve's host of the turns its environment relays, kept at each turn; an agent
   step's API-mode fallback's and an API-mode model's verification judgements from the transcripts
   its environment ships as `api`), and its commits come back on its own

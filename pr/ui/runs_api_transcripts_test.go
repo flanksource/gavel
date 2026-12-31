@@ -163,3 +163,29 @@ func TestRunTranscriptsCountTheCallsOfARunOnItsMembersOwnKeyTowardsTheOrganizati
 	require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, run.Org).Scan(&counted).Error)
 	assert.Equal(t, int64(100), counted, "the calls on Ada's own Claude subscription count towards the organization's budgets")
 }
+
+// A hosted run's transcript is kept in a session of its organization's, wherever serve runs: a
+// deploy's new pod, taking a run over, keeps its transcript in the session the pod before it kept
+// it in, so its calls count once; and another organization's transcript naming the same agent
+// session, as a forged one could, is kept apart, its calls counting towards its own organization.
+func TestRunTranscriptsKeepEachOrganizationsSessionApartWhereverServeRuns(t *testing.T) {
+	db, acme := transcriptRun(t)
+	globexOrg := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Globex')`, globexOrg, globexOrg.String()).Error)
+	globex := sandbox.RunRecord{ID: uuid.New(), Org: globexOrg, User: acme.User, Spec: sandbox.RunSpec{Kind: "agent"}}
+	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, user_id, kind, status, backend) VALUES (?, ?, ?, 'agent', 'running', 'substrate')`, globex.ID, globexOrg, *acme.User).Error)
+	transcripts := RunTranscripts{DB: db, DataDir: t.TempDir()}
+
+	for _, run := range []sandbox.RunRecord{acme, globex} {
+		_, err := transcripts.Keep(t.Context(), run, "claude", sandboxSessionID+".jsonl", strings.NewReader(sandboxTranscript))
+		require.NoError(t, err)
+	}
+	for org, name := range map[uuid.UUID]string{acme.Org: "Acme", globexOrg: "Globex"} {
+		var counted int64
+		require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, org).Scan(&counted).Error)
+		assert.Equal(t, int64(100), counted, "%s's calls count towards %s alone", name, name)
+		var hosts []string
+		require.NoError(t, db.Raw(`SELECT s.host_id FROM captain_sessions s JOIN session_owners o ON o.session_id = s.id WHERE o.org_id = ?`, org).Scan(&hosts).Error)
+		assert.Equal(t, []string{"org:" + org.String()}, hosts, "%s's session is its own, whichever serve host keeps it", name)
+	}
+}
