@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
@@ -43,7 +44,7 @@ vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
   SplitButton: ({ label, onClick, items }: { label: ReactNode; onClick: () => void; items: Array<{ label: ReactNode; onSelect: () => void; disabled?: boolean }> }) => (
     <div>
       <button type="button" onClick={onClick}>{label}</button>
-      {items.map((item, index) => <button key={index} type="button" disabled={item.disabled} onClick={item.onSelect}>{item.label}</button>)}
+      {items.map(item => <button key={renderToStaticMarkup(<>{item.label}</>)} type="button" disabled={item.disabled} onClick={item.onSelect}>{item.label}</button>)}
     </div>
   ),
   Combobox: ({ ariaLabel, value, options, onChange }: { ariaLabel: string; value: string; options: ComboboxOption[]; onChange: (value: string) => void }) => (

@@ -345,7 +345,8 @@ describe('TodoVerification', () => {
     vi.stubGlobal('confirm', confirm);
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ fences: {} }), text: async () => '' })));
     let save: () => Promise<boolean> = async () => true;
-    render(<TodoVerification dir="/workspace" todo={{ ...todo, verificationFormat: 'yaml', verificationYaml: 'kind: Fixture' }} onChanged={() => {}} attempts={null} runAction={given => { save = given; return null; }} />, { wrapper: queryTestWrapper() });
+    const onInvalidStep = vi.fn();
+    render(<TodoVerification dir="/workspace" todo={{ ...todo, verificationFormat: 'yaml', verificationYaml: 'kind: Fixture' }} onChanged={() => {}} attempts={null} onInvalidStep={onInvalidStep} runAction={given => { save = given; return null; }} />, { wrapper: queryTestWrapper() });
     await screen.findByTestId('yaml-editor');
     act(() => yamlEditorCalls.props.at(-1)?.onInvalidStep?.(true));
     let saved;
@@ -354,6 +355,7 @@ describe('TodoVerification', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Markdown' }));
     expect([confirm.mock.calls.length, screen.queryByTestId('yaml-editor') !== null]).toEqual([1, true]);
     act(() => yamlEditorCalls.props.at(-1)?.onInvalidStep?.(false));
+    expect(onInvalidStep.mock.calls).toEqual([[true], [false]]);
     await act(async () => { saved = await save(); });
     expect([saved, screen.queryByRole('alert')]).toEqual([true, null]);
   });

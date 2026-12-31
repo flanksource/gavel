@@ -401,13 +401,11 @@ func (r *remoteStep) land(event workerEvent) (FixtureResult, error) {
 	}
 	result := normalizeResult(foldTeardown(*step, teardown), r.step)
 	result.Test = r.step.Test
-	if r.step.Spec.Icon != "" {
-		ref := r.step.Spec.ref()
-		result.setStepRef(ref)
-		for _, child := range result.Children {
-			if child != nil && child.Results != nil && child.Results.Metadata["iteration"] != nil {
-				child.Results.setStepRef(ref)
-			}
+	ref := r.step.Spec.ref()
+	result.setStepRef(ref)
+	for _, child := range result.Children {
+		if child != nil && child.Results != nil && child.Results.Metadata["iteration"] != nil {
+			child.Results.setStepRef(ref)
 		}
 	}
 	if err := r.applyScope(event); err != nil {

@@ -7,6 +7,8 @@ import { CelTest } from './FixtureCel';
 import { INPUT, NamedRows, useRows } from './FixtureEnv';
 
 type Values = Record<string, unknown>;
+let nextRowId = 0;
+type ConnectionRowValue = ConnectionUse & { rowId: number };
 
 const LOOKUP = { url: '/api/v1/connection', filter: 'connection', searchParam: '__lookup_q', multi: false };
 const NAMING = [
@@ -46,9 +48,9 @@ function useConnectionOptions(lookupFetcher: LookupFetcher | undefined) {
 /** The connections a step's commands are given: which, whose credential, and the variables it is read from. */
 export function ConnectionsField({ field, value, onChange, readOnly, lookupFetcher }: FieldTypeProps & { lookupFetcher?: LookupFetcher }) {
   const { options, error } = useConnectionOptions(lookupFetcher);
-  const [rows, setRows] = useRows<ConnectionUse & { rowId: string }, unknown>({
+  const [rows, setRows] = useRows<ConnectionRowValue, unknown>({
     value,
-    read: held => (Array.isArray(held) ? held : []).map(entry => ({ ...parseConnection(entry), rowId: crypto.randomUUID() })),
+    read: held => (Array.isArray(held) ? held : []).map(entry => ({ ...parseConnection(entry), rowId: ++nextRowId })),
     write: next => {
       const named = next.filter(use => use.name !== '');
       return named.length > 0 ? named.map(formatConnection) : undefined;
@@ -68,7 +70,7 @@ export function ConnectionsField({ field, value, onChange, readOnly, lookupFetch
       {error && <p role="alert" className="text-xs text-destructive">Connections could not be listed, so type the name: {error}</p>}
       {!readOnly && (
         <div>
-          <Button type="button" size="sm" variant="outline" onClick={() => setRows([...rows, { rowId: crypto.randomUUID(), name: '', cel: false, settings: {} }])}><UiAdd className="mr-1" />Add connection</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => setRows([...rows, { rowId: ++nextRowId, name: '', cel: false, settings: {} }])}><UiAdd className="mr-1" />Add connection</Button>
         </div>
       )}
     </div>
@@ -76,13 +78,13 @@ export function ConnectionsField({ field, value, onChange, readOnly, lookupFetch
 }
 
 function ConnectionRow({ use, options, readOnly, onChange, onRemove }: {
-  use: ConnectionUse; options: FieldOption[]; readOnly: boolean; onChange: (next: ConnectionUse) => void; onRemove: () => void;
+  use: ConnectionRowValue; options: FieldOption[]; readOnly: boolean; onChange: (next: ConnectionUse) => void; onRemove: () => void;
 }) {
   const [open, setOpen] = useState(Object.keys(use.settings).length > 0);
   const [switched, setSwitched] = useState(false);
   // What the other way of naming it held, unless another connection has taken this row since.
   const held = useRef({ now: '', other: '' });
-  const at = ({ cel, name }: Pick<ConnectionUse, 'cel' | 'name'>) => JSON.stringify([cel, name]);
+  const at = ({ cel, name }: Pick<ConnectionUse, 'cel' | 'name'>) => JSON.stringify([use.rowId, cel, name]);
   const other = () => (held.current.now === at(use) ? held.current.other : '');
   const name = (next: string) => {
     held.current = { now: at({ cel: use.cel, name: next }), other: other() };

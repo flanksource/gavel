@@ -164,6 +164,18 @@ describe('settings behind a switch', () => {
 });
 
 describe('connections', () => {
+  it('loads and adds connections on HTTP without randomUUID', () => {
+    vi.stubGlobal('crypto', {});
+    try {
+      openStep({ exec: 'ls', connections: ['db'] });
+      fireEvent.click(screen.getAllByRole('tab', { name: /Environment/ }).pop()!);
+      fireEvent.click(screen.getByRole('button', { name: 'Add connection' }));
+      expect(screen.getAllByRole('combobox', { name: 'Connection' })).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('does not transfer a deleted connection’s expression to another row with the same name', () => {
     openStep({ exec: 'ls', connections: ['db', 'db'] });
     fireEvent.click(screen.getAllByRole('tab', { name: /Environment/ }).pop()!);

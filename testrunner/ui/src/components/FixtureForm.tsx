@@ -20,7 +20,7 @@ import { fixtureExtensions } from './fixtureExtension';
 import { StepCrumbs } from './FixtureStepIdentity';
 import { RecentRunsProvider, StepHistory, StepResult, tabItem, useStepResult } from './StepResults';
 import type { StepOutcome, UseRecentRuns } from '../stepHistory';
-import { FixtureDocument } from './stepDrafts';
+import { FixtureDocument, useStepDraft } from './stepDrafts';
 
 const FixtureStepYaml = lazy(() => import('./FixtureStepYaml'));
 const FixtureRuntime = lazy(() => import('./FixtureRuntime'));
@@ -39,7 +39,7 @@ const STEP_ROWS = [fixtureStepRows, stepHistoryRows];
  * A fixture document or a Markdown fixture's frontmatter, a tab per concern; each step row opens onto the step's own tabs.
  * With useRecentRuns, a hook that must stay the same one, each step shows how it did in the runs it returns.
  */
-export function FixtureForm({ schema, useRecentRuns, ...props }: FixtureFormProps & { useRecentRuns?: UseRecentRuns | undefined }) {
+export function FixtureForm({ schema, useRecentRuns, children, ...props }: FixtureFormProps & { useRecentRuns?: UseRecentRuns | undefined; children?: ReactNode }) {
   const items = schema.properties?.steps?.items;
   const stepped = useMemo(() => withStepFormat(withFixtureEditors(withoutDefaults(schema))), [schema]);
   const { layout, lookupFetcher, connectionApiBase } = props;
@@ -53,16 +53,16 @@ export function FixtureForm({ schema, useRecentRuns, ...props }: FixtureFormProp
     },
   })], [items, schema.$defs, layout, lookupFetcher, connectionApiBase]);
   return (
-    <FixtureDocument value={props.value}>
+    <FixtureDocument value={props.value} onChange={props.onChange}>{change => (
       <RecentRunsProvider useRecentRuns={useRecentRuns}>
-        <TabbedFields {...props} label="Fixture" schema={stepped} tabs={items ? DOCUMENT_TABS : FRONTMATTER_TABS} extensions={extensions} />
+        {children ?? <TabbedFields {...props} onChange={change} label="Fixture" schema={stepped} tabs={items ? DOCUMENT_TABS : FRONTMATTER_TABS} extensions={extensions} />}
       </RecentRunsProvider>
-    </FixtureDocument>
+    )}</FixtureDocument>
   );
 }
 
 /** One step: its kind, id and name as breadcrumbs, then its kind's fields in tabs. lead and trail go either side of the breadcrumbs. */
-export function FixtureStepFields({ items, defs, step, onChange, lead, trail, ...form }: Omit<FixtureFormProps, 'schema' | 'value' | 'onChange'> & {
+export function FixtureStepFields({ items, defs, step, onChange: writeStep, lead, trail, ...form }: Omit<FixtureFormProps, 'schema' | 'value' | 'onChange'> & {
   items: JsonSchemaProperty | undefined;
   defs: unknown;
   step: Values;
@@ -71,6 +71,14 @@ export function FixtureStepFields({ items, defs, step, onChange, lead, trail, ..
   trail?: ReactNode;
 }) {
   const kinds = useMemo(() => stepKinds(items), [items]);
+  const { draft, onDraft } = useStepDraft(step);
+  const onChange = (next: Values) => {
+    if (draft) {
+      if (!window.confirm('Discard the step YAML that is not valid yet?')) return;
+      onDraft(undefined);
+    }
+    writeStep(next);
+  };
   const drafts = useRef(new Map<string, Values>());
   const kind = stepKind(step);
   const own = kinds.get(kind);
@@ -118,7 +126,7 @@ export function FixtureStepFields({ items, defs, step, onChange, lead, trail, ..
       <div className="flex min-w-0 flex-col gap-3" data-fixture-step="">
         {crumbs ? createPortal(bar, crumbs) : bar}
         {!schema && <p role="alert" className="text-sm text-destructive">Unknown step kind {kind}. Choose another, or correct it in YAML.</p>}
-        <TabbedFields {...form} label="Step" schema={schema ?? NO_FIELDS} value={lifted ? readRuntimeEnv(step) : step} onChange={change} tabs={tabs} hidden={[...hiddenFields(kind), ...out]} step={{ kind, value: step, onChange, result }} />
+        <TabbedFields {...form} label="Step" schema={schema ?? NO_FIELDS} value={lifted ? readRuntimeEnv(step) : step} onChange={change} tabs={tabs} hidden={[...hiddenFields(kind), ...out]} step={{ kind, value: step, onChange: writeStep, result }} />
       </div>
     </StepContext.Provider>
   );

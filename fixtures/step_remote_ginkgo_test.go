@@ -236,6 +236,15 @@ var _ = Describe("remote step dispatch", func() {
 			Step: &StepSpec{ID: id, Kind: kind, RunsOn: "linux", Config: json.RawMessage(config)}}
 	}
 
+	It("restores an iconless unnamed step's host position", func() {
+		test := step("remote_probe", "", `{}`)
+		test.Name = test.Step.Kind
+		test.Step.position = 3
+		result := runStep(context.Background(), test, opts)
+		Expect(result.Status).To(Equal(task.StatusPASS), result.Error)
+		Expect(result.Metadata["step"]).To(Equal(test.Step.ref()))
+	})
+
 	It("publishes remote phases and structured worker progress before completion", func() {
 		test := step("remote_probe", "probe", `{}`)
 		var phases []string

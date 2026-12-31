@@ -126,7 +126,7 @@ func (u *remoteUpdate) apply(node *ExecutionNode) {
 		item.Key = fmt.Sprintf("%s/iteration:%d", node.Key, i)
 		item.Origin, item.Source = node.Origin, node.Source
 		item.Step = node.Step
-		if item.Step != nil && item.Step.Icon != "" && item.Result != nil {
+		if item.Step != nil && item.Result != nil {
 			item.Result = cloneResult(*item.Result)
 			item.Result.setStepRef(*item.Step)
 		}

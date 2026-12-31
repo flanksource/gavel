@@ -211,6 +211,39 @@ describe('a step as YAML', () => {
     expect(editor.value).toBe('exec: go vet # kept\nname: unit\n');
   });
 
+  it.each(['Remove first', 'Move first down'])('keeps the later invalid draft after %s', async action => {
+    const onInvalidStep = vi.fn();
+    render(<Form initial={{ kind: 'Fixture', steps: [{ name: 'first', exec: 'ls' }, { name: 'second', exec: 'pwd' }] }} onInvalidStep={onInvalidStep} />);
+    fireEvent.click(row('second'));
+    fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
+    fireEvent.change(await screen.findByLabelText('YAML text'), { target: { value: 'exec: [' } });
+    fireEvent.click(row('second'));
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    expect(onInvalidStep.mock.calls).toEqual([[true]]);
+    fireEvent.click(row('second'));
+    fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
+    expect(await screen.findByLabelText('YAML text')).toHaveProperty('value', 'exec: [');
+  });
+
+  it('asks before replacing an invalid YAML draft with a form edit', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      const step = { name: 'unit', exec: 'go test' };
+      render(<Form initial={{ kind: 'Fixture', steps: [step] }} />);
+      fireEvent.click(row('unit'));
+      fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
+      fireEvent.change(await screen.findByLabelText('YAML text'), { target: { value: 'exec: [' } });
+      fireEvent.click(screen.getByRole('tab', { name: 'Step' }));
+      fireEvent.change(screen.getByDisplayValue('go test'), { target: { value: 'go vet' } });
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(steps()).toEqual([step]);
+      fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
+      expect(await screen.findByLabelText('YAML text')).toHaveProperty('value', 'exec: [');
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('keeps invalid YAML and blocks saving across tab changes and collapsing the row', async () => {
     const onInvalidStep = vi.fn();
     render(<Form initial={{ kind: 'Fixture', steps: [{ name: 'unit', exec: 'go test' }] }} onInvalidStep={onInvalidStep} />);

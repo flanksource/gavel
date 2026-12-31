@@ -270,16 +270,6 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
     },
   });
 
-  const openMutation = useMutation({
-    mutationFn: ({ path, editor }: { path: string; editor: string }) => mutationJSON({
-      url: projectApiUrl({ projectName: project.name, resource: 'open', worktree }),
-      method: 'POST',
-      body: { path, editor },
-      context: `Failed to open ${path} in ${editor}`,
-    }),
-    onSuccess: () => setError(''),
-  });
-
   // Commits go to the per-project queue rather than the one-shot action so a
   // second batch can be staged and handed over while the first is still committing.
   const queueCommit = useCallback(async (action: ProjectCommitAction, options?: Record<string, unknown>) => {
@@ -356,7 +346,15 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
     context: `Failed to ignore ${request.path} in ${project.name}`,
   })), [attempt, indexMutation.mutateAsync, project.name]);
 
-  const openInEditor = useCallback((path: string, editor: string) => attempt(() => openMutation.mutateAsync({ path, editor })), [attempt, openMutation.mutateAsync]);
+  const openInEditor = useCallback((path: string, editor: string) => attempt(async () => {
+    await mutationJSON({
+      url: projectApiUrl({ projectName: project.name, resource: 'open', worktree }),
+      method: 'POST',
+      body: { path, editor },
+      context: `Failed to open ${path} in ${editor}`,
+    });
+    setError('');
+  }), [attempt, project.name, worktree]);
 
   const copyPath = useCallback((path: string) => attempt(() => copyText(path)), [attempt]);
 
