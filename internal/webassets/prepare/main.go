@@ -25,7 +25,7 @@ type frontend struct {
 
 var frontends = []frontend{
 	{"testrunner", "testrunner/ui", "test-ui", []string{"testrunner/ui"}, []string{"testui.js"}},
-	{"pr", "pr/ui", "pr-ui", []string{"pr/ui", "testrunner/ui"}, []string{"prui.js", "prui.css"}},
+	{"pr", "pr/ui", "pr-ui", []string{"pr/ui", "testrunner/ui", "extension"}, []string{"prui.js", "prui.css", "review/web.html", "review/bookmarklet.js", "review/gavel-extension.zip"}},
 	{"editor", "editor/ui", "editor-ui", []string{"editor/ui", "testrunner/ui/vite.clicky.ts"}, []string{"index.html", "page-runtime/sw.js"}},
 }
 

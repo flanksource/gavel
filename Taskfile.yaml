@@ -104,8 +104,12 @@ tasks:
       - gavel-lib
     cmds:
       - corepack pnpm run build {{if eq .UI_PROFILE "debug"}}--sourcemap{{end}}
+      - task: website-comments
     sources:
       - pr/ui/src/**/*
+      - pr/ui/public/review/*.webp
+      - extension/{agents,comments,contracts,host,scripts,src}/**/*
+      - extension/package.json
       - pr/ui/package.json
       - pr/ui/pnpm-workspace.yaml
       - pr/ui/pnpm-lock.yaml
@@ -114,6 +118,19 @@ tasks:
       - pr/ui/dist/prui.js
       - pr/ui/dist/prui.css
       - pr/ui/dist/chunks/*.js
+      - pr/ui/dist/review/web.html
+      - pr/ui/dist/review/bookmarklet.js
+      - pr/ui/dist/review/gavel-extension.zip
+
+  website-comments:
+    desc: |
+      Build the bookmarklet, its panel and the extension archive a local dashboard
+      serves under /_assets/review/. `--dev` serves the last build.
+    dir: extension
+    deps:
+      - ui-install
+    cmds:
+      - corepack pnpm run build:dashboard
 
   ui:publish:
     desc: |
@@ -238,6 +255,9 @@ tasks:
       - pr/ui/tailwind.config.js
       - pr/ui/tsconfig.json
       - pr/ui/vite.config.ts
+      - pr/ui/public/review/*.webp
+      - extension/{agents,comments,contracts,host,scripts,src}/**/*
+      - extension/package.json
       - editor/ui/src/**/*
       - editor/ui/index.html
       - editor/ui/package.json
@@ -251,6 +271,7 @@ tasks:
       - .bin/web-assets/inputs.json
       - .bin/web-assets/dist/pr/prui.js
       - .bin/web-assets/dist/pr/prui.css
+      - .bin/web-assets/dist/pr/review/web.html
       - .bin/web-assets/dist/testrunner/testui.js
       - .bin/web-assets/dist/editor/index.html
       - .bin/web-assets/dist/editor/page-runtime/sw.js
@@ -259,7 +280,7 @@ tasks:
       # from the existing tree, so a partial tree is rebuilt from scratch.
       - cmd: |
           out=.bin/web-assets
-          for file in inputs.json dist/pr/prui.js dist/pr/prui.css dist/testrunner/testui.js dist/editor/index.html dist/editor/page-runtime/sw.js; do
+          for file in inputs.json dist/pr/prui.js dist/pr/prui.css dist/pr/review/web.html dist/testrunner/testui.js dist/editor/index.html dist/editor/page-runtime/sw.js; do
             if [ ! -f "$out/$file" ]; then
               if [ -e "$out" ]; then
                 echo "Rebuilding incomplete web asset bundle $out (missing $file)"

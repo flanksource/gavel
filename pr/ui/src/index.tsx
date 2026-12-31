@@ -7,6 +7,7 @@ import { TimeseriesStreamProvider } from "@flanksource/clicky-ui/data";
 import { ChatWindowManagerProvider } from "@flanksource/clicky-ui/ai";
 import { ClerkProvider } from "@clerk/react";
 import { App } from "./App";
+import { WebsiteSetup } from "./components/comments/WebsiteSetup";
 import { type AuthConfig, loadAuthConfig } from "./authConfig";
 import { AuthGate } from "./components/AuthGate";
 import { PRDialogProvider } from "./components/PRDialogProvider";
@@ -39,6 +40,8 @@ const root = createRoot(document.getElementById("root")!);
 function render(auth: AuthConfig) {
   setAuthMode(auth.mode);
   const hosted = auth.mode === "clerk";
+  // The bookmarklet and its panel come from a local dashboard only.
+  const websiteSetup = /^\/(comments\/setup|review)\/?$/.test(window.location.pathname);
   const app = (
     <QueryClientProvider client={queryClient}>
       {/* Routes every clicky-ui SSE-opening hook (useTaskRun, usePrompts,
@@ -62,7 +65,7 @@ function render(auth: AuthConfig) {
                   {/* GitHub returns here after the App is installed. */}
                   {window.location.pathname === "/github/setup" ? <GitHubSetupPage /> : <App />}
                 </AuthGate>
-              ) : (
+              ) : websiteSetup ? <WebsiteSetup /> : (
                 <PRDialogProvider scope="local">
                   <App />
                   {chatLayerEnabled(window.location.pathname) && <ChatLayer />}

@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsx scripts/build.ts",
     "build:dev": "tsx scripts/build.ts --dev",
+    "build:dashboard": "tsx scripts/build.ts --dashboard",
     "check": "tsrs --noEmit",
     "check:dev": "tsrs -p tsconfig.dev.json --noEmit",
     "lint": "oxlint src host comments agents contracts scripts --deny-warnings",

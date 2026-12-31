@@ -13,6 +13,17 @@ On a local dashboard, **Send to agent** delivers a thread to an existing session
 
 Choose **Maximise** from a thread’s actions to see its screenshot, source and HTML in **Capture**, or follow the linked agent transcript in **Session**. **Send to agent** stays available at the top of the maximized thread.
 
+## Comment on any website
+
+On a local dashboard, open **Comments** and choose **Comment on a website**, or visit [the setup guide](http://localhost:9092/comments/setup). It installs either the Chrome extension or a bookmarklet. To send someone straight to a page, add its complete address after the hash, for example `http://localhost:9092/review/#https://example.org/docs`.
+
+- **Chrome extension.** Best for regular reviews. Download the ZIP, extract it to a permanent folder and load it from `chrome://extensions`. It captures screenshots and queues comments while the dashboard is offline.
+- **Bookmarklet.** Best for occasional feedback. Drag **Comment with Gavel** to your bookmarks bar, open an HTTP or HTTPS page and click it. Choose a project, click **Pick element**, enter your feedback and choose **Post comment**. Click the bookmark again after a full page load.
+
+The bookmarklet runs in the page you review and frames a panel from your dashboard. That page can see that Gavel is open and, once you choose a project, which of its own elements have comments; it cannot read comment text or project names. The address, title and HTML of the element you pick come from the page, so check who is asking before you comment on a site you do not trust. Sites that block scripts or frames from your dashboard need the extension.
+
+Hosted dashboards do not serve the bookmarklet or its panel.
+
 ## Send comments to one todo
 
 In the local or hosted dashboard, open **Comments** and check individual threads or choose **Select all**. It selects active, unsent threads matching the current filters and skips queued or ongoing agent deliveries. Choose up to 100 threads from one project. The resulting todo body must fit within 1 MiB.
