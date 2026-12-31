@@ -23,6 +23,7 @@ import { SyncIndicator } from './SyncIndicator';
 import { Avatar } from './Avatar';
 
 interface Props {
+  inbox?: boolean;
   pr: PRItem;
   selected: boolean;
   unread?: boolean;
@@ -160,11 +161,27 @@ function RowAge({ iso }: { iso: string }) {
   return <span className="whitespace-nowrap tabular-nums" title={iso}>{ageShort(iso)}</span>;
 }
 
-export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, linkedTodos, linkedTodosError, onClick }: Props) {
+export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, inbox, linkedTodos, linkedTodosError, onClick }: Props) {
   const hasConflict = !pr.isDraft && pr.mergeable === 'CONFLICTING';
   const status = prStatusIcon(pr, gavelResults);
   const StatusIcon = status.icon;
   const showAuthor = !!pr.author && pr.author.toLowerCase() !== viewer?.toLowerCase();
+
+  if (inbox) return (
+    <button type="button" className="inbox-row flex w-full items-center gap-2 text-left" aria-current={selected} onClick={onClick} title={`${pr.repo} #${pr.number} · ${status.title}`}>
+      <StatusIcon className={`size-5 shrink-0 ${status.color}`} title={status.title} aria-label={status.title} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium" title={pr.title}>{pr.title}</span>
+        <span className="mt-1 block truncate text-xs text-muted-foreground">
+          #{pr.number}{pr.isDraft && ' · Draft'}{showAuthor && ` · ${pr.author}`}
+        </span>
+      </span>
+      <LinkedTodoStatus todos={linkedTodos} error={linkedTodosError} />
+      {hasConflict && <UiGitMerge className="text-red-500" title="Merge conflicts" />}
+      {unread && <span className="size-1.5 rounded-full bg-primary" aria-label="unread" />}
+      <span className="text-xs text-muted-foreground"><RowAge iso={pr.updatedAt} /></span>
+    </button>
+  );
 
   return (
     <ListMenuItem

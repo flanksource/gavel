@@ -56,7 +56,7 @@ export function RepoVisibilityPicker({ projects, onSetRepoHidden, onSetOwnerHidd
         <UiChevronDown className="shrink-0 text-[10px]" />
       </Button>
       {open && (
-        <div className="absolute top-full left-0 z-50 mt-1 max-h-[min(32rem,calc(100vh-8rem))] w-80 overflow-y-auto rounded-lg border border-border bg-popover py-1 text-sm shadow-lg">
+        <div className="repo-options absolute top-full left-0 z-50 mt-1 max-h-[min(32rem,calc(100vh-8rem))] w-80 overflow-y-auto rounded-lg border border-border bg-popover py-1 text-sm shadow-lg">
           <div className="px-2 pb-1">
             <SearchInput value={query} onChange={setQuery} placeholder="Find a repository" shortcut={null} />
           </div>

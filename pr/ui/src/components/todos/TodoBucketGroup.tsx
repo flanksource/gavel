@@ -30,7 +30,8 @@ function BucketIcon({ bucket }: { bucket: TodoBucket }) {
 // leaves the header counts whole, mirroring the workspace grouping.
 // On a phone (`onFocusStatus` set) the header counts only what needs action,
 // exactly as WorkspaceTodoGroup's does.
-export function TodoBucketGroup({ bucket, selected, onSelect, filters, onFocusStatus, range, density = 'comfortable', selection, tagsByDir }: {
+export function TodoBucketGroup({ bucket, selected, onSelect, filters, onFocusStatus, range, density = 'comfortable', selection, tagsByDir, inbox }: {
+  inbox?: boolean;
   bucket: TodoBucket;
   selected: SelectedTodo | null;
   // The row's identity, not the entry: a bucket row already carries its own
@@ -85,7 +86,7 @@ export function TodoBucketGroup({ bucket, selected, onSelect, filters, onFocusSt
           <BucketIcon bucket={bucket} />
           <span className={`min-w-0 flex-1 truncate text-sm font-semibold ${bucket.tone}`}>{bucket.label}</span>
         </Button>
-        {onFocusStatus ? (
+        {inbox ? <span className="text-xs tabular-nums text-muted-foreground">{visible.length}</span> : onFocusStatus ? (
           <TodoActionCounts counts={counts} statusFilter={active.statuses} onFocus={onFocusStatus} />
         ) : (
           <TodoCountsBar counts={counts} />
@@ -94,6 +95,7 @@ export function TodoBucketGroup({ bucket, selected, onSelect, filters, onFocusSt
       {open && <ListMenuItems items={visible} getItemKey={entry => `${entry.workspace.dir}\t${entry.todo.ref}`}>{entry => (
         <TodoRow
           todo={entry.todo}
+          inbox={inbox}
           active={selected?.dir === entry.workspace.dir && selected?.ref === entry.todo.ref}
           onSelect={onSelect}
           density={density}

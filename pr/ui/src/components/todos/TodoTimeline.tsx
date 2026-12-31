@@ -57,7 +57,7 @@ function eventTime(timestamp?: string): { ms: number | null; age: string; full: 
 
 // Sort by timestamp (desc = newest first by default). Events without a usable
 // timestamp keep their original relative order, pinned to the bottom either way.
-function sortEvents(events: TodoEvent[], desc: boolean): TodoEvent[] {
+function sortEvents(events: TodoEvent[], desc: boolean) {
   return events
     .map((event, index) => ({ event, index, ms: eventTime(event.timestamp).ms }))
     .sort((a, b) => {
@@ -66,8 +66,7 @@ function sortEvents(events: TodoEvent[], desc: boolean): TodoEvent[] {
         return a.ms === null ? 1 : -1;
       }
       return desc ? b.ms - a.ms : a.ms - b.ms;
-    })
-    .map(entry => entry.event);
+    });
 }
 
 const labelChip = (text: string, extra = '') => (
@@ -152,12 +151,47 @@ function toTimelineItem(event: TodoEvent, index: number, anchored: Map<string, L
   };
 }
 
-export function TodoTimeline({ events }: { events: TodoEvent[] }) {
+function activitySummary(event: TodoEvent) {
+  const status = event.payload?.status;
+  switch (event.kind) {
+    case 'created': return 'Created this todo';
+    case 'prompt_run_activated': return 'Activated the session';
+    case 'attempt': return typeof status === 'string' ? `Run ${status}` : 'Recorded a run';
+    case 'lifecycle_outcome':
+      if (status === 'keep') return 'Kept the current status';
+      return typeof status === 'string' ? `Set status to ${status.replaceAll('_', ' ')}` : 'Recorded the run outcome';
+    case 'comment': return event.actor === 'gavel' && event.body?.startsWith('**Todo run started**') ? 'Started a run' : null;
+    default: return null;
+  }
+}
+
+export function TodoTimeline({ events, compact }: { events: TodoEvent[]; compact?: boolean }) {
   const [desc, setDesc] = useState(true);
+  const [expanded, setExpanded] = useState<TimelineItem['id']>();
   const items = useMemo(() => {
     const anchored = new Map(lineComments(events).map(comment => [comment.event.id!, comment]));
-    return sortEvents(events, desc).map((event, index) => toTimelineItem(event, index, anchored));
-  }, [events, desc]);
+    return sortEvents(events, desc).map(({ event, index }) => {
+      const item = toTimelineItem(event, index, anchored);
+      if (!compact || anchored.has(event.id ?? '')) return item;
+      const summary = activitySummary(event);
+      const bodyHeader = event.title === event.kind ? undefined : item.bodyHeader;
+      if (!summary) return { ...item, bodyHeader };
+      const body = event.body?.trim() || event.title !== event.kind ? item.body : null;
+      const open = expanded === item.id;
+      return {
+        ...item,
+        actor: event.actor === 'gavel' ? undefined : item.actor,
+        action: body ? (
+          <button type="button" className="inline-flex items-center gap-1 text-foreground hover:text-primary" title={event.id}
+            aria-expanded={open} onClick={() => setExpanded(open ? undefined : item.id)}>
+            {summary}<UiChevronDown className={`text-xs text-muted-foreground ${open ? '' : '-rotate-90'}`} />
+          </button>
+        ) : <span title={event.id}>{summary}</span>,
+        bodyHeader,
+        body: open ? body : undefined,
+      };
+    });
+  }, [events, desc, compact, expanded]);
 
   return (
     <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">

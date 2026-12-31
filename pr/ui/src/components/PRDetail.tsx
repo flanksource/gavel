@@ -198,7 +198,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
   const files = info?.prFiles ?? [];
 
   return (
-    <div ref={containerRef} className="p-4 bg-card h-full overflow-y-auto">
+    <div ref={containerRef} className="p-4 bg-card h-full overflow-y-auto md:[.inbox_&]:p-8">
       <PRHeader
         pr={pr}
         detail={detail}
@@ -475,7 +475,7 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
           title={pr.repo}
         />
         <div className="flex-1 min-w-0">
-          <h2 className="text-base font-semibold text-foreground">{pr.title}</h2>
+          <h2 className="text-base font-semibold text-foreground [.inbox_&]:text-xl [.inbox_&]:tracking-tight">{pr.title}</h2>
           <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
             <a href={pr.url} target="_blank" rel="noopener" className="text-blue-600 hover:underline">
               {pr.repo}#{pr.number}
