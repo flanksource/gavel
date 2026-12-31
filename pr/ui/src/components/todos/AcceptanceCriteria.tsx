@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiEdit, UiListDashes, UiTrash, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { AcceptanceCriterion, TodoItem } from '../../types';
 import { inputClass, todoQuery } from './format';
@@ -101,9 +102,7 @@ export function AcceptanceCriteria({
           Acceptance Criteria
         </span>
         {criteria.length > 0 && (
-          <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
-            {criteria.length}
-          </span>
+          <Badge size="xs" count={criteria.length} className="tabular-nums" />
         )}
       </div>
 
@@ -141,9 +140,9 @@ export function AcceptanceCriteria({
               ) : (
                 <span className={`min-w-0 flex-1 text-sm ${c.done ? 'text-muted-foreground line-through' : ''}`}>
                   {c.checkId && (
-                    <span className="mr-1.5 rounded bg-muted px-1 py-0.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                    <Badge size="xs" className="mr-1.5 font-mono uppercase tracking-wide">
                       {c.checkId}
-                    </span>
+                    </Badge>
                   )}
                   {c.text}
                 </span>

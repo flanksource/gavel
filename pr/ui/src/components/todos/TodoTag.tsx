@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiAdd, UiClose } from '@flanksource/clicky-ui/icons';
 
 import { TagIcon } from '../../icons/tags';
@@ -41,22 +42,21 @@ export function TodoTag({ tag, size = 'xs', showKey = true, glyphOnly = false, c
     );
   }
 
-  const padding = size === 'xxs' ? 'px-1.5 py-0 text-[10px]' : 'px-2 py-0.5 text-[11px]';
   return (
-    <span
-      className={`inline-flex max-w-[14rem] shrink-0 items-center gap-1 rounded font-medium ${padding} ${tagClasses(tag.color)} ${className}`}
-      title={title}
-      data-tag={tag.token}
-    >
-      <TagIcon iconKey={tag.icon} iconify={tag.iconify} className="shrink-0 text-[12px]" />
-      <span className="truncate">{label}</span>
+    <span className={`inline-flex max-w-[14rem] shrink-0 ${className}`} title={title} data-tag={tag.token}>
+      <Badge size={size} className={`min-w-0 [&>span]:min-w-0 ${tagClasses(tag.color)}`}>
+        <span className="flex items-center gap-1">
+          <TagIcon iconKey={tag.icon} iconify={tag.iconify} className="shrink-0 text-[12px]" />
+          <span className="truncate">{label}</span>
+        </span>
+      </Badge>
     </span>
   );
 }
 
 // TodoTagRow renders a todo's tags with an overflow count.
 //
-// The "+N" is a plain span rather than clicky's HoverCard: this renders inside
+// The "+N" uses a native title rather than clicky's HoverCard: this renders inside
 // list rows, and a floating-ui popover per row is both a performance and a
 // jsdom-stability problem.
 export function TodoTagRow({
@@ -93,11 +93,8 @@ export function TodoTagRow({
         />
       ))}
       {overflow > 0 && (
-        <span
-          className="inline-flex shrink-0 items-center rounded bg-muted/30 px-1.5 py-0.5 text-[10px] text-muted-foreground"
-          title={labels.slice(max).join(', ')}
-        >
-          +{overflow}
+        <span className="inline-flex shrink-0" title={labels.slice(max).join(', ')}>
+          <Badge size="xs">+{overflow}</Badge>
         </span>
       )}
     </span>

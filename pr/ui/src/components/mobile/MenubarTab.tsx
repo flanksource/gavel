@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { Badge } from '@flanksource/clicky-ui/data';
 import type { ComponentType } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
@@ -38,7 +39,7 @@ export function MenubarTab({ label, icon: Icon, dot, count, badge, active, onCli
         <span className="tabular-nums text-[10px] text-muted-foreground">{count}</span>
       )}
       {badge !== undefined && badge > 0 && (
-        <span className="rounded-full bg-red-500/15 px-1 text-[10px] font-medium tabular-nums text-red-600 dark:text-red-400">{badge}</span>
+        <Badge size="xs" tone="danger" className="tabular-nums">{badge}</Badge>
       )}
     </Button>
   );

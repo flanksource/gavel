@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery, type QueryKey, type UseQueryResult } from '@tanstack/react-query';
 import { Button, Select, SplitPane } from '@flanksource/clicky-ui/components';
-import { GitDiffPanel, Tree, type DiffLineTarget, type DiffLineWidget, type GitDiffPayload } from '@flanksource/clicky-ui/data';
+import { Badge, GitDiffPanel, Tree, type BadgeTone, type DiffLineTarget, type DiffLineWidget, type GitDiffPayload } from '@flanksource/clicky-ui/data';
 import { UiArrowLeft, UiDiff } from '@flanksource/clicky-ui/icons';
 import { useIsMobile } from '../useIsMobile';
 import type { TodoCommitFile, TodoCommitFilesResponse } from '../types';
@@ -16,25 +16,21 @@ type ChangeNode = FileTreeNode<TodoCommitFile>;
 
 // fileStatusView maps a file's change kind to its label and chip colors,
 // matching how the rest of the dashboard signals add/edit/delete state.
-function fileStatusView(status: TodoCommitFile['status']) {
+function fileStatusView(status: TodoCommitFile['status']): { label: string; tone: BadgeTone } {
   switch (status) {
     case 'added':
-      return { label: 'Added', className: 'bg-green-500/10 text-green-600' };
+      return { label: 'Added', tone: 'success' };
     case 'deleted':
-      return { label: 'Deleted', className: 'bg-red-500/10 text-red-600' };
+      return { label: 'Deleted', tone: 'danger' };
     case 'renamed':
-      return { label: 'Renamed', className: 'bg-blue-500/10 text-blue-600' };
+      return { label: 'Renamed', tone: 'info' };
     default:
-      return { label: 'Modified', className: 'bg-amber-500/10 text-amber-600' };
+      return { label: 'Modified', tone: 'warning' };
   }
 }
 
 function isGone(error: unknown) {
   return error instanceof HttpError && error.status === 410;
-}
-
-function Chip({ children, className }: { children: ReactNode; className: string }) {
-  return <span className={`inline-flex shrink-0 items-center rounded px-1 text-[10px] font-medium leading-tight ${className}`}>{children}</span>;
 }
 
 function Notice({ children }: { children: ReactNode }) {
@@ -56,9 +52,9 @@ function ChangeRow({ node, directory }: { node: ChangeNode; directory: boolean }
         <span className={`truncate text-sm ${directory ? 'font-medium' : 'font-mono'}`} title={file?.previousPath ? `${file.previousPath} → ${node.path}` : node.path}>
           {node.name}
         </span>
-        {status && <Chip className={status.className}>{status.label}</Chip>}
-        {file?.language && <Chip className="bg-primary/10 text-primary">{file.language}</Chip>}
-        {file?.scopes?.map(scope => <Chip key={scope} className="bg-muted text-muted-foreground">{scope}</Chip>)}
+        {status && <Badge size="xs" tone={status.tone}>{status.label}</Badge>}
+        {file?.language && <Badge size="xs" tone="info">{file.language}</Badge>}
+        {file?.scopes?.map(scope => <Badge key={scope} size="xs">{scope}</Badge>)}
         {file && (
           <span className="flex shrink-0 gap-1 text-[11px]">
             {file.adds > 0 && <span className="text-green-600">+{file.adds}</span>}

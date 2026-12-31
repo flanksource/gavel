@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog, DropdownMenu, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
-import { Tree } from '@flanksource/clicky-ui/data';
+import { Badge, Tree } from '@flanksource/clicky-ui/data';
 import { UiComment, UiCopy, UiDotsVertical, UiEdit, UiEyeClosed, UiFileCode, UiSparkles, UiTrash } from '@flanksource/clicky-ui/icons';
 import type { ProjectFileStatus, FileState } from './ProjectStatusView';
 import { ProjectFileIcon } from '../icons/ProjectFileIcon';
@@ -270,9 +270,9 @@ function ProjectFileTreeRow({
           </span>
           {file && <ProjectLinkedDepsBadge file={file} />}
           {lockedGroup && (
-            <span className="shrink-0 rounded bg-primary/10 px-1 text-[10px] font-medium text-primary">
+            <Badge size="xs" tone="info" className="shrink-0">
               queued in group {lockedGroup}
-            </span>
+            </Badge>
           )}
           {file && <StateToken state={file.state} />}
           {file && <DiffSummary file={file} />}

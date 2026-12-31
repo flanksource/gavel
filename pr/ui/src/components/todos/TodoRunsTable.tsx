@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge, type BadgeTone } from '@flanksource/clicky-ui/data';
 import { UiChevronRight, UiCircleFilled, UiError, UiPass, UiProhibit, UiWarningTriangle, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoSessionAttempt } from '../../types';
 import { Spinner } from '../../icons/Spinner';
@@ -113,8 +114,10 @@ function RunCells({ attempt, now, onOpen, onStop }: {
       </Cell>
       <Cell>
         {checks?.total ? (
-          <span className={`tabular-nums ${checks.failed + checks.timedout > 0 ? 'text-red-600' : checks.passed === checks.total ? 'text-emerald-600' : ''}`} title={`${checks.passed} of ${checks.total} checks passed`}>
-            {checks.passed}/{checks.total}
+          <span title={`${checks.passed} of ${checks.total} checks passed`}>
+            <Badge size="xs" tone={checks.failed + checks.timedout > 0 ? 'danger' : checks.passed === checks.total ? 'success' : 'neutral'} className="tabular-nums">
+              {checks.passed}/{checks.total}
+            </Badge>
           </span>
         ) : <Absent />}
       </Cell>
@@ -149,27 +152,21 @@ function RunName({ ordinal, step }: { ordinal: number; step: string }) {
   );
 }
 
-const STATUS_VIEW: Record<string, { label: string; tone: string; icon: ComponentType<IconProps> }> = {
-  completed: { label: 'Completed', tone: 'text-emerald-600', icon: UiPass },
-  failed: { label: 'Failed', tone: 'text-red-600', icon: UiError },
-  zombie: { label: 'Lost', tone: 'text-red-600', icon: UiError },
-  cancelled: { label: 'Cancelled', tone: 'text-muted-foreground', icon: UiProhibit },
-  ask: { label: 'Needs you', tone: 'text-amber-600', icon: UiWarningTriangle },
-  running: { label: 'Running', tone: 'text-sky-600', icon: Spinner },
-  planning: { label: 'Planning', tone: 'text-sky-600', icon: Spinner },
-  starting: { label: 'Starting', tone: 'text-sky-600', icon: Spinner },
-  stopping: { label: 'Stopping', tone: 'text-muted-foreground', icon: Spinner },
+const STATUS_VIEW: Record<string, { label: string; tone: BadgeTone; icon: ComponentType<IconProps> }> = {
+  completed: { label: 'Completed', tone: 'success', icon: UiPass },
+  failed: { label: 'Failed', tone: 'danger', icon: UiError },
+  zombie: { label: 'Lost', tone: 'danger', icon: UiError },
+  cancelled: { label: 'Cancelled', tone: 'neutral', icon: UiProhibit },
+  ask: { label: 'Needs you', tone: 'warning', icon: UiWarningTriangle },
+  running: { label: 'Running', tone: 'info', icon: Spinner },
+  planning: { label: 'Planning', tone: 'info', icon: Spinner },
+  starting: { label: 'Starting', tone: 'info', icon: Spinner },
+  stopping: { label: 'Stopping', tone: 'neutral', icon: Spinner },
 };
 
 export function RunStatus({ status }: { status: string }) {
-  const view = STATUS_VIEW[status] ?? { label: status, tone: 'text-muted-foreground', icon: UiCircleFilled };
-  const Icon = view.icon;
-  return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${view.tone}`}>
-      <Icon className="size-3.5 shrink-0" />
-      {view.label}
-    </span>
-  );
+  const view = STATUS_VIEW[status];
+  return <Badge size="xs" tone={view?.tone ?? 'neutral'} icon={view?.icon ?? UiCircleFilled}>{view?.label ?? status}</Badge>;
 }
 
 function Cell({ className = '', children }: { className?: string; children?: ReactNode }) {

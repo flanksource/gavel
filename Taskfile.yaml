@@ -106,6 +106,7 @@ tasks:
       - corepack pnpm run build {{if eq .UI_PROFILE "debug"}}--sourcemap{{end}}
     sources:
       - pr/ui/src/**/*
+      - testrunner/ui/src/theme.css
       - pr/ui/package.json
       - pr/ui/pnpm-workspace.yaml
       - pr/ui/pnpm-lock.yaml
@@ -150,6 +151,7 @@ tasks:
       - corepack pnpm run build {{if eq .UI_PROFILE "debug"}}--sourcemap{{end}}
     sources:
       - editor/ui/src/**/*
+      - testrunner/ui/src/theme.css
       - editor/ui/index.html
       - editor/ui/package.json
       - editor/ui/vite.config.ts

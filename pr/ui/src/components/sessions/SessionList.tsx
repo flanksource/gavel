@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ContextMeter, providerIcon, providerIconColor } from '@flanksource/clicky-ui/chat';
 import { Button, DropdownMenu, FilterBar } from '@flanksource/clicky-ui/components';
-import { Badge, type BadgeStatus, type StaticIconComponent } from '@flanksource/clicky-ui/data';
+import { Badge, type BadgeTone, type StaticIconComponent } from '@flanksource/clicky-ui/data';
 import { cn } from '@flanksource/clicky-ui/utils';
 import {
   UiCheck,
@@ -50,12 +50,12 @@ export function SessionActivityIcon({ session, className }: { session: AgentSess
   );
 }
 
-const STATE_BADGES: Record<SessionState, { status: BadgeStatus; icon: StaticIconComponent }> = {
-  working: { status: 'info', icon: UiLoader },
-  approval: { status: 'warning', icon: UiShieldCheck },
-  ask: { status: 'warning', icon: UiQuestion },
-  completed: { status: 'success', icon: UiCheck },
-  failed: { status: 'error', icon: UiCircleX },
+const STATE_BADGES: Record<SessionState, { tone: BadgeTone; icon: StaticIconComponent }> = {
+  working: { tone: 'info', icon: UiLoader },
+  approval: { tone: 'warning', icon: UiShieldCheck },
+  ask: { tone: 'warning', icon: UiQuestion },
+  completed: { tone: 'success', icon: UiCheck },
+  failed: { tone: 'danger', icon: UiCircleX },
 };
 
 const STATE_OPTIONS = Object.entries(SESSION_STATE_LABELS).map(([value, label]) => ({ value, label }));
@@ -69,13 +69,12 @@ const WIDE_ONLY = '@max-[760px]:hidden';
 
 function SessionStateBadge({ session }: { session: AgentSession }) {
   const state = sessionState(session);
-  const { status, icon } = STATE_BADGES[state];
+  const { tone, icon } = STATE_BADGES[state];
   const label = SESSION_STATE_LABELS[state];
   return (
     <span className="inline-flex" title={session.stateReason || label}>
       <Badge
-        variant="status"
-        status={status}
+        tone={tone}
         size="xs"
         icon={icon}
         className={cn('whitespace-nowrap', state === 'working' && '[&_svg]:motion-safe:animate-spin')}
@@ -140,14 +139,11 @@ function ModelBadge({ session }: { session: AgentSession }) {
   const presentation = session.effort ? todoRunEffortPresentation(session.effort as TodoRunEffort) : undefined;
   const EffortIcon = presentation?.icon;
   return (
-    <span className={cn('shrink-0', WIDE_ONLY)}>
-      <span
-        className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 py-px text-[10px] font-medium text-muted-foreground"
-        title={[session.model, session.effort && `effort ${session.effort}`].filter(Boolean).join(' · ')}
-      >
+    <span className={cn('shrink-0', WIDE_ONLY)} title={[session.model, session.effort && `effort ${session.effort}`].filter(Boolean).join(' · ')}>
+      <Badge size="xs">
         {session.model}
-        {EffortIcon ? <EffortIcon className="size-3" aria-label={`Effort ${session.effort}`} /> : null}
-      </span>
+        {EffortIcon ? <EffortIcon className="ml-0.5 inline size-3" aria-label={`Effort ${session.effort}`} /> : null}
+      </Badge>
     </span>
   );
 }
@@ -205,9 +201,7 @@ function cost(usd: number): string {
 function CostBadge({ usd }: { usd: number }) {
   return (
     <span data-testid="session-cost" className="flex shrink-0 text-xs">
-      <span className="inline-flex items-center rounded-full bg-muted px-1.5 py-px text-[10px] font-medium leading-3.5 tabular-nums text-muted-foreground">
-        {cost(usd)}
-      </span>
+      <Badge size="xs" className="tabular-nums">{cost(usd)}</Badge>
     </span>
   );
 }

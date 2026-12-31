@@ -66,15 +66,15 @@ export function TodoRunBranch({ dir, todoRef, renderActions, events, onPatch }: 
           <UiGitBranch className="text-xs" />
         </span>
         <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Run branch</span>
-        {worktree?.branch && <Badge variant="outline" size="sm" icon={UiGitBranch} clickToCopy>{worktree.branch}</Badge>}
+        {worktree?.branch && <Badge size="xs" icon={UiGitBranch} clickToCopy>{worktree.branch}</Badge>}
         {worktree?.setup && worktree.head && (
           <span className="font-mono text-[11px] text-muted-foreground" title={`${worktree.setup}..${worktree.head}`}>
             {`${shortSha(worktree.setup)}…${shortSha(worktree.head)}`}
           </span>
         )}
-        {worktree?.branchDeleted && <span className="text-[11px] text-muted-foreground">branch deleted</span>}
+        {worktree?.branchDeleted && <Badge size="xs">branch deleted</Badge>}
         {latest && <span className="text-[11px] text-muted-foreground">Attempt #{latest.attempt.ordinal}</span>}
-        <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{commits.length} {commits.length === 1 ? 'commit' : 'commits'}</span>
+        <Badge size="xs" className="ml-auto tabular-nums">{commits.length} {commits.length === 1 ? 'commit' : 'commits'}</Badge>
         {latest && renderActions?.(latest)}
       </div>
       {error && <div className="whitespace-pre-wrap px-3 py-2 text-xs text-red-600">{error}</div>}

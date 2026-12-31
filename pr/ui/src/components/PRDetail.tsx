@@ -48,7 +48,7 @@ import type { IconProps } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
 import { VercelIcon } from '../icons/VercelIcon';
 import { Button, useModal } from '@flanksource/clicky-ui/components';
-import { AnsiHtml, GitChangedFilesSummary, GitFileList, type GitFileChangeItem } from '@flanksource/clicky-ui/data';
+import { AnsiHtml, Badge, GitChangedFilesSummary, GitFileList, type BadgeTone, type GitFileChangeItem } from '@flanksource/clicky-ui/data';
 import { useTimeoutFlash } from '../useTimeoutFlash';
 import { copyText } from '../clipboard';
 import { useContainerWidth } from '../useContainerWidth';
@@ -385,7 +385,7 @@ function DetailTabBar({ active, onChange, commitCount, fileCount }: {
           <Icon className="text-xs" />
           {t.label}
           {t.count != null && t.count > 0 && (
-            <span className="text-xs tabular-nums bg-muted rounded-full px-1.5 py-0 font-normal">{t.count}</span>
+            <Badge size="xs" className="tabular-nums">{t.count}</Badge>
           )}
         </Button>
         );
@@ -1229,40 +1229,36 @@ function ShardSummaryBadges({ g }: { g: GavelResultsSummary }) {
       </span>
     );
   }
-  const items: { icon: ComponentType<IconProps>; color: string; count: number; title: string }[] = [];
+  const items: { icon: ComponentType<IconProps>; tone: BadgeTone; count: number; title: string }[] = [];
   if (g.testsPassed > 0) {
-    items.push({ icon: UiPass, color: 'text-green-600', count: g.testsPassed, title: `${g.testsPassed} passed` });
+    items.push({ icon: UiPass, tone: 'success', count: g.testsPassed, title: `${g.testsPassed} passed` });
   }
   if (g.testsFailed > 0) {
-    items.push({ icon: UiError, color: 'text-red-600', count: g.testsFailed, title: failedTestsLabel(g) });
+    items.push({ icon: UiError, tone: 'danger', count: g.testsFailed, title: failedTestsLabel(g) });
   }
   if (g.testsSkipped > 0) {
-    items.push({ icon: UiDebugStepOver, color: 'text-muted-foreground', count: g.testsSkipped, title: `${g.testsSkipped} skipped` });
+    items.push({ icon: UiDebugStepOver, tone: 'neutral', count: g.testsSkipped, title: `${g.testsSkipped} skipped` });
   }
   if (g.lintViolations > 0) {
-    items.push({ icon: UiWarningTriangle, color: 'text-yellow-600', count: g.lintViolations, title: `${g.lintViolations} lint` });
+    items.push({ icon: UiWarningTriangle, tone: 'warning', count: g.lintViolations, title: `${g.lintViolations} lint` });
   }
   // A linter that could not run reports zero violations; without its own badge
   // the row would read clean.
   const broken = (g.lint ?? []).filter(lr => lr.timed_out || (!lr.success && !!lr.error)).length;
   if (broken > 0) {
-    items.push({ icon: UiWarningTriangle, color: 'text-red-600', count: broken, title: `${broken} linter${broken !== 1 ? 's' : ''} failed to run` });
+    items.push({ icon: UiWarningTriangle, tone: 'danger', count: broken, title: `${broken} linter${broken !== 1 ? 's' : ''} failed to run` });
   }
   if ((g.benchRegressions ?? 0) > 0) {
-    items.push({ icon: UiArrowDown, color: 'text-red-600', count: g.benchRegressions ?? 0, title: `${g.benchRegressions} bench regression` });
+    items.push({ icon: UiArrowDown, tone: 'danger', count: g.benchRegressions ?? 0, title: `${g.benchRegressions} bench regression` });
   }
   if (items.length === 0) return null;
   return (
     <span className="inline-flex items-center gap-1 tabular-nums">
-      {items.map((it) => {
-        const Icon = it.icon;
-        return (
-        <span key={it.title} className={`inline-flex items-center ${it.color} leading-none`} title={it.title}>
-          <Icon className="text-[12px]" />
-          <span className="text-[11px] font-medium">{it.count}</span>
+      {items.map(it => (
+        <span key={it.title} title={it.title}>
+          <Badge size="xs" tone={it.tone} icon={it.icon}>{it.count}</Badge>
         </span>
-        );
-      })}
+      ))}
     </span>
   );
 }

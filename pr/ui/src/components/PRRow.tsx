@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import { ListMenuItem } from '@flanksource/clicky-ui/components';
+import { Badge, type BadgeTone } from '@flanksource/clicky-ui/data';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import {
   UiCircleXFilled,
@@ -97,11 +98,11 @@ function GavelBadges({ g }: { g: GavelResultsSummary }) {
       </span>
     );
   }
-  const items: { icon: ComponentType<IconProps>; color: string; count: number; title: string }[] = [];
+  const items: { icon: ComponentType<IconProps>; tone: BadgeTone; count: number; title: string }[] = [];
   if (g.testsPassed > 0) {
     items.push({
       icon: UiPass,
-      color: 'text-green-600',
+      tone: 'success',
       count: g.testsPassed,
       title: `${g.testsPassed} test${g.testsPassed !== 1 ? 's' : ''} passed`,
     });
@@ -109,7 +110,7 @@ function GavelBadges({ g }: { g: GavelResultsSummary }) {
   if (g.testsFailed > 0) {
     items.push({
       icon: UiError,
-      color: 'text-red-600',
+      tone: 'danger',
       count: g.testsFailed,
       title: `${g.testsFailed} test${g.testsFailed !== 1 ? 's' : ''} failed${timedOutNote(g)}`,
     });
@@ -117,7 +118,7 @@ function GavelBadges({ g }: { g: GavelResultsSummary }) {
   if (g.testsSkipped > 0) {
     items.push({
       icon: UiDebugStepOver,
-      color: 'text-muted-foreground',
+      tone: 'neutral',
       count: g.testsSkipped,
       title: `${g.testsSkipped} skipped`,
     });
@@ -125,7 +126,7 @@ function GavelBadges({ g }: { g: GavelResultsSummary }) {
   if (g.lintViolations > 0) {
     items.push({
       icon: UiWarningTriangle,
-      color: 'text-yellow-600',
+      tone: 'warning',
       count: g.lintViolations,
       title: `${g.lintViolations} lint violation${g.lintViolations !== 1 ? 's' : ''}`,
     });
@@ -133,7 +134,7 @@ function GavelBadges({ g }: { g: GavelResultsSummary }) {
   if ((g.benchRegressions ?? 0) > 0) {
     items.push({
       icon: UiArrowDown,
-      color: 'text-red-600',
+      tone: 'danger',
       count: g.benchRegressions ?? 0,
       title: `${g.benchRegressions} bench regression${g.benchRegressions !== 1 ? 's' : ''}`,
     });
@@ -141,15 +142,11 @@ function GavelBadges({ g }: { g: GavelResultsSummary }) {
   if (items.length === 0) return null;
   return (
     <span className="inline-flex items-center gap-1" aria-label="gavel results">
-      {items.map((it) => {
-        const Icon = it.icon;
-        return (
-          <span key={it.title} className={`inline-flex items-center ${it.color} tabular-nums leading-none`} title={it.title}>
-            <Icon className="text-[12px]" />
-            <span className="text-[11px] font-medium">{it.count}</span>
-          </span>
-        );
-      })}
+      {items.map(it => (
+        <span key={it.title} title={it.title}>
+          <Badge size="xs" tone={it.tone} icon={it.icon} className="tabular-nums">{it.count}</Badge>
+        </span>
+      ))}
     </span>
   );
 }
@@ -215,12 +212,10 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
           </span>
         )}
         {pr.isCurrent && (
-          <span className="text-xs bg-yellow-100 text-yellow-700 px-1.5 py-0.5 rounded" title="Current branch">
-            current
-          </span>
+          <span title="Current branch"><Badge size="xs" tone="warning">current</Badge></span>
         )}
         {pr.isDraft && (
-          <span className="text-xs bg-muted text-muted-foreground px-1.5 py-0.5 rounded">draft</span>
+          <Badge size="xs">draft</Badge>
         )}
       </div>
 

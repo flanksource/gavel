@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
-import { DataTable } from '@flanksource/clicky-ui/data';
+import { Badge, DataTable } from '@flanksource/clicky-ui/data';
 import type { DataTableColumn, DataTableGroupingMode } from '@flanksource/clicky-ui/data';
 import { UiClose, UiFolder, UiRefresh } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../../icons/Spinner';
@@ -22,9 +22,9 @@ import {
   TodoVerificationIndicator,
   countsFromItems,
   isLiveRun,
-  priorityBadgeClass,
   priorityIcon,
   statusLabel,
+  statusTone,
 } from './format';
 import { TODO_ACTIVITY_FILTER_LABEL, useTodoFilterBar } from './todoFilterBar';
 import {
@@ -292,7 +292,7 @@ function TodoStatusCell({ todo }: { todo: TodoItem }) {
       ) : (
         <StatusIcon status={todo.status} />
       )}
-      <span className="text-xs text-muted-foreground">{statusLabel(todo.status)}</span>
+      <Badge size="xs" tone={statusTone(todo.status)}>{statusLabel(todo.status)}</Badge>
     </span>
   );
 }
@@ -300,15 +300,8 @@ function TodoStatusCell({ todo }: { todo: TodoItem }) {
 // Severity is only the row's left border in the list layout. A table has the
 // room to make it a column, which is also what makes it sortable.
 function TodoPriorityCell({ priority }: { priority: TodoItem['priority'] }) {
-  const Icon = priorityIcon(priority);
-  return (
-    <span
-      className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] ${priorityBadgeClass(priority)}`}
-    >
-      <Icon className="text-[11px]" />
-      {priority}
-    </span>
-  );
+  const tone = priority === 'high' ? 'danger' : priority === 'low' ? 'success' : 'warning';
+  return <Badge size="xs" tone={tone} icon={priorityIcon(priority)}>{priority}</Badge>;
 }
 
 function TodoSignalsCell({ todo }: { todo: TodoItem }) {

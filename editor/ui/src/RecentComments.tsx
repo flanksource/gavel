@@ -1,5 +1,5 @@
 import { DropdownMenu, type DropdownMenuItem } from "@flanksource/clicky-ui/components";
-import { formatRelativeTime } from "@flanksource/clicky-ui/data";
+import { Badge, formatRelativeTime } from "@flanksource/clicky-ui/data";
 import { UiChatDots } from "@flanksource/clicky-ui/icons";
 import type { RecentComment } from "./comment-summary";
 
@@ -58,9 +58,9 @@ export function RecentComments({
         >
           <UiChatDots className="text-base" />
           {unread > 0 && (
-            <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground">
+            <Badge size="xxs" variant="solid" className="pointer-events-none absolute -right-0.5 -top-0.5 min-w-4 justify-center bg-primary px-1 py-0 text-primary-foreground">
               {unread}
-            </span>
+            </Badge>
           )}
         </button>
       }

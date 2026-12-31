@@ -1,7 +1,9 @@
 import { UiLogoAnthropic } from '@flanksource/clicky-ui/icons';
-import { SESSION_TONES, effortIcon } from '@flanksource/clicky-ui/ai';
+import { effortIcon } from '@flanksource/clicky-ui/ai';
 import { modelProvider, providerIcon, providerIconColor } from '@flanksource/clicky-ui/chat';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { cn } from '@flanksource/clicky-ui/utils';
+import { todoRunEffortPresentation } from './TodoRunEffortBadge';
 import { ctxBarColor } from './TodoSessionTimer';
 
 const OWNER_NAMES: Record<string, string> = {
@@ -48,16 +50,16 @@ export function RunEffort({ effort }: { effort: string }) {
   const known = effortIcon(effort);
   const filled = EFFORT_BARS[effort.trim().toLowerCase()];
   return (
-    <span className={cn('inline-flex items-center gap-1.5 font-semibold', known && SESSION_TONES[known.tone].text)}>
+    <Badge size="xs" className={todoRunEffortPresentation(effort).className}>
       {filled && (
-        <span aria-hidden="true" className="inline-flex items-end gap-0.5">
+        <span aria-hidden="true" className="mr-1.5 inline-flex items-end gap-0.5 align-middle">
           {['h-1', 'h-1.5', 'h-2.5', 'h-3.5'].map((height, index) => (
             <span key={height} className={cn('w-[3px] rounded-[1px]', height, index < filled ? 'bg-current' : 'bg-border')} />
           ))}
         </span>
       )}
       {known?.label ?? effort}
-    </span>
+    </Badge>
   );
 }
 

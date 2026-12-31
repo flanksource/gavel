@@ -33,7 +33,6 @@
       margin-bottom: 0;
       border-radius: 0;
       padding: .625rem .25rem;
-      span { border: 0; padding-block: 0; }
     }
   }
 
@@ -81,7 +80,6 @@
         }
         span.rounded-md:has(> svg) { width: auto; border: 0; background: transparent; }
         svg { font-size: 1rem; }
-        > span.rounded-full { border: 0; }
       }
     }
   }

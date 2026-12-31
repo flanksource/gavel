@@ -1,3 +1,4 @@
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiGitBranch } from '@flanksource/clicky-ui/icons';
 import type { CountStat, GitMetrics, LatencyStat } from '../types';
 
@@ -55,11 +56,8 @@ export function GitTrackingPanel({ metrics, error }: { metrics: GitMetrics | nul
 
 function SettingBadge({ name, on }: { name: string; on: boolean }) {
   return (
-    <span
-      className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${on ? 'bg-green-100 text-green-700' : 'bg-muted text-muted-foreground'}`}
-      title={`Status scans run with ${name} ${on ? 'on' : 'off'}`}
-    >
-      {name} {on ? 'on' : 'off'}
+    <span title={`Status scans run with ${name} ${on ? 'on' : 'off'}`}>
+      <Badge size="xs" tone={on ? 'success' : 'neutral'} className="font-mono">{name} {on ? 'on' : 'off'}</Badge>
     </span>
   );
 }
@@ -82,9 +80,11 @@ function ScanTriggers({ triggers }: { triggers: CountStat[] }) {
     <div className="flex items-center gap-1.5 flex-wrap mb-3 text-xs">
       <span className="text-[10px] text-muted-foreground uppercase">Scans requested</span>
       {triggers.map(trigger => (
-        <span key={`${trigger.labels.kind}-${trigger.labels.source}`} data-testid="scan-trigger" className="bg-muted rounded px-1.5 py-0.5 font-mono">
-          <span className="text-muted-foreground">{trigger.labels.kind} ← {trigger.labels.source}</span>
-          <span className="ml-1.5 tabular-nums text-foreground">{trigger.count.toLocaleString()}</span>
+        <span key={`${trigger.labels.kind}-${trigger.labels.source}`} data-testid="scan-trigger">
+          <Badge className="font-mono">
+            {trigger.labels.kind} ← {trigger.labels.source}
+            <span className="ml-1.5 tabular-nums">{trigger.count.toLocaleString()}</span>
+          </Badge>
         </span>
       ))}
     </div>

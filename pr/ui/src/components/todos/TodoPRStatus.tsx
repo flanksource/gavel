@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import type { PRDetail, PRItem, TodoItem } from '../../types';
 import { fetchJSON, queryKeys } from '../../query';
 import { PRActions } from '../PRActions';
+import { prStatusTone } from './TodoPRBadge';
 
 export function TodoPRStatus({ pr, disabled }: { pr: NonNullable<TodoItem['pr']>; disabled?: boolean }) {
   const [expanded, setExpanded] = useState(false);
@@ -35,12 +37,12 @@ export function TodoPRStatus({ pr, disabled }: { pr: NonNullable<TodoItem['pr']>
       {query.isFetching && !info && <p className="text-muted-foreground">Loading PR status…</p>}
       {info && <>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-          <span>{info.isDraft ? 'DRAFT' : info.state}</span>
+          <Badge size="xs" tone={info.isDraft ? 'neutral' : prStatusTone(info.state)}>{info.isDraft ? 'DRAFT' : info.state}</Badge>
           <span className="break-all">{info.headRefName} → {info.baseRefName}</span>
           {info.headRefOid && <span title={info.headRefOid}>HEAD {info.headRefOid.slice(0, 8)}</span>}
-          {info.mergeable && <span>{info.mergeable}</span>}
-          {info.reviewDecision && <span>{info.reviewDecision}</span>}
-          <span>{threads} unresolved review thread{threads === 1 ? '' : 's'}</span>
+          {info.mergeable && <Badge size="xs" tone={prStatusTone(info.mergeable)}>{info.mergeable}</Badge>}
+          {info.reviewDecision && <Badge size="xs" tone={prStatusTone(info.reviewDecision)}>{info.reviewDecision}</Badge>}
+          <Badge size="xs" tone={threads ? 'warning' : 'neutral'}>{threads} unresolved review thread{threads === 1 ? '' : 's'}</Badge>
         </div>
         {info.mergeReadiness?.reasons?.map(reason => <p key={reason} className="text-muted-foreground">{reason}</p>)}
         <div className="flex flex-wrap gap-2">

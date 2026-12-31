@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, useToast } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiClock, UiCollapseAll, UiDebugStepOver, UiError, UiEye, UiHubot, UiUnknown, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { SessionStats } from '../../types';
 import { fetchJSON } from '../../query';
@@ -8,6 +9,7 @@ import { Spinner } from '../../icons/Spinner';
 import { todoQuery } from './format';
 import { todoMutationJSON } from './todoMutations';
 import { sessionStatsQueryOptions, todoQueryKeys } from './todoQueries';
+import { todoRunEffortPresentation } from './TodoRunEffortBadge';
 import { VerificationFailureStatus } from './VerificationFailureStatus';
 import { currentAuthMode } from '../../query';
 import { hostControlsVisible } from '../../hostedUI';
@@ -105,7 +107,7 @@ export function TodoSessionTimer({ dir, sessionId, active = true }: {
         <UiHubot className="text-[12px]" />
         <span className="font-medium text-foreground">{modelLabel(stats)}</span>
         {stats.effort && (
-          <span className="rounded bg-border/60 px-1 uppercase tracking-wide">{stats.effort}</span>
+          <Badge size="xs" className={`shrink-0 uppercase tracking-wide ${todoRunEffortPresentation(stats.effort).className}`}>{stats.effort}</Badge>
         )}
       </span>
       <span className="inline-flex items-center gap-1 tabular-nums" title="Session time">
@@ -146,16 +148,16 @@ export function TodoSessionTimer({ dir, sessionId, active = true }: {
         </span>
       )}
       <VerificationFailureStatus stats={stats} compact />
-      {stats.state === 'error' && (
-        <span
-          className="inline-flex max-w-full items-center gap-1 rounded border border-red-500/30 bg-red-500/15 px-1.5 py-0.5 font-medium text-red-300"
-          title={stats.error || 'Session ended on an API/network error'}
-        >
-          <UiError className="text-[12px]" />
-          <span className="truncate">{stats.error || 'API error'}</span>
-        </span>
-      )}
+      {stats.state === 'error' && <SessionErrorBadge error={stats.error} />}
     </>
+  );
+}
+
+export function SessionErrorBadge({ error }: { error?: string }) {
+  return (
+    <Badge size="xs" tone="danger" icon={UiError} maxWidth="100%">
+      {error || <span title="Session ended on an API/network error">API error</span>}
+    </Badge>
   );
 }
 

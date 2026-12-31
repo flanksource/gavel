@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
+import { Badge } from '@flanksource/clicky-ui/data';
 import { UiChevronDown, UiChevronUp, UiClose, UiEye } from '@flanksource/clicky-ui/icons';
 import type { TodoItem, TodoRunOptions } from '../../types';
 import type { WorkspaceTodos } from './useWorkspaceTodos';
@@ -17,7 +18,7 @@ import {
 import { loadLastTodoRunOptions } from './run';
 import { PlanTldr } from './PlanTldr';
 import { ReviseRuntimePicker } from './ReviseRuntimePicker';
-import { statusClass, statusLabel } from './format';
+import { statusLabel, statusTone } from './format';
 
 // Plan Review mode: a queue over the todos waiting for a human — approve their
 // plans (`review`) or answer their blocking questions (`ask`) — layered on the
@@ -284,11 +285,7 @@ export function PlanReviewBar({ review, todos }: { review: ReviewMode; todos: Wo
             <UiChevronDown className="text-xs" />
           </Button>
         </div>
-        {status && (
-          <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium ${statusClass(status)}`}>
-            {statusLabel(status)}
-          </span>
-        )}
+        {status && <Badge size="xs" tone={statusTone(status)}>{statusLabel(status)}</Badge>}
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={current?.title}>
           {current?.title}
         </span>
