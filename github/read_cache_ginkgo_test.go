@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -161,6 +163,8 @@ var _ = Describe("GitHub resource reads", func() {
 				fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"number":7,"title":"Ready to merge","mergeStateStatus":"CLEAN"}}}}`)
 			case 2:
 				w.Header().Set("X-RateLimit-Remaining", "0")
+				// The window is over, so the next read may ask again.
+				w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Unix(), 10))
 				w.WriteHeader(http.StatusForbidden)
 			default:
 				w.WriteHeader(http.StatusForbidden)

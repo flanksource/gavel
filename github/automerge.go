@@ -49,7 +49,7 @@ func EnableAutoMerge(opts Options, input MergeOptions) error {
 		return err
 	}
 
-	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, enableAutoMergeMutation, mergeVariables(input, method))
+	_, _, err = mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, enableAutoMergeMutation, mergeVariables(input, method))
 	if err != nil {
 		return fmt.Errorf("enable auto-merge (%s): %w", method, err)
 	}

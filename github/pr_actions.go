@@ -59,7 +59,7 @@ func MergePullRequest(opts Options, input MergeOptions) error {
 		return err
 	}
 
-	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, mergePullRequestMutation, mergeVariables(input, method))
+	_, _, err = mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, mergePullRequestMutation, mergeVariables(input, method))
 	var rejected *GraphQLError
 	switch {
 	case err == nil:
@@ -90,7 +90,7 @@ func ApprovePullRequest(opts Options, prNodeID, body string) error {
 		return err
 	}
 
-	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, approvePullRequestMutation, map[string]any{
+	_, _, err = mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, approvePullRequestMutation, map[string]any{
 		"prId": prNodeID,
 		"body": body,
 	})
@@ -135,7 +135,7 @@ func UpdatePullRequestBranch(opts Options, input UpdateBranchOptions) error {
 	if input.HeadSHA != "" {
 		variables["head"] = input.HeadSHA
 	}
-	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, updatePullRequestBranchMutation, variables)
+	_, _, err = mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, updatePullRequestBranchMutation, variables)
 	if err == nil {
 		return nil
 	}
@@ -165,7 +165,7 @@ func ClosePullRequest(opts Options, prNodeID string) error {
 		return err
 	}
 
-	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, closePullRequestMutation, map[string]any{
+	_, _, err = mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, closePullRequestMutation, map[string]any{
 		"prId": prNodeID,
 	})
 	if err != nil {
@@ -192,7 +192,7 @@ func ReopenPullRequest(opts Options, prNodeID string) error {
 		return err
 	}
 
-	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, reopenPullRequestMutation, map[string]any{
+	_, _, err = mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, reopenPullRequestMutation, map[string]any{
 		"prId": prNodeID,
 	})
 	if err != nil {
@@ -228,7 +228,7 @@ func SetPullRequestDraft(opts Options, prNodeID string, draft bool) error {
 	if draft {
 		mutation, action = convertToDraftMutation, "convert pull request to draft"
 	}
-	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, mutation, map[string]any{
+	_, _, err = mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, mutation, map[string]any{
 		"prId": prNodeID,
 	})
 	if err != nil {
@@ -259,7 +259,7 @@ func CommentOnPullRequest(opts Options, prNodeID, body string) error {
 		return err
 	}
 
-	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, addCommentMutation, map[string]any{
+	_, _, err = mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, addCommentMutation, map[string]any{
 		"subjectId": prNodeID,
 		"body":      body,
 	})

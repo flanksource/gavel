@@ -51,7 +51,7 @@ func (ds *DetailSyncer) refreshSummaries(ctx context.Context, ids []string) ([]P
 		if err == nil {
 			err = ds.refreshSummary(opts, &rows[i], details[i], snapshot)
 		}
-		rows[i].RefreshError = refreshProblem(err)
+		rows[i].RefreshError, rows[i].RetryAt = refreshProblem(err), github.RetryAt(err)
 		return !errors.Is(err, github.ErrPRUnavailable)
 	})
 	if err != nil {
@@ -151,7 +151,7 @@ func (ds *DetailSyncer) refreshHotDetail(opts github.Options, row *PRRow, snapsh
 	if err := ds.refreshRow(opts, &next, activity); err != nil {
 		return err
 	}
-	next.RefreshError = ""
+	next.RefreshError, next.RetryAt = "", time.Time{}
 	row.ActiveRuns = activeWorkflowIDs(next.Detail.Runs)
 	if next.Detail.PR.HeadRefOID != row.HeadSHA || next.Detail.PR.UpdatedAt.After(row.UpdatedAt) {
 		projectActivity(&row.PRListItem, next.Detail.PR, activity.Checks)
@@ -202,7 +202,7 @@ func (ds *DetailSyncer) refreshHistorical(ctx context.Context, ids []string) ([]
 		if err == nil {
 			err = ds.refreshRow(options, &rows[i], snapshot)
 		}
-		rows[i].RefreshError = refreshProblem(err)
+		rows[i].RefreshError, rows[i].RetryAt = refreshProblem(err), github.RetryAt(err)
 		return !errors.Is(err, github.ErrPRUnavailable)
 	})
 	if err != nil {
@@ -220,8 +220,8 @@ func (ds *DetailSyncer) readActivities(ctx context.Context, items []github.PRLis
 	if len(items) == 0 {
 		return nil, nil
 	}
-	if delay := ds.deferredFor(); delay > 0 {
-		return nil, &collection.RefreshDeferred{After: delay}
+	if ds.srv.IsPaused() {
+		return nil, &collection.RefreshDeferred{After: prDetailIdleRefresh}
 	}
 	sources, err := ds.detailSources(ctx)
 	if err != nil {
@@ -256,7 +256,7 @@ func (ds *DetailSyncer) readActivityGroup(opts github.Options, items []github.PR
 		prs[i] = items[index]
 	}
 	activities, limit, err := github.FetchPRActivities(opts, prs)
-	ds.srv.SetRateLimit(limit)
+	defer ds.srv.noteRateLimits(opts, limit)
 	if errors.Is(err, github.ErrPRUnavailable) {
 		return nil
 	}

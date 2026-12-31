@@ -35,6 +35,8 @@ type Spec[T any] struct {
 	Prewarm    collection.Prewarm
 	SourceMany func(context.Context, uuid.UUID, []string) ([]T, error)
 	TTL        time.Duration
+	// Middleware runs around every read of the listing's source.
+	Middleware []collection.SourceMiddleware
 	// View, when set, adapts each served row to the request, such as the
 	// caller's own read state, before the registry filters it. Cached rows hold
 	// only what every member of the organization sees.
@@ -113,14 +115,15 @@ func Open[T any](ctx context.Context, store *Store, spec Spec[T]) (*Listing[T], 
 			org, _, _ := strings.Cut(scope, "/")
 			return org
 		},
-		ID:      spec.ID,
-		Scope:   scopeOf,
-		Store:   store.ChangeStore,
-		TTL:     ttl,
-		Indexes: spec.Indexes,
-		Ref:     spec.Ref,
-		Prewarm: spec.Prewarm,
-		OnError: func(err error) { logger.Warnf("listing %s cache: %v", spec.Name, err) },
+		ID:         spec.ID,
+		Scope:      scopeOf,
+		Store:      store.ChangeStore,
+		TTL:        ttl,
+		Indexes:    spec.Indexes,
+		Ref:        spec.Ref,
+		Prewarm:    spec.Prewarm,
+		Middleware: spec.Middleware,
+		OnError:    func(err error) { logger.Warnf("listing %s cache: %v", spec.Name, err) },
 	}
 	// Clicky's scheduler supplies the partition but has no request context.
 	sourceContext := func(ctx context.Context, name string) (context.Context, uuid.UUID, error) {

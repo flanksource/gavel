@@ -48,7 +48,7 @@ func (s *Store) FetchFavicon(ctx context.Context, homepage string, opts FaviconO
 	if err != nil {
 		return nil, "", err
 	}
-	load := func(ctx context.Context) (faviconRef, error) {
+	load := func(ctx resource.LoadContext) (faviconRef, error) {
 		return storeIcon(ctx, files, origin, opts)
 	}
 	for {

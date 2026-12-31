@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 )
 
 const githubSearchResultCap = 1000
@@ -17,18 +17,18 @@ const githubSearchResultCap = 1000
 var errIncompletePRDiscovery = errors.New("incomplete PR discovery")
 
 type prSearch struct {
-	ctx   context.Context
+	ctx   resource.LoadContext
 	token string
 	query string
 	opts  PRSearchOptions
 	rate  *RateLimit
 }
 
-func executeSearch(ctx context.Context, token, queryString string, opts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+func executeSearch(ctx resource.LoadContext, token, queryString string, opts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
 	return executeSearchThrough(ctx, token, queryString, opts, time.Now().UTC().Truncate(time.Second))
 }
 
-func executeSearchThrough(ctx context.Context, token, queryString string, opts PRSearchOptions, through time.Time) (PRSearchResults, *RateLimit, error) {
+func executeSearchThrough(ctx resource.LoadContext, token, queryString string, opts PRSearchOptions, through time.Time) (PRSearchResults, *RateLimit, error) {
 	if opts.Limit <= 0 || opts.Limit > 100 {
 		opts.Limit = 50
 	}
@@ -129,7 +129,7 @@ func (s *prSearch) page(query string, after *string) (searchResult, error) {
 		return searchResult{}, fmt.Errorf("PR discovery rate limit exhausted")
 	}
 	logger.Tracef("searching PRs via GraphQL: %s", query)
-	body, rate, err := postGraphQL(s.ctx, s.token, graphqlEndpoint(), activity.KindSearch, s.query, map[string]any{
+	body, rate, err := readGraphQL(s.ctx, s.token, graphqlEndpoint(), activity.KindSearch, s.query, map[string]any{
 		"query": query, "first": s.opts.Limit, "after": after,
 	})
 	if rate != nil {

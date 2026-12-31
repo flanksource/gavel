@@ -166,6 +166,11 @@ export interface RateLimit {
   used: number;
   reset: number;
   resource: string;
+  // The group of requests this budget stops, e.g. "actions/runs/*": GitHub
+  // keeps several budgets under one resource name.
+  class?: string;
+  // Unix time GitHub accepts those requests again. Set only while it refuses them.
+  blockedUntil?: number;
 }
 
 export interface Snapshot {

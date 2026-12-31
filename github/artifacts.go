@@ -3,7 +3,6 @@ package github
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,7 +145,7 @@ func FindRunGavelArtifacts(opts Options, runIDs []int64) ([]GavelArtifact, error
 			req := reader.request("workflow-artifacts", strconv.FormatInt(runID, 10))
 			// A running workflow may upload more shards between polls.
 			req.TTL = 5 * time.Second
-			found[i], errs[i] = resource.Read(opts.context(), req, func(ctx context.Context) ([]GavelArtifact, error) {
+			found[i], errs[i] = resource.Read(opts.context(), req, func(ctx resource.LoadContext) ([]GavelArtifact, error) {
 				return listRunGavelArtifacts(ctx, reader.token, reader.repo, runID)
 			})
 		})
@@ -155,7 +154,7 @@ func FindRunGavelArtifacts(opts Options, runIDs []int64) ([]GavelArtifact, error
 	return slices.Concat(found...), errors.Join(errs...)
 }
 
-func listRunGavelArtifacts(ctx context.Context, token, repo string, runID int64) ([]GavelArtifact, error) {
+func listRunGavelArtifacts(ctx resource.LoadContext, token, repo string, runID int64) ([]GavelArtifact, error) {
 	var out []GavelArtifact
 	for page := 1; ; page++ {
 		path := fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?per_page=100", repo, runID)
@@ -202,7 +201,7 @@ func (a GavelArtifact) VerifyRun(opts Options, head string) error {
 		return err
 	}
 	id := strconv.FormatInt(a.ArtifactID, 10)
-	body, err := resource.Read(opts.context(), reader.request("workflow-artifact", id), func(ctx context.Context) (json.RawMessage, error) {
+	body, err := resource.Read(opts.context(), reader.request("workflow-artifact", id), func(ctx resource.LoadContext) (json.RawMessage, error) {
 		return restGet(ctx, reader.token, fmt.Sprintf("/repos/%s/actions/artifacts/%s", reader.repo, id), "")
 	})
 	if err != nil {

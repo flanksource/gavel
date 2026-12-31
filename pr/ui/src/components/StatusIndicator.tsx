@@ -211,22 +211,25 @@ function RateLimitStatus({ rateLimit }: { rateLimit?: RateLimit }) {
   const pct = rateLimit.limit > 0 ? Math.max(0, Math.min(100, (rateLimit.remaining / rateLimit.limit) * 100)) : 0;
   const tone = pct > 50 ? 'bg-green-500' : pct > 15 ? 'bg-yellow-500' : 'bg-red-500';
   const resetAt = new Date(rateLimit.reset * 1000).toLocaleTimeString();
+  const name = rateLimit.class || rateLimit.resource || 'core';
 
   return (
     <div className="space-y-1.5">
       <div
         className="h-2 w-full overflow-hidden rounded-full bg-muted"
-        title={`GitHub API (${rateLimit.resource}): ${rateLimit.remaining}/${rateLimit.limit} remaining`}
+        title={`GitHub API (${name}): ${rateLimit.remaining}/${rateLimit.limit} remaining`}
       >
         <div className={`h-full ${tone} transition-all duration-300`} style={{ width: `${pct}%` }} />
       </div>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-muted-foreground">{rateLimit.resource || 'core'} API</span>
+        <span className="text-muted-foreground">{name} API</span>
         <span className="font-mono">{rateLimit.remaining}<span className="text-muted-foreground">/{rateLimit.limit}</span></span>
       </div>
       <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
         <span>{rateLimit.used} used</span>
-        <span>Resets {resetAt}</span>
+        {rateLimit.blockedUntil
+          ? <span className="text-red-600 dark:text-red-400">Blocked until {new Date(rateLimit.blockedUntil * 1000).toLocaleTimeString()}</span>
+          : <span>Resets {resetAt}</span>}
       </div>
     </div>
   );

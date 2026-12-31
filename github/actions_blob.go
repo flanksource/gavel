@@ -64,13 +64,13 @@ func readActionsBlob(ctx context.Context, opts Options, read actionsBlobRead) er
 	req := resource.Request{Name: read.name, Scope: opts.readScope(read.token), ID: read.path, TTL: cache.Retention()}
 	key := req.Scope + req.ID
 	open := blob.OpenOptions{Validate: read.validate, IsCorrupt: corruptActionsBlob}
-	fill := open
 	var downloaded atomic.Bool
-	fill.Load = func(ctx context.Context, f *os.File) error {
-		downloaded.Store(true)
-		return streamREST(ctx, read.token, read.path, "", f)
-	}
-	load := func(ctx context.Context) (actionsBlobRef, error) {
+	load := func(ctx resource.LoadContext) (actionsBlobRef, error) {
+		fill := open
+		fill.Load = func(inner context.Context, f *os.File) error {
+			downloaded.Store(true)
+			return streamREST(resource.Rebind(ctx, inner), read.token, read.path, "", f)
+		}
 		f, _, err := store.Open(ctx, key, fill)
 		if err != nil {
 			return actionsBlobRef{}, err

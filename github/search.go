@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -377,7 +376,7 @@ func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *Rate
 
 	id := fmt.Sprintf("%t:%t:%t:%d:%s:%q", multi, searchOpts.Paginate, searchOpts.Status, searchOpts.Limit, searchOpts.Since.UTC().Format(time.RFC3339), query)
 	request := resource.Request{Name: "pull-request-searches", Scope: opts.readScope(token), ID: id, TTL: 5 * time.Second, Force: true}
-	result, err := resource.Read(opts.context(), request, func(ctx context.Context) (prSearchRead, error) {
+	result, err := resource.Read(opts.context(), request, func(ctx resource.LoadContext) (prSearchRead, error) {
 		return readPRSearch(ctx, token, query, searchOpts)
 	})
 	if err != nil {
@@ -405,7 +404,7 @@ type prSearchRead struct {
 	Rate  *RateLimit
 }
 
-func readPRSearch(ctx context.Context, token, query string, opts PRSearchOptions) (prSearchRead, error) {
+func readPRSearch(ctx resource.LoadContext, token, query string, opts PRSearchOptions) (prSearchRead, error) {
 	var result prSearchRead
 	var err error
 	if len(opts.Repos) > 0 {
@@ -424,7 +423,7 @@ func readPRSearch(ctx context.Context, token, query string, opts PRSearchOptions
 // GitHub's search API accepts any number of repo qualifiers; to stay within
 // practical URL/query length limits we chunk into batches of maxReposPerQuery.
 // Per-repo result limit is enforced client-side since `first:` is shared.
-func searchMultipleRepos(ctx context.Context, token string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+func searchMultipleRepos(ctx resource.LoadContext, token string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
 	const maxReposPerQuery = 20
 	var all PRSearchResults
 	var discovered prSearchResultSet

@@ -18,6 +18,8 @@ type PRRow struct {
 	ActiveRuns   []int64              `json:"activeRuns,omitempty"`
 	Refresh      bool                 `json:"refresh,omitempty"`
 	RefreshError string               `json:"refreshError,omitempty"`
+	// RetryAt is when GitHub accepts this row's reads again after refusing them.
+	RetryAt time.Time `json:"retryAt,omitzero"`
 }
 
 // ProjectRow is one project of the cached "projects" listing.

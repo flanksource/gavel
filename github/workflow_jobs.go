@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/flanksource/gavel/github/resource"
@@ -40,8 +41,8 @@ func (r workflowReader) readJob(ctx context.Context, runID, jobID int64) (model.
 	if err != nil {
 		return model.Job{}, err
 	}
-	req.Force = found && cached.Status != "completed"
-	job, err := resource.Read(ctx, req, func(ctx context.Context) (model.Job, error) {
+	req.Force, req.MaxAge = found && cached.Status != "completed", pollMaxAge
+	job, err := resource.Read(ctx, req, func(ctx resource.LoadContext) (model.Job, error) {
 		body, err := restGet(ctx, r.token, fmt.Sprintf("/repos/%s/actions/jobs/%d", r.repo, jobID), "")
 		if err != nil {
 			return model.Job{}, err
@@ -85,9 +86,9 @@ type restRun struct {
 	Path       string `json:"path"`
 }
 
-func (r workflowReader) fetchRun(ctx context.Context, runID int64) (model.WorkflowRun, error) {
+func (r workflowReader) fetchRun(ctx resource.LoadContext, runID int64) (model.WorkflowRun, error) {
 	path := fmt.Sprintf("/repos/%s/actions/runs/%d", r.repo, runID)
-	body, err := restGet(ctx, r.token, path, "")
+	body, err := restRevalidate(ctx, r.request("workflow-validators", strconv.FormatInt(runID, 10)), r.token, path)
 	if err != nil {
 		return model.WorkflowRun{}, err
 	}
@@ -111,7 +112,7 @@ func (r workflowReader) fetchRun(ctx context.Context, runID int64) (model.Workfl
 	}, nil
 }
 
-func (r workflowReader) fetchRunAttemptJobs(ctx context.Context, runID int64, attempt int) ([]model.Job, error) {
+func (r workflowReader) fetchRunAttemptJobs(ctx resource.LoadContext, runID int64, attempt int) ([]model.Job, error) {
 	path := fmt.Sprintf("/repos/%s/actions/runs/%d", r.repo, runID)
 	if attempt > 0 {
 		path += fmt.Sprintf("/attempts/%d", attempt)
@@ -120,7 +121,8 @@ func (r workflowReader) fetchRunAttemptJobs(ctx context.Context, runID int64, at
 	var totalCount int
 	seen := make(map[int64]struct{})
 	for page := 1; ; page++ {
-		body, err := restGet(ctx, r.token, fmt.Sprintf("%s/jobs?per_page=100&page=%d", path, page), "")
+		url := fmt.Sprintf("%s/jobs?per_page=100&page=%d", path, page)
+		body, err := restRevalidate(ctx, r.request("workflow-validators", fmt.Sprintf("%d/%d/jobs/%d", runID, attempt, page)), r.token, url)
 		if err != nil {
 			return nil, err
 		}

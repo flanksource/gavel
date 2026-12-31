@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
-	"github.com/flanksource/gavel/tenant"
 )
 
 // FetchJobLogs loads the job's log and attaches rendered excerpts and headings.
@@ -41,10 +41,10 @@ func FetchJobLogs(opts Options, job *model.Job, tailLines int) error {
 		return size, err
 	}
 	if job.Conclusion == "" {
-		if err := tenant.CheckMembership(ctx); err != nil {
+		err = resource.Stream(ctx, func(ctx resource.LoadContext) error {
+			_, err := readREST(ctx, restRequest{token: token, path: path}, consume)
 			return err
-		}
-		err = readREST(ctx, token, path, "", consume)
+		})
 	} else {
 		provider, providerErr := opts.Cache.JobLogProvider(ctx)
 		if providerErr != nil {

@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,17 +31,17 @@ func ClosingIssues(opts Options, nodeID string) ([]model.PRComment, error) {
 	}
 	// Auto-merge verification must use the current set of linked issues.
 	request := resource.Request{Name: "pull-request-closing-issues", Scope: opts.readScope(token), ID: strings.ToLower(opts.Repo) + ":" + nodeID, TTL: 30 * time.Second, Force: true}
-	return resource.Read(opts.context(), request, func(ctx context.Context) ([]model.PRComment, error) {
+	return resource.Read(opts.context(), request, func(ctx resource.LoadContext) ([]model.PRComment, error) {
 		return loadClosingIssues(ctx, token, nodeID)
 	})
 }
 
-func loadClosingIssues(ctx context.Context, token, nodeID string) ([]model.PRComment, error) {
+func loadClosingIssues(ctx resource.LoadContext, token, nodeID string) ([]model.PRComment, error) {
 	var issues []model.PRComment
 	vars := map[string]any{"id": nodeID}
 	seen := make(map[string]bool)
 	for {
-		data, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, closingIssuesQuery, vars)
+		data, _, err := readGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, closingIssuesQuery, vars)
 		if err != nil {
 			return nil, err
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 )
 
 type graphQLPageInfo struct {
@@ -38,7 +39,7 @@ const threadCommentsQuery = `query($id: ID!, $after: String!) {
   } }
 }`
 
-func completeReviewThreads(ctx context.Context, token string, pr *graphQLPR) error {
+func completeReviewThreads(ctx resource.LoadContext, token string, pr *graphQLPR) error {
 	page := pr.ReviewThreads.PageInfo
 	for page.HasNextPage {
 		var result struct {
@@ -69,7 +70,7 @@ func completeReviewThreads(ctx context.Context, token string, pr *graphQLPR) err
 	return nil
 }
 
-func completeThreadComments(ctx context.Context, token string, thread *graphQLReviewThreadNode) error {
+func completeThreadComments(ctx resource.LoadContext, token string, thread *graphQLReviewThreadNode) error {
 	page := thread.Comments.PageInfo
 	for page.HasNextPage {
 		var result struct {
@@ -93,11 +94,11 @@ func completeThreadComments(ctx context.Context, token string, thread *graphQLRe
 	return nil
 }
 
-func fetchReviewPage(ctx context.Context, token, query, id string, page graphQLPageInfo, result any) error {
+func fetchReviewPage(ctx resource.LoadContext, token, query, id string, page graphQLPageInfo, result any) error {
 	if id == "" || page.EndCursor == "" {
 		return fmt.Errorf("review pagination requires a native node ID and cursor")
 	}
-	data, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, query, map[string]any{"id": id, "after": page.EndCursor})
+	data, _, err := readGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, query, map[string]any{"id": id, "after": page.EndCursor})
 	if err != nil {
 		return err
 	}
@@ -112,7 +113,7 @@ func ResolveReviewThread(opts Options, threadID string) error {
 	if err != nil {
 		return err
 	}
-	data, _, err := postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL,
+	data, _, err := mutateGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL,
 		`mutation($input: ResolveReviewThreadInput!) { resolveReviewThread(input: $input) { thread { id isResolved } } }`, map[string]any{"input": map[string]any{"threadId": threadID}})
 	if err != nil {
 		return err

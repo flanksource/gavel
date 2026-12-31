@@ -45,7 +45,7 @@ var _ = Describe("dashboard PR discovery", func() {
 		}))
 		DeferCleanup(server.Close)
 		GinkgoT().Setenv("GITHUB_API_URL", server.URL)
-		rows, _, err := executeSearch(GinkgoT().Context(), "token", "is:pr", PRSearchOptions{Limit: 1, Paginate: true, Status: true})
+		rows, _, err := executeSearch(loading(GinkgoT().Context()), "token", "is:pr", PRSearchOptions{Limit: 1, Paginate: true, Status: true})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rows).To(Equal(PRSearchResults{{Number: 1, HeadSHA: "head1"}, {Number: 2, HeadSHA: "head2"}}))
 	})
@@ -56,7 +56,7 @@ var _ = Describe("dashboard PR discovery", func() {
 		}))
 		DeferCleanup(server.Close)
 		GinkgoT().Setenv("GITHUB_API_URL", server.URL)
-		_, _, err := searchMultipleRepos(GinkgoT().Context(), "token", PRSearchOptions{Repos: []string{"acme/app"}, Paginate: true})
+		_, _, err := searchMultipleRepos(loading(GinkgoT().Context()), "token", PRSearchOptions{Repos: []string{"acme/app"}, Paginate: true})
 		Expect(err).To(MatchError(ContainSubstring("cursor")))
 	})
 
@@ -88,7 +88,7 @@ var _ = Describe("dashboard PR discovery", func() {
 			}
 		})
 		since := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
-		rows, _, err := searchMultipleRepos(GinkgoT().Context(), "token", PRSearchOptions{Repos: []string{"acme/app", "acme/other"}, Since: since, Paginate: true, ExcludeAuthors: []string{"pipelinebot"}})
+		rows, _, err := searchMultipleRepos(loading(GinkgoT().Context()), "token", PRSearchOptions{Repos: []string{"acme/app", "acme/other"}, Since: since, Paginate: true, ExcludeAuthors: []string{"pipelinebot"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rows).To(HaveLen(3))
 		Expect(rows[0].HeadSHA).To(Equal("newer"))
@@ -116,7 +116,7 @@ var _ = Describe("dashboard PR discovery", func() {
 			fmt.Fprint(w, `{"data":{"search":{"issueCount":2,"nodes":[{"number":1}]}}}`)
 		})
 		since := time.Now().UTC().Truncate(time.Second)
-		rows, _, err := executeSearch(GinkgoT().Context(), "token", "is:pr", PRSearchOptions{Since: since, Paginate: true})
+		rows, _, err := executeSearch(loading(GinkgoT().Context()), "token", "is:pr", PRSearchOptions{Since: since, Paginate: true})
 		Expect(rows).To(BeNil())
 		Expect(err).To(MatchError(ContainSubstring("single-second")))
 	})
@@ -128,7 +128,7 @@ var _ = Describe("dashboard PR discovery", func() {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			fmt.Fprint(w, `{"data":{"search":{"issueCount":1001,"nodes":[{"number":1}]}}}`)
 		})
-		rows, rate, err := executeSearch(GinkgoT().Context(), "token", "is:pr", PRSearchOptions{Since: time.Now().Add(-time.Hour), Paginate: true})
+		rows, rate, err := executeSearch(loading(GinkgoT().Context()), "token", "is:pr", PRSearchOptions{Since: time.Now().Add(-time.Hour), Paginate: true})
 		Expect(rows).To(BeNil())
 		Expect(rate).To(HaveField("Remaining", Equal(0)))
 		Expect(err).To(MatchError(ContainSubstring("rate limit exhausted")))
@@ -146,7 +146,7 @@ var _ = Describe("dashboard PR discovery", func() {
 		for i := range repos {
 			repos[i] = fmt.Sprintf("acme/repo-%d", i)
 		}
-		rows, rate, err := searchMultipleRepos(GinkgoT().Context(), "token", PRSearchOptions{Repos: repos, Paginate: true})
+		rows, rate, err := searchMultipleRepos(loading(GinkgoT().Context()), "token", PRSearchOptions{Repos: repos, Paginate: true})
 		Expect(rows).To(BeNil())
 		Expect(rate).To(HaveField("Remaining", Equal(0)))
 		Expect(err).To(MatchError(ContainSubstring("rate limit exhausted before searching")))

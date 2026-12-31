@@ -199,6 +199,9 @@ func ParseRepoURL(url string) (string, error) {
 
 func newClient(token string) *http.Client {
 	return http.NewClient().
+		// limited replaces the transport Use is handed, which does not verify
+		// certificates.
+		Use(func(nethttp.RoundTripper) nethttp.RoundTripper { return limited }).
 		BaseURL("https://api.github.com").
 		Header("Authorization", "Bearer "+token).
 		Header("Accept", "application/vnd.github+json")
@@ -210,6 +213,10 @@ type RateLimit struct {
 	Used      int    `json:"used"`
 	Reset     int64  `json:"reset"`
 	Resource  string `json:"resource"`
+	// Class is the group of requests this budget stops, and BlockedUntil when
+	// GitHub accepts them again.
+	Class        string `json:"class,omitempty"`
+	BlockedUntil int64  `json:"blockedUntil,omitempty"`
 }
 
 func ParseRateLimit(header nethttp.Header) *RateLimit {
