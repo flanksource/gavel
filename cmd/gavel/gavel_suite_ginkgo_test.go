@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -28,7 +29,7 @@ func TestMain(m *testing.M) {
 	// a saved db.json may name. One with a database of its own sets EnvDisable
 	// empty, for itself or for this binary run again as its child.
 	if value, set := os.LookupEnv(database.EnvDisable); !set || value != "" {
-		if err := os.Setenv(database.EnvDisable, "off"); err != nil {
+		if err := errors.Join(os.Setenv(database.EnvDisable, "off"), os.Setenv("CAPTAIN_SESSION_DB_URL", "off")); err != nil {
 			panic(err)
 		}
 	}
