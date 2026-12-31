@@ -1,4 +1,5 @@
 // The wire shape of /api/runners and /api/runners/stream (Go RunnersReport).
+import type { AIUsage, JobUsage } from '@flanksource/gavel/testrunner';
 
 const healths = ['checking', 'ok', 'warning', 'error'] as const;
 const jobStates = ['queued', 'preparing', 'running'] as const;
@@ -14,6 +15,11 @@ export interface RunnerJob {
   created: string;
   started?: string;
   queue?: { ahead: number; limit: number };
+  // What it uses now and its calls to models used so far, absent where nobody tells.
+  usage?: JobUsage;
+  ai?: AIUsage[];
+  // Its page on the builder's dashboard, which has its trace.
+  traceUrl?: string;
 }
 
 export interface RunnerResources {
@@ -41,6 +47,8 @@ export interface Runner {
   proxy?: boolean;
   api?: string;
   dashboardUrl?: string;
+  // How to get dashboardUrl and the jobs' traceUrl, where they are missing.
+  dashboardHint?: string;
   slots?: { used: number; limit: number; queued: number };
   slotsError?: string;
   // The caller's own jobs.

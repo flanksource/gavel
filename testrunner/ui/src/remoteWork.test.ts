@@ -9,7 +9,7 @@ const withRoutes = (routes: Route[], over: Partial<Snapshot['status']> = {}): Sn
 
 describe('runnerLines', () => {
   it('has no lines for a run without remote work or routes', () => {
-    expect(runnerLines({ status: { running: true }, tests: [] })).toEqual([]);
+    expect(runnerLines({ status: {} })).toEqual([]);
   });
 
   it('shows a queued job with its sentence, its place and when it started to wait', () => {

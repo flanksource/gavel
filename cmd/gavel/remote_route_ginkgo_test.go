@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/gavel/ai/aiuse"
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/builder/workspace"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
@@ -39,8 +41,9 @@ type fakeSession struct {
 	lacks   []string          // linters
 	onRun   func(n int) error // the nth job, from 1
 	onSync  func(runner.JobSource)
-	os      string        // "" is this machine's
-	started chan struct{} // closed by the first job
+	os      string           // "" is this machine's
+	uses    []client.AIUsage // by every job, as its events and its result say
+	started chan struct{}    // closed by the first job
 	// jobSlots makes it a builder whose every job takes that many slots.
 	jobSlots int
 	once     sync.Once
@@ -90,13 +93,16 @@ func (s *fakeSession) Run(_ context.Context, j job.Job, opts runner.RunJobOption
 	if s.jobSlots > 0 {
 		opts.OnJob(testui.BuilderJob{Runner: "builder", Job: fmt.Sprintf("job%d", n), Kind: j.Kind})
 	}
+	if s.uses != nil {
+		opts.OnUsage(s.uses)
+	}
 	if s.onRun != nil {
 		if err := s.onRun(n); err != nil {
 			return nil, 0, err
 		}
 	}
 	const checkout = "/srv/pool-1/src"
-	snapshot := &testui.Snapshot{Git: &testui.SnapshotGit{Root: checkout}, Metadata: &testui.SnapshotMetadata{Started: time.Now()}}
+	snapshot := &testui.Snapshot{Git: &testui.SnapshotGit{Root: checkout}, Metadata: &testui.SnapshotMetadata{Started: time.Now(), AI: s.uses}}
 	if j.Kind == job.KindTest {
 		for _, path := range j.Paths {
 			snapshot.Tests = append(snapshot.Tests, parsers.Test{Name: "Test" + path, PackagePath: "./" + path, WorkDir: checkout, Framework: parsers.GoTest, Passed: true, Duration: time.Second})
@@ -305,6 +311,29 @@ var _ = Describe("remote.router", func() {
 		Expect(builder.jobs).To(HaveLen(sent), "a lost runner is not tried again")
 		Expect(exitCode).To(BeZero())
 		Expect(extraTests.merge(nil)).To(HaveExactElements(HaveField("Children", HaveLen(len(tests[0].Children)))), "the lost shard leaves nothing pending")
+	})
+
+	It("counts what the models of each shard used once, those of a lost one included", func() {
+		uses := func(input int) []client.AIUsage { return []client.AIUsage{{Model: "a", InputTokens: input}} }
+		builder.uses = uses(10)
+		builder.onRun = func(n int) error {
+			if n < 3 {
+				return nil
+			}
+			return &router.LostError{Target: "builder", Stage: "run", Err: errors.New("connection reset")}
+		}
+		o, meter := planned(nil), &aiuse.Meter{}
+		Expect(o.start(aiuse.With(context.Background(), meter), nil)).To(Succeed())
+		var local []string
+		Expect(o.dispatcher().Dispatch(context.Background(), packages(48), here(&local))).To(Succeed())
+		_, _, err := merge(o)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(len(builder.jobs)).To(BeNumerically(">=", 3))
+		Expect(meter.Usage()).To(Equal(uses(10 * len(builder.jobs))))
+		saved, err := snapshots.LoadRuns(root)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(HaveLen(1))
+		Expect(saved[0].Snapshot.Metadata.AI).To(Equal(uses(20)), "of the two shards that it has the results of")
 	})
 
 	It("lints here with what the runner lacks, and drops results of nested roots it was not asked for", func() {

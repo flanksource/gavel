@@ -7,11 +7,11 @@ import (
 	"os"
 )
 
-// openResultFD: --result-fd is set only by `gavel ssh serve`, which passes
+// openInheritedFD: only `gavel ssh serve` sets such a flag, which passes
 // inherited fds on Unix alone.
-func openResultFD(fd int) (*os.File, error) {
+func openInheritedFD(flag string, fd int) (*os.File, error) {
 	if fd == 0 {
 		return nil, nil
 	}
-	return nil, fmt.Errorf("--result-fd is not supported on this platform")
+	return nil, fmt.Errorf("--%s is not supported on this platform", flag)
 }

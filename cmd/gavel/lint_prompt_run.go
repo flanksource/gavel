@@ -8,6 +8,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 	captaincli "github.com/flanksource/captain/pkg/cli"
+	"github.com/flanksource/gavel/ai/aiuse"
 	lintprompt "github.com/flanksource/gavel/lint/prompt"
 	"github.com/flanksource/gavel/linters"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -21,7 +22,7 @@ func runPromptLint(ctx context.Context, options lintprompt.Options) (*testui.Sna
 			WorkDir: options.Dirs.Invocation, Dirs: options.Dirs, Exclude: options.Exclude,
 			Summary: options.Summary, SummaryLimit: options.SummaryLimit, Selection: options.Selection,
 		},
-		Writer: os.Stderr, Publisher: options.Publisher, Cancel: cancel,
+		Writer: os.Stderr, Publisher: options.Publisher, Cancel: cancel, Used: aiuse.From(ctx),
 	})
 	if err != nil {
 		return nil, err

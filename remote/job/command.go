@@ -21,6 +21,7 @@ import (
 const (
 	UIListenerFD = 3 // the pre-bound UI listener
 	ResultFD     = 4 // the write end of the result pipe
+	UsageFD      = 5 // the write end of the usage pipe, for a job with ReportUsage
 )
 
 // ChildStopGrace is how long a cancelled child gets after SIGTERM before it is killed.

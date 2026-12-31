@@ -73,6 +73,7 @@ func runConfig(ctx context.Context, opts ConfigOptions) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config trace: %w", err)
 	}
+	trace = trace.Masked()
 	if opts.Resolve {
 		saved, _, err := captainconfig.Load()
 		if err != nil {

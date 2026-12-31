@@ -113,7 +113,7 @@ func (m *Monitor) start() {
 func checkingRow(name string, runner verify.RemoteRunner) StatusRow {
 	row := StatusRow{Name: name, Kind: runner.Kind(), URL: runner.URL(), State: StateChecking}
 	if runner.SSH != nil {
-		row.Proxy, row.API, row.DashboardPort = runner.SSH.Proxy, runner.SSH.API, runner.SSH.DashboardPort
+		row.Proxy, row.API, row.DashboardPort, row.Dashboard = runner.SSH.Proxy, runner.SSH.API, runner.SSH.DashboardPort, PrivateURL(runner.SSH.Dashboard)
 	}
 	return row
 }

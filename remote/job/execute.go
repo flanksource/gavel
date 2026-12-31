@@ -60,11 +60,11 @@ func Serve(ctx context.Context, in io.Reader, opts Options) int {
 	reader := bufio.NewReader(in)
 	line, err := reader.ReadBytes('\n')
 	if err != nil {
-		return failed(json.NewEncoder(opts.Events), fmt.Errorf("read job: %w", err))
+		return failed(newEventWriter(opts.Events), fmt.Errorf("read job: %w", err))
 	}
 	var j Job
 	if err := json.Unmarshal(line, &j); err != nil {
-		return failed(json.NewEncoder(opts.Events), fmt.Errorf("decode job: %w", err))
+		return failed(newEventWriter(opts.Events), fmt.Errorf("decode job: %w", err))
 	}
 	opts.Stdin = reader
 	return Execute(ctx, j, opts)
@@ -83,7 +83,7 @@ func Execute(ctx context.Context, j Job, opts Options) int {
 		logger.Errorf("gavel job: no events writer to report on")
 		return 1
 	}
-	events := json.NewEncoder(opts.Events)
+	events := newEventWriter(opts.Events)
 	if err := opts.validate(); err != nil {
 		return failed(events, err)
 	}
@@ -214,7 +214,7 @@ func releaseSlots(lease *slots.Lease) {
 }
 
 // busy reports a job that found no free slot, which is not a failure.
-func busy(events *json.Encoder, reason error) int {
+func busy(events *eventWriter, reason error) int {
 	logger.Infof("gavel job turned away: %v", reason)
 	if err := events.Encode(Event{Event: EventBusy}); err != nil {
 		logger.Infof("gavel job: send busy event: %v", err)
@@ -231,7 +231,7 @@ type execution struct {
 	lease  *slots.Lease // nil when the child takes slots of its own
 	job    Job
 	opts   Options
-	events *json.Encoder
+	events *eventWriter
 	failed string // the --failed snapshot file, when the job carries one
 	// prepared is the lease's prepare.LeaseEnv, "" without one.
 	prepared string
@@ -251,20 +251,27 @@ func (e execution) execute() int {
 		return failed(e.events, errors.Join(fmt.Errorf("result pipe: %w", err), listener.Close()))
 	}
 	defer results.Close()
+	usage, err := newUsageRelay(e.job)
+	if err != nil {
+		return failed(e.events, errors.Join(err, listener.Close(), resultWriter.Close()))
+	}
+	files := append([]*os.File{listener, resultWriter}, usage.files()...)
 	if err := e.events.Encode(Event{Event: EventUI, Port: port, Token: token}); err != nil {
-		logger.Infof("gavel job: send ui event: %v", errors.Join(err, listener.Close(), resultWriter.Close()))
+		logger.Infof("gavel job: send ui event: %v", errors.Join(err, CloseFiles(files)))
 		return 1
 	}
 	exited := make(chan childExit, 1)
 	go func() {
 		code, err := e.opts.RunCommand(e.ctx, CommandSpec{
 			Dir: e.opts.SourceDir, Args: ChildArgs(e.opts.GavelPath, e.job, e.opts.SourceDir, e.failed),
-			Env: childEnv(e.job.Env, e.runnerEnv(token)...), ExtraFiles: []*os.File{listener, resultWriter},
+			Env: childEnv(e.job.Env, e.runnerEnv(token)...), ExtraFiles: files,
 			Stdout: e.opts.Stderr, Stderr: e.opts.Stderr,
 		})
 		exited <- childExit{code: code, err: err}
 	}()
+	usage.start(e.events)
 	payload, readErr := io.ReadAll(results)
+	usage.wait()
 	delivery := resultDelivery{produced: readErr == nil && len(payload) > 0, stopped: context.Cause(e.ctx)}
 	if delivery.produced {
 		delivery.sendErr = sendResult(e.events, payload)
@@ -353,7 +360,7 @@ func (e execution) finish(exit childExit, delivery resultDelivery, readErr error
 }
 
 // sendResult sends the child's compressed snapshot as the result event.
-func sendResult(events *json.Encoder, payload []byte) error {
+func sendResult(events *eventWriter, payload []byte) error {
 	if err := events.Encode(Event{Event: EventResult, Encoding: EncodingZstd, Data: payload}); err != nil {
 		return fmt.Errorf("send result event: %w", err)
 	}
@@ -376,7 +383,7 @@ func awaitClient(commands *json.Decoder) error {
 }
 
 // failed reports err as the job's error event and returns exit code 1.
-func failed(events *json.Encoder, err error) int {
+func failed(events *eventWriter, err error) int {
 	logger.Infof("gavel job failed: %v", err)
 	if encodeErr := events.Encode(Event{Event: EventError, Error: err.Error()}); encodeErr != nil {
 		logger.Infof("gavel job: send error event: %v", encodeErr)

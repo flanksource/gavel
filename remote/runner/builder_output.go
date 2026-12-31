@@ -18,6 +18,8 @@ type jobOutput struct {
 	// stdout may be closed, once nobody reads it anymore.
 	stdout, stderr io.Writer
 	phases         *builderPhases
+	// report is told of each state of the job, the last one included.
+	report func(client.Job)
 	// hint is said once the job runs.
 	hint string
 }
@@ -40,6 +42,7 @@ func (o *jobOutput) relay(event client.Event) error {
 			return fmt.Errorf("decode the job's state: %w", err)
 		}
 		o.phases.state(now)
+		o.tell(now)
 		return o.runs(now)
 	case client.EventTruncated:
 		var dropped client.Truncated
@@ -48,9 +51,20 @@ func (o *jobOutput) relay(event client.Event) error {
 		}
 		return o.log("the builder dropped %d lines of the job's output here\n", dropped.Events)
 	case client.EventDone:
+		var last client.Job
+		if err := json.Unmarshal(event.Data, &last); err != nil {
+			return fmt.Errorf("decode how the job ended: %w", err)
+		}
+		o.tell(last)
 		return nil
 	}
 	return fmt.Errorf("unknown builder event %q", event.Name)
+}
+
+func (o *jobOutput) tell(now client.Job) {
+	if o.report != nil {
+		o.report(now)
+	}
 }
 
 func (o *jobOutput) log(format string, args ...any) error {

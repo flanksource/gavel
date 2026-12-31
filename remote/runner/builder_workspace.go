@@ -190,7 +190,7 @@ func (w *builderWorkspace) output(opts RunJobOptions) *jobOutput {
 	if report == nil {
 		report = func(remote.Phase) {}
 	}
-	return &jobOutput{stderr: opts.Stderr, phases: &builderPhases{report: report, running: remote.PhaseRunning, patience: w.timing.queued}}
+	return &jobOutput{stderr: opts.Stderr, report: opts.OnBuilderJob, phases: &builderPhases{report: report, running: remote.PhaseRunning, patience: w.timing.queued}}
 }
 
 // follow reads a job's events from the first one on, until it has ended. The

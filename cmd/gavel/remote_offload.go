@@ -54,6 +54,11 @@ type remoteOffload struct {
 	workMu       sync.Mutex
 	work         []testui.RemoteWork // in the order it was given out
 	longestWait  slotWait
+	traces       map[string]string // by RemoteWork.ID, needs workMu
+	// usage reads what the run's jobs on builders use, nil when no runner has jobs.
+	usage   jobReader
+	watchMu sync.Mutex
+	watches map[string]*builderWatch // by runner
 	// connect opens a runner's session (runner.Connect).
 	connect func(ctx context.Context, name string) (runnerSession, error)
 }
@@ -227,6 +232,11 @@ func (o *remoteOffload) publishRoutes(reporter *runstatus.Reporter) {
 func (o *remoteOffload) close() {
 	if o != nil && o.ctx != nil {
 		o.router.close()
+		if o.usage != nil {
+			if err := o.usage.Close(); err != nil {
+				logger.V(1).Infof("close the connections that told what jobs use: %v", err)
+			}
+		}
 	}
 }
 

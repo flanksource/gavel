@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/snapshots"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
@@ -84,6 +85,9 @@ type Job struct {
 	// EnvNames are the variables an https push carries in its push option
 	// instead of Env, so their values never land in a pushed commit.
 	EnvNames []string `json:"envNames,omitempty"`
+	// ReportUsage asks for EventUsage. Only a client that reads it may: an older one fails on an event it does not
+	// know, while an older runner ignores the field.
+	ReportUsage bool `json:"reportUsage,omitempty"`
 }
 
 // Command is one NDJSON line the client writes after the Job.
@@ -105,13 +109,17 @@ type Event struct {
 	Data     []byte `json:"data,omitempty"`
 	// Report is the doctor event's `gavel doctor` report JSON.
 	Report json.RawMessage `json:"report,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	// AI is what the run's AI steps used in all so far, by model, in the usage event.
+	AI    []client.AIUsage `json:"ai,omitempty"`
+	Error string           `json:"error,omitempty"`
 }
 
 const (
 	EventUI     = "ui"
 	EventResult = "result"
 	EventError  = "error"
+	// EventUsage replaces the totals of earlier ones. It is sent after they change, for a job with ReportUsage.
+	EventUsage = "usage"
 	// EventBusy ends a job with Slots set that found none free: nothing ran.
 	EventBusy = "busy"
 )
@@ -245,6 +253,9 @@ func ChildArgs(gavelPath string, j Job, src, failed string) []string {
 		"--work-dir", src, "--no-remote",
 		"--ui", "--ui-listener-fd", fmt.Sprint(UIListenerFD), "--result-fd", fmt.Sprint(ResultFD),
 		"--no-progress", "--prepare",
+	}
+	if j.ReportUsage {
+		args = append(args, "--usage-fd", fmt.Sprint(UsageFD))
 	}
 	if j.Kind == KindTest {
 		args = append(args, "--skip-hooks")

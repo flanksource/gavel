@@ -113,7 +113,7 @@ var _ = Describe("--result-fd", func() {
 
 	It("writes a finished test run as a decodable zstd snapshot", func() {
 		run := &testui.Snapshot{Tests: []parsers.Test{{Name: "TestAdd", Passed: true}}}
-		Expect(readResult(func(pipe *os.File) error { return emitResult(pipe, run, nil) })).To(Equal(run))
+		Expect(readResult(func(pipe *os.File) error { return emitResult(&resultPipe{file: pipe}, run, nil) })).To(Equal(run))
 	})
 
 	It("delivers the failure to the parent without echoing it on child stderr", func() {
@@ -121,7 +121,7 @@ var _ = Describe("--result-fd", func() {
 		run := &testui.Snapshot{Error: failure.Error()}
 		var output strings.Builder
 		got := readResult(func(pipe *os.File) error {
-			err := emitFailure(pipe, run, nil, failure)
+			err := emitFailure(&resultPipe{file: pipe}, run, nil, failure)
 			Expect(errors.Is(err, failure)).To(BeTrue())
 			printCommandError(&output, errors.Join(err, nil))
 			return nil
@@ -141,7 +141,7 @@ var _ = Describe("--result-fd", func() {
 		})
 		result := parsers.Test{Name: "TestAdd", Passed: true}
 		run := &testui.Snapshot{Tests: []parsers.Test{result}}
-		saved := readResult(func(pipe *os.File) error { return emitResult(pipe, run, srv) })
+		saved := readResult(func(pipe *os.File) error { return emitResult(&resultPipe{file: pipe}, run, srv) })
 		Expect(saved.Tests).To(HaveExactElements(
 			SatisfyAll(HaveField("Framework", parsers.Framework("task")), HaveField("Children", ConsistOf(
 				SatisfyAll(HaveField("TaskID", "compile"), HaveField("Failed", true))))),
@@ -158,7 +158,7 @@ var _ = Describe("--result-fd", func() {
 		run := lintResultOptions{Options: options, Results: partial, Started: time.Now().UTC()}
 		const runErr = "remote:builder (ruff): host key mismatch"
 		got := readResult(func(pipe *os.File) error {
-			run.ResultPipe = pipe
+			run.ResultPipe = &resultPipe{file: pipe}
 			failure := errors.New(runErr)
 			err := recordLintError(run, failure)
 			Expect(errors.Is(err, failure)).To(BeTrue())

@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
 	flanksourceContext "github.com/flanksource/commons/context"
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/verify"
@@ -73,6 +74,8 @@ type StatusRow struct {
 	Proxy      bool   `json:"proxy,omitempty"`
 	Kubernetes bool   `json:"kubernetes,omitempty"`
 	API        string `json:"api,omitempty"`
+	// Dashboard is the saved address of a builder's dashboard.
+	Dashboard PrivateURL `json:"dashboard,omitempty"`
 	// Unsaved is a builder whose config lacks what Hint saves.
 	Unsaved bool `json:"unsaved,omitempty"`
 	// Slots, Jobs and Resources are a builder's (StatusOptions.Builder), SlotsError why they are missing.
@@ -110,6 +113,13 @@ type BuilderJob struct {
 	Started     *time.Time `json:"started,omitempty"`
 	// Queue is a queued job's place in line, if the builder tells it.
 	Queue *JobQueue `json:"queue,omitempty"`
+	// Usage is what the job uses, nil until the builder has measured it, and AI what its AI steps used, by model.
+	Usage *client.Usage    `json:"usage,omitempty"`
+	AI    []client.AIUsage `json:"ai,omitempty"`
+	// Trace says that the builder records what the job does, and TraceURL is where its dashboard shows that, if the
+	// dashboard's address is saved.
+	Trace    bool       `json:"trace,omitempty"`
+	TraceURL PrivateURL `json:"traceUrl,omitempty"`
 }
 
 // JobQueue is how many are before a job, and how many jobs run at once.
@@ -311,12 +321,17 @@ func (r StatusRow) ReadBuilder(ctx context.Context, opts StatusOptions) StatusRo
 		r.SlotsError = err.Error()
 	default:
 		r.Slots, r.Jobs, r.Resources = &reading.Slots, reading.Jobs, reading.Resources
+		for i, job := range r.Jobs {
+			if job.Trace {
+				r.Jobs[i].TraceURL = r.Dashboard.Job(job.ID)
+			}
+		}
 	}
 	return r
 }
 
 func (p *Provisioner) statusRow(ctx context.Context, name string, runner verify.RemoteRunner) (StatusRow, error) {
-	row := StatusRow{Name: name, URL: runner.URL(), DashboardPort: runner.SSH.DashboardPort, Proxy: runner.SSH.Proxy, API: runner.SSH.API}
+	row := StatusRow{Name: name, URL: runner.URL(), DashboardPort: runner.SSH.DashboardPort, Proxy: runner.SSH.Proxy, API: runner.SSH.API, Dashboard: PrivateURL(runner.SSH.Dashboard)}
 	info, err := p.Handshake(ctx, runner)
 	switch {
 	case errors.Is(err, remote.ErrNotAuthorized):

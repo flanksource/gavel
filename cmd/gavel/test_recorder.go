@@ -3,6 +3,7 @@ package main
 import (
 	"time"
 
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/runstatus"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
@@ -71,6 +72,7 @@ func buildRunningSnapshot(
 			Kind:     "initial",
 			Sequence: 1,
 			Args:     snapshotArgs(opts),
+			AI:       aiuse.From(opts.Context).Usage(),
 		},
 		Git: snapshots.GitInfo(opts.WorkDir),
 		Status: testui.SnapshotStatus{

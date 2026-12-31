@@ -66,8 +66,8 @@ var _ = Describe("a gavel-proxy builder", func() {
 					{"gavel-proxy", "install", "--remote", "me@builder.lan", "--update", "--gavel", built(), "-y"},
 				}))
 				Expect(uploaded(f)).To(BeFalse())
-				Expect(remoteCommands(f.runner.calls)).To(HaveEach(Or(ContainSubstring("portOwner="), ContainSubstring("uname"))))
-				Expect(states(result.Steps)).To(Equal(map[string]StepState{StepBuild: StateChanged, stepBuilder: StateChanged}))
+				Expect(remoteCommands(f.runner.calls)).To(HaveEach(Or(ContainSubstring("portOwner="), ContainSubstring("uname"), Equal(statusCall))))
+				Expect(states(result.Steps)).To(Equal(map[string]StepState{StepBuild: StateChanged, stepBuilder: StateChanged, stepDashboard: StateUnchanged}))
 				Expect(result.Steps[1].Output).To(ContainElement("  Restarted gavel-proxy.service and gavel-proxy-ssh.service"))
 				Expect([]any{result.Builder, result.Hint, f.store.upserted}).To(Equal([]any{true, wantHint, map[string]verify.RemoteRunner(nil)}))
 			},
@@ -165,7 +165,7 @@ var _ = Describe("a gavel-proxy builder", func() {
 			result, err := f.p.Add(ctx(), opts)
 			Expect(err).NotTo(HaveOccurred())
 			commands := remoteCommands(f.runner.calls)
-			Expect(commands[len(commands)-1]).To(Equal(hostKeyCall))
+			Expect(commands[len(commands)-2:]).To(Equal([]string{hostKeyCall, statusCall}))
 			Expect(f.runner.calls).NotTo(ContainElement(Satisfy(mutating)))
 			Expect(os.ReadFile(f.knownHosts())).To(Equal([]byte("[builder.lan]:2223 " + f.hostKey + "\n")))
 			want := verify.RemoteRunner{SSH: &verify.SSHRunner{URL: builderURL, Proxy: true, API: "https://builder.lan:2224",

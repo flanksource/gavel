@@ -13,6 +13,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/formatters"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/lint"
 	lintprompt "github.com/flanksource/gavel/lint/prompt"
 	"github.com/flanksource/gavel/linters"
@@ -27,6 +28,8 @@ type promptLintReportOptions struct {
 	Writer    io.Writer
 	Publisher lintprompt.Publisher
 	Cancel    context.CancelCauseFunc
+	// Used counts the calls to models of the run.
+	Used *aiuse.Meter
 }
 
 type promptFindingKey struct {
@@ -100,6 +103,7 @@ func (r *promptLintReporter) UpsertLintResult(result *linters.LinterResult) {
 		}
 		r.snapshot.Lint[index] = result
 	}
+	r.snapshot.Metadata.AI = r.options.Used.Usage()
 	err = snapshots.UpdatePerRun(r.options.Options.Dirs.StateRoot, &r.snapshot)
 	if err == nil && r.options.Publisher != nil {
 		r.options.Publisher.UpsertLintResult(result)
@@ -236,6 +240,7 @@ func (r *promptLintReporter) Finish(results []*linters.LinterResult, runErr erro
 	r.snapshot.Status.Running = false
 	r.snapshot.Status.Stopped = errors.Is(runErr, context.Canceled)
 	r.snapshot.Metadata.Ended = time.Now().UTC()
+	r.snapshot.Metadata.AI = r.options.Used.Usage()
 	r.snapshot.Metadata.Changes = r.options.Options.Selection.Snapshot()
 	if cause := errors.Join(runErr, r.err); cause != nil {
 		r.snapshot.Error = cause.Error()

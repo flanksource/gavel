@@ -190,7 +190,7 @@ var _ = Describe("Status", func() {
 			rows, err := f.p.Status(ctx(), StatusOptions{Runners: map[string]verify.RemoteRunner{"builder": {SSH: &verify.SSHRunner{URL: url, DashboardPort: 58817}}}})
 			Expect(err).NotTo(HaveOccurred())
 			want.DashboardPort = 58817
-			Expect(rows[0].DashboardURL()).To(Equal("http://builder.lan:58817"))
+			Expect(rows[0].Dashboard).To(BeEmpty())
 			want.Name, want.Kind, want.URL = "builder", verify.RunnerSSH, url
 			if handshakeErr != nil {
 				want.Error = handshakeErr.Error()

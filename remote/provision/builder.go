@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,8 @@ const (
 	builderDataDir = "/var/lib/gavel-proxy-ssh/.gavel"
 	// stepBuilder updates a gavel-proxy builder with gavel-proxy; it is not selectable.
 	stepBuilder = "gavel-proxy"
+	// stepDashboard saves the address of its dashboard; it is not selectable.
+	stepDashboard = "dashboard"
 	// upToDate is what gavel-proxy install --update prints when it changed nothing.
 	upToDate = "Already up to date"
 )
@@ -58,13 +61,14 @@ func (p *Provisioner) updateBuilder(ctx context.Context, opts UpdateOptions, boo
 	if err != nil {
 		return nil, err
 	}
-	s := p.newSession(bootstrap, false, opts.DryRun, map[string]bool{StepBinary: true, stepBuilder: true})
+	s := p.newSession(bootstrap, false, opts.DryRun, map[string]bool{StepBinary: true, stepBuilder: true, stepDashboard: true})
 	result := &UpdateResult{Name: opts.Name, URL: opts.Runner.URL(), Before: known.info, BeforeError: errorText(known.infoErr), DryRun: opts.DryRun, Builder: true}
 	err = s.run(ctx, fmt.Sprintf("remote update %s (gavel-proxy builder %s)", opts.Name, bootstrap.Target), []step{
 		s.probeStep(),
 		s.buildStep(opts.Binary),
 		s.updateBuilderStep(login),
 		s.handshakeStep(opts.Name, &opts.Runner, &result.After, nil),
+		s.saveDashboardStep(opts.Name),
 	})
 	proxy := known.proxy
 	if result.After.Proxy != nil {
@@ -180,7 +184,7 @@ func (p *Provisioner) addBuilder(ctx context.Context, a adding) (*AddResult, err
 	err := s.run(ctx, fmt.Sprintf("remote add %s (gavel-proxy builder %s)", a.Name, a.Target), append(steps,
 		s.handshakeStep(a.Name, &result.Runner, &info, nil),
 		s.saveBuilderStep(a.Name, &result.Runner, &info, a.known.proxy)))
-	result.Steps = s.steps
+	result.Steps, result.Runner = s.steps, result.Runner.Masked()
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		err = fmt.Errorf("%w\nA builder only accepts connections from its own host unless gavel-proxy install was given --listen-host", err)
 	}
@@ -223,6 +227,16 @@ func (s *session) saveBuilderStep(name string, runner *verify.RemoteRunner, info
 			}
 			ssh.API = "https://" + net.JoinHostPort(host, strconv.Itoa(proxy.APIPort))
 		}
+		if !proxy.Kubernetes {
+			address, err := s.readDashboard(ctx)
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			if err != nil {
+				s.log("no links to the builder's dashboard: " + err.Error())
+			}
+			ssh.Dashboard = cmp.Or(address, ssh.Dashboard)
+		}
 		runner.SSH = &ssh
 		return run(ctx, res)
 	}
@@ -239,6 +253,19 @@ func saveBuilderHint(opts ManageOptions, proxy *remote.ProxyInfo) (string, error
 	if proxy == nil || ssh == nil || ssh.Proxy && (ssh.API != "" || proxy.APIPort == 0) {
 		return "", nil
 	}
+	command, err := addCommand(opts)
+	if err != nil {
+		return "", err
+	}
+	missing := "that it is a gavel-proxy builder"
+	if ssh.Proxy {
+		missing = "its API"
+	}
+	return "to save " + missing + ", run " + command, nil
+}
+
+// addCommand is the command that adds a saved runner again.
+func addCommand(opts ManageOptions) (string, error) {
 	bootstrap, port, err := opts.bootstrap()
 	if err != nil {
 		return "", err
@@ -247,11 +274,7 @@ func saveBuilderHint(opts ManageOptions, proxy *remote.ProxyInfo) (string, error
 	if target.Port == 22 {
 		target.Port = 0
 	}
-	missing := "that it is a gavel-proxy builder"
-	if ssh.Proxy {
-		missing = "its API"
-	}
-	return fmt.Sprintf("to save %s, run gavel remote add %s %s --port %d", missing, opts.Name, target, port), nil
+	return fmt.Sprintf("gavel remote add %s %s --port %d", opts.Name, target, port), nil
 }
 
 func errorText(err error) string {

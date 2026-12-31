@@ -3,8 +3,6 @@ package provision
 import (
 	"cmp"
 	"fmt"
-	"net"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +66,11 @@ func (r StatusRow) beneath(details bool) api.Text {
 	for i := range r.Jobs {
 		line := r.jobLine(i, details)
 		text = text.NewLine().Append(statusIndent).Append(line[0], line[1]).Append(line[2])
+		if details {
+			for _, detail := range r.Jobs[i].usageDetails() {
+				add(strings.Repeat(" ", len(JobPreparing)+2)+detail, "text-muted")
+			}
+		}
 	}
 	if note := r.otherSlots(); note != "" {
 		add(note, "text-muted")
@@ -98,7 +101,7 @@ func (r StatusRow) jobLine(i int, details bool) [3]string {
 	if job.Started != nil {
 		since = *job.Started
 	}
-	end := age(time.Since(since))
+	end := strings.Join(append([]string{age(time.Since(since))}, job.using()...), ", ")
 	if job.Repo != "" {
 		end = job.Repo + "  " + end
 	}
@@ -207,7 +210,7 @@ func (r StatusRow) details() [][2]string {
 	}
 	var out [][2]string
 	for _, detail := range [][2]string{{"kind", r.kind()}, {"gavel", build}, {"platform", r.Platform}, {"sync", r.Sync}, {"url", r.URL}, {"container", r.Ref},
-		{"api", r.API}, {"dashboard", cmp.Or(r.DashboardURL(), r.dashboardPort())}} {
+		{"api", r.API}, {"dashboard", cmp.Or(r.Dashboard.String(), r.DashboardHint(), r.dashboardPort())}} {
 		if detail[1] != "" {
 			out = append(out, detail)
 		}
@@ -225,20 +228,11 @@ func (r StatusRow) kind() string {
 	return r.Kind
 }
 
-// DashboardURL is the dashboard an ssh runner's host serves, "" without one.
-func (r StatusRow) DashboardURL() string {
-	parsed, err := url.Parse(r.URL)
-	if r.DashboardPort == 0 || err != nil || parsed.Hostname() == "" {
-		return ""
-	}
-	return "http://" + net.JoinHostPort(parsed.Hostname(), r.dashboardPort())
-}
-
 func (r StatusRow) dashboardPort() string {
 	if r.DashboardPort == 0 {
 		return ""
 	}
-	return strconv.Itoa(int(r.DashboardPort))
+	return "port " + strconv.Itoa(int(r.DashboardPort))
 }
 
 // String is the slots in use, "" for a runner without any.

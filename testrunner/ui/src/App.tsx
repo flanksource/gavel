@@ -56,6 +56,7 @@ import { RunHistory } from './components/RunHistory';
 import { RunProcesses } from './components/RunProcesses';
 import { RunSwitcher } from './components/RunSwitcher';
 import { ShardFilter, type ResultsShards } from './components/ShardFilter';
+import { UseFacts } from './components/UseFacts';
 import { WaitingBadge, WaitingForRunner, WhereItRuns } from './components/WhereItRuns';
 import { waitingWork } from './remoteWork';
 import { apiBase, apiUrl } from './config';
@@ -694,6 +695,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const runActions = (
     <>
       {promptsInRunActions && prompts}
+      <UseFacts ai={runMeta?.ai} className="max-lg:hidden!" />
       <RunActions
         runMeta={runMeta}
         canStop={canGlobalStop}
@@ -703,7 +705,14 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       />
     </>
   );
-  const whereItRuns = snapshot && <WhereItRuns snapshot={snapshot} now={now} />;
+  const localRoot = localTrace.nodes.find(node => node.isRoot);
+  const whereItRuns = snapshot && (
+    <>
+      <WhereItRuns snapshot={snapshot} now={now} onOpenProcesses={localRoot && (() => onOpenLocalProcess(localRoot.key))} />
+      {/* The header, which has no room for it on a narrow screen, does not wrap. */}
+      <UseFacts ai={runMeta?.ai} className="shrink-0 border-b border-border px-density-3 py-1 lg:hidden!" />
+    </>
+  );
   // The editor's server runs nothing until asked, so it has no run to report on.
   const neverRan = fixtureEdit.enabled && tests.length === 0 && !snapshotStatus.running && !runError;
   const detailStatus = selectedDetail.error

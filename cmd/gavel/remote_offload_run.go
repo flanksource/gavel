@@ -62,13 +62,17 @@ func (o *remoteOffload) runJob(ctx context.Context, progress *jobProgress) (remo
 			o.watch(watchCtx, progress, ui)
 		}()
 	}
+	endWatch := func() {}
 	snapshot, code, err := o.execute(runCtx, j, runner.RunJobOptions{
 		GitRoot: o.gitRoot, Stderr: log, GitOutput: gitLog, OnUI: onUI,
 		OnJob: func(started testui.BuilderJob) {
 			j.builderJobs = append(j.builderJobs, started)
 			progress.status.startedJob(started.Job)
 			o.startedOnBuilder(started)
+			endWatch = o.watchUsage(started.Runner, started.Job, progress.status)
 		},
+		OnBuilderJob: progress.status.uses,
+		OnUsage:      progress.status.usedAI,
 		OnPushDone: func(err error) {
 			gitLog.Flush()
 			if err != nil && runCtx.Err() != nil {
@@ -79,6 +83,9 @@ func (o *remoteOffload) runJob(ctx context.Context, progress *jobProgress) (remo
 		OnResult: func(snapshot *testui.Snapshot) error {
 			stopWatch()
 			watching.Wait()
+			if snapshot.Metadata != nil {
+				progress.status.usedAI(snapshot.Metadata.AI)
+			}
 			if j.session != nil {
 				return nil
 			}
@@ -87,6 +94,7 @@ func (o *remoteOffload) runJob(ctx context.Context, progress *jobProgress) (remo
 		},
 		OnPhase: func(phase remote.Phase) { progress.onPhase(phase, cancelRun) },
 	})
+	endWatch()
 	log.Flush()
 	stopWatch()
 	watching.Wait()
@@ -280,6 +288,9 @@ func (o *remoteOffload) watch(ctx context.Context, progress *jobProgress, ui run
 			received = true
 			o.publishRemoteView(progress, &snapshot)
 			o.publish(progress, &snapshot)
+			if snapshot.Metadata != nil {
+				progress.status.usedAI(snapshot.Metadata.AI)
+			}
 		}
 		err := <-errs
 		if err == nil {

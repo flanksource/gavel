@@ -127,7 +127,7 @@ func beginUIRun(parent context.Context, opts testrunner.RunOptions, kind string)
 	if mode := fixtureBenchmarkMode(opts); mode != "" {
 		uiServer.SetFixtureBenchmarkMode(mode)
 	}
-	return ctx, cancel
+	return countRerun(ctx, uiServer), cancel
 }
 
 func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace, events *eventRuns) {

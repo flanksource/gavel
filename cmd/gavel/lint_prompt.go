@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/captain/pkg/claude"
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/gavel/ai/aiuse"
 	lintprompt "github.com/flanksource/gavel/lint/prompt"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/snapshots"
@@ -60,6 +61,7 @@ func registerLintPromptCommand(parent *cobra.Command) *cobra.Command {
 		defer cancelRun()
 		ctx, stopSignals := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 		defer stopSignals()
+		ctx = aiuse.With(ctx, &aiuse.Meter{})
 		var uiServer *testui.Server
 		if opts.UI {
 			// The UI follows each prompt run through Captain's run and session

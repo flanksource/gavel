@@ -64,7 +64,7 @@ var _ = Describe("command error reporting", func() {
 		writer, err := os.Open(os.DevNull)
 		Expect(err).NotTo(HaveOccurred())
 		failure := errors.New("prepare toolchains failed")
-		err = emitFailure(writer, &testui.Snapshot{Error: failure.Error()}, nil, failure)
+		err = emitFailure(&resultPipe{file: writer}, &testui.Snapshot{Error: failure.Error()}, nil, failure)
 		var output strings.Builder
 		printCommandError(&output, err)
 		Expect(output.String()).To(And(ContainSubstring(failure.Error()), ContainSubstring("--result-fd")))

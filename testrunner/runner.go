@@ -210,6 +210,7 @@ type RunOptions struct {
 	UIRAllowEmpty            bool                             `json:"-" yaml:"-"`
 	UIListenerFD             int                              `json:"-" yaml:"-" flag:"ui-listener-fd" help:"Serve --ui on this inherited listening socket fd instead of binding --addr (internal: set by gavel ssh serve)"`
 	ResultFD                 int                              `json:"-" yaml:"-" flag:"result-fd" hidden:"true" help:"Internal (set by gavel ssh serve): write the finished run as a zstd snapshot to this fd"`
+	UsageFD                  int                              `json:"-" yaml:"-" flag:"usage-fd" hidden:"true" help:"Internal (set by gavel ssh serve): write what the run's models used to this fd, as it changes"`
 	UIToken                  string                           `json:"-" yaml:"-" flag:"ui-token" help:"Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN"`
 	NoRemote                 bool                             `json:"no_remote,omitempty" yaml:"-" flag:"no-remote" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
 	Prepare                  bool                             `json:"prepare,omitempty" yaml:"-" flag:"prepare" help:"Prepare the selected test frameworks and lint invocations; remote runners enable this automatically"`

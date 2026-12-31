@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -79,7 +80,7 @@ func (input reviewsInput) launch(ctx context.Context, review review, group *clic
 	start := time.Now()
 	request := invocation(invocationInput{
 		File: input.File, Prompt: review.Prompt, Stdin: stdinReader(input.Stdin), Tools: run.tools(),
-		Group: group, Name: review.Name, OnEvent: input.OnEvent,
+		Group: group, Name: review.Name, OnEvent: input.counted(aiuse.From(ctx)),
 	})
 	request.Prepared = review.Prepared
 	launched, err := launchPrompt(ctx, request)
@@ -126,6 +127,17 @@ func (input reviewsInput) launch(ctx context.Context, review review, group *clic
 			input.Publisher.RemoveLintResult(review.Name, input.WorkDir)
 		}
 		return append(results, run.linted("")...)
+	}
+}
+
+// counted has the calls to models of a run counted. The run does not end with the
+// context that launches it, so its events are what tells of them.
+func (input reviewsInput) counted(meter *aiuse.Meter) func(int, api.Event) {
+	return func(iteration int, event api.Event) {
+		meter.Event(event, "")
+		if input.OnEvent != nil {
+			input.OnEvent(iteration, event)
+		}
 	}
 }
 

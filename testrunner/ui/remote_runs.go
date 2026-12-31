@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -12,11 +13,17 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/flanksource/gavel/ai/aiuse"
+	"github.com/flanksource/gavel/builder/client"
 	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/traces"
 )
+
+// aiUsePause is how often the page is told at most what the run's models used.
+const aiUsePause = time.Second
 
 type RemoteRunRef struct {
 	ID         string              `json:"id"`
@@ -137,6 +144,36 @@ func (s *Server) SetRemoteWork(work []RemoteWork) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.remoteWork = slices.Clone(work)
+}
+
+// SetRemoteTraces replaces where the runners' dashboards show the work, by its ID. The
+// addresses are secret: only this server's own page gets them, never a Snapshot, which
+// is saved and shared.
+func (s *Server) SetRemoteTraces(traces map[string]string) {
+	defer s.notify()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.remoteTraces = maps.Clone(traces)
+}
+
+// CountAIUse has the page show what the run's calls to models use, up to the next BeginRun.
+func (s *Server) CountAIUse(meter *aiuse.Meter) {
+	s.stopAIUse()
+	stop := meter.Follow(aiUsePause, func([]client.AIUsage) { s.notify() })
+	s.mu.Lock()
+	s.aiUse, s.stopFollowing = meter, stop
+	s.mu.Unlock()
+	s.notify()
+}
+
+func (s *Server) stopAIUse() {
+	s.mu.Lock()
+	stop := s.stopFollowing
+	s.aiUse, s.stopFollowing = nil, nil
+	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 // SetRoutes replaces the shards remote.router placed so far.

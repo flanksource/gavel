@@ -116,8 +116,8 @@ func (r RemoteRunner) validateKind() error {
 		if r.WorkDir != "" || r.Sync.Mode == SyncRsync || r.Sync.Exclude != nil {
 			return errors.New("proxy manages its own workspace and syncs Git snapshots")
 		}
-		if r.Proxy.Proxy || r.Proxy.API != "" {
-			return errors.New("proxy and api are only for ssh runners, a hosted workspace runner has neither")
+		if r.Proxy.Proxy || r.Proxy.API != "" || r.Proxy.Dashboard != "" {
+			return errors.New("proxy, api and dashboard are only for ssh runners, a hosted workspace runner has none of them")
 		}
 		if r.Proxy.Workspace != "" {
 			if err := ValidateRunnerName(r.Proxy.Workspace); err != nil {

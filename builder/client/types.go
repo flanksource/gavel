@@ -145,6 +145,31 @@ type Job struct {
 	Created     time.Time  `json:"created"`
 	Started     *time.Time `json:"started,omitempty"`
 	Finished    *time.Time `json:"finished,omitempty"`
+	// Usage is what the job uses now, or used in all once it has ended. Nil until it is measured.
+	Usage *Usage `json:"usage,omitempty"`
+	// AI is what its AI steps used so far, by model. Empty when it has none or its gavel does not tell.
+	AI []AIUsage `json:"ai,omitempty"`
+	// Trace says that the builder records what the job does (Telltale). Its dashboard shows the recording on the job's page.
+	Trace bool `json:"trace,omitempty"`
+}
+
+// Usage is measured in the job's own control group.
+type Usage struct {
+	// CPUPercent is of one core, lately; it is 0 for a job that has ended.
+	CPUPercent      float64 `json:"cpuPercent,omitempty"`
+	CPUSeconds      float64 `json:"cpuSeconds"`
+	MemoryBytes     uint64  `json:"memoryBytes,omitempty"`
+	MemoryPeakBytes uint64  `json:"memoryPeakBytes,omitempty"`
+}
+
+// AIUsage is what the calls to one model used. The token counts do not overlap.
+type AIUsage struct {
+	Model            string  `json:"model"`
+	InputTokens      int     `json:"inputTokens"`
+	OutputTokens     int     `json:"outputTokens"` // with reasoning
+	CacheReadTokens  int     `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int     `json:"cacheWriteTokens,omitempty"`
+	CostUSD          float64 `json:"costUsd,omitempty"`
 }
 
 // Done reports whether the job has ended.

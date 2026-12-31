@@ -65,32 +65,46 @@ func (s *StatusSource) keep(held statusBuilder) {
 	s.builders[held.name] = held
 }
 
-// builderStatus asks a builder over the connection of the last time. That one may
-// have ended since, so it is asked once more over a new one.
+// Jobs are the jobs of the user that run on the named builder now.
+func (s *StatusSource) Jobs(ctx context.Context, name string) ([]client.Job, error) {
+	room, err := s.room(ctx, name)
+	return room.Jobs, err
+}
+
 func (s *StatusSource) builderStatus(ctx context.Context, name string) (provision.BuilderReading, error) {
-	cfg, err := s.resolver.Config(name)
+	room, err := s.room(ctx, name)
 	if err != nil {
 		return provision.BuilderReading{}, err
+	}
+	return room.reading(), nil
+}
+
+// room asks a builder over the connection of the last time. That one may
+// have ended since, so it is asked once more over a new one.
+func (s *StatusSource) room(ctx context.Context, name string) (BuilderRoom, error) {
+	cfg, err := s.resolver.Config(name)
+	if err != nil {
+		return BuilderRoom{}, err
 	}
 	if held, ok := s.take(name); ok {
 		if reflect.DeepEqual(held.cfg, cfg) {
 			if room, err := held.room(ctx); err == nil {
 				s.keep(held)
-				return room.reading(), nil
+				return room, nil
 			}
 		}
 		_ = held.Close()
 	}
 	b, err := s.resolver.builder(ctx, name, cfg)
 	if err != nil {
-		return provision.BuilderReading{}, err
+		return BuilderRoom{}, err
 	}
 	room, err := b.room(ctx)
 	if err != nil {
-		return provision.BuilderReading{}, errors.Join(err, b.Close())
+		return BuilderRoom{}, errors.Join(err, b.Close())
 	}
 	s.keep(statusBuilder{cfg: cfg, builder: b})
-	return room.reading(), nil
+	return room, nil
 }
 
 func (r BuilderRoom) reading() provision.BuilderReading {
@@ -108,7 +122,8 @@ func (r BuilderRoom) reading() provision.BuilderReading {
 // StatusJob is a builder's job in the words people read. The hidden commands gavel
 // runs there are named by what they do.
 func StatusJob(job client.Job) provision.BuilderJob {
-	out := provision.BuilderJob{ID: job.ID, State: job.State, Description: job.Description, Command: job.Command, Repo: job.Repo, Created: job.Created, Started: job.Started}
+	out := provision.BuilderJob{ID: job.ID, State: job.State, Description: job.Description, Command: job.Command, Repo: job.Repo, Created: job.Created, Started: job.Started,
+		Usage: job.Usage, AI: job.AI, Trace: job.Trace}
 	switch {
 	case PreparesWorkspace(job):
 		out.Description = "Prepare workspace"

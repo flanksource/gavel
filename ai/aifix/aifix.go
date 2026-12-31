@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/commons/logger"
 	gavelai "github.com/flanksource/gavel/ai"
+	"github.com/flanksource/gavel/ai/aiuse"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/prompts"
@@ -110,7 +111,7 @@ func Run(ctx context.Context, req Request) (*Result, error) {
 	var loopErr error
 	loopStopReason := "loop-error"
 	loopRes, err := captainai.RunUntil(ctx, captainai.LoopOptions{
-		Provider:      repairTaskProvider{streamer},
+		Provider:      aiuse.Metered(repairTaskProvider{streamer}),
 		MaxIterations: req.MaxIterations,
 		MaxCostUSD:    req.AIConfig.Budget.Cost,
 		SessionReuse:  true,
