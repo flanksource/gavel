@@ -30,7 +30,8 @@ import { ProjectFileTree, type PathRequest } from './ProjectFileTree';
 import { ProjectCommentDialog } from './comments/ProjectCommentDialog';
 import { ProjectPromptRunDialog } from './prompts/ProjectPromptRunDialog';
 import { ProjectGitLockPrompt, useProjectGitLockRequest } from './ProjectGitLockPrompt';
-import { useRebaseAction } from './rebaseAction';
+import { useRebaseAction, useRebaseRecovery } from './rebaseAction';
+import { RebaseFiles } from './RebaseFiles';
 import {
   emptyProjectFileFilters,
   filterProjectFiles,
@@ -108,6 +109,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
   const queryClient = useQueryClient();
   const gitLock = useProjectGitLockRequest();
   const rebaseAction = useRebaseAction();
+  const recovery = useRebaseRecovery();
   const mobile = useIsMobile();
   const visible = useDocumentVisible();
   const focus = useGitFocus({ project: project.name, worktree });
@@ -466,6 +468,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
         projectName={project.name}
         worktree={worktree}
         preferredRunId={commitRunId}
+        recovering={!!recovery}
         onLockedFilesChange={setLockedFiles}
         onErrorChange={setCommitTaskError}
         onComplete={refreshAfterCommit}
@@ -481,7 +484,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
         onDiffPathChange={onDiffPathChange}
         onToggleStaged={file => void toggleStaged(file)}
         fileList={
-          <div className="flex h-full min-h-0 flex-col">
+          <RebaseFiles>
             <div className="min-h-0 flex-1 overflow-auto">
               {status.files.length === 0 ? (
                 <Centered><UiCheck className="mr-1 text-green-600" />Working tree clean</Centered>
@@ -508,7 +511,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
                 />
               )}
             </div>
-          </div>
+          </RebaseFiles>
         }
         diff={<ProjectDiffView key={`${project.name}\0${worktree ?? ''}\0${diffPath}`} projectName={project.name} path={diffPath} worktree={worktree} actions={diffPath && <DiffPathActions
           request={{ path: diffPath, folder: !status.files.some(file => file.path === diffPath) }}
@@ -516,7 +519,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
           onRunPrompt={setPrompting}
         />} />}
       />
-      {mobile && <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-background px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      {mobile && !recovery && <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-background px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <Button type="button" variant="ghost" size="icon" disabled={busy} onClick={refreshAfterCommit} aria-label="Refresh project status" className="min-h-11 min-w-11"><UiRefresh /></Button>
         {commitButton}
       </div>}

@@ -485,6 +485,23 @@ describe('ProjectRefPane', () => {
     beforeEach(() => { viewport.mobile = true; });
     afterEach(() => { viewport.mobile = false; });
 
+    it('shows the rebasing branch and removes checkout actions while detached for recovery', async () => {
+      const checkout = { ...primary, branch: '', detached: true };
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === '/api/projects/gavel/git') return Response.json({ ...git, currentBranch: '', baseCheckedOut: false, worktrees: [checkout, feat] });
+        if (url.startsWith('/api/projects/gavel/branch/rebase?')) return Response.json({
+          executable: 'gavel', branch: '', head: 'mid', dirtyCount: 1, targets: [],
+          operation: { id: 'paused', worktree: primary.path, branch: 'topic', phase: 'rebase', target: 'refs/remotes/origin/main', conflicts: ['go.mod'] },
+        });
+        throw new Error(`Unexpected request ${url}`);
+      }));
+      renderPane();
+      expect(await screen.findByText('gavel · topic')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Switch to main…' })).toBeNull();
+      expect(screen.queryByRole('radio', { name: 'Working changes' })).toBeNull();
+      expect(screen.getByText('topic onto origin/main')).toBeTruthy();
+    });
+
     it('puts the picker on one line, and the stats on a single small line below', async () => {
       stubGit();
       renderPane('wt:/work/gavel-feat');

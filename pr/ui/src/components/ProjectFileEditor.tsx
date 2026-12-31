@@ -1,9 +1,6 @@
 import { MonacoEditor, MonacoProvider } from '@flanksource/clicky-ui/monaco';
 import { languages } from 'monaco-editor';
-import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker&inline';
-import JSONWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker&inline';
-
-const getWorker = (label: string) => label === 'json' ? new JSONWorker() : new EditorWorker();
+import { projectEditorWorker } from './projectEditorWorker';
 
 export function ProjectFileEditor({ path, modelPath, value, onChange, readOnly }: {
   path: string;
@@ -18,7 +15,7 @@ export function ProjectFileEditor({ path, modelPath, value, onChange, readOnly }
   ))?.id ?? 'plaintext';
 
   return <div className="min-h-0 flex-1 overflow-hidden [&_[data-slot=monaco-editor]]:h-full">
-    <MonacoProvider getWorker={getWorker}>
+    <MonacoProvider getWorker={projectEditorWorker}>
       <MonacoEditor value={value} onChange={onChange} readOnly={readOnly} language={language} path={modelPath}
         height="100%" onMount={editor => editor.focus()} />
     </MonacoProvider>

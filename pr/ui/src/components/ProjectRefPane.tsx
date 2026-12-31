@@ -14,7 +14,7 @@ import { ProjectCommitHistory } from './ProjectCommitHistory';
 import { ProjectStatusView } from './ProjectStatusView';
 import { ProjectRebase } from './ProjectRebase';
 import { CommitStatusSlotContext } from './commitStatusSlot';
-import { RebaseActionContext } from './rebaseAction';
+import { RebaseActionContext, useRebaseRecovery } from './rebaseAction';
 import { useReportGitScan } from './gitScanStatus';
 import { dirtyFileCount, gitStateScannedAt, projectRefAges, projectRefEntries, type ProjectRefEntry } from './projectGitView';
 
@@ -104,9 +104,9 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
           <RefBar projectName={project.name} git={git} loading={gitQuery.isPending} error={gitQuery.error?.message ?? ''} notices={notices} value={branchWorktree ? worktreeRef(branchWorktree.path) : projectRef} onChange={onRefChange} commitSlotRef={setCommitSlot} />
           {landed && <LandedBanner landed={landed} onDismiss={() => setLanded(null)} />}
           </div>
-          <div className="relative min-h-0 flex-1">
-            {body}
+          <div className="relative flex min-h-0 flex-1 flex-col">
             <div hidden={reviewing} className={reviewing ? 'hidden' : 'contents'}>{status}</div>
+            <div className="min-h-0 flex-1">{body}</div>
           </div>
         </div>
         </RebaseActionContext.Provider>
@@ -118,6 +118,7 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
 
 function RefBar({ projectName, git, loading, error, notices, value, onChange, commitSlotRef }: { projectName: string; git: ProjectGit | undefined; loading: boolean; error: string; notices: string[]; value: string; onChange: (ref: string) => void; commitSlotRef: (slot: HTMLElement | null) => void }) {
   const mobile = useIsMobile();
+  const recovery = useRebaseRecovery();
   const branchActions = useBranchActions({ projectName, git, value, onDeleted: () => onChange('') });
   const checkoutSwitch = git && <CheckoutSwitch projectName={projectName} git={git} items={branchActions.items} branch={branchActions.branch} />;
   const entries = git ? projectRefEntries(git) : [];
@@ -128,7 +129,7 @@ function RefBar({ projectName, git, loading, error, notices, value, onChange, co
     group: entry.group,
     title: entry.title,
     icon: GROUP_ICONS[entry.group],
-    selectedLabel: `${projectName} · ${entry.label}`,
+    selectedLabel: `${projectName} · ${mobile && recovery && entry.value === value ? recovery.branch : entry.label}`,
     layout: 'responsive',
     trailing: <RefSummary entry={entry} />,
   }));
@@ -153,12 +154,12 @@ function RefBar({ projectName, git, loading, error, notices, value, onChange, co
           <div className="min-w-0 flex-1">{picker}</div>
           <span ref={commitSlotRef} data-slot="commit-status" className="flex shrink-0 items-center empty:hidden" />
         </div>
-        {selected && (
+        {selected && !recovery && (
           <div data-slot="ref-bar-summary" className="flex items-center justify-between gap-2 px-3 py-1 text-xs">
             <RefSummary entry={selected} compact />
           </div>
         )}
-        {git && <div className="flex flex-wrap items-center gap-2 px-3 pb-1 empty:hidden">{checkoutSwitch}</div>}
+        {git && !recovery && <div className="flex flex-wrap items-center gap-2 px-3 pb-1 empty:hidden">{checkoutSwitch}</div>}
         {notices.length > 0 && <div className="flex flex-col gap-0.5 px-3 pb-1"><GitNotices notices={notices} /></div>}
         {branchActions.dialog}
       </div>
@@ -249,7 +250,9 @@ function WorktreeBody({ project, git, worktree, view, onViewChange, diffPath, sh
   const branch: GitBranchInfo | undefined = git.branches.find(candidate => candidate.name === worktree.branch);
   const canReviewBranch = worktree.ahead > 0 && !!branch;
   const chosen = view === 'branch' && !canReviewBranch ? undefined : view;
-  const active = chosen ?? (canReviewBranch && dirty === 0 ? 'branch' : 'work');
+  const recovery = useRebaseRecovery();
+  const recovering = useIsMobile() && !!recovery;
+  const active = recovering ? 'work' : chosen ?? (canReviewBranch && dirty === 0 ? 'branch' : 'work');
   // The status view holds the lease while it is mounted; the committed-changes
   // and history views have none of their own.
   const checkoutPath = worktree.primary ? undefined : worktree.path;
@@ -257,7 +260,7 @@ function WorktreeBody({ project, git, worktree, view, onViewChange, diffPath, sh
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-border px-3 py-1 md:px-4 md:py-1.5">
+      <div hidden={recovering} className="shrink-0 border-b border-border px-3 py-1 md:px-4 md:py-1.5">
         <SegmentedControl<WorktreeView>
           aria-label="Worktree changes"
           size="sm"

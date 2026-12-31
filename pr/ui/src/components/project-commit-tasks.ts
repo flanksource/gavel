@@ -83,7 +83,7 @@ export function projectCommitLockedFiles(snapshots: TaskSnapshot[]) {
   return locked;
 }
 
-function projectCommitEntries(details: TaskSnapshot['details']): ProjectCommitTaskDetails[] | null {
+export function projectCommitEntries(details: TaskSnapshot['details']): ProjectCommitTaskDetails[] | null {
   if (!isRecord(details) || !Array.isArray(details.entries)) return null;
   return details.entries.map((value, index) => {
     if (!isRecord(value) || typeof value.taskId !== 'string' || !Array.isArray(value.files)) {
