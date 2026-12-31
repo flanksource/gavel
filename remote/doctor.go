@@ -95,8 +95,8 @@ func (o DoctorOptions) checkRunner(client *ssh.Client) error {
 		return ProtocolMismatch(o.Name, info, o.ClientVersion, job.ProtocolVersion)
 	}
 	if info.Version != o.ClientVersion {
-		fmt.Fprintf(o.Stderr, "warning: runner %s runs gavel %s; this client is %s (both protocol %d) — to match, run: gavel remote update %s\n",
-			o.Name, info.Version, o.ClientVersion, job.ProtocolVersion, o.Name)
+		fmt.Fprintf(o.Stderr, "warning: runner %s runs gavel %s; this client is %s (both protocol %d) — to match, %s\n",
+			o.Name, info.Version, o.ClientVersion, job.ProtocolVersion, info.UpdateAdvice(o.Name))
 	}
 	return nil
 }

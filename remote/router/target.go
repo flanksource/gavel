@@ -34,6 +34,7 @@ type target struct {
 	loading, reload bool
 	pushed          int // slots pushed since the current Load began, which may miss them
 	warned          bool
+	away            bool // its last Load failed with ErrAway
 
 	loadedAt, openedAt, retryAt time.Time
 	backoff                     time.Duration
@@ -49,6 +50,8 @@ func (t *target) contactedAndIdle() bool {
 	return !t.loading && t.state != untouched && t.state != lost
 }
 
+func (t *target) opened() bool { return t.state == opening || t.state == ready }
+
 func (t *target) refreshEvery() time.Duration {
 	if t.local && t.free == 0 {
 		return localRefresh
@@ -57,7 +60,15 @@ func (t *target) refreshEvery() time.Duration {
 }
 
 func (t *target) canPush() bool {
-	return t.state == ready && t.free > 0 && !t.retryAt.After(time.Now())
+	return t.state == ready && !t.away && t.free >= max(1, t.room.PerShard) && !t.retryAt.After(time.Now())
+}
+
+// shardRoom is how many slots the next shard may take.
+func (t *target) shardRoom() int {
+	if t.room.PerShard > 0 {
+		return t.room.PerShard
+	}
+	return t.free
 }
 
 // held is how many slots this run's shards have there.
@@ -70,7 +81,7 @@ func (t *target) held() int {
 }
 
 func (t *target) setRoom(room Load) {
-	t.room, t.slots, t.loadedAt = room, room.Slots, time.Now()
+	t.room, t.slots, t.loadedAt, t.away = room, room.Slots, time.Now(), false
 	t.free = max(0, min(room.Free-t.pushed, room.Slots-t.held()))
 	if t.state == untouched {
 		t.state = contacted
@@ -104,6 +115,9 @@ func (t *target) busy() {
 // slotTimes is how long until each slot this run may use is expected to be free.
 func (t *target) slotTimes(now time.Time) []time.Duration {
 	lead := max(0, t.retryAt.Sub(now))
+	if t.away {
+		lead = max(lead, refreshEvery)
+	}
 	switch t.state {
 	case untouched, contacted:
 		lead = max(lead, t.OpenCost())

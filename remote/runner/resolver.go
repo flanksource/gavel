@@ -134,6 +134,8 @@ func (r *Resolver) JobRunner(ctx context.Context, name string) (JobRunner, error
 	switch cfg := r.config().Runners[name]; {
 	case cfg.Proxy != nil:
 		return proxyTarget{name: name, cfg: cfg}, cfg.Validate()
+	case cfg.SSH != nil && cfg.SSH.Proxy:
+		return r.builder(ctx, name, cfg)
 	case cfg.SSH != nil:
 		return r.connect(ctx, name)
 	}
@@ -145,7 +147,7 @@ func (r *Resolver) JobRunner(ctx context.Context, name string) (JobRunner, error
 }
 
 // connect attaches to the named ssh runner on one connection that Remote.Close
-// ends.
+// ends. One that turns out to be a builder takes jobs as a saved one does.
 func (r *Resolver) connect(ctx context.Context, name string) (JobRunner, error) {
 	driver, err := r.Open(ctx, name)
 	if err != nil {
@@ -160,6 +162,10 @@ func (r *Resolver) connect(ctx context.Context, name string) (JobRunner, error) 
 	if err != nil {
 		_ = connected.conn.Close()
 		return nil, err
+	}
+	if proxy := connected.info.Proxy; proxy != nil {
+		_ = connected.conn.Close()
+		return r.unsavedBuilder(ctx, name, proxy)
 	}
 	return remote, nil
 }

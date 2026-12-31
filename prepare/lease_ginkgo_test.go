@@ -49,6 +49,28 @@ var _ = Describe("jobs preparing one leased worktree", func() {
 		src, leased = filepath.Join(dir, "src"), filepath.Join(dir, LeaseDirName)
 		Expect(errors.Join(os.Mkdir(src, 0o755), os.Mkdir(leased, 0o755))).To(Succeed())
 		GinkgoT().Setenv(LeaseEnv, leased)
+		GinkgoT().Setenv(LeaseSourceEnv, src)
+	})
+
+	It("share a lease that is not beside the worktree, such as one in the home directory", func(ctx SpecContext) {
+		home, err := NewHomeLease()
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv(LeaseEnv, home)
+		for range 2 {
+			Expect(ensure(ctx, target(slow))).To(Equal("done"))
+		}
+		Expect(runs()).To(Equal(1))
+
+		// A new preparation of the workspace starts over.
+		Expect(NewHomeLease()).To(Equal(home))
+		Expect(ensure(ctx, target(slow))).To(Equal("done"))
+		Expect(runs()).To(Equal(2))
+	})
+
+	It("fail when the lease does not say which worktree it is for", func(ctx SpecContext) {
+		GinkgoT().Setenv(LeaseSourceEnv, "")
+		_, err := ensure(ctx, target(slow))
+		Expect(err).To(MatchError(ContainSubstring("GAVEL_PREPARE_LEASE is set without GAVEL_PREPARE_SOURCE")))
 	})
 
 	It("run an uncached step once, and go on only when it has finished", func(ctx SpecContext) {

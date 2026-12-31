@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -61,6 +60,9 @@ type InstallOptions struct {
 	Restart bool
 	// Check reports what an install would do, changing nothing.
 	Check bool
+	// Strict makes Check also fail on what would stop the install itself: missing authorized keys, linger that
+	// is off, or a System install without root.
+	Strict bool
 	// Dependencies upgrades this host's git first when it is older than the
 	// release commons-db recommends (Debian and Ubuntu, via apt-get).
 	Dependencies bool
@@ -75,6 +77,9 @@ func (o *InstallOptions) applyDefaults() error {
 	}
 	if o.Host == "" {
 		o.Host = defaultHost
+	}
+	if o.Strict && !o.Check {
+		return errors.New("--strict only applies with --check")
 	}
 	if !o.System && (o.User != "" || o.UnitPath != "") {
 		return errors.New("--user and --unit-path only apply with --system")
@@ -173,6 +178,7 @@ func Install(opts InstallOptions) (service.InstallResult, error) {
 	if err := opts.applyDefaults(); err != nil {
 		return service.InstallResult{}, err
 	}
+	var problems error
 	switch {
 	case opts.DryRun:
 		if opts.Out == nil {
@@ -182,24 +188,16 @@ func Install(opts InstallOptions) (service.InstallResult, error) {
 		if _, err := fmt.Fprintf(opts.Out, "[dry-run] argv: %s\n", strings.Join(argv, " ")); err != nil {
 			return service.InstallResult{}, err
 		}
+	case opts.Strict:
+		problems = opts.problems()
 	case !opts.Check:
 		if err := requireAuthorizedKeys(opts.DataDir); err != nil {
 			return service.InstallResult{}, err
 		}
 	}
-	var dependencies []string
-	if opts.Dependencies {
-		var err error
-		if dependencies, err = ensureDependencies(opts.Check || opts.DryRun); err != nil {
-			return service.InstallResult{}, err
-		}
-		if opts.DryRun {
-			for _, change := range dependencies {
-				if _, err := fmt.Fprintf(opts.Out, "[dry-run] would %s\n", change); err != nil {
-					return service.InstallResult{}, err
-				}
-			}
-		}
+	dependencies, err := installDependencies(opts)
+	if err != nil {
+		return service.InstallResult{}, errors.Join(problems, err)
 	}
 	install := installUser
 	if opts.System {
@@ -207,7 +205,24 @@ func Install(opts InstallOptions) (service.InstallResult, error) {
 	}
 	result, err := install(opts)
 	result.Dependencies = dependencies
-	return result, err
+	return result, errors.Join(problems, err)
+}
+
+// installDependencies upgrades the host's git when asked to, and returns what it changed or would change.
+func installDependencies(opts InstallOptions) ([]string, error) {
+	if !opts.Dependencies {
+		return nil, nil
+	}
+	changes, err := ensureDependencies(opts.Check || opts.DryRun)
+	if err != nil || !opts.DryRun {
+		return changes, err
+	}
+	for _, change := range changes {
+		if _, err := fmt.Fprintf(opts.Out, "[dry-run] would %s\n", change); err != nil {
+			return nil, err
+		}
+	}
+	return changes, nil
 }
 
 func installUser(opts InstallOptions) (service.InstallResult, error) {
@@ -257,16 +272,7 @@ func requirePortFree(opts InstallOptions, running bool) error {
 	case !errors.Is(err, syscall.EADDRINUSE):
 		return fmt.Errorf("check that port %d is free: %w", opts.Port, err)
 	}
-	hint := "stop it, or install on another port with --port"
-	if !opts.System && runtime.GOOS == "linux" {
-		if active, err := systemUnitActive(); err == nil && active {
-			hint = "the system " + defaultUnitName + " is active and serves it: use that with --system (gavel remote add --system from a client), or install on another port with --port"
-		}
-	}
-	if _, err := os.Stat(service.DaemonPath(UserServiceLabel)); !opts.System && runtime.GOOS == "darwin" && err == nil {
-		hint = "the LaunchDaemon " + UserServiceLabel + " serves it: use that with --system (gavel remote add or update --system from a client), or install on another port with --port"
-	}
-	return fmt.Errorf("port %d is already in use by another process, so the %s service could not listen on it: %s", opts.Port, UserServiceName, hint)
+	return portInUse(opts)
 }
 
 // Uninstall stops and removes the runner service installed by Install.

@@ -37,7 +37,7 @@ type Options struct {
 	// RunCommand runs the child; nil runs it with RunCommand.
 	RunCommand func(ctx context.Context, spec CommandSpec) (exitCode int, err error)
 	// SlotLimits are the runner's configured limits, required by a job with
-	// Slots set; a missing global limit is the CPU count.
+	// Slots set that is not Prepared; a missing global limit is the CPU count.
 	SlotLimits func() (slots.Limits, error)
 	// AcquireSlots takes such a job's slots without waiting; nil uses slots.TryAcquire.
 	AcquireSlots func(context.Context, slots.Request) (*slots.Lease, error)
@@ -93,7 +93,7 @@ func Execute(ctx context.Context, j Job, opts Options) int {
 	if opts.RunCommand == nil {
 		opts.RunCommand = RunCommand
 	}
-	prepared, err := preparedDir(opts.SourceDir)
+	prepared, err := preparedDir(opts.SourceDir, j.Prepared)
 	if err != nil {
 		return failed(events, err)
 	}
@@ -138,12 +138,21 @@ func checkJob(j Job) error {
 }
 
 // preparedDir is where the jobs of sourceDir's lease share what they prepare
-// (prepare.LeaseEnv), or "" when sourceDir is no leased worktree.
-func preparedDir(sourceDir string) (string, error) {
+// (prepare.LeaseEnv), or "" when sourceDir is no leased worktree. The lease of
+// a copy of a prepared workspace is in the home directory, and must be there.
+func preparedDir(sourceDir string, prepared bool) (string, error) {
 	dir := filepath.Join(filepath.Dir(sourceDir), prepare.LeaseDirName)
+	if prepared {
+		var err error
+		if dir, err = prepare.HomeLease(); err != nil {
+			return "", err
+		}
+	}
 	info, err := os.Lstat(dir)
 	switch {
-	case filepath.Base(sourceDir) != "src" || errors.Is(err, os.ErrNotExist):
+	case prepared && errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("the job says its workspace is prepared, but there is no %s", dir)
+	case !prepared && (filepath.Base(sourceDir) != "src" || errors.Is(err, os.ErrNotExist)):
 		return "", nil
 	case err != nil:
 		return "", fmt.Errorf("the lease's preparation: %w", err)
@@ -162,15 +171,9 @@ func removeJobDir(dir string) {
 // acquireSlots takes up to j.Slots of the runner's slots, failing with
 // slots.ErrNoFreeSlot when none is free.
 func acquireSlots(ctx context.Context, j Job, opts Options) (*slots.Lease, error) {
-	if opts.SlotLimits == nil {
-		return nil, fmt.Errorf("the job asks for %d slots, which this runner has no limits for", j.Slots)
-	}
-	limits, err := opts.SlotLimits()
-	if err == nil {
-		limits, err = limits.OrCPUs()
-	}
+	limits, err := slotLimits(j, opts)
 	if err != nil {
-		return nil, fmt.Errorf("slot limits: %w", err)
+		return nil, err
 	}
 	acquire := opts.AcquireSlots
 	if acquire == nil {
@@ -182,6 +185,26 @@ func acquireSlots(ctx context.Context, j Job, opts Options) (*slots.Lease, error
 		return nil, fmt.Errorf("take %d slots: %w", j.Slots, err)
 	}
 	return lease, nil
+}
+
+// slotLimits are what j may take slots under. The builder that prepared j's
+// workspace has admitted j with its slots, in a sandbox of its own that shows
+// nothing of the machine's limits.
+func slotLimits(j Job, opts Options) (slots.Limits, error) {
+	if j.Prepared {
+		return slots.Limits{Global: j.Slots}, nil
+	}
+	if opts.SlotLimits == nil {
+		return slots.Limits{}, fmt.Errorf("the job asks for %d slots, which this runner has no limits for", j.Slots)
+	}
+	limits, err := opts.SlotLimits()
+	if err == nil {
+		limits, err = limits.OrCPUs()
+	}
+	if err != nil {
+		return slots.Limits{}, fmt.Errorf("slot limits: %w", err)
+	}
+	return limits, nil
 }
 
 func releaseSlots(lease *slots.Lease) {
@@ -259,7 +282,11 @@ func (e execution) execute() int {
 // prepares for, empty without one so that the client cannot name one, and the
 // slots the job holds, so that the child runs on those rather than taking its own.
 func (e execution) runnerEnv(token string) []string {
-	env := []string{testui.TokenEnv + "=" + token, prepare.LeaseEnv + "=" + e.prepared}
+	source := ""
+	if e.prepared != "" {
+		source = e.opts.SourceDir
+	}
+	env := []string{testui.TokenEnv + "=" + token, prepare.LeaseEnv + "=" + e.prepared, prepare.LeaseSourceEnv + "=" + source}
 	for name, value := range e.lease.Env() {
 		env = append(env, name+"="+value)
 	}

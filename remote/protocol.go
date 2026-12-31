@@ -41,6 +41,24 @@ type RunnerInfo struct {
 	Protocol     int    `json:"protocol"`
 	OS           string `json:"os"`
 	Arch         string `json:"arch"`
+	// Proxy is set when the runner is a gavel-proxy builder's ssh listener, which forwards its work to it.
+	Proxy *ProxyInfo `json:"proxy,omitempty"`
+}
+
+// ProxyInfo is the gavel-proxy builder behind an ssh listener.
+type ProxyInfo struct {
+	// APIPort is where the builder's HTTPS API listens on the same host, 0 without one.
+	APIPort int `json:"apiPort,omitempty"`
+	// Kubernetes is whether a cluster runs the builder, so that its image and not gavel updates it.
+	Kubernetes bool `json:"kubernetes,omitempty"`
+}
+
+// UpdateAdvice is what brings the gavel of the runner called name up to date.
+func (i RunnerInfo) UpdateAdvice(name string) string {
+	if i.Proxy != nil && i.Proxy.Kubernetes {
+		return "upgrade the gavel-proxy Helm chart on its cluster"
+	}
+	return "run gavel remote update " + name
 }
 
 // ProtocolMismatch is the error for a runner and a client that speak different
@@ -50,8 +68,8 @@ func ProtocolMismatch(runner string, info RunnerInfo, clientVersion string, clie
 	if clientVersion == "" {
 		client = fmt.Sprintf("speaks protocol %d", clientProtocol)
 	}
-	return fmt.Errorf("runner %s runs gavel %s (protocol %d); this client %s — run: gavel remote update %s",
-		runner, info.Version, info.Protocol, client, runner)
+	return fmt.Errorf("runner %s runs gavel %s (protocol %d); this client %s — %s",
+		runner, info.Version, info.Protocol, client, info.UpdateAdvice(runner))
 }
 
 // DoctorCommand is the session command, `gavel-doctor <repo>`, that runs

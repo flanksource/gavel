@@ -21,6 +21,7 @@ import (
 	"github.com/flanksource/gavel/remote/runner"
 	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/slots"
+	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -37,11 +38,14 @@ type fakeSession struct {
 	onRun   func(n int) error // the nth job, from 1
 	os      string            // "" is this machine's
 	started chan struct{}     // closed by the first job
-	once    sync.Once
-	mu      sync.Mutex
-	jobs    []job.Job
-	syncs   int
-	closed  int
+	// jobSlots makes it a builder whose every job takes that many slots.
+	jobSlots int
+	once     sync.Once
+	mu       sync.Mutex
+	jobs     []job.Job
+	syncs    int
+	prepare  *job.Preparation
+	closed   int
 }
 
 func (s *fakeSession) Load(context.Context) (serve.RunnerStatus, error) {
@@ -49,13 +53,14 @@ func (s *fakeSession) Load(context.Context) (serve.RunnerStatus, error) {
 	if goos == "" {
 		goos = runtime.GOOS
 	}
-	return serve.RunnerStatus{OS: goos, Arch: runtime.GOARCH, Slots: &slots.Availability{Limit: 8, Free: 8}}, nil
+	return serve.RunnerStatus{OS: goos, Arch: runtime.GOARCH, Slots: &slots.Availability{Limit: 8, Free: 8}, JobSlots: s.jobSlots}, nil
 }
 
 func (s *fakeSession) Sync(_ context.Context, source runner.JobSource) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.syncs++
+	s.prepare = source.Prepare
 	if source.Snapshot == nil || source.Root != s.root {
 		return fmt.Errorf("synced %+v", source)
 	}
@@ -69,12 +74,15 @@ func (s *fakeSession) Close(context.Context) error {
 	return nil
 }
 
-func (s *fakeSession) Run(_ context.Context, j job.Job, _ runner.RunJobOptions) (*testui.Snapshot, int, error) {
+func (s *fakeSession) Run(_ context.Context, j job.Job, opts runner.RunJobOptions) (*testui.Snapshot, int, error) {
 	s.mu.Lock()
 	s.jobs = append(s.jobs, j)
 	n := len(s.jobs)
 	s.mu.Unlock()
 	s.once.Do(func() { close(s.started) })
+	if s.jobSlots > 0 {
+		opts.OnJob(testui.BuilderJob{Runner: "builder", Job: fmt.Sprintf("job%d", n), Kind: j.Kind})
+	}
 	if s.onRun != nil {
 		if err := s.onRun(n); err != nil {
 			return nil, 0, err
@@ -201,6 +209,34 @@ var _ = Describe("remote.router", func() {
 		snapshot := testui.Snapshot{Metadata: &testui.SnapshotMetadata{}}
 		o.attachRemoteRuns(&snapshot)
 		Expect(snapshot.Metadata.Routes).To(ContainElement(And(HaveField("Target", "builder"), HaveField("Outcome", router.RouteDone))))
+	})
+
+	It("gives each job of a builder the slots of one, prepares it once for all of them, and saves their IDs", func() {
+		builder.jobSlots = 4
+		o := planned(nil)
+		Expect(o.start(context.Background(), nil)).To(Succeed())
+		var local []string
+		Expect(o.dispatcher().Dispatch(context.Background(), packages(24), here(&local))).To(Succeed())
+		_, _, err := merge(o)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(builder.jobs).To(And(Not(BeEmpty()), HaveEach(HaveField("Slots", 4))))
+		Expect(builder.prepare).To(Equal(&job.Preparation{Tests: true, Frameworks: []string{"go test", "ginkgo"}, Paths: []string{"."}, Lint: true, Linters: []string{"ruff", "eslint"}}))
+
+		run := testui.Snapshot{Metadata: &testui.SnapshotMetadata{}}
+		o.attachRemoteRuns(&run)
+		Expect(run.Metadata.BuilderJobs).To(HaveLen(len(builder.jobs)))
+		saved, err := snapshots.LoadRuns(root)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(HaveLen(1))
+		Expect(saved[0].Snapshot.Metadata.BuilderJobs).To(ConsistOf(run.Metadata.BuilderJobs))
+
+		api := verify.RemoteRunner{SSH: &verify.SSHRunner{Proxy: true, API: "https://builder.example:2224"}}
+		two := map[string]verify.RemoteRunner{"builder": api, "other": api, "plain": {SSH: &verify.SSHRunner{}}}
+		Expect(builderOfJob("job1", two, root)).To(Equal("builder"))
+		_, err = builderOfJob("nope", two, root)
+		Expect(err).To(MatchError("no saved run started job nope: name its builder with --runner (builder, other)"))
+		_, err = builderOfJob("job1", map[string]verify.RemoteRunner{"plain": two["plain"]}, root)
+		Expect(err).To(MatchError(ContainSubstring("over ssh a job ends with the command that started it")))
 	})
 
 	It("finishes the run here when the runner is lost with work on it", func() {

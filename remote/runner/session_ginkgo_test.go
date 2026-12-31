@@ -208,11 +208,11 @@ var _ = Describe("a session's failures", func() {
 // syncingRunner is a runner whose Job is job, counting the connection's Close.
 type syncingRunner struct {
 	jobRunner
-	job    func(ctx context.Context) (runnerapi.Runner, func(context.Context) error, error)
+	job    func(ctx context.Context) (JobWorkspace, func(context.Context) error, error)
 	closes atomic.Int32
 }
 
-func (r *syncingRunner) Job(ctx context.Context, _ JobSource) (runnerapi.Runner, func(context.Context) error, error) {
+func (r *syncingRunner) Job(ctx context.Context, _ JobSource) (JobWorkspace, func(context.Context) error, error) {
 	return r.job(ctx)
 }
 
@@ -228,7 +228,7 @@ var _ = Describe("closing a session", func() {
 	// syncUntil starts a Sync that takes its lease, once ctx or until has ended.
 	syncUntil := func(until <-chan struct{}) {
 		GinkgoHelper()
-		r.job = func(ctx context.Context) (runnerapi.Runner, func(context.Context) error, error) {
+		r.job = func(ctx context.Context) (JobWorkspace, func(context.Context) error, error) {
 			close(syncing)
 			select {
 			case <-ctx.Done():
@@ -261,7 +261,7 @@ var _ = Describe("closing a session", func() {
 
 	It("waits for a sync that does not stop only until its deadline, and still has its lease released", func() {
 		stuck := make(chan struct{})
-		r.job = func(context.Context) (runnerapi.Runner, func(context.Context) error, error) {
+		r.job = func(context.Context) (JobWorkspace, func(context.Context) error, error) {
 			close(syncing)
 			<-stuck
 			return r, func(context.Context) error { released.Add(1); return nil }, nil

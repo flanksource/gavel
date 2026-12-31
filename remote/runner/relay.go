@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"sync"
 
 	"github.com/flanksource/commons/logger"
@@ -32,6 +33,9 @@ func startUIRelay(ctx context.Context, r runnerapi.Runner, port int) (*uiRelay, 
 	go relay.serve(ctx, r, port)
 	return relay, nil
 }
+
+// Client reaches the UI at URL.
+func (u *uiRelay) Client() *http.Client { return &http.Client{} }
 
 // URL is the relay's local base URL.
 func (u *uiRelay) URL() string { return "http://" + u.listener.Addr().String() }

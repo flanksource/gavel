@@ -116,6 +116,46 @@ var _ = Describe("failures", func() {
 		})
 	})
 
+	It("keeps an open runner through a cut of 20s, giving it no work until it answers again", func() {
+		bubble(func() {
+			builder, started := newFake("builder", 1, 0), time.Now()
+			cut := func() bool { at := time.Since(started); return at >= 15*time.Second && at < 35*time.Second }
+			builder.onLoad = func(context.Context) error {
+				if cut() {
+					return fmt.Errorf("%w: connection refused", router.ErrAway)
+				}
+				return nil
+			}
+			builder.onRun = func(context.Context, router.Shard) error {
+				if cut() {
+					return &router.LostError{Target: "builder", Stage: "run", Err: errors.New("connection refused")}
+				}
+				return nil
+			}
+			out := run(context.Background(), fixed{}, goUnits(4, "builder"), builder)
+			Expect(out.err).NotTo(HaveOccurred())
+			Expect(builder.ran).To(HaveLen(4))
+			Expect(out.warnings).To(ConsistOf(ContainSubstring("connection refused")))
+			Expect(out.took).To(BeNumerically("~", 58*time.Second, 4*time.Second))
+		})
+	})
+
+	It("loses an open runner once it says that it is gone", func() {
+		bubble(func() {
+			local, builder := newFake(here, 1, 0), newFake("builder", 1, 0)
+			builder.onLoad = func(context.Context) error {
+				if builder.loads < 3 {
+					return nil
+				}
+				return &router.LostError{Target: "builder", Stage: "run", Err: errors.New("the lease ended")}
+			}
+			out := run(context.Background(), fixed{}, goUnits(12, here, "builder"), local, builder)
+			Expect(out.err).NotTo(HaveOccurred())
+			Expect(out.warnings).To(ConsistOf(ContainSubstring("the lease ended")))
+			Expect(len(local.ran)).To(BeNumerically(">", len(builder.ran)))
+		})
+	})
+
 	It("keeps this machine when reading its load fails later on", func() {
 		bubble(func() {
 			local := newFake(here, 1, 0)

@@ -13,6 +13,14 @@ import (
 	"github.com/flanksource/gavel/traces"
 )
 
+// BuilderJob is a job of a run on a gavel-proxy builder, which
+// `gavel remote attach` follows again.
+type BuilderJob struct {
+	Runner string `json:"runner"`
+	Job    string `json:"job"`
+	Kind   string `json:"kind"`
+}
+
 type SnapshotMetadata struct {
 	Changes []*changeset.ChangeSet `json:"changes,omitempty"`
 	Version string                 `json:"version,omitempty"`
@@ -37,6 +45,8 @@ type SnapshotMetadata struct {
 	// when the run was not watched.
 	ProcessTrace *traces.ProcessRefs `json:"process_trace,omitempty"`
 	RemoteRuns   []RemoteRunRef      `json:"remote_runs,omitempty"`
+	// BuilderJobs are the jobs the run started on gavel-proxy builders.
+	BuilderJobs []BuilderJob `json:"builder_jobs,omitempty"`
 	// Routes are the shards remote.router placed, on this machine and on runners.
 	Routes []status.Route `json:"routes,omitempty"`
 	Runner string         `json:"runner,omitempty"`

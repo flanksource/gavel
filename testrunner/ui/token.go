@@ -36,28 +36,29 @@ func (s *Server) RequireToken(next http.Handler) http.Handler {
 	})
 }
 
-func serveWithToken(token string, next http.Handler, w http.ResponseWriter, r *http.Request) {
-	if token == "" {
-		next.ServeHTTP(w, r)
-		return
-	}
+// Authorized reports whether r presents token in one of the ways that SetToken
+// takes it.
+func Authorized(r *http.Request, token string) bool {
 	if query := r.URL.Query().Get("token"); query != "" {
-		if !tokenMatches(query, token) {
-			unauthorized(w)
-			return
-		}
-		http.SetCookie(w, &http.Cookie{Name: TokenCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-		next.ServeHTTP(w, r)
-		return
+		return tokenMatches(query, token)
 	}
-	if tokenMatches(bearerToken(r), token) || tokenMatches(cookieToken(r), token) {
-		next.ServeHTTP(w, r)
-		return
-	}
-	unauthorized(w)
+	return tokenMatches(bearerToken(r), token) || tokenMatches(cookieToken(r), token)
 }
 
-func unauthorized(w http.ResponseWriter) {
+func serveWithToken(token string, next http.Handler, w http.ResponseWriter, r *http.Request) {
+	switch {
+	case token == "":
+	case !Authorized(r, token):
+		Unauthorized(w)
+		return
+	case r.URL.Query().Get("token") != "":
+		http.SetCookie(w, &http.Cookie{Name: TokenCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	}
+	next.ServeHTTP(w, r)
+}
+
+// Unauthorized answers a request that is not Authorized.
+func Unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="gavel"`)
 	http.Error(w, "unauthorized: this gavel UI requires its token (Authorization: Bearer, ?token= or the "+TokenCookie+" cookie)", http.StatusUnauthorized)
 }

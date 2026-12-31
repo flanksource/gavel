@@ -73,6 +73,9 @@ type Job struct {
 	// runner takes up to that many without waiting and answers EventBusy when
 	// none is free; 0 lets the child take and wait for slots of its own.
 	Slots int `json:"slots,omitempty"`
+	// Prepared is set for a job that runs in a copy of a workspace, home
+	// directory included, that was prepared before (prepare.HomeLease).
+	Prepared bool `json:"prepared,omitempty"`
 	// Env is the child's environment on top of the runner's own
 	// (verify.RemoteConfig.ResolveEnv).
 	Env map[string]string `json:"env,omitempty"`

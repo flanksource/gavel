@@ -2,10 +2,12 @@ package serve
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
 
+	"github.com/flanksource/gavel/builder/workspace"
 	"github.com/flanksource/gavel/remote"
 	"github.com/gliderlabs/ssh"
 )
@@ -26,8 +28,8 @@ func (p *runnerProxy) handleExec(sess ssh.Session, fingerprint string) {
 	}
 	wire.Fingerprint = fingerprint
 	switch wire.Op {
-	case "lease":
-		_ = sess.Exit(p.handleLease(sess, wire, in))
+	case "capacity":
+		_ = sess.Exit(p.handleCapacity(sess, wire))
 	case "release":
 		wire.Success = p.releasedJobSucceeded(proxyJobKey{fingerprint: fingerprint, repo: wire.Repo, id: wire.ID})
 		_ = sess.Exit(p.sessionCall(sess, wire, nil))
@@ -42,14 +44,14 @@ func (p *runnerProxy) handleExec(sess ssh.Session, fingerprint string) {
 	}
 }
 
-func proxyExecRequest(req remote.ExecRequest) (proxyRequest, proxyLocation, error) {
+func proxyExecRequest(req remote.ExecRequest) (workspace.Request, proxyLocation, error) {
 	if err := req.Validate(); err != nil {
-		return proxyRequest{}, proxyLocation{}, err
+		return workspace.Request{}, proxyLocation{}, err
 	}
 	sub := req.Argv[1]
 	if sub == WorkspaceCommand {
 		if req.Dir != "" || len(req.Env) != 0 {
-			return proxyRequest{}, proxyLocation{}, fmt.Errorf("gavel %s does not accept a dir or environment in proxy mode", sub)
+			return workspace.Request{}, proxyLocation{}, fmt.Errorf("gavel %s does not accept a dir or environment in proxy mode", sub)
 		}
 		wire, err := proxyWorkspaceRequest(req.Argv[2:])
 		return wire, proxyLocation{}, err
@@ -61,21 +63,21 @@ func proxyExecRequest(req remote.ExecRequest) (proxyRequest, proxyLocation, erro
 		}
 		location, err := proxyLocationFor(operand)
 		if err != nil {
-			return proxyRequest{}, proxyLocation{}, fmt.Errorf("gavel %s operand: %w", sub, err)
+			return workspace.Request{}, proxyLocation{}, fmt.Errorf("gavel %s operand: %w", sub, err)
 		}
 		if req.Dir == "" {
 			req.Dir = location.root
 		}
 		if req.Dir != location.root && !strings.HasPrefix(req.Dir, location.root+"/") {
-			return proxyRequest{}, proxyLocation{}, fmt.Errorf("gavel %s directory operand must be inside the request's proxy workspace", sub)
+			return workspace.Request{}, proxyLocation{}, fmt.Errorf("gavel %s directory operand must be inside the request's proxy workspace", sub)
 		}
 		req.Argv[i] = operand
 	}
 	location, err := proxyLocationFor(req.Dir)
 	if err != nil {
-		return proxyRequest{}, proxyLocation{}, fmt.Errorf("gavel %s: %w", sub, err)
+		return workspace.Request{}, proxyLocation{}, fmt.Errorf("gavel %s: %w", sub, err)
 	}
-	return proxyRequest{Op: "exec", Dir: req.Dir, Argv: req.Argv, Env: req.Env}, location, nil
+	return workspace.Request{Op: "exec", Dir: req.Dir, Argv: req.Argv, Env: req.Env}, location, nil
 }
 
 type proxyLocation struct {
@@ -98,12 +100,16 @@ func proxyLocationFor(dir string) (proxyLocation, error) {
 	return proxyLocation{repo: repo, kind: kind, id: id, root: strings.Join(parts[:7], "/")}, nil
 }
 
-func proxyWorkspaceRequest(args []string) (proxyRequest, error) {
+func proxyWorkspaceRequest(args []string) (workspace.Request, error) {
+	if len(args) == 3 && args[0] == "status" && args[1] == StatusSlotsFlag {
+		repo, err := checkedProxyRepo(args[2])
+		return workspace.Request{Op: "capacity", Repo: repo}, err
+	}
 	verb, pos, base, err := parseWorkspaceArgs(args)
 	if err != nil {
-		return proxyRequest{}, err
+		return workspace.Request{}, err
 	}
-	req := proxyRequest{Op: verb, Base: base}
+	req := workspace.Request{Op: verb, Base: (*workspace.Base)(base)}
 	n := len(pos)
 	switch {
 	case verb == "list" && n <= 1 && base == nil:
@@ -114,24 +120,26 @@ func proxyWorkspaceRequest(args []string) (proxyRequest, error) {
 		req.Name = pos[1]
 	case verb == "sync" && n == 3:
 		req.Name, req.Ref = pos[1], pos[2]
-	case (verb == "job" || verb == "lease") && n == 2:
+	case verb == "job" && n == 2:
 		req.Ref = pos[1]
 	case verb == "release" && n == 2 && base == nil:
 		req.ID = pos[1]
 		if !jobIDPattern.MatchString(req.ID) {
-			return proxyRequest{}, fmt.Errorf("invalid proxy job ID %q", req.ID)
+			return workspace.Request{}, fmt.Errorf("invalid proxy job ID %q", req.ID)
 		}
+	case verb == "lease":
+		return workspace.Request{}, errors.New("a gavel-proxy builder has no leases: update the gavel that asks for one")
 	default:
-		return proxyRequest{}, fmt.Errorf("%s (got %q)", workspaceUsage, args)
+		return workspace.Request{}, fmt.Errorf("%s (got %q)", workspaceUsage, args)
 	}
 	if verb == "open" || verb == "rm" || verb == "sync" {
 		if !WorkspaceNamePattern.MatchString(req.Name) {
-			return proxyRequest{}, fmt.Errorf("workspace name %q must match %s", req.Name, WorkspaceNamePattern)
+			return workspace.Request{}, fmt.Errorf("workspace name %q must match %s", req.Name, WorkspaceNamePattern)
 		}
 	}
-	if verb == "sync" || verb == "job" || verb == "lease" {
+	if verb == "sync" || verb == "job" {
 		if err := checkedOffloadRef(req.Ref); err != nil {
-			return proxyRequest{}, err
+			return workspace.Request{}, err
 		}
 	}
 	req.Repo, err = checkedProxyRepo(pos[0])

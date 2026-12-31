@@ -119,6 +119,7 @@ func (s *session) binaryStep() step {
 			s.uncheckInDryRun("the runner has no gavel at " + s.bin + " yet")
 			return s.upload(ctx, res, "the runner has no gavel at "+s.bin)
 		}
+		s.hadGavel = true
 		localSum, err := s.localSHA256()
 		if err != nil {
 			return err
@@ -126,8 +127,11 @@ func (s *session) binaryStep() step {
 		if localSum == runnerSum {
 			return res.unchanged(fmt.Sprintf("the runner's gavel at %s matches %s (sha256 %s)", s.bin, s.binary.Path, runnerSum[:12]))
 		}
-		s.uncheckInDryRun("the runner's gavel at " + s.bin + " would be replaced")
-		return s.upload(ctx, res, fmt.Sprintf("the runner's gavel at %s differs from %s (sha256 %s, local %s)", s.bin, s.binary.Path, runnerSum[:12], shortSum(localSum)))
+		reason := fmt.Sprintf("the runner's gavel at %s differs from %s (sha256 %s, local %s)", s.bin, s.binary.Path, runnerSum[:12], shortSum(localSum))
+		if !s.installs() {
+			reason += ". Its service runs the previous one until the install step restarts it"
+		}
+		return s.upload(ctx, res, reason)
 	}}
 }
 
@@ -155,27 +159,18 @@ func (s *session) upload(ctx context.Context, res *StepResult, reason string) er
 	s.task.SetDescription(title)
 	dir := path.Join(s.platform.Home, ".gavel", "bin")
 	staged := path.Join(dir, "gavel.new")
-	commands := [][]string{{"mkdir", "-p", dir}, nil, {staged, "version"}}
-	if s.system {
-		// A Mac with Apple silicon has no /usr/local/bin until something makes it.
-		if s.platform.OS == "darwin" {
-			commands = append(commands, []string{"sudo", "-n", "mkdir", "-p", path.Dir(s.bin)})
-		}
-		commands = append(commands, []string{"sudo", "-n", "install", "-m", "0755", staged, s.bin})
-	} else {
-		commands = append(commands, []string{"mv", "-f", staged, s.bin})
+	if _, err := s.ssh.Exec(ctx, []string{"mkdir", "-p", dir}, nil); err != nil {
+		return err
 	}
-	for _, argv := range commands {
-		if argv == nil {
-			err = s.ssh.Upload(ctx, s.binary.Path, staged)
-		} else {
-			_, err = s.ssh.Exec(ctx, argv, nil)
-		}
-		if err != nil {
-			return err
-		}
+	if err := s.ssh.Upload(ctx, s.binary.Path, staged); err != nil {
+		return err
 	}
-	s.binaryChanged = true
+	if _, err := s.ssh.Exec(ctx, []string{staged, "version"}, nil); err != nil {
+		return err
+	}
+	if err := s.swap(ctx, staged); err != nil {
+		return err
+	}
 	return res.changed(reason)
 }
 

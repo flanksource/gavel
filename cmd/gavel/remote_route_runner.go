@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -118,7 +119,7 @@ func (t *routedRunner) Load(ctx context.Context) (router.Load, error) {
 	if err != nil {
 		return router.Load{}, t.noted(err)
 	}
-	return router.Load{Slots: status.Slots.Limit, Free: status.Slots.Free, OS: status.OS, Arch: status.Arch}, nil
+	return router.Load{Slots: status.Slots.Limit, Free: status.Slots.Free, PerShard: status.JobSlots, OS: status.OS, Arch: status.Arch}, nil
 }
 
 // Open connects to the runner and syncs the working tree to it.
@@ -133,7 +134,7 @@ func (t *routedRunner) Open(ctx context.Context) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		if err := session.Sync(runCtx, runner.JobSource{Root: t.router.offload.gitRoot, Snapshot: &snapshot}); err != nil {
+		if err := session.Sync(runCtx, runner.JobSource{Root: t.router.offload.gitRoot, Snapshot: &snapshot, Prepare: t.preparation()}); err != nil {
 			return struct{}{}, err
 		}
 		unit := t.openUnit()
@@ -141,6 +142,22 @@ func (t *routedRunner) Open(ctx context.Context) error {
 		return struct{}{}, nil
 	})
 	return t.noted(err)
+}
+
+// preparation is what the work that may come to the runner needs.
+func (t *routedRunner) preparation() *job.Preparation {
+	var p job.Preparation
+	for _, placement := range t.router.placements {
+		if !slices.Contains(placement.Candidates, t.name) {
+			continue
+		}
+		if placement.Kind == job.KindTest {
+			p.Tests, p.Frameworks, p.Paths = true, appendNew(p.Frameworks, placement.Name), t.router.testPaths
+		} else {
+			p.Lint, p.Linters = true, appendNew(p.Linters, placement.Name)
+		}
+	}
+	return &p
 }
 
 // openUnit is what the history keeps the time Open takes under.

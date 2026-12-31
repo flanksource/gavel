@@ -62,6 +62,10 @@ func (o *remoteOffload) runJob(ctx context.Context, progress *jobProgress) (remo
 	}
 	snapshot, code, err := o.execute(runCtx, j, runner.RunJobOptions{
 		GitRoot: o.gitRoot, Stderr: log, GitOutput: gitLog, OnUI: onUI,
+		OnJob: func(started testui.BuilderJob) {
+			j.builderJobs = append(j.builderJobs, started)
+			o.startedOnBuilder(started)
+		},
 		OnPushDone: func(err error) {
 			gitLog.Flush()
 			if err != nil && runCtx.Err() != nil {
@@ -237,6 +241,7 @@ func (o *remoteOffload) saveRemoteRun(job *remoteJob, snapshot *testui.Snapshot)
 	var started time.Time
 	if snapshot.Metadata != nil {
 		started = snapshot.Metadata.Started
+		snapshot.Metadata.BuilderJobs = job.builderJobs
 		if job.view.ID != "" {
 			snapshot.Metadata.RunID, snapshot.Metadata.ProcessTrace, snapshot.Metadata.StateRoot = "", nil, o.stateRoot
 			snapshot.Metadata.RemoteRuns = []testui.RemoteRunRef{job.view}
@@ -251,17 +256,36 @@ func (o *remoteOffload) saveRemoteRun(job *remoteJob, snapshot *testui.Snapshot)
 	return nil
 }
 
-// watch follows the remote UI, publishing every snapshot as live progress.
-// A stream that fails while the job still runs is worth a warning; one cut
-// short because the job settled is not.
+// watchPause is how long watch waits before it asks for a stream again.
+var watchPause = 2 * time.Second
+
+// watch follows the remote UI, publishing every snapshot as live progress,
+// until the run there is done or ctx, the job, has ended. A stream can end
+// before: a builder's API ends it with the token it began with. One that fails
+// is worth a warning, once.
 func (o *remoteOffload) watch(ctx context.Context, progress *jobProgress, ui runner.UI) {
-	snapshots, errs := remote.Watch(ctx, ui.Client, ui.URL, ui.Token)
-	for snapshot := range snapshots {
-		o.publishRemoteView(progress, &snapshot)
-		o.publish(progress, &snapshot)
-	}
-	if err := <-errs; err != nil && ctx.Err() == nil {
-		progress.task.Warnf("remote UI stream (live progress only): %v", err)
+	for warned := false; ; {
+		snapshots, errs := remote.Watch(ctx, ui.Client, ui.URL, ui.Token)
+		received := false
+		for snapshot := range snapshots {
+			received = true
+			o.publishRemoteView(progress, &snapshot)
+			o.publish(progress, &snapshot)
+		}
+		err := <-errs
+		if err == nil {
+			return
+		}
+		logger.V(1).Infof("%s: the live progress ended, asking for it again: %v", progress.job.label(), err)
+		if ctx.Err() == nil && !received && !warned {
+			progress.task.Warnf("remote UI stream (live progress only): %v", err)
+			warned = true
+		}
+		select {
+		case <-time.After(watchPause):
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 

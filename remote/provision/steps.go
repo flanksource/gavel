@@ -101,6 +101,8 @@ type StepResult struct {
 	State    StepState `json:"state"`
 	Reason   string    `json:"reason,omitempty"`
 	Commands []string  `json:"commands,omitempty"`
+	// Output is what gavel-proxy printed.
+	Output []string `json:"output,omitempty"`
 }
 
 func (r *StepResult) changed(reason string) error {
@@ -165,6 +167,7 @@ type session struct {
 	ssh      SSH
 	system   bool
 	dryRun   bool
+	port     int // the runner's gavel ssh port
 	selected map[string]bool
 	steps    []StepResult
 	// current and task are the running step's result and task.
@@ -177,6 +180,16 @@ type session struct {
 	bin      string // the runner's installed gavel
 	// binaryChanged is an uploaded (in a dry run: to be uploaded) binary, so the service restarts onto it.
 	binaryChanged bool
+	// before is what the runner answered before its steps ran, nil when it did not.
+	before *remote.RunnerInfo
+	// hadGavel is whether the runner had a gavel before the upload, and kept whether its copy is there to restore.
+	hadGavel, kept bool
+	// wasRunning is whether the service ran before the binary was replaced.
+	wasRunning bool
+	// started is whether the install step started a service that did not run before it.
+	started bool
+	// stale says why the service has to restart onto a gavel that is already installed.
+	stale string
 	// dependencies passes --dependencies to the install, so the runner upgrades its git.
 	dependencies bool
 	// unchecked says why a dry run plans the runner's steps statically instead of checking them.
@@ -308,7 +321,8 @@ func (s *session) notChecked() string {
 	return " (not checked: " + s.unchecked + ")"
 }
 
-func (s *session) handshakeStep(name string, runner *verify.RemoteRunner, info *remote.RunnerInfo) step {
+// handshakeStep stores the runner's answer in info; check, when set, then judges it.
+func (s *session) handshakeStep(name string, runner *verify.RemoteRunner, info *remote.RunnerInfo, check func() error) step {
 	return step{title: "handshake with runner " + name, run: func(ctx context.Context, _ *StepResult) error {
 		if s.dryRun {
 			s.skip("dry run")
@@ -320,7 +334,10 @@ func (s *session) handshakeStep(name string, runner *verify.RemoteRunner, info *
 		}
 		*info = got
 		s.task.SetDescription("gavel " + got.Version)
-		return nil
+		if check == nil {
+			return nil
+		}
+		return check()
 	}}
 }
 

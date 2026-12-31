@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/flanksource/gavel/builder/workspace"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/gliderlabs/ssh"
@@ -23,20 +24,20 @@ func (s *Server) proxyDoctor(sess ssh.Session, fingerprint, repo string) int {
 	if err := req.Validate(); err != nil {
 		return runFailed(events, err)
 	}
-	id, src, err := s.proxy.acquireJob(sess, proxyRequest{Fingerprint: fingerprint, Repo: repo, Ref: req.Ref, SHA: req.SHA, Base: req.Base})
+	id, src, err := s.proxy.acquireJob(sess, workspace.Request{Fingerprint: fingerprint, Repo: repo, Ref: req.Ref, SHA: req.SHA, Base: (*workspace.Base)(req.Base)})
 	if err != nil {
 		return runFailed(events, err)
 	}
 	defer func() {
-		if err := s.proxy.releaseJob(sess, proxyRequest{Fingerprint: fingerprint, Repo: repo, ID: id}); err != nil {
+		if err := s.proxy.releaseJob(sess, workspace.Request{Fingerprint: fingerprint, Repo: repo, ID: id}); err != nil {
 			fmt.Fprintln(sess.Stderr(), err)
 		}
 	}()
 
 	var report bytes.Buffer
-	code, err := s.proxy.call(sess.Context(), proxyRequest{
+	code, err := s.proxy.call(sess.Context(), workspace.Request{
 		Op: "doctor", Fingerprint: fingerprint, Dir: src, Argv: doctorArgs(Options{GavelPath: "gavel"}, req, src), Env: req.Env,
-	}, proxyStreams{stdout: &report, stderr: sess.Stderr()})
+	}, workspace.Streams{Stdout: &report, Stderr: sess.Stderr()})
 	if err != nil {
 		return runFailed(events, err)
 	}

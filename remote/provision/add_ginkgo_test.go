@@ -76,12 +76,13 @@ var _ = Describe("Add", func() {
 			sshCall("mkdir -p /home/me/.gavel/bin"),
 			{"scp", "-o", "BatchMode=yes", filepath.Join(f.root, ".bin", "gavel_linux_amd64"), "me@builder.lan:/home/me/.gavel/bin/gavel.new"},
 			sshCall("/home/me/.gavel/bin/gavel.new version"),
+			sshCall(stagedCheck("", "/home/me", userBin, " --enable-linger") + " --format json"),
 			sshCall("mv -f /home/me/.gavel/bin/gavel.new " + userBin),
 			sshCall(userBin + " ssh authorize --format json -"),
 			sshCall(userBin + " ssh host-key"),
 			sshCall(userBin + " ssh install --port 2222 --enable-linger --restart --format json"),
 		}))
-		Expect(f.runner.stdins[9]).To(Equal(f.pubKey + "\n"))
+		Expect(f.runner.stdins[10]).To(Equal(f.pubKey + "\n"))
 		Expect(os.ReadFile(f.knownHosts())).To(Equal([]byte("[builder.lan]:2222 " + f.hostKey + "\n")))
 		want := f.addedRunner()
 		Expect(f.store.upserted).To(Equal(map[string]verify.RemoteRunner{"builder": want}))
@@ -118,6 +119,7 @@ var _ = Describe("Add", func() {
 			sshCall(hashCall(userBin)),
 			sshCall(userBin + " ssh authorize --format json -"),
 			sshCall(userBin + " ssh host-key"),
+			sshCall(userBin + " version"),
 			sshCall(userBin + " ssh install --port 2222 --enable-linger --format json"),
 		}))
 		after, err := os.Stat(f.knownHosts())
@@ -128,18 +130,18 @@ var _ = Describe("Add", func() {
 		Expect(result.Steps[4].Reason).To(Equal("/home/me/.config/systemd/user/gavel-ssh.service is up to date and the service is running"))
 	})
 
-	It("keeps a runner's hand-written env when it re-saves the runner, and leaves it alone when converged", func() {
+	It("keeps a runner's hand-written env and dashboard port when it re-saves the runner, and leaves it alone when converged", func() {
 		env := verify.RemoteEnv{Forward: []string{"NPM_TOKEN"}, Set: map[string]string{"CI_FLAG": "1"}}
 		f := newProvisionFixture(linuxSudoProbe)
 		f.arrange(runnerState{runnerHash: sameHash, authorized: true, trusted: true, configured: true, install: convergedInstall})
 		stale := f.addedRunner()
-		stale.SSH.Identity, stale.Env = "~/.ssh/old", env
+		stale.SSH.Identity, stale.SSH.DashboardPort, stale.Env = "~/.ssh/old", 58817, env
 		f.store.home["builder"] = stale
 
 		_, err := f.p.Add(ctx(), addOpts(false))
 		Expect(err).NotTo(HaveOccurred())
 		want := f.addedRunner()
-		want.Env = env
+		want.Env, want.SSH.DashboardPort = env, 58817
 		Expect(f.store.upserted).To(Equal(map[string]verify.RemoteRunner{"builder": want}))
 
 		f.store.home["builder"], f.store.upserted = want, nil
@@ -185,6 +187,7 @@ var _ = Describe("Add", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(f.runner.calls[8:]).To(Equal([][]string{
+			sshCall(stagedCheck("sudo -n ", "/home/me", systemBinary, " --system --force") + " --format json"),
 			sshCall("sudo -n install -m 0755 /home/me/.gavel/bin/gavel.new /usr/local/bin/gavel"),
 			sshCall("sudo -n /usr/local/bin/gavel ssh authorize --system --format json -"),
 			sshCall("sudo -n /usr/local/bin/gavel ssh host-key --system"),
@@ -198,6 +201,7 @@ var _ = Describe("Add", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(f.runner.calls[8:]).To(Equal([][]string{
+			sshCall(stagedCheck("sudo -n ", "/Users/me", systemBinary, " --system --force") + " --format json"),
 			sshCall("sudo -n mkdir -p /usr/local/bin"),
 			sshCall("sudo -n install -m 0755 /Users/me/.gavel/bin/gavel.new /usr/local/bin/gavel"),
 			sshCall("sudo -n /usr/local/bin/gavel ssh authorize --system --format json -"),

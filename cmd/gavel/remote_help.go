@@ -53,7 +53,8 @@ func remoteIntro() api.Text {
 		{"add", "ssh: install gavel over your normal ssh and save the runner; others: write its config"},
 		{"edit", "change a runner's config; list shows them all"},
 		{"update", "ssh: rebuild or download gavel, restarting only on change; docker: recreate and provision; kubernetes: recreate from the image"},
-		{"status", "ssh handshake, container or pod state, https config, in one table"},
+		{"status", "ssh handshake, a gavel-proxy builder's job slots and your jobs on it, container or pod state, https config, in one table"},
+		{"attach", "follow a job on a gavel-proxy builder again, running or ended; needs its HTTPS API"},
 		{"start/stop", "docker/kubernetes: start or stop the container or pod"},
 		{"sync/exec", "sync into the origin+branch workspace or run a command there (standalone SSH runs Gavel subcommands). Shell supports hosted SSH, Docker and Kubernetes"},
 		{"workspaces", "list a runner's workspaces; workspaces rm removes one"},
@@ -103,6 +104,9 @@ func (RemoteAddOptions) Help() api.Textable {
 		Append(", so ~/.ssh/config, the agent and jump hosts apply. The binary is built with ").
 		Append("make build-cross", remoteHelpCommand).Append(" from a gavel checkout, else the release matching this gavel is downloaded and checksum-verified.").NewLine()
 	doc = remoteHelpSection(doc, "Steps:", remoteSteps)
+	doc = doc.NewLine().Append("gavel-proxy builder:", remoteHelpHeading).NewLine().
+		Append("  When one listens on ").Append("--port", remoteHelpValue).
+		Append(", nothing is installed: its host key is trusted and it is saved with ").Append("proxy: true", remoteHelpValue).Append(" and its API.").NewLine()
 	doc = doc.NewLine().Append("Client key:", remoteHelpHeading).NewLine().
 		Append("  The runner accepts ed25519, ecdsa or ssh-rsa >= 3072-bit keys: ").Append("--identity", remoteHelpValue).
 		Append(", else ~/.ssh/id_ed25519, else the first accepted ssh-agent key. When none is accepted, add asks on a terminal to run ").
@@ -139,8 +143,11 @@ gavel remote edit builder --identity ~/.ssh/ci_ed25519 --yes`
 
 func (RemoteUpdateOptions) Help() api.Textable {
 	return clicky.Text("ssh: rebuild or download gavel for runner ").Append("<name>", remoteHelpValue).
-		Append(" and converge it: the binary is uploaded only when its sha256 differs, and the service restarts only then. ").
-		Append("Reports the runner's version, commit and build time before and after, and fails if the runner still runs the old build.").NewLine().
+		Append(" and converge it: the binary is uploaded only when its sha256 differs, and the service restarts only then or when it still runs another build. ").
+		Append("The new gavel first checks that its service will install. If the update then fails, the previous gavel is put back and restarted.").NewLine().
+		NewLine().Append("A gavel-proxy builder is updated with this machine's ").Append("gavel-proxy install --update", remoteHelpCommand).
+		Append(" (v0.0.26 or newer), which takes only ").Append("--binary, --version, --ssh-port and --dry-run", remoteHelpValue).
+		Append(". One on Kubernetes is updated with its Helm chart.").NewLine().
 		NewLine().Append("Default steps: ", remoteHelpMuted).Append("binary, install, config", remoteHelpValue).
 		Append("; add ", remoteHelpMuted).Append("--only authorize,host-key", remoteHelpValue).Append(" to re-run those.", remoteHelpMuted).NewLine().
 		NewLine().Append("docker/kubernetes: recreate the container or pod from the current config and provision gavel on it. An https runner has nothing to update.")
@@ -158,7 +165,7 @@ func (RemoteStatusOptions) Help() api.Textable {
 		Append("✓ match", "text-green-600").Append(", ").Append("⚠ version mismatch", "text-amber-600").
 		Append(", ").Append("✗ protocol mismatch", "text-red-600").Append(", ").Append("not authorized", "text-red-600").
 		Append(" or ").Append("unreachable", "text-red-600").Append(". docker and kubernetes runners show their container or pod state, ").
-		Append("and when running their os/arch and syncer; https runners show their configured url.")
+		Append("and when running their os/arch and syncer; https runners show their configured url. A gavel-proxy builder is marked as one, with the command that saves what the config lacks.")
 }
 
 const remoteStatusExample = `gavel remote status
@@ -169,7 +176,7 @@ func (RemoteRemoveOptions) Help() api.Textable {
 	return clicky.Text("Remove runner ").Append("<name>", remoteHelpValue).Append(" from ~/.gavel.yaml, or with ").
 		Append("--project", remoteHelpValue).Append(" the repository's .gavel.yaml. A container or pod is left as is: stop it first with ").
 		Append("gavel remote stop", remoteHelpCommand).Append(". For an ssh runner, ").
-		Append("--uninstall", remoteHelpValue).Append(" first stops and removes its gavel ssh service over ssh, so a failed uninstall can be retried.")
+		Append("--uninstall", remoteHelpValue).Append(" first stops and removes its gavel ssh service over ssh, so a failed uninstall can be retried. It is refused for a gavel-proxy builder, which keeps its gavel.")
 }
 
 const remoteRemoveExample = `gavel remote rm builder

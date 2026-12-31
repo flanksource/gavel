@@ -86,6 +86,10 @@ type RemoteRunner struct {
 
 // SSHRunner is a host running the `gavel ssh serve` service.
 type SSHRunner struct {
+	// Proxy marks a gavel-proxy builder, whose gavel comes with the builder and is not installed over ssh.
+	Proxy bool `yaml:"proxy,omitempty" json:"proxy,omitempty"`
+	// API is a gavel-proxy builder's https://host[:port] API. With it gavel uses the API, without it ssh.
+	API           string `yaml:"api,omitempty" json:"api,omitempty"`
 	DashboardPort uint16 `yaml:"dashboardPort,omitempty" json:"dashboardPort,omitempty"`
 	URL           string `yaml:"url" json:"url"`                                   // ssh://host[:port][/<repo> or /<owner>/<repo>, used without a git origin]
 	Identity      string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent

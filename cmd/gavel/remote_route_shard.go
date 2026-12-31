@@ -294,7 +294,7 @@ func (r *offloadRouter) finish() (tests []remoteTests, lint []*linters.LinterRes
 			tests = append(tests, remoteTests{runner: name, tests: snapshot.Tests})
 		}
 		lint = append(lint, snapshot.Lint...)
-		errs = append(errs, r.offload.saveRemoteRun(&remoteJob{runner: name}, snapshot))
+		errs = append(errs, r.offload.saveRemoteRun(&remoteJob{runner: name, builderJobs: r.offload.startedOn(name)}, snapshot))
 	}
 	return tests, lint, errors.Join(errs...)
 }

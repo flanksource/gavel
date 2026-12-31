@@ -97,6 +97,9 @@ func (t *Remote) jobWorkspace(ctx context.Context, req WorkspaceRequest) (*Remot
 	return bound, lease.release, nil
 }
 
+// heldBy is the lease of a job workspace, nil for a stable one.
+func (t *Remote) heldBy() *workspaceLease { return t.lease }
+
 func (t *Remote) bind(key WorkspaceKey, src string) *Remote {
 	bound := *t
 	bound.key, bound.sourceDir, bound.up, bound.syncedTree, bound.lease = key, src, &sync.Mutex{}, "", nil
@@ -123,7 +126,7 @@ type snapshotPusher interface {
 // Job waits for the one before to release it, or for ctx. A container
 // runner's long unused worktrees are swept first. A failed push or lease is
 // marked gone.
-func (t *Remote) Job(ctx context.Context, source JobSource) (runnerapi.Runner, func(context.Context) error, error) {
+func (t *Remote) Job(ctx context.Context, source JobSource) (JobWorkspace, func(context.Context) error, error) {
 	pusher, ok := t.syncer.(snapshotPusher)
 	if !ok {
 		return t.serializedJob(ctx, source.Root)
@@ -201,7 +204,7 @@ func (t *Remote) Close() error {
 	return nil
 }
 
-func (t *Remote) serializedJob(ctx context.Context, localRoot string) (runnerapi.Runner, func(context.Context) error, error) {
+func (t *Remote) serializedJob(ctx context.Context, localRoot string) (JobWorkspace, func(context.Context) error, error) {
 	select {
 	case t.jobs <- struct{}{}:
 	case <-ctx.Done():

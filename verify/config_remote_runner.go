@@ -116,6 +116,9 @@ func (r RemoteRunner) validateKind() error {
 		if r.WorkDir != "" || r.Sync.Mode == SyncRsync || r.Sync.Exclude != nil {
 			return errors.New("proxy manages its own workspace and syncs Git snapshots")
 		}
+		if r.Proxy.Proxy || r.Proxy.API != "" {
+			return errors.New("proxy and api are only for ssh runners, a hosted workspace runner has neither")
+		}
 		if r.Proxy.Workspace != "" {
 			if err := ValidateRunnerName(r.Proxy.Workspace); err != nil {
 				return err
@@ -139,8 +142,10 @@ func (r RemoteRunner) validateKind() error {
 		if r.Sync.Exclude != nil {
 			return errors.New("sync.exclude: ssh runners sync a git snapshot of the workspace, which honours .gitignore and takes no rsync excludes")
 		}
-		_, _, _, err := r.SSH.Parse()
-		return err
+		if _, _, _, err := r.SSH.Parse(); err != nil {
+			return err
+		}
+		return r.SSH.validateBuilder()
 	case r.HTTPS != nil:
 		if r.WorkDir != "" || r.Sync.Mode != "" || r.Sync.Exclude != nil || r.Sync.Down != nil {
 			return errors.New("sync and workdir: an https runner runs the pushed commit, so it has neither")

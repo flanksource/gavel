@@ -70,6 +70,8 @@ type Options struct {
 	// PushConfig is a push config file (LoadPushConfig) whose commands replace
 	// the pushed repository's; checked at start and read again by every push.
 	PushConfig string
+	// proxyInfo describes the gavel-proxy builder behind ProxySocket; NewServer reads it from the environment.
+	proxyInfo *remote.ProxyInfo
 }
 
 type Server struct {
@@ -85,6 +87,10 @@ type Server struct {
 
 func NewServer(opts Options) (*Server, error) {
 	if opts.ProxySocket != "" {
+		var err error
+		if opts.proxyInfo, err = proxyInfoFromEnv(); err != nil {
+			return nil, err
+		}
 		return newProxyServer(opts)
 	}
 	if opts.RepoCacheMaxBytes < 0 {
@@ -333,7 +339,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 
 // runnerInfo is this server's gavel-version reply.
 func runnerInfo(opts Options) remote.RunnerInfo {
-	return remote.RunnerInfo{Version: opts.Version, Commit: opts.Commit, Built: opts.Built, Protocol: job.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
+	return remote.RunnerInfo{Version: opts.Version, Commit: opts.Commit, Built: opts.Built, Protocol: job.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH, Proxy: opts.proxyInfo}
 }
 
 func (s *Server) replyVersion(sess ssh.Session) int {

@@ -47,7 +47,7 @@ var _ = Describe("Add with --only and --skip", func() {
 		opts.Only = []string{StepConfig}
 		result, err := f.p.Add(ctx(), opts)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(f.runner.calls[1:]).To(Equal([][]string{sshCall(shellJoin([]string{"sh", "-c", probeScript}))}))
+		Expect(f.runner.calls[1:]).To(Equal([][]string{preflightCall, sshCall(shellJoin([]string{"sh", "-c", probeScript}))}))
 		Expect(states(result.Steps)).To(Equal(allStates(StateSkipped, map[string]StepState{StepConfig: StateChanged})))
 		Expect(f.store.upserted).To(HaveKey("builder"))
 		Expect(f.handshaker.runners).To(HaveLen(1))
@@ -116,12 +116,13 @@ var _ = Describe("Add --dry-run", func() {
 			sshCall(hashCall(userBin)),
 			sshCall(userBin + " ssh authorize --check --format json -"),
 			sshCall(userBin + " ssh host-key --check"),
+			sshCall(userBin + " version"),
 			sshCall(userBin + " ssh install --port 2222 --enable-linger --check --format json"),
 		}))
 		Expect(states(result.Steps)).To(Equal(allStates(StateUnchanged, nil)))
 		Expect(f.runner.calls).NotTo(ContainElement(Satisfy(mutating)))
 		Expect(f.store.upserted).To(BeEmpty())
-		Expect(f.handshaker.runners).To(BeEmpty())
+		Expect(f.handshaker.runners).To(HaveLen(1), "asks the saved runner which build it runs")
 		Expect(result.Info).To(BeNil())
 	})
 
@@ -144,6 +145,7 @@ var _ = Describe("Add --dry-run", func() {
 				ssh + "mkdir -p /home/me/.gavel/bin",
 				"scp -o BatchMode=yes " + filepath.Join(f.root, ".bin", "gavel_linux_amd64") + " me@builder.lan:/home/me/.gavel/bin/gavel.new",
 				ssh + "/home/me/.gavel/bin/gavel.new version",
+				ssh + stagedCheck("", "/home/me", userBin, " --enable-linger") + " --format json",
 				ssh + "mv -f /home/me/.gavel/bin/gavel.new " + userBin,
 			}},
 			{Step: StepAuthorize, Title: "authorize the client key", State: StateChanged,
