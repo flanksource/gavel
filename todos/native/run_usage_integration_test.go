@@ -155,6 +155,21 @@ func TestRunUsage(t *testing.T) {
 		assert.ErrorIs(t, err, native.ErrNotFound, "another organization's run")
 	})
 
+	t.Run("prices only what was billed in dollars", func(t *testing.T) {
+		issue := createIssue(t, repo, workspace.ID, "euros")
+		runID := linkTranscriptRun(t, db, issue.ID, 0, "usage-euros", start, time.Minute)
+		session := insertTranscript(t, db, "usage-euros", nil)
+		insertModelCall(t, db, meteredCall{session: session, at: start, cost: 4, tokens: 7})
+		require.NoError(t, db.Exec(`UPDATE captain_model_calls SET currency = 'EUR' WHERE turn_id IN (SELECT id FROM captain_turns WHERE session_id = ?)`, session).Error)
+		var admission uuid.UUID
+		require.NoError(t, db.Raw(`SELECT session_id FROM captain_prompt_runs WHERE id = ?`, runID).Row().Scan(&admission))
+		costs, err := repo.ListRunCosts(ctx, admission, runID)
+		require.NoError(t, err)
+		assert.Zero(t, usageOf(t, issue.ID)[runID].CostUSD)
+		assert.Zero(t, costs.Sum().Total())
+		assert.Equal(t, 7, costs.Sum().TotalTokens)
+	})
+
 	t.Run("lists a run that never reported a session", func(t *testing.T) {
 		issue := createIssue(t, repo, workspace.ID, "never started")
 		runID := linkPhaseRun(t, db, issue.ID, native.StepRun, 0)

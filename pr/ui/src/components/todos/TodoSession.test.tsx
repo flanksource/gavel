@@ -546,6 +546,23 @@ describe('TodoSession', () => {
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: todoQueryKeys.sessionDetail('/repo', 'todo-1') });
   });
 
+  it('keeps the answered run open when the answer resumes it in place', async () => {
+    stubServer(url => {
+      if (url.includes('/session/stats')) return Response.json({ ...sessionStats, state: 'working', inProgress: true });
+      if (url !== '/api/todos/answer') return undefined;
+      return new Response(
+        `event: resolved\ndata: ${JSON.stringify({ spec: {}, specYaml: '{}\n', step: 'run' })}\n\nevent: admitted\ndata: ${JSON.stringify({ todo, status: 'resumed', promptRunId: 'run-3', sessionId: 'session-1' })}\n\n`,
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    }, [attempt(3, { ...spent, finishedAt: undefined, state: 'waiting', status: 'ask', providerSessionId: 'session-1' }), threeRuns[1]!, threeRuns[2]!]);
+    const { onChanged } = renderSession();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer question' }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Run #3 / }).getAttribute('aria-expanded')).toBe('true'));
+  });
+
   it('denies a pending approval with a reason, posting the new approve/deny/respond body', async () => {
     const fetchMock = stubServer((url, init) => {
       if (url.includes('/session/stats')) return Response.json({ ...sessionStats, state: 'approval' });

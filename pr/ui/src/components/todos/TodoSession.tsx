@@ -187,7 +187,10 @@ export function TodoSession({
       return data;
     },
     onMutate: () => {
-      openRun(undefined);
+      // The resumed run opens by itself, also when it is the one just answered.
+      setClosedFor(undefined);
+      setPickedId(undefined);
+      onSessionIdsChange?.([]);
       setTodoLaunchProgress(queryClient, dir, todo.ref, { status: 'preparing', step: 'resume' });
     },
     onSuccess: async ({ todo: updated, promptRunId, sessionId }, { answeredSessionId }) => {

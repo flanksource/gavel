@@ -207,8 +207,11 @@ func (r *Repository) ListRunCosts(ctx context.Context, session, runID uuid.UUID)
 		       sum(reasoning_tokens)::bigint AS reasoning_tokens,
 		       sum(cache_read_tokens)::bigint AS cache_read_tokens, sum(cache_write_tokens)::bigint AS cache_write_tokens,
 		       sum(input_tokens + output_tokens + reasoning_tokens + cache_read_tokens + cache_write_tokens)::bigint AS total_tokens,
-		       sum(input_cost) AS input_cost, sum(output_cost) AS output_cost, sum(reasoning_cost) AS reasoning_cost,
-		       sum(cache_read_cost) AS cache_read_cost, sum(cache_write_cost) AS cache_write_cost,
+		       COALESCE(sum(input_cost) FILTER (WHERE upper(currency) = 'USD'), 0) AS input_cost,
+		       COALESCE(sum(output_cost) FILTER (WHERE upper(currency) = 'USD'), 0) AS output_cost,
+		       COALESCE(sum(reasoning_cost) FILTER (WHERE upper(currency) = 'USD'), 0) AS reasoning_cost,
+		       COALESCE(sum(cache_read_cost) FILTER (WHERE upper(currency) = 'USD'), 0) AS cache_read_cost,
+		       COALESCE(sum(cache_write_cost) FILTER (WHERE upper(currency) = 'USD'), 0) AS cache_write_cost,
 		       sum(`+callCostUSD+`) AS provider_cost_usd
 		FROM calls WHERE run_id = ?
 		GROUP BY 1 ORDER BY 1`, issues[0], runID,
