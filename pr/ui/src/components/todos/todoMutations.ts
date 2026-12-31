@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import { randomUUID } from '@flanksource/clicky-ui/utils';
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { ModalSubmissionResult } from '@flanksource/clicky-ui/components';
 import type { TodoChildDisposition, TodoItem, TodoLandResponse, TodoRunLanding, TodoRunResponse } from '../../types';
@@ -130,17 +132,24 @@ export async function removeTodoCaches(client: QueryClient, dir: string, ref: st
 
 export function useCreateTodoMutation(dir: string, context = `Failed to create todo in ${workspaceLabel(dir)}`) {
   const client = useQueryClient();
+  const key = useRef<string | null>(null);
   return useMutation({
     mutationKey: ['todos', 'create', { dir: dir.trim() }],
-    mutationFn: ({ body, headers }: TodoMutationBody) => todoMutationJSON<CreateTodoResponse>(
-      `/api/todos/new?${todoQuery(dir)}`,
-      { method: 'POST', body, headers },
-      context,
-    ),
+    mutationFn: ({ body, headers }: TodoMutationBody) => {
+      const requestHeaders = new Headers(headers);
+      key.current ??= randomUUID();
+      requestHeaders.set('Idempotency-Key', key.current);
+      return todoMutationJSON<CreateTodoResponse>(
+        `/api/todos/new?${todoQuery(dir)}`,
+        { method: 'POST', body, headers: requestHeaders },
+        context,
+      );
+    },
     onSuccess: async ({ todo }) => {
       if (!todo?.ref) throw new Error(`${context}: response did not include the created todo`);
       client.setQueryData(todoQueryKeys.item(dir, todo.ref), todo);
       await invalidateTodoCollections(client);
+      key.current = null;
     },
   });
 }

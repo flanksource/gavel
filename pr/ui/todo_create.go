@@ -175,7 +175,7 @@ func (s *Server) handleTodoNew(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	payload, attachments, err := s.parseTodoNewPayload(r)
+	payload, err := s.parseTodoNewPayload(r)
 	if err != nil {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
@@ -217,6 +217,14 @@ func (s *Server) handleTodoNew(w http.ResponseWriter, r *http.Request) {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
+	creation, err := newTodoCreation(r, provider, source.Dir, payload)
+	if err != nil {
+		writeTodoError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if creation.replay(r.Context(), w, autoSave) {
+		return
+	}
 	runPayload := todoRunPayload{Step: payload.Step, Presets: payload.Presets}
 	if payload.Spec != nil {
 		runPayload.Spec = *payload.Spec
@@ -232,6 +240,11 @@ func (s *Server) handleTodoNew(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	attachments, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm)
+	if err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
 	payload.Body = todoBodyWithAttachments(payload.Body, attachments)
 	body, err := bodyWithCreateSections(payload.TodoCreatePayload)
 	if err != nil {
@@ -239,6 +252,7 @@ func (s *Server) handleTodoNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	todo, err := provider.Create(r.Context(), todos.CreateRequest{
+		CreationKey: creation.key, CreationHash: creation.hash,
 		Title:    payload.Title,
 		Body:     body,
 		Priority: payload.Priority, Status: payload.Status,
@@ -246,21 +260,33 @@ func (s *Server) handleTodoNew(w http.ResponseWriter, r *http.Request) {
 		Visibility: payload.Visibility,
 	})
 	if err != nil {
+		// A concurrent request may have won the unique creation key.
+		if creation.replay(r.Context(), w, autoSave) {
+			return
+		}
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
-	sum, err := todoDetail(r.Context(), provider, source.Dir, todo)
-	if err != nil {
-		writeTodoError(w, http.StatusInternalServerError, err)
-		return
-	}
+	sum, detailErr := todoDetail(r.Context(), provider, source.Dir, todo)
 	response := todoNewResponse{
 		Todo:        sum,
 		AutoSave:    autoSave,
 		Attachments: attachments,
 	}
 	if payload.Step != "" {
-		response.Run = s.startNewTodoStep(r, provider, source, todo, options)
+		if detailErr != nil {
+			response.Run = &todoNewRunResponse{Status: "failed", Error: detailErr.Error()}
+		} else {
+			response.Run = s.startNewTodoStep(r, provider, source, todo, options)
+		}
+	}
+	if err := creation.complete(r.Context(), todo.ID, response); err != nil {
+		writeTodoErrorStatus(w, http.StatusInternalServerError, err)
+		return
+	}
+	if detailErr != nil {
+		writeTodoError(w, http.StatusInternalServerError, detailErr)
+		return
 	}
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(response) //nolint:errcheck

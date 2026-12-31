@@ -366,6 +366,9 @@ type ParentProvider interface {
 }
 
 type CreateRequest struct {
+	// CreationKey, when set, is unique: a second TODO with it is refused.
+	CreationKey  string `json:"-"`
+	CreationHash string `json:"-"`
 	Title        string
 	Body         string
 	Verification string
