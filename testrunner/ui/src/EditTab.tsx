@@ -94,7 +94,9 @@ function FixtureEditor(props: EditTabProps) {
     [listing.files, selected?.rel, selected?.root],
   );
   const state = useFixtureDocument(file?.path, scope);
-  const { doc, dirty, steps, checked, save } = state;
+  const [invalidStep, setInvalidStep] = useState(false);
+  const { doc, steps, checked, save } = state;
+  const dirty = state.dirty || invalidStep;
   const confirmNavigation = useCallback(() => !dirty || window.confirm(discardMessage(file?.rel ?? '')), [dirty, file?.rel]);
   const focus = useFocusedStep({ path: doc?.path, step: selected?.step, steps, checked });
   // The tree's narrow-screen page, and whether a wide screen shows it beside the editor.
@@ -120,15 +122,15 @@ function FixtureEditor(props: EditTabProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return;
       event.preventDefault();
-      void save();
+      if (!invalidStep) void save();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [save]);
+  }, [save, invalidStep]);
 
   const run = useCallback(async (fromStep?: string) => {
-    if (file && await save()) onRun(file, fromStep);
-  }, [file, save, onRun]);
+    if (file && !invalidStep && await save()) onRun(file, fromStep);
+  }, [file, save, onRun, invalidStep]);
 
   const open = useCallback((node: FixtureTreeNode) => {
     const target = node.file;
@@ -202,6 +204,7 @@ function FixtureEditor(props: EditTabProps) {
           <div className="flex h-full min-w-0 flex-col gap-2 p-density-2">
             {file ? (
               <OpenFixture {...props} key={file.path} file={file} state={state} focus={focus} listButton={listButton} onRunFile={run}
+                invalidStep={invalidStep} onInvalidStep={setInvalidStep}
                 onReload={() => { if (confirmNavigation()) state.reload(); }}
                 fileActions={roots.includes(file.root) ? { duplicate, rename, remove: () => setDeleting(true) } : null} />
             ) : (
@@ -269,7 +272,9 @@ function useFormTabs() {
   return { host, formTabs, showing, setPicked, setCrumbs };
 }
 
-function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, onReload, onSelect, hasResults, stepResults, recentRuns, runsBase, mode: wantedMode, onModeChange, runBusy, scope }: EditTabProps & {
+function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, onReload, onSelect, hasResults, stepResults, recentRuns, runsBase, mode: wantedMode, onModeChange, runBusy, scope, invalidStep, onInvalidStep }: EditTabProps & {
+  invalidStep: boolean;
+  onInvalidStep: (invalid: boolean) => void;
   file: FixtureEditFile;
   state: FixtureDocumentState;
   focus: FocusedStep;
@@ -278,7 +283,8 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
   onRunFile: (fromStep?: string) => Promise<void>;
   onReload: () => void;
 }) {
-  const { doc, draft, setDraft, dirty, saving, steps, diagnostics } = state;
+  const { doc, draft, setDraft, saving, steps, diagnostics } = state;
+  const dirty = state.dirty || invalidStep;
   const { bundle, error: schemaError } = useFixtureSchema(scope);
   const Form = useMemo(() => fixtureForm(scope ?? {}, useEditorRuns), [scope]);
   const runs = useMemo(() => ({ runs: recentRuns(file), base: runsBase }), [recentRuns, runsBase, file]);
@@ -297,7 +303,7 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
   const tabs = [
     ...(schema ? formTabs.map(tab => ({ ...tabItem(tab), disabled: !showing })) : []),
     ...(markdown ? [{ id: 'rich', label: 'Rich text' }] : []),
-    { id: 'source', label: 'Source', count: diagnostics.length, countColor: 'bg-destructive' },
+    { id: 'source', label: 'Source', disabled: invalidStep, count: diagnostics.length, countColor: 'bg-destructive' },
   ];
   const active = mode === 'form' ? shownTab(formTabs, tabHost.picked)?.id ?? '' : mode;
   const pick = (id: string) => {
@@ -320,14 +326,14 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
     loadOptions: (request: OptionsRequest) => fetchFixtureOptions({ ...request, path: file.path }, scope),
     loadRuntimes: once(() => fetchFixtureRuntimes(scope)),
   }), [file.path, scope]);
-  const host = useMemo(() => ({ ...services, results: stepResults(file) }), [services, stepResults, file]);
+  const host = useMemo(() => ({ ...services, results: stepResults(file), onInvalidStep }), [services, stepResults, file, onInvalidStep]);
 
   const step = steps[focus.index];
   const blocked = !step ? 'Select a step to run from it'
     : !step.id ? 'Give the step an id to run from it'
       : !hasResults(file) ? 'Run the whole file first: running from a step reuses the earlier steps’ results'
         : diagnostics.length > 0 ? 'Fix the problems first' : '';
-  const cannotRun = runBusy || saving || !doc;
+  const cannotRun = runBusy || saving || !doc || invalidStep;
 
   return (
     <>
@@ -351,7 +357,7 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
         <Button type="button" size="sm" variant="outline" onClick={onReload} title="Reload the file from disk">
           <UiRefresh className="mr-1" />Reload
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={!dirty || saving} onClick={() => void state.save()} title="Save (⌘S)">
+        <Button type="button" size="sm" variant="outline" disabled={!dirty || saving || invalidStep} onClick={() => void state.save()} title="Save (⌘S)">
           {saving ? 'Saving…' : 'Save'}
         </Button>
         <SplitButton
@@ -371,7 +377,8 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
           }]}
         />
       </div>
-      {state.conflict && <Conflict state={state} disk={state.conflict} file={file} />}
+      {invalidStep && <p role="alert" className="text-sm text-destructive">Correct the invalid step YAML before saving or running.</p>}
+      {state.conflict && !invalidStep && <Conflict state={state} disk={state.conflict} file={file} />}
       {state.error && <p role="alert" className="shrink-0 text-sm text-destructive">{state.error}</p>}
       {schemaError && <p role="alert" className="shrink-0 text-sm text-destructive">The form is unavailable: {schemaError}</p>}
       {diagnostics.filter(d => !d.line).map(d => <p key={d.message} role="alert" className="shrink-0 text-sm text-destructive">{d.message}</p>)}

@@ -93,6 +93,8 @@ export function TodoDetail(props: TodoDetailProps) {
   const hosted = !hostControlsVisible(currentAuthMode());
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const actionsSlot = mobile ? null : headerSlot;
+  const [invalidStep, setInvalidStep] = useState(false);
+  const canLeave = () => !invalidStep || window.confirm('Discard the step YAML that is not valid yet?');
   const shownRef = useRef(todo?.ref);
   useEffect(() => { shownRef.current = todo?.ref; }, [todo?.ref]);
 
@@ -175,7 +177,7 @@ export function TodoDetail(props: TodoDetailProps) {
       tabStep={tab === 'verification' ? 'verify' : tab === 'plan' ? 'plan' : undefined}
       context={runContext}
       options={phaseOptions}
-      disabled={busy || !runContext || verificationRun.isPending}
+      disabled={busy || !runContext || verificationRun.isPending || invalidStep}
       busy={runBusy || verificationRun.isPending}
       onRunStep={async (name, extras) => {
         if (name === 'verify' && save && !await save()) return;
@@ -203,7 +205,7 @@ export function TodoDetail(props: TodoDetailProps) {
                   variant="ghost"
                   size="icon"
                   type="button"
-                  onClick={onBack}
+                  onClick={() => { if (canLeave()) onBack(); }}
                   title="Back to todos"
                   aria-label="Back to todos"
                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -211,12 +213,14 @@ export function TodoDetail(props: TodoDetailProps) {
                   <UiArrowLeft className="text-base" />
                 </Button>
               )}
-              {navigation && (!hosted || navigation.total > 1) && <TodoNavigationControls {...navigation} />}
+              {navigation && (!hosted || navigation.total > 1) && <TodoNavigationControls {...navigation}
+                onPrevious={() => { if (canLeave()) navigation.onPrevious(); }}
+                onNext={() => { if (canLeave()) navigation.onNext(); }} />}
               <div className="min-w-0 flex-1">
                 {parentTodo ? (
                   <TodoRouteLink
                     todoRef={parentTodo.ref}
-                    onOpen={onOpenTodo}
+                    onOpen={onOpenTodo && (ref => { if (canLeave()) onOpenTodo(ref); })}
                     title={`Parent: ${parentTodo.title}`}
                     className="block max-w-full truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
                   >
@@ -448,7 +452,7 @@ export function TodoDetail(props: TodoDetailProps) {
         />
       )}
       <TodoReviewBanner todo={todo} dir={dir} onChanged={onChanged} onLaunch={() => setTab('session')} />
-      <TodoDetailTabs tab={tab} onSelect={setTab} verification={verification} sessionAttempts={sessionAttemptCount} sandbox={sandboxRunsVisible(currentAuthMode()) && !!todo.id} />
+      <TodoDetailTabs tab={tab} onSelect={next => { if (next !== tab && canLeave()) setTab(next); }} verification={verification} sessionAttempts={sessionAttemptCount} sandbox={sandboxRunsVisible(currentAuthMode()) && !!todo.id} />
       <div key={tab} className="todo-content flex min-h-0 flex-1 flex-col bg-muted/30">
         {tab === 'session' ? (
           sessionView
@@ -461,6 +465,8 @@ export function TodoDetail(props: TodoDetailProps) {
         ) : tab === 'verification' ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
             <TodoVerification
+              key={todo.ref}
+              onInvalidStep={setInvalidStep}
               dir={dir}
               todo={todo}
               onChanged={onChanged}

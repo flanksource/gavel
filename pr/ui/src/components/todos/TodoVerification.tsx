@@ -69,6 +69,7 @@ export function TodoVerification({
   attemptsError,
   actionsSlot = null,
   runAction,
+  onInvalidStep,
 }: {
   dir: string;
   todo: TodoItem;
@@ -79,6 +80,7 @@ export function TodoVerification({
   actionsSlot?: HTMLElement | null;
   /** The control that runs the verification, given what saves unsaved edits first and says whether it could. */
   runAction?: (save: () => Promise<boolean>) => ReactNode;
+  onInvalidStep?: (invalid: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const initialFormat = todo.verificationFormat ?? 'yaml';
@@ -88,6 +90,10 @@ export function TodoVerification({
   const [attemptId, setAttemptId] = useState<string | null>(null);
   // A step's YAML that is not a step is on screen but not in the fixture.
   const [invalidStep, setInvalidStep] = useState(false);
+  const reportInvalidStep = useCallback((invalid: boolean) => {
+    setInvalidStep(invalid);
+    onInvalidStep?.(invalid);
+  }, [onInvalidStep]);
   const [refused, setRefused] = useState(false);
   const { attempts: recorded } = useMemo(() => verificationAttempts(attempts), [attempts]);
   const newestId = recorded[0]?.attempt.promptRunId;
@@ -226,7 +232,7 @@ export function TodoVerification({
             attempts={attempts}
             selectedAttempt={picked?.attempt.promptRunId ?? null}
             onSelectAttempt={selectAttempt}
-            onInvalidStep={setInvalidStep}
+            onInvalidStep={reportInvalidStep}
           />
         </Suspense>
       ) : (

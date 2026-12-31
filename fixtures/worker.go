@@ -265,6 +265,13 @@ func startWorkerRelay(ctx context.Context, request *workerRequest, send func(wor
 // runWorkerNodes runs a RunNodes request with the worker's runtime, spec,
 // prompt and page export relays over the node options the parent sent.
 func runWorkerNodes(ctx context.Context, request workerRequest, send func(workerEvent) error, relay *workerPrompter) workerEvent {
+	// The origin already crosses the wire. Keep the strict StepSpec protocol
+	// unchanged and recover positions before RunNodes creates its tracker.
+	for _, root := range request.Nodes {
+		if root != nil {
+			root.Walk(restoreStepPosition)
+		}
+	}
 	opts := *request.NodeOptions
 	opts.ProcessRuntime = request.Options.ProcessRuntime
 	opts.Context = ctx
@@ -433,8 +440,18 @@ func (r *Runner) readWorkerEvents(ctx context.Context, reader io.Reader, result 
 	}
 }
 
+func restoreStepPosition(node *FixtureNode) {
+	if node.Test == nil || node.Origin == nil || node.Origin.Kind != "step" {
+		return
+	}
+	if spec := node.Test.Step; spec != nil && spec.ID == "" && spec.Name == "" {
+		spec.position = node.Origin.RowIndex
+	}
+}
+
 func restoreWorkerTree(node, parent *FixtureNode, display *DisplayOptions) {
 	node.Parent = parent
+	restoreStepPosition(node)
 	if node.Results != nil {
 		if node.Test != nil {
 			node.Results.Test = *node.Test

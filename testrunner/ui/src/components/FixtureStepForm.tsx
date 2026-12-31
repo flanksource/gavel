@@ -3,9 +3,7 @@ import { Button } from '@flanksource/clicky-ui/components';
 import { UiArrowLeft, UiChevronDown, UiChevronUp } from '@flanksource/clicky-ui/icons';
 import type { DocumentSchemaFormProps } from '@flanksource/clicky-ui/monaco';
 import { connectionLookupFetcher, connectionsBase } from '../prompts';
-import { FixtureDocument } from './stepDrafts';
 import { FixtureForm, FixtureStepFields } from './FixtureForm';
-import { RecentRunsProvider } from './StepResults';
 import type { UseRecentRuns } from '../stepHistory';
 
 export interface StepFocus {
@@ -24,11 +22,9 @@ export function fixtureForm(scope: { baseUrl?: string; runId?: string }, useRece
     const focus = useContext(StepFocusContext);
     const steps = Array.isArray(props.value.steps) ? (props.value.steps as unknown[]) : [];
     const step = steps[focus.index];
-    if (step === null || typeof step !== 'object') return <FixtureForm {...props} {...lookups} useRecentRuns={useRecentRuns} />;
     return (
-      <FixtureDocument value={props.value}>
-        <RecentRunsProvider useRecentRuns={useRecentRuns}>
-        <section aria-label="Step">
+      <FixtureForm {...props} {...lookups} useRecentRuns={useRecentRuns}>
+        {step === null || typeof step !== 'object' ? null : <section aria-label="Step">
           <FixtureStepFields
             key={focus.index}
             items={props.schema.properties?.steps?.items}
@@ -56,9 +52,8 @@ export function fixtureForm(scope: { baseUrl?: string; runId?: string }, useRece
             )}
             {...lookups}
           />
-        </section>
-        </RecentRunsProvider>
-      </FixtureDocument>
+        </section>}
+      </FixtureForm>
     );
   };
 }

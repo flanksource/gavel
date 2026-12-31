@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
-import { RunsView, type SandboxRun } from './RunsView';
+import { RunEventChain, RunsView, type SandboxRun } from './RunsView';
 
 const pushCheck: SandboxRun = {
   id: 'run-push', kind: 'push-check', status: 'failed', exitCode: 3, ref: 'refs/heads/main', sha: 'abc1234def',
@@ -117,6 +117,15 @@ describe('RunsView', () => {
     renderRuns({ selectedId: 'run-agent' });
 
     expect(await screen.findByText('claude-opus-5-5')).toBeTruthy();
+  });
+
+  it('keeps the selected event when earlier events arrive', () => {
+    const queued = { at: agentRun.createdAt, source: 'gavel', kind: 'queued', message: 'Waiting' };
+    const running = { at: agentRun.startedAt!, source: 'gavel', kind: 'running', message: 'Started' };
+    const { rerender } = render(<RunEventChain run={{ ...agentRun, events: [running] }} />);
+    fireEvent.click(screen.getByTitle('Started'));
+    rerender(<RunEventChain run={{ ...agentRun, events: [queued, running] }} />);
+    expect(screen.getByTitle('Started').getAttribute('aria-pressed')).toBe('true');
   });
 
   it('shows a picked event\'s details, such as the environment and worker it names', async () => {

@@ -9,7 +9,8 @@ vi.mock('monaco-editor/esm/vs/language/json/json.worker?worker&inline', () => ({
 vi.mock('./monacoStyles', () => ({ installMonacoStyles: () => {} }));
 vi.mock('@flanksource/clicky-ui/monaco', async () => {
   const { structuredForm } = await import('./EditTab.test-form');
-  return { MonacoProvider: ({ children }: { children: React.ReactNode }) => children, DocumentRichEditor: () => null, DocumentForm: structuredForm };
+  return { MonacoProvider: ({ children }: { children: React.ReactNode }) => children, DocumentRichEditor: () => null, DocumentForm: structuredForm,
+    MonacoEditor: ({ value, onChange }: { value: string; onChange: (text: string) => void }) => <textarea aria-label="Step YAML" value={value} onChange={event => onChange(event.target.value)} /> };
 });
 vi.mock('./components/FixtureSource', () => ({
   FixtureSource: ({ value, onChange, reveal, diagnostics }: {
@@ -237,6 +238,19 @@ describe('fixture editor', () => {
     expect(opened()).toBe('false');
     await type(text('a'));
     await waitFor(() => expect(opened()).toBe('true'));
+  });
+
+  it('blocks saving and running while a focused step has invalid YAML', async () => {
+    const calls = serve();
+    await open(`/edit/${A}?dir=%2Fw&step=one`);
+    fireEvent.change(await screen.findByDisplayValue('echo 1'), { target: { value: 'echo changed' } });
+    fireEvent.click(await screen.findByRole('tab', { name: 'YAML' }));
+    fireEvent.change(await screen.findByLabelText('Step YAML'), { target: { value: 'exec: [' } });
+    expect([button('Save').disabled, button('Run').disabled]).toEqual([true, true]);
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+    press('Whole file');
+    expect(button('Run').disabled).toBe(true);
+    expect(calls.some(call => call.key.startsWith('PUT'))).toBe(false);
   });
 
   it('edits one step in the form, keeping the others', async () => {
