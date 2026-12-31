@@ -26,6 +26,7 @@ type SSHInstallOptions struct {
 	Force            bool   `flag:"force" help:"With --system, overwrite an existing unit file with different content (a user-level service file is always converged)"`
 	Restart          bool   `flag:"restart" help:"Restart the service even when its file is unchanged and it is running, so a new binary takes effect"`
 	Check            bool   `flag:"check" help:"Report whether the service file would be written and the service restarted, changing nothing"`
+	Strict           bool   `flag:"strict" help:"With --check, also fail on what would stop the install itself: missing authorized_keys, linger that is off, or --system without root"`
 	Dependencies     bool   `flag:"dependencies" help:"First upgrade this host's git when it is older than gavel needs (Debian and Ubuntu: git-core PPA or backports via sudo apt-get)"`
 }
 
@@ -77,9 +78,14 @@ and restarts the service only when the file changed, the service is not
 running, or --restart is given (pass it after replacing the binary). A
 user-level service file is rewritten whenever it differs; a --system unit file
 with different content needs --force. --check reports what would change
-without changing anything; --format json prints {"path", "wrote",
-"wasRunning", "restarted"}. --uninstall stops and removes the service. Use
---dry-run to print the rendered service file.`)
+without changing anything, and fails when another service owns the port; with
+--strict it also fails on missing authorized keys, linger that is off, and
+--system without root. --format json prints {"path", "wrote", "wasRunning",
+"restarted"}. --uninstall stops and removes the service. Use --dry-run to
+print the rendered service file.
+
+A gavel-proxy builder has its own service, gavel-proxy-ssh. Update its gavel
+with gavel remote update from a client, or gavel-proxy install --update.`)
 }
 
 func init() {
@@ -106,6 +112,7 @@ func runSSHInstall(opts SSHInstallOptions) (any, error) {
 		Force:             opts.Force,
 		Restart:           opts.Restart,
 		Check:             opts.Check,
+		Strict:            opts.Strict,
 		Dependencies:      opts.Dependencies,
 	}
 	if opts.Uninstall {

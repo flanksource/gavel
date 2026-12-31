@@ -32,6 +32,9 @@ type RunnerStatus struct {
 	Arch       string          `json:"arch"`
 	// Slots is the room for one more job: of the repository asked about, else of any without a project limit.
 	Slots *slots.Availability `json:"slots,omitempty"`
+	// JobSlots is how many of Slots every job takes on a builder, which limits its jobs (BuilderStatus). 0 is a
+	// runner whose jobs take as many as they ask for.
+	JobSlots int `json:"jobSlots,omitempty"`
 	// SlotsError says why Slots is missing.
 	SlotsError string `json:"slotsError,omitempty"`
 	// Bases are the commits of the repository asked about whose objects the runner retains, so a push on top of

@@ -75,7 +75,11 @@ var gavelSubcommands = map[string]func(args []string) error{
 	DialCommand: func(args []string) error { return RunDialCommand(context.Background(), args[0], os.Stdin, os.Stdout) },
 	// RunJobCommand serves the job with a child that reports runnerResult
 	// instead of running gavel test, then exits with the job's code.
+	PrepareCommand: prepareOnBuilder,
 	RunJobCommand: func([]string) error {
+		if os.Getenv(builderEnv) != "" {
+			return runOnBuilder()
+		}
 		dir, err := os.Getwd()
 		if err != nil {
 			return err

@@ -36,6 +36,7 @@ const here = "local"
 type fakeTarget struct {
 	name     string
 	slots    int
+	perShard int
 	openCost time.Duration
 	takes    func(router.Unit) time.Duration
 	onLoad   func(context.Context) error
@@ -63,7 +64,7 @@ func (f *fakeTarget) OpenCost() time.Duration { return f.openCost }
 func (f *fakeTarget) Load(ctx context.Context) (router.Load, error) {
 	f.mu.Lock()
 	f.loads++
-	load := router.Load{Slots: f.slots, Free: max(0, f.slots-f.others-f.held)}
+	load := router.Load{Slots: f.slots, Free: max(0, f.slots-f.others-f.held), PerShard: f.perShard}
 	f.mu.Unlock()
 	if f.onLoad != nil {
 		if err := f.onLoad(ctx); err != nil {

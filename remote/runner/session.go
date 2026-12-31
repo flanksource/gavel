@@ -11,7 +11,6 @@ import (
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/router"
-	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/serve"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
@@ -70,9 +69,15 @@ type Session struct {
 	closing context.Context // Close's, from its call on
 
 	// Set once, under mu, by the Sync that succeeds before Close is called.
-	workspace runnerapi.Runner
-	release   func(context.Context) error
-	lease     *workspaceLease // nil when nothing can end the hold on workspace
+	workspace JobWorkspace
+	release   func(context.Context) error // nil when there is nothing to release
+	lease     *workspaceLease             // nil when nothing can end the hold on workspace
+
+	running int               // jobs
+	loss    *router.LostError // the first of a job
+
+	giveBackOnce sync.Once
+	givenBack    error
 
 	closeOnce sync.Once
 	closed    error
@@ -122,8 +127,12 @@ func Connect(ctx context.Context, resolver JobResolver, name string) (*Session, 
 }
 
 // Load is the runner's room for jobs of the work dir's repository, with Slots
-// always set, asked for on the session's connection.
+// always set, asked for on the session's connection. A synced runner that may
+// still be there, though it does not answer, fails with router.ErrAway.
 func (s *Session) Load(ctx context.Context) (serve.RunnerStatus, error) {
+	if err := s.leaseEnded(0); err != nil {
+		return serve.RunnerStatus{}, s.failure(ctx, StageRun, err)
+	}
 	status, err := s.runner.Load(ctx)
 	return status, s.failure(ctx, StageConnect, err)
 }
@@ -169,21 +178,21 @@ func (s *Session) startSync(call *syncCall) error {
 
 // keep makes workspace the session's, unless Close has been called: then it
 // returns Close's context, and the workspace is the caller's to release.
-func (s *Session) keep(workspace runnerapi.Runner, release func(context.Context) error) (closing context.Context) {
+func (s *Session) keep(workspace JobWorkspace, release func(context.Context) error) (closing context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing != nil {
 		return s.closing
 	}
 	s.workspace, s.release = workspace, release
-	if leased, ok := workspace.(*Remote); ok {
-		s.lease = leased.lease
+	if leased, ok := workspace.(leasedWorkspace); ok {
+		s.lease = leased.heldBy()
 	}
 	return nil
 }
 
-// synced is the worktree jobs run in, or why there is none.
-func (s *Session) synced() (runnerapi.Runner, error) {
+// begin counts a job in and returns the worktree it runs in, or why there is none.
+func (s *Session) begin() (JobWorkspace, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -191,40 +200,63 @@ func (s *Session) synced() (runnerapi.Runner, error) {
 		return nil, errSessionClosed
 	case s.workspace == nil:
 		return nil, errors.New("the session is not synced")
+	case s.loss != nil:
+		return nil, s.loss
 	}
+	s.running++
 	return s.workspace, nil
+}
+
+// end counts a job out that failed with err, or did not. A lost runner may still
+// run a job whose start it could not confirm, so its worktree is given back once
+// the last job that is known has ended, rather than when the run does.
+func (s *Session) end(ctx context.Context, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.running--
+	if s.loss == nil {
+		errors.As(err, &s.loss)
+	}
+	if s.loss != nil && s.running == 0 && s.closing == nil && s.release != nil {
+		go func() { _ = s.giveBack(context.WithoutCancel(ctx)) }() // Close returns its error
+	}
+}
+
+// giveBack releases the worktree, once.
+func (s *Session) giveBack(ctx context.Context) error {
+	s.giveBackOnce.Do(func() {
+		ctx, cancel := releaseContext(ctx)
+		defer cancel()
+		s.givenBack = s.release(ctx)
+	})
+	return s.givenBack
 }
 
 // Run runs j in the session's worktree and returns its result and exit code.
 // Jobs may run at the same time. One the runner has no free slot for fails with
 // job.ErrBusy.
-func (s *Session) Run(ctx context.Context, j job.Job, opts RunJobOptions) (*testui.Snapshot, int, error) {
-	j, err := checkedJob(s.name, j)
-	if err != nil {
+func (s *Session) Run(ctx context.Context, j job.Job, opts RunJobOptions) (snapshot *testui.Snapshot, code int, err error) {
+	if j, err = checkedJob(s.name, j); err != nil {
 		return nil, 0, err
 	}
-	workspace, err := s.synced()
-	switch {
-	case err != nil:
-		return nil, 0, fmt.Errorf("runner %s: %w", s.name, err)
-	case opts.Stderr == nil:
+	if opts.Stderr == nil {
 		return nil, 0, fmt.Errorf("runner %s: RunJobOptions.Stderr is required", s.name)
 	}
+	workspace, err := s.begin()
+	if err != nil {
+		return nil, 0, fmt.Errorf("runner %s: %w", s.name, err)
+	}
+	defer func() { s.end(ctx, err) }()
 	if err := s.leaseEnded(0); err != nil {
 		return nil, 0, s.failure(ctx, StageRun, err)
 	}
-	runCtx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
+	runCtx := ctx
 	if s.lease != nil {
-		go func() {
-			select {
-			case <-s.lease.exited:
-				stop(s.lease.ended())
-			case <-runCtx.Done():
-			}
-		}()
+		bound, stop := s.lease.bound(ctx)
+		defer stop()
+		runCtx = bound
 	}
-	snapshot, code, err := runExecJob(runCtx, workspace, j, opts)
+	snapshot, code, err = runWorkspaceJob(runCtx, workspace, j, opts)
 	if err != nil {
 		return nil, code, s.failure(ctx, StageRun, s.jobError(err))
 	}
@@ -247,17 +279,20 @@ func (s *Session) jobError(err error) error {
 // leaseEnded waits up to grace for the session's lease to end, and returns why
 // it did, or nil when it still holds.
 func (s *Session) leaseEnded(grace time.Duration) error {
-	if s.lease == nil {
+	s.mu.Lock()
+	lease := s.lease
+	s.mu.Unlock()
+	if lease == nil {
 		return nil
 	}
 	select {
-	case <-s.lease.exited:
-		return s.lease.ended()
+	case <-lease.exited:
+		return lease.ended()
 	default:
 	}
 	select {
-	case <-s.lease.exited:
-		return s.lease.ended()
+	case <-lease.exited:
+		return lease.ended()
 	case <-time.After(grace):
 		return nil
 	}
@@ -304,7 +339,7 @@ func (s *Session) releaseWorkspace(ctx context.Context) error {
 	var err error
 	switch {
 	case release != nil:
-		err = release(ctx)
+		err = s.giveBack(ctx)
 	case call != nil:
 		select {
 		case <-call.done:

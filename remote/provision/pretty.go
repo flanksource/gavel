@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
@@ -22,6 +23,13 @@ func (r AddResult) Pretty() api.Text {
 	} else {
 		text = text.Add(field("gavel", buildText(*r.Info))).Add(field("platform", clicky.Text(r.Info.OS+"/"+r.Info.Arch)))
 	}
+	if r.Builder {
+		builder := "gavel-proxy, which installs and updates its gavel"
+		if r.Runner.SSH.API != "" {
+			builder += ", API " + r.Runner.SSH.API
+		}
+		text = text.Add(field("builder", clicky.Text(builder)))
+	}
 	return text.Add(binaryField(r.Binary)).Add(stepsText(r.Steps, false)).
 		NewLine().Append("Offload to it from a repository's .gavel.yaml:", "text-muted").
 		NewLine().Append("  ").Append(r.ExampleRule, "font-mono")
@@ -29,6 +37,14 @@ func (r AddResult) Pretty() api.Text {
 
 // Pretty renders the dry-run steps, or the runner's build before and after the update and its steps.
 func (r UpdateResult) Pretty() api.Text {
+	text := r.summary()
+	if r.Hint != "" {
+		text = text.NewLine().Append(strings.ToUpper(r.Hint[:1])+r.Hint[1:], "text-muted")
+	}
+	return text
+}
+
+func (r UpdateResult) summary() api.Text {
 	if r.DryRun {
 		return dryRunText("update", r.Name, r.Steps)
 	}
@@ -136,8 +152,8 @@ func stepsText(steps []StepResult, dryRun bool) api.Text {
 		if step.State != StateChanged {
 			continue
 		}
-		for _, command := range step.Commands {
-			text = text.NewLine().Append("      "+command, "text-muted")
+		for _, line := range slices.Concat(step.Commands, step.Output) {
+			text = text.NewLine().Append("      "+line, "text-muted")
 		}
 	}
 	return text.NewLine().Append(fmt.Sprintf("%d %s, %d unchanged, %d skipped", counts[StateChanged], changed, counts[StateUnchanged], counts[StateSkipped]))
@@ -163,8 +179,25 @@ func (r StatusReport) Pretty() api.Text {
 		if detail != "" {
 			text = text.Append(": ").Append(detail, "text-muted")
 		}
+		if row.SlotsError != "" {
+			text = text.NewLine().Append("  its job slots could not be read: "+row.SlotsError, "text-red-600")
+		}
+		for _, job := range row.Jobs {
+			text = text.NewLine().Append(fmt.Sprintf("  job %s %s for %s", job.ID, job.State, time.Since(job.Created).Round(time.Second))).Space().Append(job.Command, "text-muted")
+		}
 	}
 	return text
+}
+
+// String is the jobs that run of those that may, and how many wait.
+func (s *BuilderSlots) String() string {
+	switch {
+	case s == nil:
+		return ""
+	case s.Queued > 0:
+		return fmt.Sprintf("%d/%d, %d queued", s.Used, s.Limit, s.Queued)
+	}
+	return fmt.Sprintf("%d/%d", s.Used, s.Limit)
 }
 
 // Columns is the status table schema.
@@ -178,6 +211,7 @@ func (StatusRow) Columns() []api.ColumnDef {
 		clicky.Column("built").Label("Built").Build(),
 		clicky.Column("protocol").Label("Protocol").Build(),
 		clicky.Column("platform").Label("OS/Arch").Build(),
+		clicky.Column("jobs").Label("Jobs").Build(),
 		clicky.Column("dashboardPort").Label("Dashboard port").Build(),
 		clicky.Column("sync").Label("Sync").Build(),
 	}
@@ -193,10 +227,17 @@ func (r StatusRow) Row() map[string]any {
 	if r.Protocol != 0 {
 		protocol = fmt.Sprint(r.Protocol)
 	}
+	kind := r.Kind
+	switch {
+	case r.Kubernetes:
+		kind += " (gavel-proxy on Kubernetes)"
+	case r.Proxy:
+		kind += " (gavel-proxy)"
+	}
 	return map[string]any{
-		"status": r.marker(), "name": clicky.Text(r.Name, "font-bold"), "kind": r.Kind,
+		"status": r.marker(), "name": clicky.Text(r.Name, "font-bold"), "kind": kind,
 		"version": r.Version, "commit": r.Commit, "built": r.Built, "protocol": protocol,
-		"platform": r.Platform, "sync": r.Sync, "dashboardPort": port,
+		"jobs": r.Slots.String(), "platform": r.Platform, "sync": r.Sync, "dashboardPort": port,
 	}
 }
 

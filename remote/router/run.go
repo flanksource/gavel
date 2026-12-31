@@ -203,7 +203,7 @@ func (r *router) schedule() {
 			case t.state == contacted:
 				r.open(t)
 			case t.canPush():
-				r.push(t, cut(assigned, size, t.free))
+				r.push(t, cut(assigned, size, t.shardRoom()))
 				pushed = true
 			}
 		}
@@ -241,14 +241,13 @@ func (r *router) loaded(t *target, room Load, err error) {
 		t.setRoom(room)
 	case t.local && (t.state != untouched || errors.Is(err, context.DeadlineExceeded)):
 		// This machine cannot go away, and its own shards are still counted.
-		if !t.warned {
-			r.Warn(fmt.Sprintf("reading the free slots of %s failed, keeping the last count: %v", t.Name(), err))
-		}
-		t.warned = true
 		if t.state == untouched {
 			t.setRoom(Load{Slots: 1}) // none free until it answers
 		}
-		t.loadedAt = time.Now()
+		r.keepRoom(t, err)
+	case t.opened() && errors.Is(err, ErrAway):
+		t.away = true
+		r.keepRoom(t, err)
 	default:
 		r.loseIdle(t, "connect", err)
 		return
@@ -256,6 +255,14 @@ func (r *router) loaded(t *target, room Load, err error) {
 	if t.reload {
 		r.load(t)
 	}
+}
+
+// keepRoom goes on with t's last known room, warning once, until the next Load.
+func (r *router) keepRoom(t *target, err error) {
+	if !t.warned {
+		r.Warn(fmt.Sprintf("reading the free slots of %s failed, keeping the last count: %v", t.Name(), err))
+	}
+	t.warned, t.loadedAt = true, time.Now()
 }
 
 func (r *router) open(t *target) {

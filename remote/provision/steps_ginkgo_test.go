@@ -115,6 +115,16 @@ var (
 	convergedInstall = service.InstallResult{WasRunning: true}
 )
 
+// versionLine is what gavel version prints.
+func versionLine(version, commit, built string) string {
+	return fmt.Sprintf("gavel %s (commit: %s, built: %s, go: go1.27.1)\n", version, commit, built)
+}
+
+// stagedCheck is how an uploaded gavel checks its own install before it replaces bin.
+func stagedCheck(sudo, home, bin, install string) string {
+	return sudo + home + "/.gavel/bin/gavel.new ssh install --port 2222" + install + " --restart --binary " + bin + " --check"
+}
+
 func newProvisionFixture(probe string) *provisionFixture {
 	f := &provisionFixture{root: GinkgoT().TempDir(), home: GinkgoT().TempDir(), hostKey: hostKeyLine(), pubKey: hostKeyLine() + " me@laptop", stderr: &strings.Builder{}}
 	Expect(os.Mkdir(filepath.Join(f.root, ".git"), 0o755)).To(Succeed())
@@ -122,7 +132,7 @@ func newProvisionFixture(probe string) *provisionFixture {
 	Expect(os.MkdirAll(filepath.Join(f.home, ".ssh"), 0o700)).To(Succeed())
 	Expect(os.WriteFile(filepath.Join(f.home, ".ssh", "id_ed25519.pub"), []byte(f.pubKey+"\n"), 0o600)).To(Succeed())
 	f.runner = &fakeRunner{sshG: "user me\nhostname builder.lan\nport 22\n", replies: map[string]string{
-		"uname": probe, "sha256sum": missingHash, ".new version": "gavel v1.2.3\n",
+		"uname": probe, "sha256sum": missingHash, ".new version": "gavel v1.2.3\n", "/gavel version": versionLine("v1.2.3", "unknown", "unknown"),
 		"ssh authorize": authorizeJSON(true, true), "ssh authorize --check --format json": authorizeJSON(false, false),
 		"ssh host-key": f.hostKey + "\n", "ssh install": installJSON(freshInstall),
 	}}

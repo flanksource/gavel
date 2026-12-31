@@ -33,3 +33,14 @@ var _ = Describe("ValidatePushedJob", func() {
 		Entry("an invalid job on a valid commit", valid(func(j *job.Job) { j.Kind = "exec" }), "job kind"),
 	)
 })
+
+var _ = DescribeTable("ProtocolMismatch says how to update the runner",
+	func(proxy *ProxyInfo, advice string) {
+		info := RunnerInfo{Version: "v1.1.0", Protocol: 2, Proxy: proxy}
+		Expect(ProtocolMismatch("builder", info, "v1.0.0", 1)).To(MatchError(
+			"runner builder runs gavel v1.1.0 (protocol 2); this client is v1.0.0 (protocol 1) — " + advice))
+	},
+	Entry("a plain runner", nil, "run gavel remote update builder"),
+	Entry("a builder on a host", &ProxyInfo{}, "run gavel remote update builder"),
+	Entry("a builder on Kubernetes", &ProxyInfo{Kubernetes: true}, "upgrade the gavel-proxy Helm chart on its cluster"),
+)

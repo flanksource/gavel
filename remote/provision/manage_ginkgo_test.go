@@ -36,13 +36,14 @@ var _ = Describe("Update", func() {
 
 		bin := "/Users/me/.gavel/bin/gavel"
 		Expect(f.runner.calls).To(Equal([][]string{
-			ssh22(shellJoin([]string{"sh", "-c", preflightScript})),
+			ssh22(shellJoin([]string{"sh", "-c", preflightScript(2222)})),
 			ssh22(shellJoin([]string{"sh", "-c", probeScript})),
 			{"make", "-C", f.root, "build-cross", "GOOS=darwin", "GOARCH=arm64"},
 			ssh22(hashCall(bin)),
 			ssh22("mkdir -p /Users/me/.gavel/bin"),
 			{"scp", "-o", "BatchMode=yes", "-P", "22", filepath.Join(f.root, ".bin", "gavel_darwin_arm64"), "me@builder.lan:/Users/me/.gavel/bin/gavel.new"},
 			ssh22("/Users/me/.gavel/bin/gavel.new version"),
+			ssh22(stagedCheck("", "/Users/me", bin, "") + " --strict --format json"),
 			ssh22("mv -f /Users/me/.gavel/bin/gavel.new " + bin),
 			ssh22(bin + " ssh install --port 2222 --restart --format json"),
 		}))
@@ -70,6 +71,7 @@ var _ = Describe("Update", func() {
 			f.runner.replies["sha256sum"], f.handshaker.sequence = runnerHash, sequence
 			if wantBinary == StateUnchanged {
 				f.runner.replies["ssh install"] = installJSON(convergedInstall)
+				f.runner.replies["/gavel version"] = versionLine(older.Version, older.Commit, older.Built)
 			}
 			binary := ""
 			if explicitBinary {
@@ -86,7 +88,8 @@ var _ = Describe("Update", func() {
 		},
 		Entry("replaced", false, otherHash, []remote.RunnerInfo{older, newer}, StateChanged, ""),
 		Entry("replaced, but the runner still reports the old build", false, otherHash, []remote.RunnerInfo{older, older}, StateChanged,
-			"runner builder still reports commit aaa1111 built 2026-11-01T10:00:00Z after its binary was replaced: check that its service restarted and runs /home/me/.gavel/bin/gavel"),
+			"handshake with runner builder: runner builder still reports commit aaa1111 built 2026-11-01T10:00:00Z after the update: check that its service restarted and runs /home/me/.gavel/bin/gavel\n"+
+				"Undone on me@builder.lan:22: /home/me/.gavel/bin/gavel is the previous gavel again and its service, which this update had started, is stopped again"),
 		Entry("a checkout build identical to the runner's binary", false, sameHash, []remote.RunnerInfo{older, older}, StateUnchanged, ""),
 		Entry("an explicit --binary identical to the runner's", true, sameHash, []remote.RunnerInfo{older, older}, StateUnchanged, ""),
 	)

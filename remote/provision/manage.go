@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 
@@ -44,15 +45,19 @@ type UpdateResult struct {
 	After       remote.RunnerInfo  `json:"after"`
 	DryRun      bool               `json:"dryRun,omitempty"`
 	Steps       []StepResult       `json:"steps"`
+	// Builder is a gavel-proxy builder, which gavel-proxy updated.
+	Builder bool `json:"builder,omitempty"`
+	// Hint is the command that saves what the builder says about itself.
+	Hint string `json:"hint,omitempty"`
 }
 
-// checkReplaced fails when the runner reports the same build after its binary
-// was replaced as before: the service did not restart onto the new binary.
+// checkReplaced fails when the runner reports the same build after an update that
+// had to change it: the service did not restart onto the installed binary.
 func (r *UpdateResult) checkReplaced(installed string) error {
 	if r.Before == nil || r.Before.Commit != r.After.Commit || r.Before.Built != r.After.Built {
 		return nil
 	}
-	return fmt.Errorf("runner %s still reports commit %s built %s after its binary was replaced: check that its service restarted and runs %s",
+	return fmt.Errorf("runner %s still reports commit %s built %s after the update: check that its service restarted and runs %s",
 		r.Name, r.After.Commit, r.After.Built, installed)
 }
 
@@ -75,9 +80,21 @@ func (o ManageOptions) bootstrap() (SSH, int, error) {
 	return SSH{Target: target, ConfigFile: o.SSHConfig}, port, nil
 }
 
+// learn finds out what the managed runner is.
+func (o ManageOptions) learn(ctx context.Context, p *Provisioner) (SSH, int, knownRunner, error) {
+	bootstrap, port, err := o.bootstrap()
+	if err != nil {
+		return SSH{}, 0, knownRunner{}, err
+	}
+	bootstrap.Runner = p.Runner
+	known, err := p.learn(ctx, lookup{name: o.Name, runner: o.Runner, bootstrap: bootstrap, port: port, dryRun: o.DryRun})
+	return bootstrap, port, known, err
+}
+
 // Update runs add's converge pipeline on a configured runner, by default
 // without authorize and host-key: it uploads a binary only when it differs
-// and restarts the service onto it, then handshakes.
+// and restarts the service onto it, then handshakes. When that fails the
+// previous gavel is put back. A gavel-proxy builder is updated with gavel-proxy.
 func (p *Provisioner) Update(ctx context.Context, opts UpdateOptions) (*UpdateResult, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
@@ -86,60 +103,66 @@ func (p *Provisioner) Update(ctx context.Context, opts UpdateOptions) (*UpdateRe
 	if err != nil {
 		return nil, err
 	}
-	bootstrap, port, err := opts.bootstrap()
+	bootstrap, port, known, err := opts.learn(ctx, p)
+	switch {
+	case err != nil:
+		return nil, err
+	case known.proxy != nil:
+		return p.updateBuilder(ctx, opts, bootstrap, known)
+	case errors.Is(known.infoErr, remote.ErrNotAuthorized) && !selected[StepAuthorize]:
+		return nil, fmt.Errorf("%w\nThe updated runner could not be checked. Authorize the key first with gavel remote update %s --only authorize", known.infoErr, opts.Name)
+	}
+	s, err := p.updateSession(opts, bootstrap, port, known, selected)
 	if err != nil {
 		return nil, err
 	}
+	return p.updateRunner(ctx, opts, s, known)
+}
+
+func (p *Provisioner) updateRunner(ctx context.Context, opts UpdateOptions, s *session, known knownRunner) (*UpdateResult, error) {
 	var key ClientKey
-	if selected[StepAuthorize] {
+	if s.selected[StepAuthorize] {
+		var err error
 		if key, err = FindClientKey(ctx, p.Runner, p.LocalHome, opts.Runner.SSH.Identity); err != nil {
 			return nil, err
 		}
 	}
-	bootstrap.Runner = p.Runner
-	_, dependencies, err := p.preflight(ctx, bootstrap, selected, opts.DryRun, opts.Dependencies)
-	if err != nil {
-		return nil, err
-	}
-	s := p.newSession(bootstrap, opts.System, opts.DryRun, selected)
-	s.dependencies = dependencies
-	result := &UpdateResult{Name: opts.Name, URL: opts.Runner.URL(), DryRun: opts.DryRun}
-	err = s.run(ctx, fmt.Sprintf("remote update %s (%s)", opts.Name, bootstrap.Target), []step{
-		s.currentBuildStep(opts.Name, opts.Runner, result),
+	target := s.ssh.Target
+	result := &UpdateResult{Name: opts.Name, URL: opts.Runner.URL(), Before: known.info, BeforeError: errorText(known.infoErr), DryRun: opts.DryRun}
+	err := s.run(ctx, fmt.Sprintf("remote update %s (%s)", opts.Name, target), []step{
 		s.probeStep(),
 		s.buildStep(opts.Binary),
 		s.binaryStep(),
 		s.authorizeStep(key),
-		s.hostKeyStep(bootstrap.Target.Host, port, expandHome(p.LocalHome, opts.Runner.SSH.KnownHosts)),
-		s.installStep(port),
+		s.hostKeyStep(target.Host, s.port, expandHome(p.LocalHome, opts.Runner.SSH.KnownHosts)),
+		s.installStep(&opts.Runner),
 		s.configStep(opts.Name, &opts.Runner),
-		s.handshakeStep(opts.Name, &opts.Runner, &result.After),
+		s.handshakeStep(opts.Name, &opts.Runner, &result.After, func() error {
+			if !s.installs() || !s.binaryChanged && s.stale == "" {
+				return nil
+			}
+			return result.checkReplaced(s.bin)
+		}),
 	})
+	err = s.undo(ctx, &opts.Runner, err)
 	result.Binary, result.Steps = s.binary, s.steps
-	if err != nil || s.dryRun || !s.binaryChanged {
-		return result, err
-	}
-	return result, result.checkReplaced(s.bin)
+	return result, err
 }
 
-// currentBuildStep records the runner's build before the update. A runner
-// that does not answer is recorded, not fatal: update is how a broken runner is repaired.
-func (s *session) currentBuildStep(name string, runner verify.RemoteRunner, result *UpdateResult) step {
-	return step{title: "read runner " + name + "'s current build", run: func(ctx context.Context, _ *StepResult) error {
-		if s.dryRun {
-			s.skip("dry run")
-			return nil
+// updateSession checks the host has room for the install, and asks about its git, before any step renders.
+func (p *Provisioner) updateSession(opts UpdateOptions, bootstrap SSH, port int, known knownRunner, selected map[string]bool) (*session, error) {
+	if err := known.pre.checkHost(bootstrap.Target, port, opts.System, selected); err != nil {
+		return nil, err
+	}
+	s := p.newSession(bootstrap, opts.System, opts.DryRun, selected)
+	s.port, s.before = port, known.info
+	if known.reached && selected[StepInstall] {
+		var err error
+		if s.dependencies, err = p.planDependencies(known.pre, bootstrap.Target, opts.Dependencies, opts.DryRun); err != nil {
+			return nil, err
 		}
-		info, err := s.p.Handshake(ctx, runner)
-		if err != nil {
-			result.BeforeError = err.Error()
-			s.task.SetDescription("no answer: " + err.Error())
-			return nil
-		}
-		result.Before = &info
-		s.task.SetDescription("gavel " + info.Version)
-		return nil
-	}}
+	}
+	return s, nil
 }
 
 // RemoveOptions drops a runner from ~/.gavel.yaml, and with Uninstall also
@@ -166,6 +189,11 @@ func (p *Provisioner) Remove(ctx context.Context, opts RemoveOptions) (*RemoveRe
 	if err != nil {
 		return nil, err
 	}
+	if opts.Uninstall {
+		if err := p.refuseBuilderUninstall(ctx, opts.ManageOptions); err != nil {
+			return nil, err
+		}
+	}
 	s := p.newSession(bootstrap, opts.System, opts.DryRun, map[string]bool{stepUninstall: true, StepConfig: true})
 	var steps []step
 	if opts.Uninstall {
@@ -181,6 +209,17 @@ func (p *Provisioner) Remove(ctx context.Context, opts RemoveOptions) (*RemoveRe
 	}})
 	err = s.run(ctx, "remote rm "+opts.Name, steps)
 	return &RemoveResult{Name: opts.Name, Uninstalled: opts.Uninstall && err == nil && !s.dryRun, DryRun: opts.DryRun, Steps: s.steps}, err
+}
+
+// refuseBuilderUninstall fails for a gavel-proxy builder, whose gavel and service gavel-proxy installed.
+func (p *Provisioner) refuseBuilderUninstall(ctx context.Context, opts ManageOptions) error {
+	if !opts.Runner.SSH.Proxy {
+		_, _, known, err := opts.learn(ctx, p)
+		if err != nil || known.proxy == nil {
+			return err
+		}
+	}
+	return fmt.Errorf("runner %s is a gavel-proxy builder, whose gavel is not removed with --uninstall. Run gavel remote rm %s without it to only forget the runner", opts.Name, opts.Name)
 }
 
 func (s *session) uninstallStep() step {

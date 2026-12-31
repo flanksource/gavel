@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/text"
@@ -23,6 +22,11 @@ import (
 // job with: `gavel __run-job --stdio` reads the job on stdin and answers with
 // job events on stdout (job.Serve).
 const RunJobCommand = "__run-job"
+
+// PrepareCommand is the hidden gavel command a builder prepares a workspace
+// with, once, before the jobs that run in copies of it: a job.Preparation on
+// stdin.
+const PrepareCommand = "__prepare"
 
 // PhaseSync is the phase that syncs the workspace to an exec runner; Detail
 // is its syncer.
@@ -46,7 +50,7 @@ type JobRunner interface {
 	Load(ctx context.Context) (serve.RunnerStatus, error)
 	// Job syncs source into a workspace for jobs; release frees it and must
 	// be called once they end, whatever their outcome.
-	Job(ctx context.Context, source JobSource) (r runnerapi.Runner, release func(context.Context) error, err error)
+	Job(ctx context.Context, source JobSource) (w JobWorkspace, release func(context.Context) error, err error)
 	// Close ends its connection, once no job runs on it.
 	Close() error
 }
@@ -58,6 +62,9 @@ type JobSource struct {
 	// Snapshot is Root's snapshot commit, taken once for several runners; nil
 	// takes it. An rsync runner mirrors Root itself.
 	Snapshot *remote.WorkingTreeSnapshot
+	// Prepare is what the jobs need, for a runner that prepares the workspace
+	// once for all of them; nil prepares it for every test and linter.
+	Prepare *job.Preparation
 }
 
 func (s JobSource) snapshot(ctx context.Context) (remote.WorkingTreeSnapshot, error) {
@@ -83,6 +90,9 @@ type RunJobOptions struct {
 	OnPhase func(remote.Phase)
 	// OnPushDone is called once an https push's output has been delivered.
 	OnPushDone func(error)
+	// OnJob is called with the job a builder started, which another command can
+	// follow (Resolver.AttachJob).
+	OnJob func(testui.BuilderJob)
 	// OnUI is called once the job's live UI is up.
 	OnUI func(UI)
 	// OnResult is called with the result before the runner is told to shut
@@ -91,8 +101,8 @@ type RunJobOptions struct {
 }
 
 // UI is a running job's live test UI: its base URL and bearer token, and the
-// client that reaches it. An exec runner's URL is a local relay to the UI
-// port on the runner (runnerapi.Runner.Dial), up until the job ends.
+// client that reaches it. The URL is a local relay to the UI on the
+// runner, up until the job ends.
 type UI struct {
 	URL    string
 	Token  string
@@ -153,7 +163,8 @@ func RunJob(ctx context.Context, resolver JobResolver, name string, j job.Job, o
 	if j, err = checkedJob(name, j); err != nil {
 		return nil, 0, err
 	}
-	session, err := OpenSession(ctx, resolver, name, SessionOptions{Source: JobSource{Root: opts.GitRoot}, OnPhase: opts.OnPhase})
+	prepare := job.PreparationFor(j)
+	session, err := OpenSession(ctx, resolver, name, SessionOptions{Source: JobSource{Root: opts.GitRoot, Prepare: &prepare}, OnPhase: opts.OnPhase})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -184,41 +195,35 @@ func checkedJob(name string, j job.Job) (job.Job, error) {
 // transport error.
 var errNoResult = errors.New("without a result")
 
-type execExit struct {
-	code int
-	err  error
+// runWorkspaceJob runs j in w and returns its result and exit code.
+func runWorkspaceJob(ctx context.Context, w JobWorkspace, j job.Job, opts RunJobOptions) (*testui.Snapshot, int, error) {
+	started, err := startJob(ctx, w, j, opts.Stderr)
+	if err != nil {
+		return nil, 0, err
+	}
+	return finishJob(started, opts)
 }
 
-// runExecJob runs `gavel __run-job --stdio` on r, sends the job and reads its
-// events. Stdin stays open after the job: the shutdown command goes there once
-// the result is in, and closing it (on any early return) stops the job. An
-// error that means the runner went away is marked gone.
-func runExecJob(ctx context.Context, r runnerapi.Runner, j job.Job, opts RunJobOptions) (*testui.Snapshot, int, error) {
-	// Not an io.Pipe: exec.Cmd copies from one, and would wait for its end
-	// after a job that failed has already exited.
-	stdin, stdinW, err := os.Pipe()
-	if err != nil {
-		return nil, 0, fmt.Errorf("%s stdin: %w", RunJobCommand, err)
-	}
-	eventsR, eventsW := io.Pipe()
-	exited := make(chan execExit, 1)
-	go func() {
-		code, err := r.Exec(ctx, runnerapi.ExecRequest{Argv: []string{r.GavelPath(), RunJobCommand, "--stdio"},
-			Stdin: stdin, Stdout: eventsW, Stderr: opts.Stderr})
-		_, _ = stdin.Close(), eventsW.Close()
-		exited <- execExit{code: code, err: err}
-	}()
-	client := jobClient{ctx: ctx, runner: r, opts: opts, commands: json.NewEncoder(stdinW)}
+// finishJob follows a started job to its end. An error that means the runner
+// went away is marked gone.
+func finishJob(started *startedJob, opts RunJobOptions) (*testui.Snapshot, int, error) {
+	client := jobClient{job: started, opts: opts}
 	defer client.closeRelays()
+	if started.ref.Job != "" && opts.OnJob != nil {
+		opts.OnJob(started.ref)
+	}
 	opts.phase(remote.PhaseRunning, "")
-	sendErr := client.commands.Encode(j)
-	snapshot, eventsErr := readJobEvents(eventsR, client.onUI, client.onResult)
-	_ = eventsR.Close() // the job may still write events, which nobody reads now
-	sendErr = errors.Join(sendErr, stdinW.Close())
-	exit := <-exited
+	snapshot, eventsErr := readJobEvents(started.events, client.onUI, client.onResult)
+	_ = started.events.Close() // the job may still write events, which nobody reads now
+	sendErr := started.finish()
+	exit := <-started.exited
 	switch {
-	case exit.err != nil && (eventsErr == nil || isGone(eventsErr)):
-		return nil, exit.code, gone(fmt.Errorf("%s: %w", RunJobCommand, exit.err))
+	case exit.err != nil && exit.moot && eventsErr == nil && snapshot != nil:
+		logger.Warnf("%v", exit.err)
+		fmt.Fprintf(opts.Stderr, "warning: the job's result is in, but %v\n", exit.err)
+		return snapshot, 0, nil // only the result says whether it failed
+	case exit.err != nil && (exit.final || eventsErr == nil || isGone(eventsErr)):
+		return nil, exit.code, fmt.Errorf("%s: %w", RunJobCommand, exit.err)
 	case eventsErr != nil:
 		return nil, exit.code, eventsErr
 	case snapshot == nil:
@@ -229,11 +234,9 @@ func runExecJob(ctx context.Context, r runnerapi.Runner, j job.Job, opts RunJobO
 
 // jobClient answers a running job's events.
 type jobClient struct {
-	ctx      context.Context
-	runner   runnerapi.Runner
-	opts     RunJobOptions
-	commands *json.Encoder
-	relays   []*uiRelay
+	job  *startedJob
+	opts RunJobOptions
+	uis  []jobUI
 }
 
 func (c *jobClient) onUI(event job.Event) error {
@@ -243,12 +246,12 @@ func (c *jobClient) onUI(event job.Event) error {
 	if event.Port <= 0 {
 		return gone(errors.New("ui event without a port"))
 	}
-	relay, err := startUIRelay(c.ctx, c.runner, event.Port)
+	ui, err := c.job.openUI(event.Port, event.Token)
 	if err != nil {
 		return fmt.Errorf("relay the job's UI: %w", err)
 	}
-	c.relays = append(c.relays, relay)
-	c.opts.OnUI(UI{URL: relay.URL(), Token: event.Token, Client: &http.Client{}})
+	c.uis = append(c.uis, ui)
+	c.opts.OnUI(UI{URL: ui.URL(), Token: event.Token, Client: ui.Client()})
 	return nil
 }
 
@@ -260,16 +263,16 @@ func (c *jobClient) onResult(snapshot *testui.Snapshot, size int) error {
 		}
 	}
 	c.opts.phase(remote.PhaseShutdown, "")
-	if err := c.commands.Encode(job.Command{Cmd: job.CmdShutdown}); err != nil {
-		return gone(fmt.Errorf("send %s: %w", job.CmdShutdown, err))
+	if err := c.job.shutdown(); err != nil {
+		return fmt.Errorf("send %s: %w", job.CmdShutdown, err)
 	}
 	return nil
 }
 
 func (c *jobClient) closeRelays() {
-	for _, relay := range c.relays {
-		if err := relay.Close(); err != nil {
-			logger.Warnf("runner %s: close the UI relay: %v", c.runner.Name(), err)
+	for _, ui := range c.uis {
+		if err := ui.Close(); err != nil {
+			logger.Warnf("runner %s: close the UI relay: %v", c.job.runner, err)
 		}
 	}
 }

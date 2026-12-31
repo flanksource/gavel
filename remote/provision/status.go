@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
@@ -59,7 +60,33 @@ type StatusRow struct {
 	Sync  string `json:"sync,omitempty"`
 	Hint  string `json:"hint,omitempty"`
 	Error string `json:"error,omitempty"`
+	// Proxy is a gavel-proxy builder, Kubernetes one that a cluster runs, and API its saved API address.
+	Proxy      bool   `json:"proxy,omitempty"`
+	Kubernetes bool   `json:"kubernetes,omitempty"`
+	API        string `json:"api,omitempty"`
+	// Slots and Jobs are a builder's (StatusOptions.Builder), SlotsError why they are missing.
+	Slots      *BuilderSlots `json:"slots,omitempty"`
+	Jobs       []BuilderJob  `json:"jobs,omitempty"`
+	SlotsError string        `json:"slotsError,omitempty"`
 }
+
+// BuilderSlots counts the jobs a builder runs at once for the caller's organization.
+type BuilderSlots struct {
+	Used   int `json:"used"`
+	Limit  int `json:"limit"`
+	Queued int `json:"queued"`
+}
+
+// BuilderJob is a job of the caller's on a builder that has not ended.
+type BuilderJob struct {
+	ID      string    `json:"id"`
+	State   string    `json:"state"`
+	Command string    `json:"command,omitempty"`
+	Created time.Time `json:"created"`
+}
+
+// BuilderStatus reads a gavel-proxy builder's slots and the caller's jobs on it.
+type BuilderStatus func(ctx context.Context, name string) (BuilderSlots, []BuilderJob, error)
 
 // StatusReport is what `gavel remote status` reports, one row per runner.
 type StatusReport []StatusRow
@@ -76,6 +103,8 @@ type StatusOptions struct {
 	// Container reads docker and kubernetes runners; required when any is
 	// reported.
 	Container ContainerStatus
+	// Builder reads gavel-proxy builders; nil leaves out their slots and jobs.
+	Builder BuilderStatus
 }
 
 // Status reports on each runner (or only opts.Name), one task per runner
@@ -135,7 +164,11 @@ func (p *Provisioner) statusTask(name string, opts StatusOptions) func(flanksour
 			if p.Handshake == nil {
 				return StatusRow{}, errors.New("provisioner: Handshake is required")
 			}
-			row = p.statusRow(ctx, name, runner)
+			var err error
+			if row, err = p.statusRow(ctx, name, runner); err != nil {
+				return StatusRow{}, err
+			}
+			row.readBuilder(ctx, opts.Builder)
 		case verify.RunnerHTTPS:
 			row = StatusRow{Name: name, URL: runner.URL(), State: StateConfigured}
 		default:
@@ -154,6 +187,20 @@ func (p *Provisioner) statusTask(name string, opts StatusOptions) func(flanksour
 		}
 		return row, nil
 	}
+}
+
+// readBuilder asks a builder that can be logged in to. One with an API is
+// asked over that, whatever its ssh listener answered.
+func (r *StatusRow) readBuilder(ctx context.Context, read BuilderStatus) {
+	if read == nil || !r.Proxy || !r.Authorized && r.API == "" {
+		return
+	}
+	slots, jobs, err := read(ctx, r.Name)
+	if err != nil {
+		r.SlotsError = err.Error()
+		return
+	}
+	r.Slots, r.Jobs = &slots, jobs
 }
 
 // summary is the row's marker, match or state, and a one-line detail.
@@ -177,29 +224,41 @@ func (r StatusRow) summary() (marker, label, detail string) {
 	return "⚠", r.State, r.Hint
 }
 
-func (p *Provisioner) statusRow(ctx context.Context, name string, runner verify.RemoteRunner) StatusRow {
-	row := StatusRow{Name: name, URL: runner.URL(), DashboardPort: runner.SSH.DashboardPort}
+func (p *Provisioner) statusRow(ctx context.Context, name string, runner verify.RemoteRunner) (StatusRow, error) {
+	row := StatusRow{Name: name, URL: runner.URL(), DashboardPort: runner.SSH.DashboardPort, Proxy: runner.SSH.Proxy, API: runner.SSH.API}
 	info, err := p.Handshake(ctx, runner)
 	switch {
 	case errors.Is(err, remote.ErrNotAuthorized):
 		// The ssh server answered but refused every key.
 		row.Error, row.Reachable, row.Match = err.Error(), true, MatchNotAuthorized
 		row.Hint = fmt.Sprintf("run gavel remote add %s <host> to authorize this client's key", name)
-		return row
+		return row, nil
 	case err != nil:
 		row.Error, row.Match = err.Error(), MatchUnreachable
-		return row
+		return row, nil
 	}
+	if info.Proxy != nil {
+		row.Proxy, row.Kubernetes = true, info.Proxy.Kubernetes
+	}
+	update := info.UpdateAdvice(name)
 	row.Reachable, row.Authorized = true, true
 	row.Version, row.Commit, row.Built = info.Version, info.Commit, info.Built
 	row.Protocol, row.Platform = info.Protocol, info.OS+"/"+info.Arch
 	switch {
 	case info.Protocol != job.ProtocolVersion:
-		row.Match, row.Hint = MatchProtocol, fmt.Sprintf("local protocol %d: run gavel remote update %s", job.ProtocolVersion, name)
+		row.Match, row.Hint = MatchProtocol, fmt.Sprintf("local protocol %d: %s", job.ProtocolVersion, update)
 	case info.Version != p.LocalVersion:
-		row.Match, row.Hint = MatchVersion, fmt.Sprintf("local %s: run gavel remote update %s", p.LocalVersion, name)
+		row.Match, row.Hint = MatchVersion, fmt.Sprintf("local %s: %s", p.LocalVersion, update)
 	default:
 		row.Match = MatchOK
 	}
-	return row
+	save, err := SaveBuilderHint(name, runner, info.Proxy)
+	if err != nil {
+		return StatusRow{}, err
+	}
+	if row.Hint != "" && save != "" {
+		save = ". " + strings.ToUpper(save[:1]) + save[1:]
+	}
+	row.Hint += save
+	return row, nil
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
@@ -48,6 +49,8 @@ type remoteOffload struct {
 	router *offloadRouter
 	// takeSnapshot is the working tree's snapshot commit, taken when first needed.
 	takeSnapshot sharedCall[remote.WorkingTreeSnapshot]
+	builderMu    sync.Mutex
+	builderJobs  []testui.BuilderJob // of the whole run, finished or not
 	// connect opens a runner's session (runner.Connect).
 	connect func(ctx context.Context, name string) (runnerSession, error)
 }
@@ -59,6 +62,8 @@ type remoteJob struct {
 	job    job.Job
 	task   clickytask.TypedTask[remoteJobResult]
 	view   testui.RemoteRunRef
+	// builderJobs are what it started on a gavel-proxy builder.
+	builderJobs []testui.BuilderJob
 	// session, name and part are set for a routed shard: the session it runs
 	// in, its task's name, and its key among the runner's live tests.
 	session    runnerSession

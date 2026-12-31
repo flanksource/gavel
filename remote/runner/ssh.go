@@ -32,6 +32,9 @@ type sshDriver struct {
 	// host is the ssh host; repo the url's repository path, "" when it has
 	// none: the repository of a checkout without a git origin.
 	host, repo string
+	// info is what the runner last answered about itself, once Capabilities has
+	// asked it.
+	info remote.RunnerInfo
 	// conn, when set, carries every call. It is never dialed again: once it
 	// breaks, every call fails.
 	conn *ssh.Client
@@ -78,6 +81,7 @@ func (d *sshDriver) Capabilities(ctx context.Context) (Capabilities, error) {
 	if err != nil {
 		return Capabilities{}, err
 	}
+	d.info = info
 	return Capabilities{Platform: runnerapi.Platform{OS: info.OS, Arch: info.Arch}, HasGit: true, HasTar: true, GavelServer: true}, nil
 }
 
@@ -95,12 +99,12 @@ func (d *sshDriver) handshake(ctx context.Context) (remote.RunnerInfo, error) {
 		return remote.RunnerInfo{}, gone(fmt.Errorf("remote runner %s: %w", d.name, err))
 	}
 	if info.Protocol != job.ProtocolVersion {
-		return remote.RunnerInfo{}, gone(fmt.Errorf("remote runner %s runs gavel %s (protocol %d), this is %s (protocol %d): run gavel remote update %s",
-			d.name, info.Version, info.Protocol, d.clientVersion, job.ProtocolVersion, d.name))
+		return remote.RunnerInfo{}, gone(fmt.Errorf("remote runner %s runs gavel %s (protocol %d), this is %s (protocol %d): %s",
+			d.name, info.Version, info.Protocol, d.clientVersion, job.ProtocolVersion, info.UpdateAdvice(d.name)))
 	}
 	if info.Version != d.clientVersion {
-		logger.Warnf("remote runner %s runs gavel %s, this is %s (both protocol %d); to match, run: gavel remote update %s",
-			d.name, info.Version, d.clientVersion, job.ProtocolVersion, d.name)
+		logger.Warnf("remote runner %s runs gavel %s, this is %s (both protocol %d); to match, %s",
+			d.name, info.Version, d.clientVersion, job.ProtocolVersion, info.UpdateAdvice(d.name))
 	}
 	return info, nil
 }

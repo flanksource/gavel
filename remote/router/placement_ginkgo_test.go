@@ -165,6 +165,39 @@ var _ = Describe("placement", func() {
 		})
 	})
 
+	It("gives every shard the same slots on a target that runs each as one job", func() {
+		bubble(func() {
+			// Two jobs of 4 CPUs each, one of which another run has.
+			builder := newFake("builder", 8, 0)
+			builder.perShard, builder.others = 4, 4
+			// No shard ends in the instant its room is read again.
+			builder.takes = func(router.Unit) time.Duration { return 10*time.Second + 7*time.Millisecond }
+			units := goUnits(24, "builder")
+			units[0].Kind, units[0].Name, units[0].Group = "lint", "golangci-lint", "lint"
+			out := run(context.Background(), fixed{}, units, newFake(here, 1, 0), builder)
+			Expect(out.err).NotTo(HaveOccurred())
+			Expect(builder.shards).To(HaveEach(HaveField("Slots", 4)))
+			Expect(builder.pushes).To(Equal(len(builder.shards)), "the free job is never given two shards at once")
+			// 23 packages 4 at a time and one linter, with a shard now and then not full.
+			Expect(out.took).To(BeNumerically("<=", 100*time.Second))
+			for _, shard := range builder.shards {
+				if shard.Units[0].Kind == "test" {
+					Expect(len(shard.Units)).To(BeNumerically("<=", 12), "half of the work")
+				}
+			}
+		})
+	})
+
+	It("starts nothing on a target with room for less than one job", func() {
+		bubble(func() {
+			builder := newFake("builder", 8, 0)
+			builder.perShard, builder.others = 4, 5
+			out := run(context.Background(), fixed{}, goUnits(2, here, "builder"), newFake(here, 1, 0), builder)
+			Expect(out.err).NotTo(HaveOccurred())
+			Expect(builder.pushes).To(BeZero())
+		})
+	})
+
 	It("refuses units and targets that cannot be scheduled", func() {
 		_, err := router.Run(context.Background(), router.Options{Local: here, Estimator: fixed{}, Warn: func(string) {},
 			Targets: []router.Target{newFake(here, 1, 0)},

@@ -10,8 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/flanksource/gavel/builder/client"
+	"github.com/flanksource/gavel/builder/workspace"
 	"github.com/flanksource/gavel/remote"
-	"github.com/flanksource/gavel/remote/job"
 	"github.com/gliderlabs/ssh"
 	gossh "golang.org/x/crypto/ssh"
 )
@@ -55,6 +56,8 @@ func (s *Server) proxySessionCommand(sess ssh.Session, cmd []string, fingerprint
 	switch {
 	case len(cmd) == 1 && cmd[0] == remote.VersionCommand:
 		return s.replyVersion(sess)
+	case sess.RawCommand() == client.SSHCommand:
+		return s.proxy.handleFrames(sess, fingerprint)
 	case len(cmd) == 1 && cmd[0] == proxyCommand:
 		return s.proxy.handleAdmin(sess, fingerprint)
 	case len(cmd) == 2 && (cmd[0] == "git-receive-pack" || cmd[0] == remote.DoctorCommand):
@@ -66,15 +69,15 @@ func (s *Server) proxySessionCommand(sess ssh.Session, cmd []string, fingerprint
 		if cmd[0] == remote.DoctorCommand {
 			return s.proxyDoctor(sess, fingerprint, repo)
 		}
-		return s.proxy.sessionCall(sess, proxyRequest{Op: "receive", Fingerprint: fingerprint, Repo: repo}, sess)
+		return s.proxy.sessionCall(sess, workspace.Request{Op: "receive", Fingerprint: fingerprint, Repo: repo}, sess)
 	default:
 		fmt.Fprintf(sess.Stderr(), "unsupported SSH runner proxy command: %v\n", cmd)
 		return 1
 	}
 }
 
-func (p *runnerProxy) sessionCall(sess ssh.Session, req proxyRequest, stdin io.Reader) int {
-	code, err := p.call(sess.Context(), req, proxyStreams{stdin: stdin, stdout: sess, stderr: sess.Stderr()})
+func (p *runnerProxy) sessionCall(sess ssh.Session, req workspace.Request, stdin io.Reader) int {
+	code, err := p.call(sess.Context(), req, workspace.Streams{Stdin: stdin, Stdout: sess, Stderr: sess.Stderr()})
 	if err != nil {
 		fmt.Fprintln(sess.Stderr(), err)
 	}
@@ -87,7 +90,7 @@ type proxyAdminRequest struct {
 	Fingerprint string
 	Argv        []string
 	Env         map[string]string
-	Base        *job.SourceBase
+	Base        *workspace.Base
 	Apply       bool
 	Force       bool
 }
@@ -117,7 +120,7 @@ func (p *runnerProxy) handleAdmin(sess ssh.Session, fingerprint string) int {
 		fmt.Fprintln(sess.Stderr(), err)
 		return remote.ExecRefusedExitCode
 	}
-	return p.sessionCall(sess, proxyRequest{
+	return p.sessionCall(sess, workspace.Request{
 		Op: req.Op, Fingerprint: fingerprint, Repo: repo, Ref: req.Ref, SHA: req.SHA, ID: req.ID,
 		Argv: req.Argv, Env: req.Env, Base: req.Base, Apply: req.Apply, Force: req.Force,
 	}, stdin)

@@ -255,7 +255,7 @@ gavel remote rm builder --uninstall       # remove the service and the config en
 | Step | Checks | Changes, only when it differs |
 |------|--------|-------------------------------|
 | `build` | Runs whenever `binary` is selected; it is not itself selectable. Obtains a gavel binary for the runner's OS and architecture (see below). | Cross-builds the checkout with `make build-cross`, or downloads the release. `--binary`, or a release already in the cache, is reported unchanged. |
-| `binary` | Compares the sha256 of the binary `build` obtained with the runner's installed gavel (`sha256sum`, or `shasum -a 256` on macOS). | Uploads it to `~/.gavel/bin/gavel.new`, checks `gavel.new version`, then moves it to `~/.gavel/bin/gavel`. With `--system` it is installed with `sudo install` to `/usr/local/bin/gavel` instead. |
+| `binary` | Compares the sha256 of the binary `build` obtained with the runner's installed gavel (`sha256sum`, or `shasum -a 256` on macOS). | Uploads it to `~/.gavel/bin/gavel.new`, checks `gavel.new version`, and has it check that its service can be installed, for example that no other service owns the port. Only then does it replace `~/.gavel/bin/gavel`, or with `--system` `/usr/local/bin/gavel`. The replaced one is kept beside it as `gavel.previous`. |
 | `authorize` | Pipes your client public key into `gavel ssh authorize --format json -` on the runner, which reports whether the key was already listed. | Appends the key to `<data-dir>/authorized_keys`, in the same single ssh call. |
 | `host-key` | Runs `gavel ssh host-key` on the runner over the already trusted bootstrap ssh, and compares it with `~/.gavel/known_hosts`. | Writes `[host]:<port> <key>`, replacing any older entry for that host and port. An identical entry is not rewritten. There is no `ssh-keyscan` trust on first use. |
 | `install` | Runs `gavel ssh install --port <port> --format json`, which converges the service (see [Install the SSH command](#install-the-ssh-command)). | Writes the service file only when its content differs, and restarts the service only when the file changed, the service is not running, or the binary changed (`add` then passes `--restart`). |
@@ -316,6 +316,8 @@ The binary comes from the first of these that applies:
 By default the service is user-level with its data in `~/.gavel`: LaunchAgent `com.flanksource.gavel-ssh` on macOS, systemd `--user` unit `gavel-ssh` on Linux. On macOS it runs in the user's background session, so nobody has to be logged in to the desktop. macOS starts that session when the user first logs in, which includes `ssh`, so after a restart the runner is down until then. Use `--system` for a Mac that has to come back by itself. Linux user services need linger. `gavel ssh install` fails with the exact `sudo loginctl enable-linger <user>` command when it is off, and `remote add` passes `--enable-linger` when the runner has passwordless `sudo`. `--system` (needs passwordless `sudo`) installs a service that starts at boot, before anyone logs in. On Linux that is a root systemd unit, `/etc/systemd/system/gavel-ssh.service`, that runs as the `gavel` system user with data in `/var/lib/gavel`. On macOS it installs a LaunchDaemon, `/Library/LaunchDaemons/com.flanksource.gavel-ssh.plist`. It runs as the user who ran `sudo`, not as root and not as a separate user, because builds need that user's Xcode settings, tools and keychains. It uses the same `~/.gavel`, so the host key and authorized keys stay the same, and it replaces that user's LaunchAgent.
 
 `gavel remote update <name>` runs the same converge pipeline as `add` on a configured runner, by default with only the `binary`, `install` and `config` steps; `authorize` and `host-key` run only when selected with `--only`. It rebuilds or downloads the binary and uploads it only when its sha256 differs from the runner's installed gavel, then passes `--restart` to `gavel ssh install` so the service restarts onto it. An identical binary is not uploaded, and the service is restarted only when its file changed or it is not running. When nothing changed the runner is reported as already up to date. Otherwise it reports the runner's version, commit and build date before and after, and when the binary was replaced it fails if the runner still reports the old commit and build date, since that means the service did not restart onto it. The `config` step compares `remote.runners.<name>` in `~/.gavel.yaml` with the configured runner. The bootstrap target is the runner url's user and host plus `--ssh-port`. It takes `--ssh-port` (bootstrap ssh port, default `22`), `--ssh-config`, `--system`, `--binary`, `--version`, `--only`, `--skip` and `--dry-run`, with the same meaning as for `add`.
+
+When a later step fails after the binary was replaced, the update is undone: the previous gavel is put back, and its service runs it again, or is stopped again if it was stopped before. When that fails too, the error gives the commands to run on the runner.
 
 `gavel remote status [name]` handshakes with each configured runner, or just the named one, and shows a table of each runner's status, version, commit, build date, protocol, OS and architecture, then each runner's url with the fix to run or the handshake error. The status is one of `match`, `version-mismatch`, `protocol-mismatch` (run `gavel remote update <name>`), `not-authorized` (the runner refused this client's key) or `unreachable`. `--format json` prints the same fields.
 
@@ -403,6 +405,34 @@ gavel remote workspaces rm builder feat-x-79b4cc
 
 `gavel remote workspaces` lists each workspace's repository, name, last use, state (synced, not synced or busy) and path, marking the one this checkout uses. `gavel remote workspaces rm <runner> <name>` removes one of this checkout's repository, or of `--repo`.
 
+### gavel-proxy builders
+
+A [gavel-proxy](https://github.com/flanksource/gavel-proxy) builder runs each job in its own sandbox and Btrfs snapshot. `gavel test` and `gavel lint` open one workspace on it, prepare that once, and run every job in a copy, so several parts of a run can use the builder at the same time. `gavel remote add` recognizes a builder and saves it with `proxy: true`:
+
+```yaml
+# ~/.gavel.yaml
+remote:
+  runners:
+    builder:
+      ssh:
+        proxy: true
+        url: ssh://me@builder.lan:2223
+        api: https://builder.lan:2224
+```
+
+With `api`, jobs go over the builder's HTTPS API. It logs in with the same SSH key, and checks the builder against the same known hosts file. Without `api`, jobs go over ssh. Gavel never switches between the two by itself.
+
+| | HTTPS API | ssh |
+|---|---|---|
+| Connection lost during a job | The job goes on and gavel reconnects, until the workspace expires after two minutes | The job ends |
+| `gavel remote status` | Free job slots and your jobs | Free job slots |
+| `gavel remote attach <job>` | Follows a job again, running or ended | Not available |
+
+- `gavel remote update <name>` updates a builder on a plain host with the `gavel-proxy` program, which must be installed on this machine. It refuses while jobs run, and restores the previous version when the new one does not start. A builder on Kubernetes is updated with its Helm chart, and the command says so without changing anything.
+- The builder runs no more jobs at once than its organization allows. The router only gives it work for free job slots, and other runs wait for one.
+- The image for jobs must have the tools a run needs. The default image has no `git`.
+- In a repository whose `slots.project` is a percentage, jobs fail on a builder, because its sandbox hides the CPU limits. Use a number instead.
+
 ### Runner keys and version handshake
 
 A local `gavel ssh serve` runs the code pushed to it, so it only lets in the SSH keys listed in its `--authorized-keys` file. It refuses to start when the file is missing, or when neither `--authorized-keys` nor `--insecure-accept-any-key` is given. `--insecure-accept-any-key` lets any key push and run code, so use it only on a network you trust. A hosted push server (started with an authorizer) checks keys against its database instead, and takes neither flag.
@@ -428,7 +458,7 @@ gavel ssh host-key                                             # prints <data-di
 Before every offloaded run, and on `gavel remote status`, Gavel asks the runner for its version with the `gavel-version` session command. The runner replies with its version, commit, build date, protocol number, OS and architecture as JSON. If the runner speaks another protocol, the run fails before anything is pushed:
 
 ```
-runner builder runs gavel v1.1.0 (protocol 2); this client is v1.0.0 (protocol 1) — run: gavel remote update builder
+runner builder runs gavel v1.1.0 (protocol 2); this client is v1.0.0 (protocol 1) — run gavel remote update builder
 ```
 
 If only the versions differ, Gavel logs a warning in the runner's output and runs the job. A runner too old to know `gavel-version` fails the handshake with its `unsupported command` error and the same update hint. Each job also carries the client's protocol, so a runner refuses a job from an older client that skips the handshake with the same kind of message. A runner that rejects the client's key fails with `not authorized`, naming `gavel remote add` and `gavel ssh authorize`; an unreachable runner fails with the connection error instead.

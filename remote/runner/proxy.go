@@ -32,7 +32,7 @@ type proxyTarget struct {
 }
 
 func (t proxyTarget) Syncer() string { return verify.SyncGit }
-func (t proxyTarget) Job(ctx context.Context, source JobSource) (runnerapi.Runner, func(context.Context) error, error) {
+func (t proxyTarget) Job(ctx context.Context, source JobSource) (JobWorkspace, func(context.Context) error, error) {
 	p, err := t.open(ctx, source)
 	if err != nil {
 		return nil, nil, err

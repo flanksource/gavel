@@ -66,7 +66,7 @@ func (r *jobRunner) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, e
 }
 
 // Job syncs source into the runner's one workspace, counting releases.
-func (r *jobRunner) Job(_ context.Context, source JobSource) (runnerapi.Runner, func(context.Context) error, error) {
+func (r *jobRunner) Job(_ context.Context, source JobSource) (JobWorkspace, func(context.Context) error, error) {
 	r.synced = source.Root
 	return r, func(context.Context) error { r.released++; return r.releaseErr }, nil
 }

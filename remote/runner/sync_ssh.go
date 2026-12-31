@@ -146,6 +146,19 @@ func leaseWorkspace(ctx context.Context, e Execer, runner string, req runnerapi.
 	return src, lease, nil
 }
 
+// bound is ctx ended by the lease too. stop must be called.
+func (l *workspaceLease) bound(ctx context.Context) (bound context.Context, stop func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	go func() {
+		select {
+		case <-l.exited:
+			cancel(l.ended())
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() { cancel(nil) }
+}
+
 // ended is why a lease that has exited no longer holds its worktree.
 func (l *workspaceLease) ended() error {
 	return gone(fmt.Errorf("the lease of its workspace ended: %w", cmp.Or(l.err, errors.New("its command exited"))))

@@ -120,7 +120,7 @@ var _ = Describe("step tasks", func() {
 
 	It("fails the step that failed and cancels the steps after it without running them", func() {
 		f := newProvisionFixture(linuxSudoProbe)
-		f.runner.errs = map[string]error{"ssh install": errors.New("systemctl: unit failed")}
+		f.runner.errs = map[string]error{"/gavel ssh install": errors.New("systemctl: unit failed")}
 		_, err := f.p.Add(ctx(), addOpts(false))
 		Expect(err).To(MatchError(ContainSubstring("install the gavel ssh service on port 2222: systemctl: unit failed")))
 		Expect(groupTasks(addGroup)[5:]).To(Equal([]taskLine{

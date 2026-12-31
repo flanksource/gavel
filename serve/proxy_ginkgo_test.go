@@ -11,9 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/builder/client"
+	"github.com/flanksource/gavel/builder/workspace"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/slots"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/gstruct"
@@ -158,11 +161,42 @@ var _ = Describe("SSH runner proxy", func() {
 		Entry("no execution", "never-ran", false),
 	)
 
-	It("serves a lease with a job workspace, released once the client closes its stdin", func() {
-		stdout, stderr, code := command("lease", repo, remote.OffloadRefPrefix+"snapshot")
-		Expect([]any{stdout, stderr, code}).To(Equal([]any{jobDir + "\n", "", 0}))
-		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: "job", Fingerprint: clientFingerprint, Repo: repo, Ref: remote.OffloadRefPrefix + "snapshot"}))
-		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: "release", Fingerprint: clientFingerprint, Repo: repo, ID: jobID}))
+	It("serves a builder client's requests with the verified key, and cancels one on a signal", func() {
+		stdout, stderr, code := fixture.runRaw(client.SSHCommand, `{"Version":2,"Op":"list"}`+"\n")
+		Expect([]any{stdout, stderr, code}).To(Equal([]any{`{"Code":0,"Done":true}` + "\n", "", 0}))
+		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: "list", Fingerprint: clientFingerprint}))
+
+		_, session := fixture.openSession()
+		stdin, err := session.StdinPipe()
+		Expect(err).NotTo(HaveOccurred())
+		defer stdin.Close()
+		Expect(session.Start(client.SSHCommand)).To(Succeed())
+		// The signal comes before the server can wait for one, and the input never ends.
+		Expect(session.Signal(gossh.SIGTERM)).To(Succeed())
+		_, err = io.WriteString(stdin, `{"Version":3,"Op":"exec","Dir":"`+jobDir+`","Argv":["gavel"]}`+"\n")
+		Expect(err).To(Or(BeNil(), MatchError(io.EOF)), "the signal may already have ended the session")
+		Expect(session.Wait()).To(HaveOccurred())
+	})
+
+	It("reports the free slots of a builder as gavel counts them, or that its gavel-proxy cannot", func() {
+		stdout, stderr, code := command("status", StatusSlotsFlag, repo)
+		Expect([]any{stderr, code}).To(Equal([]any{"", 0}))
+		var status RunnerStatus
+		Expect(json.Unmarshal([]byte(stdout), &status)).To(Succeed())
+		Expect(status).To(Equal(RunnerStatus{OS: "linux", Arch: "amd64", CPUs: 12, JobSlots: 4, Slots: &slots.Availability{Limit: 12, Free: 4},
+			Memory: &Capacity{Capacity: 64, Used: 16, Available: 48}, Bases: []string{"abc"}}))
+		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: "capacity", Fingerprint: clientFingerprint, Repo: repo}))
+
+		_, stderr, code = command("status", StatusSlotsFlag, "acme/old")
+		Expect(code).To(Equal(1))
+		Expect(stderr).To(ContainSubstring("the gavel-proxy here cannot report its free job slots: update gavel-proxy, not gavel"))
+	})
+
+	It("has no leases, which only jobs through the builder's client need", func() {
+		_, stderr, code := command("lease", repo, remote.OffloadRefPrefix+"snapshot")
+		Expect(code).To(Equal(remote.ExecRefusedExitCode))
+		Expect(stderr).To(ContainSubstring("a gavel-proxy builder has no leases: update the gavel that asks for one"))
+		Expect(recordings).To(BeEmpty())
 	})
 
 	It("runs a command in a temporary workspace with the client's input, verified key and exit code", func() {
@@ -272,6 +306,9 @@ func recordProxyRequest(conn *net.UnixConn, requests chan<- recordedProxyRequest
 	Expect(conn.SetDeadline(time.Now().Add(5 * time.Second))).To(Succeed())
 	reader := bufio.NewReader(conn)
 	line, err := reader.ReadBytes('\n')
+	if errors.Is(err, io.EOF) {
+		return // canceled before it was sent
+	}
 	Expect(err).NotTo(HaveOccurred())
 	var req recordedProxyRequest
 	Expect(json.Unmarshal(line, &req)).To(Succeed())
@@ -292,6 +329,15 @@ func recordProxyRequest(conn *net.UnixConn, requests chan<- recordedProxyRequest
 		frame["Stdout"] = []byte("/proxy/acme/app/workspaces/main/src\n")
 	case "job":
 		frame["Stdout"] = []byte("job-1\t/proxy/acme/app/jobs/job-1/src\n")
+	case "capacity":
+		if req.Repo == "acme/old" {
+			frame["Code"], frame["Error"] = 1, "unsupported workspace protocol version"
+			break
+		}
+		capacity, err := json.Marshal(workspace.Capacity{Org: "acme", Slots: workspace.Slots{Limit: 3, Used: 2}, CPUs: 12, OS: "linux", Arch: "amd64",
+			Host: workspace.Host{CPUs: 16, MemoryBytes: 64, MemoryAvailableBytes: 48}, Bases: []string{"abc"}})
+		Expect(err).NotTo(HaveOccurred())
+		frame["Stdout"] = capacity
 	case "doctor":
 		frame["Stdout"] = []byte(`{"ok":false}`)
 		frame["Code"] = 4

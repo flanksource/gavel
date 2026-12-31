@@ -20,17 +20,19 @@ type push struct {
 }
 
 func (r *router) push(t *target, units []assignment) {
-	p := &push{shard: Shard{ID: r.nextID(), Target: t.Name(), Slots: 1, Reason: reason(t, units)}}
+	p := &push{shard: Shard{ID: r.nextID(), Target: t.Name(), Reason: reason(t, units)}}
 	var work, longest time.Duration
 	for _, a := range units {
 		p.items, p.shard.Units = append(p.items, a.item), append(p.shard.Units, a.Unit)
 		work, longest = work+a.estimate.Duration, max(longest, a.estimate.Duration)
 	}
+	// The shard takes as long as its longest unit however many slots it has.
+	width := 1
 	if units[0].Kind != kindLint && longest > 0 {
-		// The shard takes as long as its longest unit however many slots it has.
-		p.shard.Slots = min(t.free, len(units), int((work+longest-1)/longest))
+		width = min(t.shardRoom(), len(units), int((work+longest-1)/longest))
 	}
-	p.estimate = max(longest, work/time.Duration(p.shard.Slots))
+	p.shard.Slots = max(width, t.room.PerShard)
+	p.estimate = max(longest, work/time.Duration(width))
 	p.route = Route{ID: p.shard.ID, Target: t.Name(), Kind: units[0].Kind, Units: keys(p.items), Slots: p.shard.Slots,
 		Reason: p.shard.Reason, Outcome: RouteRunning, Started: time.Now()}
 	r.queue = slices.DeleteFunc(r.queue, func(queued *item) bool { return slices.Contains(p.items, queued) })

@@ -1,7 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/clicky"
@@ -11,6 +17,7 @@ import (
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/runner"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -190,6 +197,28 @@ var _ = Describe("remote offload", func() {
 		close(o.finished)
 		Eventually(downstream).Should(Receive(Equal(batch)))
 		Eventually(downstream).Should(BeClosed())
+	})
+
+	It("goes on with the live progress when the builder ends its stream before the job", func() {
+		pause := watchPause
+		watchPause = time.Millisecond
+		DeferCleanup(func() { watchPause = pause })
+		var asked atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			n := asked.Add(1)
+			fmt.Fprintf(w, "data: {\"lint\":[%s]}\n\n", strings.TrimSuffix(strings.Repeat(`{"linter":"golangci-lint","success":true},`, int(n)), ","))
+			if n == 3 {
+				fmt.Fprint(w, "event: done\ndata: {}\n\n")
+			}
+		}))
+		DeferCleanup(server.Close)
+		clicky.StartTask("watch", func(_ commonsContext.Context, t *clickytask.Task) (any, error) {
+			o := &remoteOffload{}
+			o.watch(context.Background(), &jobProgress{job: &remoteJob{runner: "builder", job: job.Job{Kind: job.KindLint}}, task: t}, runner.UI{URL: server.URL, Client: server.Client()})
+			return nil, nil
+		})
+		Eventually(asked.Load, "10s").Should(Equal(int32(3)))
+		Consistently(asked.Load, "100ms").Should(Equal(int32(3)), "a stream that is done is not asked for again")
 	})
 
 	DescribeTable("checks a runner's final result",

@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -146,32 +147,35 @@ func (s *session) trust(res *StepResult, host string, port int, knownHosts, keyL
 	return res.changed(s.did("trusted ", "trust ") + address + " " + ssh.FingerprintSHA256(key) + " in " + knownHosts)
 }
 
-// installArgv is `gavel ssh install` for the runner: --force with --system,
-// where a different unit file needs it, and --restart when the binary changed.
-func (s *session) installArgv(port int) []string {
-	argv := []string{"ssh", "install", "--port", strconv.Itoa(port)}
+// installArgs is `gavel ssh install` for the runner: --force with --system,
+// where a different unit file needs it.
+func (s *session) installArgs(restart bool) []string {
+	argv := []string{"ssh", "install", "--port", strconv.Itoa(s.port)}
 	if s.system {
 		argv = append(argv, "--system", "--force")
 	}
 	if !s.system && s.platform.OS == "linux" && s.platform.CanSudo {
 		argv = append(argv, "--enable-linger")
 	}
-	if s.binaryChanged {
+	if restart {
 		argv = append(argv, "--restart")
 	}
 	if s.dependencies {
 		argv = append(argv, dependenciesFlag)
 	}
-	return s.gavel(argv...)
+	return argv
 }
 
-// installStep converges the runner's gavel ssh service; a dry run asks with --check.
-func (s *session) installStep(port int) step {
-	return step{name: StepInstall, title: "install the gavel ssh service on port " + strconv.Itoa(port), run: func(ctx context.Context, res *StepResult) error {
-		argv := s.installArgv(port)
+// installStep converges the runner's gavel ssh service; a dry run asks the gavel already installed with --check.
+func (s *session) installStep(runner *verify.RemoteRunner) step {
+	return step{name: StepInstall, title: "install the gavel ssh service on port " + strconv.Itoa(s.port), run: func(ctx context.Context, res *StepResult) error {
+		if err := s.findStale(ctx, runner); err != nil {
+			return err
+		}
+		argv := s.gavel(s.installArgs(s.binaryChanged || s.stale != "")...)
 		var result service.InstallResult
 		if s.dryRun && s.unchecked == "" {
-			if err := s.check(ctx, append(argv, "--check", "--format", "json"), "", &result); err != nil {
+			if err := s.checkInstall(ctx, argv, s.check, &result); err != nil {
 				return err
 			}
 			if !result.Wrote && !result.Restarted && len(result.Dependencies) == 0 {
@@ -181,6 +185,7 @@ func (s *session) installStep(port int) step {
 		if err := s.change(ctx, append(argv, "--format", "json"), "", &result); err != nil {
 			return err
 		}
+		s.started = !s.dryRun && result.Restarted && !result.WasRunning
 		switch {
 		case s.dryRun && s.unchecked != "":
 			return res.changed("install and start the service" + s.notChecked())
@@ -210,6 +215,12 @@ func (s *session) describeInstall(r service.InstallResult) string {
 	case r.Restarted:
 		run = s.did("started the service", "start the service")
 	}
+	if s.stale != "" {
+		run += ", because " + s.stale
+	}
+	if s.dryRun && s.binaryChanged {
+		run += " (checked with the gavel installed now)"
+	}
 	return prefix + file + ", " + run
 }
 
@@ -223,6 +234,7 @@ func (s *session) configStep(name string, runner *verify.RemoteRunner) step {
 		if found {
 			// Provisioning owns the connection fields; env and sync are hand-written config.
 			runner.Env, runner.Sync = got.Env, got.Sync
+			keepSSHSettings(runner, got)
 		}
 		if found && reflect.DeepEqual(got, *runner) {
 			return res.unchanged("remote.runners." + name + " in ~/.gavel.yaml is up to date")
@@ -236,6 +248,28 @@ func (s *session) configStep(name string, runner *verify.RemoteRunner) step {
 		if identity == "" {
 			identity = "<ssh-agent>"
 		}
-		return res.changed(fmt.Sprintf("set remote.runners.%s = {url: %s, identity: %s, knownHosts: %s}", name, runner.SSH.URL, identity, runner.SSH.KnownHosts))
+		builder := ""
+		if runner.SSH.Proxy {
+			builder = ", proxy: true"
+		}
+		if runner.SSH.API != "" {
+			builder += ", api: " + runner.SSH.API
+		}
+		return res.changed(fmt.Sprintf("set remote.runners.%s = {url: %s, identity: %s, knownHosts: %s%s}", name, runner.SSH.URL, identity, runner.SSH.KnownHosts, builder))
 	}}
+}
+
+// keepSSHSettings carries over what provisioning does not set. Whether a gavel-proxy builder is there, and its
+// API, only hold for the address they were saved with.
+func keepSSHSettings(runner *verify.RemoteRunner, got verify.RemoteRunner) {
+	if runner.SSH == nil || got.SSH == nil {
+		return
+	}
+	ssh := *runner.SSH
+	ssh.DashboardPort = cmp.Or(ssh.DashboardPort, got.SSH.DashboardPort)
+	if sameAddress(ssh.URL, got.SSH.URL) {
+		ssh.Proxy = ssh.Proxy || got.SSH.Proxy
+		ssh.API = cmp.Or(ssh.API, got.SSH.API)
+	}
+	runner.SSH = &ssh
 }

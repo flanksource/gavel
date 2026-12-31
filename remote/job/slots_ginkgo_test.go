@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -128,6 +129,26 @@ var _ = Describe("a job with pushed slots", func() {
 		second := serveJobWith(runner(0, child.run), pushed(1))
 		Expect(second.next()).To(Equal(Event{Event: EventBusy}))
 		Eventually(second.exit).Should(Receive(Equal(0)))
+		Expect(s.stdin.Close()).To(Succeed())
+		Expect(s.next().Event).To(Equal(EventError))
+		Eventually(s.exit).Should(Receive())
+	})
+
+	It("takes the slots a builder admitted a prepared job with, whose sandbox hides the limits", func() {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("XDG_CACHE_HOME", home)
+		_, err := prepare.NewHomeLease()
+		Expect(err).NotTo(HaveOccurred())
+		child, job := newRunningChild(), pushed(6)
+		job.Prepared = true
+		s := serveJobWith(Options{SourceDir: source, RunCommand: child.run, SlotLimits: func() (slots.Limits, error) {
+			return slots.Limits{}, errors.New("no cgroup v2 mount for /")
+		}}, job)
+		Expect(s.next()).To(HaveField("Event", EventUI))
+		var spec CommandSpec
+		Eventually(child.started).Should(Receive(&spec))
+		Expect(spec.Env).To(ContainElements("GAVEL_SLOT_HELD=1", "GAVEL_SLOT_COUNT=6"))
 		Expect(s.stdin.Close()).To(Succeed())
 		Expect(s.next().Event).To(Equal(EventError))
 		Eventually(s.exit).Should(Receive())

@@ -147,31 +147,46 @@ var _ = Describe("Serve", func() {
 	})
 
 	DescribeTable("tells the child which lease it prepares for, whatever the runner itself inherited",
-		func(leased bool) {
+		func(leased, prepared bool) {
 			dir := GinkgoT().TempDir()
-			src, want := filepath.Join(dir, "src"), ""
+			GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+			src, lease, source := filepath.Join(dir, "src"), "", ""
 			Expect(os.Mkdir(src, 0o755)).To(Succeed())
-			if leased {
-				want = filepath.Join(dir, prepare.LeaseDirName)
-				Expect(os.Mkdir(want, 0o755)).To(Succeed())
+			switch {
+			case leased:
+				lease, source = filepath.Join(dir, prepare.LeaseDirName), src
+				Expect(os.Mkdir(lease, 0o755)).To(Succeed())
+			case prepared:
+				var err error
+				lease, err = prepare.NewHomeLease()
+				Expect(err).NotTo(HaveOccurred())
+				source = src
 			}
 			child := newFakeChild(nil, 0)
 			GinkgoT().Setenv(prepare.LeaseEnv, "/elsewhere")
-			s := serveJob(child, Job{Protocol: ProtocolVersion, Kind: KindTest}, src)
+			GinkgoT().Setenv(prepare.LeaseSourceEnv, "/elsewhere/src")
+			s := serveJob(child, Job{Protocol: ProtocolVersion, Kind: KindTest, Prepared: prepared}, src)
 			Expect(s.next().Event).To(Equal(EventUI))
 			Expect(s.next().Event).To(Equal(EventError))
 			spec, _ := child.recorded()
-			var got string
+			got := map[string]string{}
 			for _, entry := range spec.Env { // the last entry of a name wins
-				if value, ok := strings.CutPrefix(entry, prepare.LeaseEnv+"="); ok {
-					got = value
-				}
+				name, value, _ := strings.Cut(entry, "=")
+				got[name] = value
 			}
-			Expect(got).To(Equal(want))
+			Expect([]string{got[prepare.LeaseEnv], got[prepare.LeaseSourceEnv]}).To(Equal([]string{lease, source}))
 		},
-		Entry("a leased worktree", true),
-		Entry("any other workspace", false),
+		Entry("a leased worktree", true, false),
+		Entry("a copy of a prepared workspace", false, true),
+		Entry("any other workspace", false, false),
 	)
+
+	It("refuses a job whose workspace was not prepared as it says, rather than prepare again", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		s := serveJob(newFakeChild(nil, 0), Job{Protocol: ProtocolVersion, Kind: KindTest, Prepared: true}, GinkgoT().TempDir())
+		event := s.next()
+		Expect([]string{event.Event, event.Error}).To(ConsistOf(EventError, ContainSubstring("the job says its workspace is prepared")))
+	})
 
 	DescribeTable("ends a job that cannot deliver a result with an error event",
 		func(child *fakeChild, job Job, wantExit int, want string) {

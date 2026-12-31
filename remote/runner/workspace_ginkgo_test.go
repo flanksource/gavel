@@ -172,7 +172,7 @@ var _ = Describe("a container runner's git workspaces", func() {
 		exited := make(chan int, 1)
 		go func() {
 			defer GinkgoRecover()
-			code, err := job.Exec(ctx, runnerapi.ExecRequest{Argv: []string{"sh", "-c", `echo "$GREETING"; cat; exit 3`},
+			code, err := job.(*Remote).Exec(ctx, runnerapi.ExecRequest{Argv: []string{"sh", "-c", `echo "$GREETING"; cat; exit 3`},
 				Env: map[string]string{"GREETING": "hello"}, Stdin: stdin, Stdout: stdoutW, Stderr: GinkgoWriter})
 			_ = stdoutW.Close()
 			Expect(err).NotTo(HaveOccurred())

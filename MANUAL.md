@@ -1179,8 +1179,9 @@ While the run is live, each step shows as a `prepare` entry beside the hooks in 
 
 ```bash
 gavel remote add builder me@builder.lan   # flags: --port 2222 --repo --system --identity --binary --version --ssh-config --only --skip --dry-run
-gavel remote update builder               # upload a binary that differs, restart the service onto it, handshake (steps: binary, install, config)
+gavel remote update builder               # check and upload a binary that differs, restart the service onto it, handshake; undone if that fails
 gavel remote status                       # reachable, authorized, version, protocol, OS/arch and whether it matches this client
+gavel remote attach 7f3a2c --runner builder   # follow a job on a gavel-proxy builder with an API again
 gavel remote rm builder --uninstall       # stop and remove the runner's service, then drop it from ~/.gavel.yaml
 ```
 

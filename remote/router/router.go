@@ -56,6 +56,9 @@ type Load struct {
 	// Slots is how many shards' worth of slots it has in all, Free how many
 	// are free now.
 	Slots, Free int
+	// PerShard is how many slots every shard takes, whatever its size, on a
+	// target that runs each as one job of a fixed size. 0 lets the router choose.
+	PerShard int
 	// OS and Arch are its GOOS and GOARCH.
 	OS, Arch string
 }
@@ -70,7 +73,8 @@ func (l Load) check() error {
 // Target runs shards.
 type Target interface {
 	Name() string
-	// Load reads the target's room. An error means the target is lost.
+	// Load reads the target's room. An error means the target is lost, except
+	// ErrAway once it is open.
 	Load(ctx context.Context) (Load, error)
 	// Open prepares the target to run shards, such as by syncing the source. It
 	// is called once, before the first Run. An error means the target is lost.
@@ -93,6 +97,11 @@ type Report struct {
 	// ran, such as packages with failed tests.
 	Uncached []string
 }
+
+// ErrAway is a Load that did not get through to a target that may answer again.
+// An open target then keeps its last known room, without new work, until a
+// later Load succeeds or fails with another error.
+var ErrAway = errors.New("target does not answer")
 
 // ErrBusy is a target that had no free slot when the shard arrived; nothing ran.
 var ErrBusy = errors.New("target has no free slot")

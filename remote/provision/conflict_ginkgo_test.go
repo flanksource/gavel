@@ -11,7 +11,7 @@ import (
 const systemServiceActive2222 = "ExecStart={ path=/usr/local/bin/gavel ; argv[]=/usr/local/bin/gavel ssh serve --host 0.0.0.0 --port 2222 --host-key /var/lib/gavel/ssh_host_key ; ignore_errors=no ; pid=0 }\nActiveState=active\n"
 
 // preflightCall is the read-only preflight add and update run before their steps.
-var preflightCall = sshCall(shellJoin([]string{"sh", "-c", preflightScript}))
+var preflightCall = sshCall(shellJoin([]string{"sh", "-c", preflightScript(2222)}))
 
 var _ = DescribeTable("SystemServicePort",
 	func(out string, want int) {
@@ -33,7 +33,7 @@ var _ = Describe("SystemServicePort with an unparsable --port", func() {
 })
 
 func installCall(calls [][]string) string {
-	i := slices.IndexFunc(calls, func(call []string) bool { return strings.Contains(call[len(call)-1], "ssh install") })
+	i := slices.IndexFunc(calls, func(call []string) bool { return strings.Contains(call[len(call)-1], "/gavel ssh install") })
 	Expect(i).NotTo(Equal(-1), "no ssh install call in %v", calls)
 	return calls[i][len(calls[i])-1]
 }

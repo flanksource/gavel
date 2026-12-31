@@ -37,6 +37,7 @@ type offloadRouter struct {
 	tags       []string
 	testJob    job.Job // what every shard's job of its kind carries
 	lintJob    job.Job
+	testPaths  []string // the paths tests are selected in, all when empty
 	history    *router.History
 	status     *runstatus.Reporter // nil publishes nothing
 	runners    map[string]*routedRunner
@@ -61,7 +62,7 @@ func newOffloadRouter(o *remoteOffload, req offloadRequest, placements []remote.
 		return nil, nil
 	}
 	r := &offloadRouter{offload: o, placements: placements, minGain: verify.DefaultRouterMinGain, workDir: req.WorkDir,
-		tags: req.TestJob.Tags, testJob: routedTestJob(req.TestJob), lintJob: req.LintJob, runners: map[string]*routedRunner{}, groups: map[string]*clickytask.Group{}}
+		tags: req.TestJob.Tags, testJob: routedTestJob(req.TestJob), lintJob: req.LintJob, testPaths: req.TestJob.Paths, runners: map[string]*routedRunner{}, groups: map[string]*clickytask.Group{}}
 	r.testJob.Kind, r.lintJob.Kind, r.lintJob.ChangedFiles = job.KindTest, job.KindLint, req.Changed
 	if req.Config.Router != nil {
 		var err error

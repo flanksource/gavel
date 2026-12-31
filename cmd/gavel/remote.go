@@ -62,12 +62,13 @@ func init() {
 	update := clicky.AddNamedCommandWithContext("update", remoteCmd, RemoteUpdateOptions{}, runRemoteUpdate)
 	update.Short, update.Example = "Converge a runner onto this gavel: rebuild and upload over ssh, or recreate a container or pod", remoteUpdateExample
 	status := clicky.AddNamedCommandWithContext("status", remoteCmd, RemoteStatusOptions{}, runRemoteStatus)
-	status.Short, status.Example = "Show every runner's state: ssh handshake, container or pod state, https config", remoteStatusExample
+	status.Short, status.Example = "Show every runner's state: ssh handshake, a builder's job slots and your jobs, container or pod state, https config", remoteStatusExample
 	doctorCmd := clicky.AddNamedCommandWithContext("doctor", remoteCmd, RemoteDoctorOptions{}, runRemoteDoctor)
 	doctorCmd.Short, doctorCmd.Example = "Check that runners can run this checkout's test frameworks and linters, or probe a container's tools", remoteDoctorExample
 	rm := clicky.AddNamedCommandWithContext("rm", remoteCmd, RemoteRemoveOptions{}, runRemoteRemove)
 	rm.Short, rm.Example = "Remove a runner from the config, optionally uninstalling an ssh runner's service", remoteRemoveExample
 	addRemoteLifecycleCommands(remoteCmd)
+	addRemoteAttachCommand(remoteCmd)
 	rootCmd.AddCommand(newRemoteRSHCommand(), newRemoteGlobCommand())
 	// Colours help on a terminal and strips the styled Long text otherwise; subcommands inherit it.
 	clicky.SetColoredHelp(remoteCmd, clicky.DefaultHelpTheme())
@@ -231,7 +232,7 @@ func runRemoteStatus(ctx context.Context, opts RemoteStatusOptions) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	status := provision.StatusOptions{Runners: runners, Container: containerStatus(resolver)}
+	status := provision.StatusOptions{Runners: runners, Container: containerStatus(resolver), Builder: builderStatus(resolver)}
 	if len(opts.Args) == 1 {
 		status.Name = opts.Args[0]
 	}

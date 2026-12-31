@@ -9,9 +9,11 @@ import (
 	"os"
 	"slices"
 
+	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/doctor"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/provision"
 	"github.com/flanksource/gavel/remote/runner"
 	"github.com/flanksource/gavel/verify"
 	"github.com/flanksource/repomap"
@@ -33,8 +35,49 @@ const remoteDoctorExample = `  gavel remote doctor            check every runner
 // RemoteDoctorReport is the doctor report of each ssh or https runner and
 // the probe of each docker or kubernetes runner.
 type RemoteDoctorReport struct {
-	Runners doctor.RunnerReports `json:"runners,omitempty"`
-	Probes  []RunnerProbe        `json:"probes,omitempty"`
+	Runners  doctor.RunnerReports `json:"runners,omitempty"`
+	Probes   []RunnerProbe        `json:"probes,omitempty"`
+	Builders []RunnerBuilder      `json:"builders,omitempty"`
+}
+
+// RunnerBuilder is an ssh runner that is a gavel-proxy builder.
+type RunnerBuilder struct {
+	Runner     string `json:"runner"`
+	Kubernetes bool   `json:"kubernetes,omitempty"`
+	API        string `json:"api,omitempty"`
+	// Hint is the command that saves what the builder says and the config lacks.
+	Hint string `json:"hint,omitempty"`
+}
+
+func (b RunnerBuilder) Pretty() api.Text {
+	text := clicky.Text("Runner "+b.Runner, "font-bold").Append(" is a gavel-proxy builder")
+	if b.Kubernetes {
+		text = text.Append(" on Kubernetes")
+	}
+	if b.API != "" {
+		text = text.Append(", API " + b.API)
+	}
+	if b.Hint != "" {
+		text = text.NewLine().Append("  "+b.Hint, "text-yellow-600")
+	}
+	return text
+}
+
+// runnerBuilder is the builder behind an ssh runner, nil for a plain runner. info is nil when it does not answer,
+// which its doctor report says.
+func runnerBuilder(name string, runner verify.RemoteRunner, info *remote.RunnerInfo) (*RunnerBuilder, error) {
+	var proxy *remote.ProxyInfo
+	if info != nil {
+		proxy = info.Proxy
+	}
+	if runner.SSH == nil || proxy == nil && !runner.SSH.Proxy {
+		return nil, nil
+	}
+	hint, err := provision.SaveBuilderHint(name, runner, proxy)
+	if err != nil {
+		return nil, err
+	}
+	return &RunnerBuilder{Runner: name, Kubernetes: proxy != nil && proxy.Kubernetes, API: runner.SSH.API, Hint: hint}, nil
 }
 
 // RunnerProbe is what a docker or kubernetes runner offers a sync.
@@ -77,6 +120,9 @@ func (r RemoteDoctorReport) Pretty() api.Text {
 		}
 		text = text.Append("  platform "+probe.Platform+", rsync "+yesNo(probe.Rsync)+", git "+yesNo(probe.Git)+", tar "+yesNo(probe.Tar)).
 			NewLine().Append("  syncs with ").Append(probe.Sync, "font-bold")
+	}
+	for _, builder := range r.Builders {
+		text = text.NewLine().NewLine().Add(builder.Pretty())
 	}
 	return text
 }
@@ -123,6 +169,9 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 		if report.Runners, err = doctorRunners(ctx, config, pushed, opts); err != nil {
 			return nil, err
 		}
+		if report.Builders, err = doctorBuilders(ctx, config, pushed); err != nil {
+			return nil, err
+		}
 	case opts.Fix || len(opts.Frameworks) > 0 || len(opts.Linters) > 0:
 		return nil, errors.New("--fix, --framework and --linters apply to ssh runners; a docker or kubernetes runner is only probed")
 	}
@@ -149,6 +198,30 @@ func doctorRunners(ctx context.Context, config verify.RemoteConfig, names []stri
 		reports[i] = remoteDoctor(ctx, name, config, gitRoot, remote.DoctorJob{SHA: snapshot.SHA, Base: &snapshot.Base, Fix: opts.Fix, Frameworks: opts.Frameworks, Linters: opts.Linters})
 	}
 	return reports, nil
+}
+
+// doctorBuilders asks the ssh runners which of them are gavel-proxy builders.
+func doctorBuilders(ctx context.Context, config verify.RemoteConfig, names []string) ([]RunnerBuilder, error) {
+	var builders []RunnerBuilder
+	for _, name := range names {
+		runner := config.Runners[name]
+		if runner.SSH == nil {
+			continue
+		}
+		var answered *remote.RunnerInfo
+		// The doctor report of a runner that does not answer already has the error.
+		if info, err := remote.Handshake(ctx, runner); err == nil {
+			answered = &info
+		}
+		builder, err := runnerBuilder(name, runner, answered)
+		if err != nil {
+			return nil, err
+		}
+		if builder != nil {
+			builders = append(builders, *builder)
+		}
+	}
+	return builders, nil
 }
 
 // probeRunner probes a running docker or kubernetes runner and chooses its
