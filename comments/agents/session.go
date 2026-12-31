@@ -7,7 +7,6 @@ import (
 	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
-	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/comments"
 )
 
@@ -101,8 +100,7 @@ func (d delivery) toLive(ctx context.Context, threads []comments.Comment, target
 	lead := threads[0]
 	recorded := errors.Join(d.setRuns(ctx, threads, run), d.Groups.TouchSession(ctx, lead.TenantID, lead.Target.ScopeURI, session.ID, time.Now().UTC()))
 	if recorded != nil {
-		// The agent has the threads: reporting this as a failed delivery would have them sent twice.
-		logger.Errorf("recording the delivery of %s into session %s: %v", threadIDs(threads), session.ID, recorded)
+		return run, fmt.Errorf("%w: recording the delivery into session %s: %w", captaincli.ErrDeliveryUnconfirmed, session.ID, recorded)
 	}
 	return run, nil
 }

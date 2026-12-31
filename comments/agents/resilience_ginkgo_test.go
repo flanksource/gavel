@@ -10,6 +10,7 @@ import (
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/comments/agents"
+	promptlibrary "github.com/flanksource/gavel/prompts/library"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -80,16 +81,21 @@ var _ = Describe("Deliveries that lose their session or their caller", func() {
 		Expect(run.RunID).To(Equal("run-2"))
 	})
 
-	It("keeps a thread the agent received marked sent when recording the delivery afterwards fails", func(ctx SpecContext) {
+	It("says the agent may have a thread, and never retries it by itself, when recording the delivery afterwards fails", func(ctx SpecContext) {
 		f := newFixture(ctx, "comment_post_send", nil)
-		newDelivery, err := agents.Delivery(agents.Options{Bridge: f.bridge, Groups: brokenTouch{f.store}, Workdir: func(context.Context, comments.Target) (string, error) { return f.dir, nil }})
+		sources, err := promptlibrary.HostSources(nil)
+		Expect(err).NotTo(HaveOccurred())
+		newDelivery, err := agents.Delivery(agents.Options{Bridge: f.bridge, Groups: brokenTouch{f.store}, PromptSources: sources, Workdir: func(context.Context, comments.Target) (string, error) { return f.dir, nil }})
 		Expect(err).NotTo(HaveOccurred())
 		f.svc = f.service(comments.Options{Delivery: newDelivery})
 		thread := f.create(ctx, "a", "Already delivered")
-		Expect(f.deliver(ctx, thread, "send", comments.DeliverTarget{Kind: "session", SessionID: "live-1"})).To(Succeed())
+		Expect(f.deliver(ctx, thread, "send", comments.DeliverTarget{Kind: "session", SessionID: "live-1"})).To(MatchError(comments.ErrDelivery))
+		f.reconcile(ctx)
 		sent, _ := f.bridge.Snapshot()
+		run := f.runOf(ctx, thread.ID)()
 		Expect(sent).To(HaveLen(1))
-		Expect(f.runOf(ctx, thread.ID)().State).To(Equal("sent"))
+		Expect(run.Error).To(ContainSubstring("may have received"))
+		Expect([]any{run.State, run.RetryAt}).To(Equal([]any{"error", (*time.Time)(nil)}))
 	})
 
 	It("finishes recording a delivery whose caller disconnected while it was being sent", func(ctx SpecContext) {
