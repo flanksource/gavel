@@ -31,11 +31,11 @@ export function OrgSandboxSizePanel() {
 
   return (
     <SandboxSizeEditor<OrgSandboxSize>
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-2 text-sm"
       header={(
         <>
-          <h3 className="font-medium">Sandbox size</h3>
-          <p className="text-xs text-muted-foreground">
+          <h3 className="text-xl font-semibold tracking-tight">Sandbox size</h3>
+          <p className="leading-relaxed text-muted-foreground">
             The CPU and memory substrate gives each of this organization's sandbox environments, and holds it to.
             Runs started from now on get the new size; runs already going keep theirs.
           </p>
@@ -48,9 +48,9 @@ export function OrgSandboxSizePanel() {
       changes={[queryKeys.sandboxTemplate()]}
       notes={(data, entered) => (
         <>
-          {data.max && <p className="text-muted-foreground">{`An organization admin can set up to ${sizeName(data.max)}.`}</p>}
-          {!data.canEdit && <p className="text-muted-foreground">Only an organization admin can change the sandbox size.</p>}
-          {data.canEdit && overBudgets(entered).map(warning => <p key={warning} className="text-amber-600">{warning}</p>)}
+          {data.max && <p className="text-xs text-muted-foreground">{`An organization admin can set up to ${sizeName(data.max)}.`}</p>}
+          {!data.canEdit && <p className="text-xs text-muted-foreground">Only an organization admin can change the sandbox size.</p>}
+          {data.canEdit && overBudgets(entered).map(warning => <p key={warning} className="text-xs text-amber-600">{warning}</p>)}
         </>
       )}
     />

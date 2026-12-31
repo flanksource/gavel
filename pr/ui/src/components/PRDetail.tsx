@@ -337,7 +337,7 @@ function PRBodySection({ body }: { body: string }) {
   return (
     <Section title="Description">
       <div className={`relative ${!expanded && isLong ? 'max-h-40 overflow-hidden' : ''}`}>
-        <Markdown text={body} className="text-xs text-foreground" />
+        <Markdown text={body} className="text-xs text-foreground [.inbox_&]:text-sm [.inbox_&]:leading-relaxed" />
         {!expanded && isLong && (
           <div className="absolute bottom-0 left-0 right-0 h-12 bg-gradient-to-t from-card to-transparent" />
         )}
@@ -375,7 +375,7 @@ function DetailTabBar({ active, onChange, commitCount, fileCount }: {
         <Button
           key={t.id}
           variant="ghost"
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-none border-b-2 transition-colors h-auto ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs [.inbox_&]:text-sm rounded-none border-b-2 transition-colors h-auto ${
             active === t.id
               ? 'border-blue-600 text-blue-600 font-medium'
               : 'border-transparent text-muted-foreground hover:text-foreground hover:border-border'
@@ -385,7 +385,7 @@ function DetailTabBar({ active, onChange, commitCount, fileCount }: {
           <Icon className="text-xs" />
           {t.label}
           {t.count != null && t.count > 0 && (
-            <span className="text-[10px] bg-muted rounded-full px-1.5 py-0 font-medium">{t.count}</span>
+            <span className="text-[10px] [.inbox_&]:text-[13px] tabular-nums bg-muted rounded-full px-1.5 py-0 font-medium">{t.count}</span>
           )}
         </Button>
         );
@@ -476,7 +476,7 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
         />
         <div className="flex-1 min-w-0">
           <h2 className="text-base font-semibold text-foreground [.inbox_&]:text-xl [.inbox_&]:tracking-tight">{pr.title}</h2>
-          <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
+          <div className="flex items-center gap-1 text-xs [.inbox_&]:text-[13px] text-muted-foreground mt-0.5">
             <a href={pr.url} target="_blank" rel="noopener" className="text-blue-600 hover:underline">
               {pr.repo}#{pr.number}
             </a>
@@ -844,9 +844,9 @@ function MetricCard({ href, icon: Icon, label, value, sub, tone }: MetricCardPro
         <Icon className="text-lg" />
         {href && <UiChevronRight className="text-xs opacity-30 group-hover:opacity-70" />}
       </div>
-      <div className="text-2xl font-semibold tabular-nums leading-tight mt-1">{value}</div>
-      <div className="text-[11px] font-medium uppercase tracking-wide opacity-80">{label}</div>
-      {sub && <div className="text-[11px] mt-0.5 opacity-70 truncate">{sub}</div>}
+      <div className="text-2xl [.inbox_&]:text-sm font-semibold tabular-nums leading-tight mt-1">{value}</div>
+      <div className="text-[11px] font-medium uppercase tracking-wide [.inbox_&]:text-[13px] [.inbox_&]:normal-case [.inbox_&]:tracking-normal opacity-80">{label}</div>
+      {sub && <div className="text-[11px] [.inbox_&]:text-[13px] mt-0.5 opacity-70 truncate">{sub}</div>}
     </>
   );
   const cls = `group block rounded-lg border px-3 py-2 transition-colors ${toneClass}`;
@@ -1378,7 +1378,7 @@ function Section({ title, children, actions }: { title: string; children: any; a
   return (
     <div className="mt-4">
       <div className="flex items-center justify-between mb-2 border-b border-border pb-1">
-        <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{title}</h3>
+        <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide [.inbox_&]:text-sm [.inbox_&]:font-medium [.inbox_&]:normal-case [.inbox_&]:tracking-normal">{title}</h3>
         {actions && <SectionActionsBar actions={actions} title={title} />}
       </div>
       {children}
