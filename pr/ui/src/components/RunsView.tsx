@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Button, CopyButton, SegmentedControl, SplitPane, Tabs } from '@flanksource/clicky-ui/components';
 import { dashboardSplit, EmptyPane } from './DashboardLayout';
 import { JsonView, LogViewer, StatusDot, Timestamp } from '@flanksource/clicky-ui/data';
-import { UiPlay } from '@flanksource/clicky-ui/icons';
+import { UiPlayCircle } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, queryKeys, responseError } from '../query';
 import { useNow } from '../useNow';
 import { TestRunResults } from './tests/TestRunResults';
@@ -160,7 +160,7 @@ export function RunRow({ run, inProject, ...button }: ComponentPropsWithoutRef<'
     <button
       type="button"
       {...button}
-      className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-border px-3 py-2 text-left text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-selected:bg-primary/10"
+      className="grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-selected:bg-primary/10 [&>:first-child]:row-span-2 [&>:first-child]:justify-self-center"
     >
       {dot ? <StatusDot status={dot} size="sm" /> : <span className="size-2 rounded-full bg-muted-foreground/40" />}
       <span className="truncate">
@@ -168,8 +168,8 @@ export function RunRow({ run, inProject, ...button }: ComponentPropsWithoutRef<'
         {run.spec?.cell && <span className="font-mono"> {run.spec.cell}</span>}
         <span className="text-muted-foreground">{inProject ? ` · ${branch(run.ref)} · ${runStatus(run)}` : ` ${run.repo ?? ''}`}</span>
       </span>
-      <span className={`tabular-nums ${run.lost ? 'text-amber-600' : 'text-muted-foreground'}`}><Elapsed run={run} /></span>
-      <span className="col-start-2 col-end-4 flex items-center gap-1 text-[11px] text-muted-foreground">
+      <span className={`text-xs tabular-nums ${run.lost ? 'text-amber-600' : 'text-muted-foreground'}`}><Elapsed run={run} /></span>
+      <span className="col-start-2 col-end-4 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
         {inProject ? run.user && <span className="truncate">{run.user} ·</span> : (
           <span className="truncate">
             <span className="font-mono">{branch(run.ref)}{run.sha ? `@${run.sha.slice(0, 7)}` : ''}</span>
@@ -198,11 +198,11 @@ function RunList({ shown, total, selectedId, onSelect, filter, onFilter }: {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="border-b border-border p-2">
+    <div className="run-queue flex h-full min-h-0 flex-col">
+      <div className="run-filters px-4 py-2">
+        <h1 className="hidden">Runs</h1>
         <SegmentedControl<RunFilter>
           aria-label="Show runs"
-          size="sm"
           value={filter}
           onChange={onFilter}
           options={[
@@ -213,7 +213,7 @@ function RunList({ shown, total, selectedId, onSelect, filter, onFilter }: {
         />
       </div>
       <div role="listbox" aria-label="Runs" className="min-h-0 flex-1 overflow-y-auto">
-        {shown.length === 0 && <EmptyPane icon={UiPlay}>No runs match.</EmptyPane>}
+        {shown.length === 0 && <EmptyPane icon={UiPlayCircle}>No runs match.</EmptyPane>}
         {shown.map((run, i) => (
           <RunRow
             key={run.id}
@@ -395,13 +395,13 @@ function RunDetail({ run }: { run: SandboxRun }) {
   const args = run.spec?.args?.join(' ');
 
   return (
-    <div className="flex flex-col gap-4 p-4 text-sm">
+    <div className="flex flex-col gap-4 p-4 text-sm md:p-8">
       <header className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             {runDot(run) && <StatusDot status={runDot(run)!} label={runStatus(run)} />}
             {!runDot(run) && <span className="text-muted-foreground">{runStatus(run)}</span>}
-            <h2 className="font-medium">{kindLabels[run.kind] ?? run.kind} · {run.repo}</h2>
+            <h2 className="break-words text-xl font-semibold tracking-tight">{kindLabels[run.kind] ?? run.kind} · {run.repo}</h2>
           </div>
           {why && <p title={why} className={`mt-0.5 truncate text-xs ${run.status === 'failed' || run.lost ? 'text-red-700' : 'text-muted-foreground'}`}>{why}</p>}
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -455,7 +455,7 @@ function RunDetail({ run }: { run: SandboxRun }) {
   );
 }
 
-export function RunsView({ selectedId, onSelect }: { selectedId: string; onSelect: (id: string) => void }) {
+export function RunsView({ selectedId, onSelect, mobile }: { selectedId: string; onSelect: (id: string) => void; mobile?: boolean }) {
   const runs = useSandboxRuns();
   const [filter, setFilter] = useState<RunFilter>('all');
   const selected = (runs.data ?? []).find(run => run.id === selectedId);
@@ -467,9 +467,14 @@ export function RunsView({ selectedId, onSelect }: { selectedId: string; onSelec
   if (runs.error) return <p role="alert" className="p-4 text-sm text-red-600">{runs.error.message}</p>;
   if (!runs.data) return <p className="p-4 text-sm text-muted-foreground">Loading runs…</p>;
   if (runs.data.length === 0) {
-    return <EmptyPane icon={UiPlay}>No sandbox runs yet. Pushes and hosted agent runs show up here.</EmptyPane>;
+    return <EmptyPane icon={UiPlayCircle}>No sandbox runs yet. Pushes and hosted agent runs show up here.</EmptyPane>;
   }
   const shown = runs.data.filter(run => matchesFilter(run, filter));
+  const list = <RunList shown={shown} total={runs.data.length} selectedId={selectedId} onSelect={onSelect} filter={filter} onFilter={changeFilter} />;
+  const detail = selected && matchesFilter(selected, filter)
+    ? <RunDetail key={selected.id} run={selected} />
+    : <EmptyPane icon={UiPlayCircle}>{selectedId && !selected ? 'This run is not in the list' : 'Select a run'}</EmptyPane>;
+  if (mobile) return selectedId ? <div className="h-full overflow-y-auto">{detail}</div> : list;
   return (
     <SplitPane
       className="h-full min-h-0"
@@ -477,10 +482,8 @@ export function RunsView({ selectedId, onSelect }: { selectedId: string; onSelec
       minLeft={18}
       minRight={40}
       leftClass="border-r border-border"
-      left={<RunList shown={shown} total={runs.data.length} selectedId={selectedId} onSelect={onSelect} filter={filter} onFilter={changeFilter} />}
-      right={shown.length === 0 ? null : selected && matchesFilter(selected, filter)
-        ? <RunDetail key={selected.id} run={selected} />
-        : <EmptyPane icon={UiPlay}>{selectedId && !selected ? 'This run is not in the list' : 'Select a run'}</EmptyPane>}
+      left={list}
+      right={shown.length === 0 ? null : detail}
     />
   );
 }

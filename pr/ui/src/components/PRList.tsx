@@ -27,6 +27,7 @@ interface Props {
   viewer?: string;
   // Phone layout: headers keep one action count, rows keep one status icon.
   mobile?: boolean;
+  inbox?: boolean;
   /** True until the server's first fetch of pull requests finishes. */
   loading?: boolean;
 }
@@ -88,7 +89,7 @@ function GroupCounts({ items }: { items: PRItem[] }) {
   );
 }
 
-export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile, loading }: Props) {
+export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile, inbox, loading }: Props) {
   if (prs.length === 0 && loading) {
     return (
       <div role="status" className="p-6 flex items-center justify-center gap-2 text-muted-foreground">
@@ -112,7 +113,7 @@ export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResul
     <ListMenu>
       {orgs.map(og => (
         <ListMenuSection key={og.org || '_'}>
-          {og.org && (
+          {og.org && !inbox && (
             <ListMenuHeader className="z-20" title={groupSummary(og.repos.flatMap(r => r.items))}>
               <Avatar
                 src={og.orgAvatarUrl}
@@ -142,6 +143,7 @@ export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResul
               onProcChanged={onProcChanged}
               viewer={viewer}
               mobile={mobile}
+              inbox={inbox}
             />
           ))}
         </ListMenuSection>
@@ -154,14 +156,14 @@ type RepoSectionProps = Omit<Props, 'prs'> & { group: RepoGroup };
 
 // RepoSection is one repository's header and pull requests; the arrow beside the
 // repository hides its pull requests, keeping the header and counts.
-function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile }: RepoSectionProps) {
+function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile, inbox }: RepoSectionProps) {
   const procStatus = useProcStatus();
   const [open, setOpen] = useState(true);
   const todoCounts = projectsByRepo?.[group.repo]?.todoCounts;
   const gitChanges = procStatus?.[group.repo]?.gitChanges;
   return (
     <div>
-      <ListMenuHeader className="top-9 z-10 pl-2" title={groupSummary(group.items, todoCounts, gitChanges)}>
+      <ListMenuHeader className={inbox ? 'top-0 z-10' : 'top-9 z-10 pl-2'} title={groupSummary(group.items, todoCounts, gitChanges)}>
         <IconButton
           icon={open ? UiChevronDown : UiChevronRight}
           label={`${open ? 'Collapse' : 'Expand'} ${group.repo}`}
@@ -187,7 +189,7 @@ function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResul
           className="text-sm font-medium text-foreground truncate min-w-0 flex-1 hover:underline"
           title={group.repo}
         >
-          {group.repoShort}
+          {inbox ? group.repo : group.repoShort}
         </a>
         {onProcChanged && (
           <ProcControl
@@ -215,6 +217,7 @@ function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResul
           pr={pr}
           viewer={viewer}
           mobile={mobile}
+          inbox={inbox}
           selected={selected?.repo === pr.repo && selected?.number === pr.number}
           unread={!!unread?.[prKey(pr)]}
           syncStatus={syncStatus?.[prKey(pr)]}
