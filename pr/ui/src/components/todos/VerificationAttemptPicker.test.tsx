@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComboboxOption } from '@flanksource/clicky-ui/components';
 import type { TodoSessionAttempt } from '../../types';
+import { runUsage } from './runUsageFixture';
 import { VerificationAttemptPicker } from './VerificationAttemptPicker';
 import { verificationAttempts } from './verificationReport';
 
@@ -19,10 +20,10 @@ vi.mock('@flanksource/clicky-ui/components', () => ({
   ),
   Modal: ({ title, children }: { title: string; children: React.ReactNode }) => <section aria-label={title}>{children}</section>,
 }));
-vi.mock('./VerificationAttemptSession', () => ({ VerificationAttemptSession: ({ sessionId }: { sessionId: string }) => <p>{sessionId}</p> }));
+vi.mock('./VerificationAttemptSession', () => ({ VerificationAttemptSession: ({ attempt }: { attempt: TodoSessionAttempt }) => <p>{attempt.executionSessionId}</p> }));
 
 const attempt = (ordinal: number, over: Partial<TodoSessionAttempt>): TodoSessionAttempt => ({
-  promptRunId: `run-${ordinal}`, ordinal, step: 'verify', requested: {}, resolved: {}, status: 'succeeded', processActive: false, state: 'succeeded', phase: 'done',
+  promptRunId: `run-${ordinal}`, ordinal, usage: runUsage(), step: 'verify', requested: {}, resolved: {}, status: 'succeeded', processActive: false, state: 'succeeded', phase: 'done',
   queuedAt: `2026-07-30T09:0${ordinal}:00Z`, admissionSessionId: '', createdAt: `2026-07-30T09:0${ordinal}:00Z`, updatedAt: '', verification: null, ...over,
 });
 const report = (failed: number): TodoSessionAttempt['verification'] => ({

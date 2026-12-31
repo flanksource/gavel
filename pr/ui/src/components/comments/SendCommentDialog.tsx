@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { compactAISpecRuntime, SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
 import { Button, Combobox, Modal } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
@@ -8,7 +8,7 @@ import { randomUUID } from '@flanksource/clicky-ui/utils';
 import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
 import { chatModelsQuery, chatRuntimesQuery } from '../oneShotQueries';
 import { promptCatalogQuery, runnablePromptOptions, scopeQueryFor } from '../prompts/promptCatalog';
-import { commentClient, commentSessionsQuery } from './queries';
+import { capabilitiesQuery, commentClient, commentSessionsQuery } from './queries';
 
 type Destination = 'session' | 'run';
 export type SendCommentChoice = { kind: 'session'; sessionId: string } | { kind: 'run'; fresh: boolean; advanced?: boolean };
@@ -16,6 +16,7 @@ export type SendCommentChoice = { kind: 'session'; sessionId: string } | { kind:
 export function SendHostedCommentDialog({ item, onClose, refresh }: { item: InboxItem; onClose: () => void; refresh: () => Promise<unknown> }) {
   const { id, version } = item.thread;
   const client = commentClient(item.scope);
+  const cache = useQueryClient();
   const [model, setModel] = useState<string>();
   const target = { kind: 'run', prompt: DEFAULT_RUN_PROMPT, fresh: true,
     ...(model ? { runOptions: { spec: { model } } } : {}) } as const;
@@ -38,7 +39,11 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
       if (request.current?.key !== key) request.current = { key, id: randomUUID() };
       return client.deliver({ id, version, requestId: request.current.id, target: confirmed });
     },
-    onSuccess: onClose, onSettled: async () => { await refresh(); },
+    onSuccess: onClose,
+    onSettled: () => Promise.all([
+      refresh(),
+      cache.invalidateQueries({ queryKey: capabilitiesQuery(id, version).queryKey }),
+    ]),
   });
   const error = send.error ?? preview.error ?? preview.data?.validationError;
   const toPick = useHostedModelCheck(true)(preview.data?.model, model);
@@ -67,6 +72,7 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
 }
 
 export function SendCommentDialog({ item, choice, onClose, refresh }: { item: InboxItem; choice: SendCommentChoice; onClose: () => void; refresh: () => Promise<unknown> }) {
+  const cache = useQueryClient();
   const [destination, setDestination] = useState<Destination>(choice.kind);
   const [sessionId, setSessionId] = useState(choice.kind === 'session' ? choice.sessionId : undefined);
   const [prompt, setPrompt] = useState(DEFAULT_RUN_PROMPT);
@@ -87,10 +93,13 @@ export function SendCommentDialog({ item, choice, onClose, refresh }: { item: In
   const send = useMutation({
     mutationFn: async ({ target, key }: { target: DeliverTarget; key: string }) => {
       if (request.current?.key !== key) request.current = { key, id: randomUUID() };
-      try { await client.deliver({ id, version, requestId: request.current.id, target }); }
-      finally { await refresh(); }
+      await client.deliver({ id, version, requestId: request.current.id, target });
     },
     onSuccess: onClose,
+    onSettled: () => Promise.all([
+      refresh(),
+      cache.invalidateQueries({ queryKey: commentSessionsQuery(item.scope).queryKey }),
+    ]),
   });
   const policy = edits ? { edits } : {};
   let target: DeliverTarget | undefined;

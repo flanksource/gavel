@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DocumentSchemaFormProps } from '@flanksource/clicky-ui/monaco';
 import type { FixtureEditorHost, UseRecentRuns } from '@flanksource/gavel/testrunner';
 import type { TodoSessionAttempt } from '../../types';
+import { runUsage } from './runUsageFixture';
 import { queryTestWrapper } from './queryTestWrapper';
 import VerificationYamlEditor from './VerificationYamlEditor';
 
@@ -29,7 +30,7 @@ vi.mock('@flanksource/gavel/testrunner', async () => {
 });
 
 const attempt = (ordinal: number, over: Partial<TodoSessionAttempt>): TodoSessionAttempt => ({
-  promptRunId: `run-${ordinal}`, ordinal, step: 'verify', requested: {}, resolved: {}, status: 'succeeded', processActive: false, state: 'succeeded', phase: 'done',
+  promptRunId: `run-${ordinal}`, ordinal, usage: runUsage(), step: 'verify', requested: {}, resolved: {}, status: 'succeeded', processActive: false, state: 'succeeded', phase: 'done',
   queuedAt: `2026-07-30T09:0${ordinal}:00Z`, admissionSessionId: '', createdAt: `2026-07-30T09:0${ordinal}:00Z`, updatedAt: '', verification: null, ...over,
 });
 const reported = (name: string, failed: boolean): TodoSessionAttempt['verification'] => ({
