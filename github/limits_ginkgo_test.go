@@ -121,13 +121,15 @@ var _ = Describe("GitHub rate limits", func() {
 		Expect(count("/runs/101")).To(Equal(2))
 	})
 
-	It("shares one read of an unfinished run between polls, and revalidates it with its ETag", func() {
+	It("shares one read of an unfinished run between background refreshes, and revalidates it with its ETag", func() {
+		scheduled := opts
+		scheduled.Context = limit.WithPriority(opts.Context, limit.Scheduled)
 		for range 3 {
-			_, err := FetchRunJobs(opts, 101, RunLogOptions{})
+			_, err := FetchRunJobs(scheduled, 101, RunLogOptions{})
 			Expect(err).NotTo(HaveOccurred())
 		}
 		Expect(count("/runs/101")).To(Equal(1))
-		again, err := FetchRunJobs(opts, 101, RunLogOptions{Revalidate: true})
+		again, err := FetchRunJobs(opts, 101, RunLogOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(count("/runs/101")).To(Equal(2))
 		Expect(again.Name).To(Equal("CI"), "an unchanged answer has no body of its own")

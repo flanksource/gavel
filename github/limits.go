@@ -75,9 +75,9 @@ func routeClass(path string) string {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if parts[0] == "repos" && len(parts) > 3 {
 		parts = parts[3:]
-		switch {
-		case parts[0] == "rules" || parts[0] == "contents" || parts[0] == "compare" || parts[0] == "commits":
-			parts = parts[:min(len(parts), 1)]
+		switch parts[0] {
+		case "rules", "contents", "compare", "commits":
+			parts = parts[:1]
 		}
 	} else if parts[0] == "repos" {
 		return "repos"

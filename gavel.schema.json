@@ -1483,7 +1483,7 @@
                       "type": "boolean"
                     },
                     "allowedDomains": {
-                      "description": "Allowed outbound domains",
+                      "description": "Allowed outbound domains; in substrate mode, hosts the backend's egress or runEgress must list",
                       "items": {
                         "type": "string"
                       },

@@ -41,7 +41,7 @@ func (r workflowReader) readJob(ctx context.Context, runID, jobID int64) (model.
 	if err != nil {
 		return model.Job{}, err
 	}
-	req.Force, req.MaxAge = found && cached.Status != "completed", pollMaxAge
+	req.Force, req.MaxAge = found && cached.Status != "completed", sharedAge(ctx)
 	job, err := resource.Read(ctx, req, func(ctx resource.LoadContext) (model.Job, error) {
 		body, err := restGet(ctx, r.token, fmt.Sprintf("/repos/%s/actions/jobs/%d", r.repo, jobID), "")
 		if err != nil {
