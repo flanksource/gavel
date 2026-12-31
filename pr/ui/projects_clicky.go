@@ -100,6 +100,12 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !s.hosted {
+		if err := addRemoteSettingsOpenAPI(document); err != nil {
+			respondError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	addConnectionsOpenAPI(document)
 	addFiltersOpenAPI(document)
 	addTodoListOpenAPI(document)
