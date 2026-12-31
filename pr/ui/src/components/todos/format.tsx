@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import { memo, useCallback, useMemo, useEffect, useState } from 'react';
 import { Button, ListMenuItem } from '@flanksource/clicky-ui/components';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
-import { UiAdd, UiBeaker, UiCancel, UiCheck, UiCheckFilled, UiChevronDown, UiChevronUp, UiCircleOutline, UiCircleXFilled, UiClock, UiComment, UiEdit, UiError, UiEye, UiFolder, UiGitGraph, UiHistory, UiLightbulb, UiListDashes, UiListTree, UiPass, UiPlay, UiQuestion, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
+import { UiBeaker, UiCancel, UiCheck, UiCheckFilled, UiChevronDown, UiChevronUp, UiCircleOutline, UiCircleXFilled, UiClock, UiComment, UiEdit, UiError, UiEye, UiFolder, UiGitGraph, UiHistory, UiLightbulb, UiListDashes, UiListTree, UiPass, UiPlay, UiQuestion, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import type { TodoCounts, TodoDensity, TodoDiffStat, TodoItem, TodoLayout, TodoPriority, TodoStatus } from '../../types';
 import { TODO_PHASES } from '../../types';
 import { ageShort, timeAgo } from '../../utils';
@@ -272,7 +272,7 @@ export function isLiveRun(todo: TodoItem): boolean {
 
 // SessionBadge replaces the static status icon for a todo that has an agent
 // session: the active session's state drives the chrome and icon, beside the time
-// and cost of all the todo's runs, and a finished run settles to Done/Ended rather than
+// of all the todo's runs (their cost is TodoRunsCost's), and a finished run settles to Done/Ended rather than
 // spinning forever. Until the session resolves there is nothing to report, so a
 // settled todo falls back to its own status icon and only a live run claims to be
 // in progress. Render it only for a row that has a session id.
@@ -296,14 +296,14 @@ export function SessionBadge({ stats, totals, status, live, waiting = false, var
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [ticking]);
-  // The state is the active run's; the time and the cost are every run's.
+  // The state is the active run's; the time is every run's.
   const spent = totals ?? stats;
   const elapsedMs = (spent?.durationMs ?? 0) + (ticking ? Math.max(0, now - Date.parse(stats.updatedAt)) : 0);
-  const cost = spent ? formatCost(spent.costUsd) : '';
   const runs = totals && totals.runs > 1 ? `${totals.runs} runs` : '';
   if (variant === 'meta') {
     if (!stats?.found && !elapsedMs) return null;
     const duration = formatDuration(elapsedMs);
+    const cost = spent ? formatCost(spent.costUsd) : '';
     return (
       <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title={`${runs ? `Total of ${runs}` : 'Agent run'}: ${duration}${cost ? `, ${cost}` : ''}`}>
         {duration}
@@ -313,7 +313,7 @@ export function SessionBadge({ stats, totals, status, live, waiting = false, var
   }
   if (!stats?.found && !live) {
     // The active run reported no session, but the runs before it can have spent.
-    if (!totals || (!elapsedMs && !cost)) return <StatusIcon status={status} />;
+    if (!totals || !elapsedMs) return <StatusIcon status={status} />;
     return (
       <span
         className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
@@ -321,7 +321,6 @@ export function SessionBadge({ stats, totals, status, live, waiting = false, var
       >
         <StatusIcon status={status} />
         {formatDuration(elapsedMs)}
-        {cost && <span className="opacity-80">{cost}</span>}
       </span>
     );
   }
@@ -334,7 +333,6 @@ export function SessionBadge({ stats, totals, status, live, waiting = false, var
     >
       <ViewIcon className="text-[11px]" />
       {stats?.found ? formatDuration(elapsedMs) : view.label}
-      {cost && <span className="opacity-80">{cost}</span>}
     </span>
   );
 }
@@ -505,61 +503,31 @@ export function TodoVerificationIndicator() {
   );
 }
 
-// TodoAges shows the todo's created age and, when it differs, its last-activity
-// age. Absolute times sit in the tooltips. A todo with neither timestamp (some
-// incomplete records) renders nothing. `short` collapses both ages into a single
-// compact 'X' token (no "ago") for the single-line compact density; `anchor`
-// picks which age that token is. The phone anchors on the last activity — the
-// same "updated" the Updated sort reads — and lists both times in the tooltip.
-export function TodoAges({ todo, short = false, anchor = 'created' }: {
-  todo: TodoItem;
-  short?: boolean;
-  anchor?: 'created' | 'updated';
-}) {
-  if (short && anchor === 'updated') {
-    const updated = todo.lastRun ?? todo.created;
-    if (!updated) return null;
-    const title = [
-      todo.lastRun && `Updated ${new Date(todo.lastRun).toLocaleString()}`,
-      todo.created && `Created ${new Date(todo.created).toLocaleString()}`,
-    ].filter(Boolean).join('\n');
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title={title}>
-        <UiHistory className="text-[11px]" />
-        {ageShort(updated)}
-      </span>
-    );
-  }
-  if (short) {
-    const at = todo.created ?? todo.lastRun;
-    if (!at) return null;
-    return (
-      <span
-        className="inline-flex shrink-0 items-center gap-1 tabular-nums"
-        title={todo.created ? `Created ${new Date(todo.created).toLocaleString()}` : `Last activity ${new Date(todo.lastRun!).toLocaleString()}`}
-      >
-        <UiClock className="text-[11px]" />
-        {ageShort(at)}
-      </span>
-    );
-  }
-  const showLast = !!todo.lastRun && todo.lastRun !== todo.created;
+// TodoAge shows how recently a todo was active — the same "updated" the Updated
+// sort reads — or when it was created if nothing has happened since. Both absolute
+// times sit in the tooltip. A todo with neither timestamp (some incomplete records)
+// renders nothing. `short` drops the "ago" for the compact and phone rows.
+export function TodoAge({ todo, short = false }: { todo: TodoItem; short?: boolean }) {
+  const updated = todo.lastRun ?? todo.created;
+  if (!updated) return null;
+  const title = [
+    todo.lastRun && `Updated ${new Date(todo.lastRun).toLocaleString()}`,
+    todo.created && `Created ${new Date(todo.created).toLocaleString()}`,
+  ].filter(Boolean).join('\n');
   return (
-    <>
-      {todo.created && (
-        <span className="inline-flex shrink-0 items-center gap-1" title={`Created ${new Date(todo.created).toLocaleString()}`}>
-          <UiAdd className="text-[11px]" />
-          {timeAgo(todo.created)}
-        </span>
-      )}
-      {showLast && (
-        <span className="inline-flex shrink-0 items-center gap-1" title={`Last activity ${new Date(todo.lastRun!).toLocaleString()}`}>
-          <UiHistory className="text-[11px]" />
-          {timeAgo(todo.lastRun!)}
-        </span>
-      )}
-    </>
+    <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title={title}>
+      <UiHistory className="text-[11px]" />
+      {short ? ageShort(updated) : timeAgo(updated)}
+    </span>
   );
+}
+
+// TodoRunsCost is what all of a todo's runs cost, or its session where the totals
+// are not known; nothing for a todo that has not spent.
+export function TodoRunsCost({ todo }: { todo: TodoItem }) {
+  const cost = formatCost((todo.runTotals ?? todo.sessionSummary)?.costUsd ?? 0);
+  if (!cost) return null;
+  return <span className="shrink-0 tabular-nums" title={todo.runTotals && todo.runTotals.runs > 1 ? `Cost of ${todo.runTotals.runs} runs` : 'Run cost'}>{cost}</span>;
 }
 
 // TodoRow renders one todo in a workspace list. When `selectable` is set it grows
@@ -624,10 +592,10 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
   const style = useMemo(() => ({ borderLeftColor: severityColor(todo.priority) }), [todo.priority]);
   // Session summaries arrive with the workspace batch; rows never fetch them.
   const hasRun = !!dir && (!!todo.sessionId || !!todo.runTotals);
-  const ages = mobile || inbox ? <TodoAges todo={todo} short anchor="updated" /> : <TodoAges todo={todo} short={compact} />;
+  const age = <TodoAge todo={todo} short={mobile || inbox || compact} />;
   const run = (mobile || inbox) && hasRun
     ? <SessionBadge stats={todo.sessionSummary} totals={todo.runTotals} status={todo.status} live={isLiveRun(todo)} waiting={todo.executionState === 'waiting'} variant="meta" />
-    : null;
+    : hasRun ? <TodoRunsCost todo={todo} /> : null;
   return (
     <ListMenuItem
       active={active}
@@ -672,7 +640,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
           {childTotal ? <TodoChildCountBadge done={childDone ?? 0} total={childTotal} /> : null}
           {compact && (
             <span className="flex min-w-0 max-w-[55%] items-center gap-2 overflow-hidden text-xs text-muted-foreground">
-              {!inbox && ages}
+              {!inbox && age}
               {run}
               {workspace && <span className="min-w-0 max-w-[8rem] truncate" title={workspace}>{workspace}</span>}
               <TodoPhaseStrip todo={todo} phases={TODO_PHASES} />
@@ -684,7 +652,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
               )}
             </span>
           )}
-          {inbox && <span className="shrink-0 text-xs text-muted-foreground [&_svg]:hidden">{ages}</span>}
+          {inbox && <span className="shrink-0 text-xs text-muted-foreground [&_svg]:hidden">{age}</span>}
         </div>
         {!compact && (
           <div className={`mt-1 flex min-w-0 max-w-full items-center overflow-hidden text-xs text-muted-foreground ${inbox ? 'gap-2 whitespace-nowrap pl-7' : 'flex-wrap gap-x-2 gap-y-1'}`}>
@@ -695,8 +663,8 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
                 <span className="truncate">{workspace}</span>
               </span>
             )}
-            {!inbox && ages}
-            {inbox && todo.sessionSummary?.found && <span>· Run</span>}
+            {!inbox && age}
+            {inbox && (todo.sessionSummary?.found || !!todo.runTotals?.durationMs) && <span>· Run</span>}
             {run}
             <TodoPhaseStrip todo={todo} phases={TODO_PHASES} />
             {todo.hasPlan && !todo.phases?.plan && <TodoPlanIndicator />}

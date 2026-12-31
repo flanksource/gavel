@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
@@ -302,15 +303,22 @@ describe('TodoSession', () => {
   function renderSession(props: Partial<React.ComponentProps<typeof TodoSession>> = {}, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
     const invalidateQueries = vi.spyOn(client, 'invalidateQueries');
     const onChanged = vi.fn();
-    render(<TodoSession dir="/repo" sessionId="session-1" active todo={todo} onChanged={onChanged} {...props} />, {
+    // The todo detail view owns which run is open; this stands in for it.
+    function Host() {
+      const [openRunId, setOpenRunId] = useState(props.openRunId);
+      return <TodoSession dir="/repo" sessionId="session-1" active todo={todo} onChanged={onChanged} {...props} openRunId={openRunId} onOpenRunChange={setOpenRunId} />;
+    }
+    render(<Host />, {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     return { client, invalidateQueries, onChanged };
   }
 
-  const row = (ordinal: number) => screen.getByRole('button', { name: new RegExp(`^Run #${ordinal} `) }).closest('tr')!;
+  const row = (ordinal: number) => screen.getByRole('button', { name: new RegExp(`^Open run #${ordinal} `) }).closest('tr')!;
   const cells = (tableRow: HTMLElement) => [...tableRow.querySelectorAll('th, td')].map(cell => cell.textContent);
-  const toggle = (ordinal: number) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^Run #${ordinal} `) }));
+  const open = (ordinal: number) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^Open run #${ordinal} `) }));
+  const back = () => fireEvent.click(screen.getByRole('button', { name: 'Back to all runs' }));
+  const inspected = () => screen.queryByTestId('session-inspector')?.getAttribute('data-src');
 
   const spent = {
     finishedAt: '2026-08-02T10:10:00Z', startedAt: '2026-08-02T10:00:00Z', provider: 'anthropic', runtimeMode: 'agent', model: 'claude-opus-5', effort: 'high',
@@ -327,12 +335,12 @@ describe('TodoSession', () => {
 
     await screen.findByRole('table', { name: 'Runs' });
     const figures = [3, 2, 1].map(ordinal => cells(row(ordinal)));
-    expect(figures.map(([, status, cost, time, model, context, tokens]) => [status, cost, time?.slice(0, 6), model, context, tokens?.slice(0, 4)])).toEqual([
-      ['Completed', '$1.25', '1m 00s', 'claude-opus-5high · agent', '25%', '2.0k'],
-      ['Failed', '$2.00', '2m 00s', 'claude-opus-5high · agent', '90%', '1.0k'],
-      ['Completed', '$4.50', '3m 00s', 'claude-opus-5high · agent', '10%', '5000'],
+    expect(figures.map(([, status, cost, time, model, context, tokens]) => [status, cost, time?.slice(0, 5), model, context, tokens?.slice(0, 4)])).toEqual([
+      ['Completed', '$1.25', '01:00', 'claude-opus-5high · agent', '25%', '2.0k'],
+      ['Failed', '$2.00', '02:00', 'claude-opus-5high · agent', '90%', '1.0k'],
+      ['Completed', '$4.50', '03:00', 'claude-opus-5high · agent', '10%', '5000'],
     ]);
-    expect(cells(screen.getByRole('rowheader', { name: 'Total of 3 runs' }).closest('tr')!)).toEqual(['Total of 3 runs', '$7.75', '6m 00s', '', '3.5k', '']);
+    expect(cells(screen.getByRole('rowheader', { name: 'Total of 3 runs' }).closest('tr')!)).toEqual(['Total of 3 runs', '$7.75', '06:00', '', '3.5k', '']);
   });
 
   it('leaves the time a resumed run waited out of its live clock', async () => {
@@ -343,73 +351,64 @@ describe('TodoSession', () => {
     renderSession();
 
     await screen.findByRole('table', { name: 'Runs' });
-    expect(cells(row(2))[3]).toMatch(/^1m 0\ds/);
+    expect(cells(row(2))[3]).toMatch(/^01:0\d/);
   });
 
-  it('opens a run directly under its own row, one at a time', async () => {
+  it('shows the first line of why a run failed in its row, and all of it on its page', async () => {
+    const error = 'verification failed: 2 of 5 checks\nsee the log';
+    stubServer(statsRoute({ state: 'completed', inProgress: false }), [threeRuns[0]!, { ...threeRuns[1]!, error }, { ...threeRuns[2]!, status: 'cancelled', error: 'stopped by the user' }]);
+    renderSession();
+
+    await screen.findByRole('table', { name: 'Runs' });
+    expect([3, 2, 1].map(ordinal => cells(row(ordinal))[1])).toEqual(['Completed', 'Failedverification failed: 2 of 5 checks', 'Cancelled']);
+    open(2);
+    expect(screen.getByText(/verification failed/).textContent).toBe(error);
+  });
+
+  it('opens a run on its own page in place of the table, and goes back', async () => {
     stubServer(statsRoute({ state: 'completed', inProgress: false }), threeRuns);
     renderSession();
 
     await screen.findByRole('table', { name: 'Runs' });
-    const openUnder = (ordinal: number) => row(ordinal).nextElementSibling?.querySelector('[data-testid=session-inspector]')?.getAttribute('data-src');
-    expect(screen.queryByTestId('session-inspector')).toBeNull();
+    expect(inspected()).toBeUndefined();
 
-    toggle(3);
-    expect(openUnder(3)).toBe('/api/v1/sessions/admission-3?run=run-3');
-
-    toggle(1);
-    expect(openUnder(1)).toBe('/api/v1/sessions/admission-1?run=run-1');
-    expect(screen.getAllByTestId('session-inspector')).toHaveLength(1);
+    open(1);
+    expect(inspected()).toBe('/api/v1/sessions/admission-1?run=run-1');
     expect(screen.getByTestId('session-inspector').getAttribute('data-cost')).toBe('4.5');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Answer the agent#1');
+    expect(screen.queryByRole('table')).toBeNull();
 
-    toggle(1);
-    expect(screen.queryByTestId('session-inspector')).toBeNull();
+    back();
+    fireEvent.click(row(3).querySelectorAll('td')[2]!);
+    expect(inspected()).toBe('/api/v1/sessions/admission-3?run=run-3');
   });
 
-  it('opens a run that is still going by itself, and keeps it open when it finishes', async () => {
-    let attempts = [current, older];
-    stubServer(url => url.startsWith('/api/todos/session/detail') ? Response.json({ attempts }) : statsRoute({})(url));
-    const { client } = renderSession();
-    expect((await screen.findByTestId('session-inspector')).getAttribute('data-src')).toBe('/api/v1/sessions/admission-2?run=run-2');
-
-    attempts = [{ ...current, state: 'succeeded', status: 'completed' }, older];
-    await act(() => client.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail('/repo', 'todo-1') }));
-    await waitFor(() => expect(row(2).textContent).toContain('Completed'));
-    expect(screen.getByTestId('session-inspector').getAttribute('data-src')).toBe('/api/v1/sessions/admission-2?run=run-2');
+  it('shows the session of a todo\'s only run under its row', async () => {
+    stubServer(statsRoute({}), [current]);
+    renderSession();
+    await waitFor(() => expect(inspected()).toBe('/api/v1/sessions/admission-2?run=run-2'));
+    expect(row(2)).toBeTruthy();
   });
 
-  it('routes the open run to ?sessions=', async () => {
-    stubServer(statsRoute({}));
-    const onSessionIdsChange = vi.fn();
-    renderSession({ sessionIds: ['run-1'], onSessionIdsChange });
-
-    const inspector = await screen.findByTestId('session-inspector');
-    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/admission-1?run=run-1');
-    toggle(2);
-    expect(onSessionIdsChange).toHaveBeenLastCalledWith(['run-2']);
-    toggle(1);
-    expect(onSessionIdsChange).toHaveBeenLastCalledWith([]);
-  });
-
-  it('keeps a question with the run that asked it, and points to it from another run', async () => {
+  it('keeps a question with the run that asked it, and points to it from the table and from another run', async () => {
     stubServer(url => {
       if (url.includes('/session/stats')) return Response.json(sessionStats);
       return url === '/api/v1/sessions/admission-2' ? Response.json({ id: 'admission-2', messages: [] }) : undefined;
     });
     renderSession();
     const pending = () => JSON.parse(screen.getByTestId('session-inspector').getAttribute('data-pending') ?? '[]');
-    await waitFor(() => expect(pending()).toHaveLength(1));
+    expect((await screen.findByRole('status')).textContent).toContain('Run #2 is waiting for you');
 
-    toggle(1);
+    open(1);
     expect(pending()).toEqual([]);
-    expect(screen.getByRole('status').textContent).toContain('Run #2 is waiting for you');
     fireEvent.click(screen.getByRole('button', { name: 'Show it' }));
     expect(pending()).toHaveLength(1);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('uses the compact inspector with the attempt runtime identity and live context', async () => {
     stubServer(statsRoute({ agent: 'claude', model: 'claude-opus-5', effort: 'high', contextTokens: 14_000, contextWindow: 100_000 }));
-    renderSession();
+    renderSession({ openRunId: 'run-2' });
 
     const inspector = await screen.findByTestId('session-inspector');
     await waitFor(() => expect(inspector.getAttribute('data-context')).toBe('86'));
@@ -431,7 +430,7 @@ describe('TodoSession', () => {
       });
       return undefined;
     });
-    renderSession();
+    renderSession({ openRunId: 'run-2' });
 
     const inspector = await screen.findByTestId('session-inspector');
     await waitFor(() => expect(JSON.parse(inspector.getAttribute('data-pending') ?? '[]')).toEqual([
@@ -442,7 +441,7 @@ describe('TodoSession', () => {
 
   it('offers no answer to a question already answered from Captain and says where the turn continues', async () => {
     const fetchMock = stubServer(url => url.includes('/session/stats') ? Response.json(sessionStats) : undefined);
-    renderSession({ todo: { ...todo, status: 'in_progress', answeredFromCaptain: true } });
+    renderSession({ openRunId: 'run-2', todo: { ...todo, status: 'in_progress', answeredFromCaptain: true } });
 
     const inspector = await screen.findByTestId('session-inspector');
     await waitFor(() => expect(fetchMock.mock.calls.map(call => String(call[0]))).toContainEqual(expect.stringContaining('/session/stats')));
@@ -479,36 +478,18 @@ describe('TodoSession', () => {
     client.setQueryData(todoQueryKeys.launch('/repo', 'todo-1'), { status: 'preparing', step: 'run', requestedSpec: { model: 'gpt-5.5' } });
     renderSession({ sessionId: undefined, todo: { ...todo, sessionId: undefined } }, client);
 
-    expect(row(1).textContent).toContain('Starting');
-    expect(screen.getByTestId('run-detail').textContent).toContain('Starting the run');
+    expect(screen.getByRole('table', { name: 'Runs' }).textContent).toContain('#1runStarting');
+    expect(screen.getByText(/Starting the run/)).toBeTruthy();
   });
 
-  it('lands on the table when the launched run has since finished', async () => {
+  it('lists a run being launched above the others', async () => {
     stubServer(statsRoute({}), threeRuns);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(todoQueryKeys.launch('/repo', 'todo-1'), { status: 'admitted', step: 'run', promptRunId: 'run-3' });
+    client.setQueryData(todoQueryKeys.launch('/repo', 'todo-1'), { status: 'preparing', step: 'run' });
     renderSession({}, client);
-    await screen.findByRole('button', { name: /^Run #3 / });
-    expect(screen.queryByTestId('run-detail')).toBeNull();
-  });
-
-  it('keeps a launching run closed once it is admitted', async () => {
-    const admitted = attempt(3, { promptRunId: 'run-new', status: 'running', state: 'running' });
-    let attempts = [older];
-    stubServer(url => url.startsWith('/api/todos/session/detail') ? Response.json({ attempts }) : statsRoute({})(url));
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const launchKey = todoQueryKeys.launch('/repo', 'todo-1');
-    client.setQueryData(launchKey, { status: 'preparing', step: 'run' });
-    renderSession({}, client);
-    await screen.findByRole('button', { name: /^Run #2 / });
-    toggle(2);
-    expect(screen.queryByTestId('run-detail')).toBeNull();
-
-    attempts = [admitted, older];
-    act(() => { client.setQueryData(launchKey, { status: 'admitted', step: 'run', promptRunId: 'run-new' }); });
-    await act(() => client.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail('/repo', 'todo-1') }));
-    await screen.findByRole('button', { name: /^Run #3 / });
-    expect(screen.queryByTestId('run-detail')).toBeNull();
+    await screen.findByRole('button', { name: /^Open run #3 / });
+    expect(screen.getAllByRole('row')[1]!.textContent).toContain('#4runStarting');
+    expect(inspected()).toBeUndefined();
   });
 
   // An API-mode attempt that failed before the provider reported a session
@@ -545,7 +526,7 @@ describe('TodoSession', () => {
         { headers: { 'Content-Type': 'text/event-stream' } },
       );
     });
-    const { invalidateQueries, onChanged } = renderSession();
+    const { invalidateQueries, onChanged } = renderSession({ openRunId: 'run-2' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Answer question' }));
 
@@ -555,21 +536,24 @@ describe('TodoSession', () => {
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: todoQueryKeys.sessionDetail('/repo', 'todo-1') });
   });
 
-  it('keeps the answered run open when the answer resumes it in place', async () => {
+  it.each(['run-3', 'run-4'])('stays with the work when an answer resumes it as %s', async promptRunId => {
+    let attempts = [attempt(3, { ...spent, finishedAt: undefined, state: 'waiting', status: 'ask', providerSessionId: 'session-1' }), threeRuns[1]!, threeRuns[2]!];
     stubServer(url => {
+      if (url.startsWith('/api/todos/session/detail')) return Response.json({ attempts });
       if (url.includes('/session/stats')) return Response.json({ ...sessionStats, state: 'working', inProgress: true });
       if (url !== '/api/todos/answer') return undefined;
+      if (promptRunId === 'run-4') attempts = [attempt(4, { state: 'running', status: 'running' }), ...attempts];
       return new Response(
-        `event: resolved\ndata: ${JSON.stringify({ spec: {}, specYaml: '{}\n', step: 'run' })}\n\nevent: admitted\ndata: ${JSON.stringify({ todo, status: 'resumed', promptRunId: 'run-3', sessionId: 'session-1' })}\n\n`,
+        `event: resolved\ndata: ${JSON.stringify({ spec: {}, specYaml: '{}\n', step: 'run' })}\n\nevent: admitted\ndata: ${JSON.stringify({ todo, status: 'resumed', promptRunId, sessionId: 'session-1' })}\n\n`,
         { headers: { 'Content-Type': 'text/event-stream' } },
       );
-    }, [attempt(3, { ...spent, finishedAt: undefined, state: 'waiting', status: 'ask', providerSessionId: 'session-1' }), threeRuns[1]!, threeRuns[2]!]);
-    const { onChanged } = renderSession();
+    });
+    const { onChanged } = renderSession({ openRunId: 'run-3' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Answer question' }));
 
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Run #3 / }).getAttribute('aria-expanded')).toBe('true'));
+    await waitFor(() => expect(inspected()).toContain(`?run=${promptRunId}`));
   });
 
   it('denies a pending approval with a reason, posting the new approve/deny/respond body', async () => {
@@ -579,7 +563,7 @@ describe('TodoSession', () => {
       expect(JSON.parse(init?.body as string)).toEqual({ approvalId: 'approval-9', action: 'deny', message: 'Looks risky' });
       return Response.json({ resolved: true });
     });
-    renderSession();
+    renderSession({ openRunId: 'run-2' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Deny with reason' }));
 
@@ -596,7 +580,7 @@ describe('TodoSession', () => {
       expect(JSON.parse(init?.body as string)).toEqual({ approvalId: 'approval-9', action: 'deny' });
       return Response.json({ resolved: true });
     });
-    renderSession();
+    renderSession({ openRunId: 'run-2' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Reject answered question' }));
 
@@ -624,7 +608,7 @@ describe('TodoSession', () => {
     async function posted(click: string, approvals: unknown[] = [{ approvalId: 'approval-9', sessionId: 'session-1', tool: 'exec_command', kind: 'command', request }]) {
       let body: unknown;
       stubApprovals(approvals, sent => { body = sent; });
-      renderSession();
+      renderSession({ openRunId: 'run-2' });
       fireEvent.click(await screen.findByRole('button', { name: click }));
       await waitFor(() => expect(body).toBeDefined());
       return body;
@@ -632,7 +616,7 @@ describe('TodoSession', () => {
 
     it('hands the approval kind and request to the transcript as a typed pending tool', async () => {
       stubApprovals([{ approvalId: 'approval-9', sessionId: 'session-1', toolUseId: 'appr_1', tool: 'exec_command', kind: 'command', request }]);
-      renderSession();
+      renderSession({ openRunId: 'run-2' });
 
       const inspector = await screen.findByTestId('session-inspector');
       await waitFor(() => expect(JSON.parse(inspector.getAttribute('data-pending') ?? '[]')).toEqual([{
@@ -642,7 +626,7 @@ describe('TodoSession', () => {
 
     it('hands an approval with no kind or request over as the old pending tool shape', async () => {
       stubApprovals([{ approvalId: 'approval-9', sessionId: 'session-1', toolUseId: 'toolu_1', tool: 'Bash', input: { command: 'ls' } }]);
-      renderSession();
+      renderSession({ openRunId: 'run-2' });
 
       const inspector = await screen.findByTestId('session-inspector');
       await waitFor(() => expect(JSON.parse(inspector.getAttribute('data-pending') ?? '[]')).toEqual([{
@@ -678,7 +662,7 @@ describe('TodoSession', () => {
       if (url.includes('/session/stop')) return Response.json({ status: 'stopping', promptRunId: 'run-2' });
       return undefined;
     });
-    const { invalidateQueries } = renderSession();
+    const { invalidateQueries } = renderSession({ openRunId: 'run-2' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Stop attempt #2' }));
 

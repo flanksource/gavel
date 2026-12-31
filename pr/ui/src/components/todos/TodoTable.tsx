@@ -18,6 +18,7 @@ import {
   TodoDiffBadge,
   TodoDisplayControls,
   TodoPlanIndicator,
+  TodoRunsCost,
   TodoVerificationIndicator,
   countsFromItems,
   isLiveRun,
@@ -221,6 +222,15 @@ export function todoTableColumns(
       accessor: row => row.todo.phases?.[phase]?.state ?? '',
       render: (_value, row) => <TodoPhaseCell todo={row.todo} phase={phase} />,
     })),
+    {
+      key: 'cost',
+      label: 'Cost',
+      sortable: false,
+      shrink: true,
+      align: 'right',
+      accessor: row => (row.todo.runTotals ?? row.todo.sessionSummary)?.costUsd,
+      render: (_value, row) => <TodoRunsCost todo={row.todo} />,
+    },
     {
       key: 'tags',
       label: 'Tags',

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SessionInspector, fetchRemoteSession, questionsFromToolInput, type SessionInspectorTab, type SessionMetadataSummary, type SessionPendingTool, type SessionToolDecision, type SessionUIMessage } from '@flanksource/clicky-ui/ai';
@@ -10,6 +10,7 @@ import { TodoSessionStart } from './TodoSessionStart';
 import { SessionErrorDetails, type SessionError } from './SessionErrorDetails';
 import { VerificationFailureStatus } from './VerificationFailureStatus';
 import { reusableRunBranch } from './runBranchChoice';
+import { TodoRunHeader } from './TodoRunHeader';
 import { TodoRunsTable } from './TodoRunsTable';
 import { CopyAllDetailsButton, PENDING_LAUNCH_ID, captainSessionUrl, runSessionUrl, selectAttempt, useTodoSessionDetail } from './TodoSessionDetail';
 import type { TodoRunAction } from './run';
@@ -65,8 +66,6 @@ export function useSessionStatus(dir: string, sessionId: string | undefined, act
   };
 }
 
-const UNFINISHED_STATES = new Set(['pending', 'running', 'waiting']);
-
 export function TodoSession({
   dir,
   sessionId,
@@ -84,8 +83,8 @@ export function TodoSession({
   runDisabled,
   sessionTab,
   onSessionTabChange,
-  sessionIds,
-  onSessionIdsChange,
+  openRunId,
+  onOpenRunChange,
 }: {
   dir: string;
   sessionId?: string;
@@ -103,13 +102,13 @@ export function TodoSession({
   onPlanOptionsChange?: (options: TodoRunOptions) => void;
   runBusy?: boolean;
   runDisabled?: boolean;
-  // The inspector's tab and the open run, owned by the todo detail view (routed
-  // through the URL on the dashboard). A link can name several runs; the first
-  // one listed opens.
+  // The inspector's tab and the run whose page is open, owned by the todo detail
+  // view (routed through the URL on the dashboard). With no run open, the tab
+  // lists them all.
   sessionTab?: SessionInspectorTab;
   onSessionTabChange?: (tab: SessionInspectorTab) => void;
-  sessionIds?: string[];
-  onSessionIdsChange?: (ids: string[]) => void;
+  openRunId?: string;
+  onOpenRunChange?: (id: string | undefined) => void;
 }) {
   const queryClient = useQueryClient();
   const inspectorTabProps = {
@@ -130,28 +129,14 @@ export function TodoSession({
   // stats endpoint resolves to the run: that is how a verification failure shows.
   const statusSessionId = followedSessionId || (activeLaunch ? launchAttempt : attempt)?.admissionSessionId;
   const { stats, state, error: statusError, inProgress, approvals, approve } = useSessionStatus(dir, statusSessionId, active);
-  // The tab lands on the table, so that every run shows. The current run opens by
-  // itself only when it is the only one, is still going or was asked for, and
-  // then stays open when it finishes, until the user closes it or opens another.
-  const [autoOpenId, setAutoOpenId] = useState<string>();
-  // A launch stays cached after its run finishes, so it opens only a run that has
-  // not been listed yet.
-  const launching = !!activeLaunch && !launchAttempt && (!activeLaunch.promptRunId || !!detail);
-  const autoOpens = launching || attempts.length === 1 || !!todo.lookupSessionId || (!!attempt && UNFINISHED_STATES.has(attempt.state));
-  const [closedFor, setClosedFor] = useState<string>();
-  if (currentId && autoOpens && autoOpenId !== currentId) {
-    setAutoOpenId(currentId);
-    // A launching run closed before it had its own id is still closed under it.
-    if (closedFor === PENDING_LAUNCH_ID) setClosedFor(activeLaunch?.promptRunId);
-  }
-  const [pickedId, setPickedId] = useState<string>();
-  const routedId = (sessionIds ?? (pickedId ? [pickedId] : [])).find(id => attempts.some(item => item.promptRunId === id));
-  const openId = routedId ?? (autoOpenId === currentId && closedFor !== currentId ? currentId : undefined);
-  const openRun = (id: string | undefined) => {
-    setClosedFor(id ? undefined : currentId);
-    setPickedId(id);
-    onSessionIdsChange?.(id ? [id] : []);
-  };
+  // An answer can resume the agent in a new run: the answered run's page moves on
+  // to it. As an effect, it follows only while that page is still on screen.
+  const [resumedId, setResumedId] = useState<string>();
+  useEffect(() => {
+    if (!resumedId) return;
+    setResumedId(undefined);
+    if (openRunId && openRunId !== resumedId) onOpenRunChange?.(resumedId);
+  }, [resumedId, openRunId, onOpenRunChange]);
   // The blocking-question fallback needs the question's own input, which lives
   // in the transcript: read it from Captain only while the session asks.
   // A question answered from Captain stays the transcript's last word until
@@ -190,16 +175,13 @@ export function TodoSession({
       return data;
     },
     onMutate: () => {
-      // The resumed run opens by itself, also when it is the one just answered.
-      setClosedFor(undefined);
-      setPickedId(undefined);
-      onSessionIdsChange?.([]);
       setTodoLaunchProgress(queryClient, dir, todo.ref, { status: 'preparing', step: 'resume' });
     },
     onSuccess: async ({ todo: updated, promptRunId, sessionId }, { answeredSessionId }) => {
       if (!updated) throw new Error('Could not resume the agent session: response did not include the updated todo');
       updateTodoLaunchProgress(queryClient, dir, todo.ref, previous => ({ ...previous, status: 'admitted', promptRunId, sessionId }));
       await setTodoCaches(queryClient, dir, updated);
+      setResumedId(promptRunId);
       onChanged?.(updated);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: todoQueryKeys.sessionStats(dir, answeredSessionId) }),
@@ -282,7 +264,12 @@ export function TodoSession({
     ...(answerMutation.error ? [{ source: 'Session answer', message: answerMutation.error.message }] : []),
     ...(stopMutation.error ? [{ source: 'Session stop', message: stopMutation.error.message }] : []),
   ];
-  const waiting = pendingTools.length > 0 && !!attempt && openId !== attempt.promptRunId ? attempt : undefined;
+  const launching = activeLaunch && !launchAttempt ? { ordinal: attempts.length + 1, step: activeLaunch.step, status: 'starting' } : undefined;
+  // A todo's only run leaves the pane empty under its row, so its session shows there.
+  const onlyRun = attempts.length + (launching ? 1 : 0) === 1;
+  const shownId = openRunId ?? (onlyRun ? currentId : undefined);
+  const shown = attempts.find(item => item.promptRunId === shownId);
+  const waiting = pendingTools.length > 0 && !!attempt && shownId !== attempt.promptRunId ? attempt : undefined;
 
   // Only the followed session has live stats and can be waiting on the user;
   // any other run is read as it was recorded.
@@ -290,6 +277,7 @@ export function TodoSession({
     const followed = target === attempt;
     return (
       <SessionInspector
+        key={src}
         src={src}
         className="min-h-0 flex-1 text-xs"
         layout="compact"
@@ -303,8 +291,9 @@ export function TodoSession({
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/20">
+      {openRunId && <TodoRunHeader title={todo.title} attempt={shown} onBack={() => onOpenRunChange?.(undefined)} onStop={stopAttempt} />}
       <SessionErrorDetails errors={sessionErrors} />
-      <VerificationFailureStatus stats={stats} onOpen={onVerification} />
+      {(!openRunId || shown === attempt) && <VerificationFailureStatus stats={stats} onOpen={onVerification} />}
       {todo.answeredFromCaptain && state === 'ask' && (
         <p role="status" className="shrink-0 border-b bg-background px-3 py-2 text-xs text-muted-foreground">
           Answered from Captain: the agent's turn continues in Captain's session, so this question can't be answered here.
@@ -313,23 +302,16 @@ export function TodoSession({
       {waiting && (
         <p role="status" className="flex shrink-0 items-center gap-2 border-b bg-background px-3 py-1.5 text-xs">
           Run #{waiting.ordinal} is waiting for you.
-          <Button variant="outline" size="sm" type="button" onClick={() => openRun(waiting.promptRunId)}>Show it</Button>
+          <Button variant="outline" size="sm" type="button" onClick={() => onOpenRunChange?.(waiting.promptRunId)}>Show it</Button>
         </p>
       )}
       {currentId ? (
-        <TodoRunsTable
-          attempts={attempts}
-          launching={activeLaunch && !launchAttempt ? { id: currentId, ordinal: attempts.length + 1, step: activeLaunch.step, status: 'starting' } : undefined}
-          openId={openId}
-          onOpenChange={openRun}
-          onStop={stopAttempt}
-          renderDetail={id => {
-            const target = attempts.find(item => item.promptRunId === id);
-            return target ? <Fragment key={id}>{renderInspector(runSessionUrl(target), target)}</Fragment> : (
-              <p className="flex items-center gap-2 px-3 py-4 text-muted-foreground"><Spinner /> Starting the run…</p>
-            );
-          }}
-        />
+        <>
+          {!openRunId && <TodoRunsTable attempts={attempts} launching={launching} fill={!onlyRun} onOpen={id => onOpenRunChange?.(id)} onStop={stopAttempt} />}
+          {shown ? renderInspector(runSessionUrl(shown), shown) : shownId && (
+            <p className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground"><Spinner /> Starting the run…</p>
+          )}
+        </>
       ) : detail && sessionId ? (
         // A session no attempt owns (recorded before attempts were linked) is
         // still Captain's to read by its provider id.

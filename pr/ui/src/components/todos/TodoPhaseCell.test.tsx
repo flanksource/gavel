@@ -31,7 +31,7 @@ describe('TodoPhaseCell', () => {
 
   it('renders a settled phase with its recorded duration', () => {
     render(<TodoPhaseCell todo={todoWith({ run: settled() })} phase="run" />);
-    expect(screen.getByText('2m 14s')).toBeTruthy();
+    expect(screen.getByText('02:14')).toBeTruthy();
   });
 
   it('labels the cell with the phase and its state', () => {

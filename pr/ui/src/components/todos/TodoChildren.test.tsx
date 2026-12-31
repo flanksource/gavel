@@ -66,7 +66,7 @@ describe('TodoChildren', () => {
     const header = screen.getByRole('heading', { name: /children/i }).parentElement!;
 
     expect(within(header).getByText('1/2')).toBeTruthy();
-    expect(within(header).getByText('4m 30s')).toBeTruthy();
+    expect(within(header).getByText('04:30')).toBeTruthy();
     expect(within(header).getByText('$2.25')).toBeTruthy();
     expect(within(header).getByTitle('Latest run of each phase, summed over every child')).toBeTruthy();
   });
@@ -79,7 +79,7 @@ describe('TodoChildren', () => {
     const first = within(rows[0]);
     expect(first.getByRole('link', { name: 'Backfill rows' }).getAttribute('href')).toBe('/todos/finished');
     expect(first.getByText('$2.00')).toBeTruthy();
-    expect(first.getByText('4m 00s')).toBeTruthy();
+    expect(first.getByText('04:00')).toBeTruthy();
     expect(first.getByText('+10')).toBeTruthy();
     expect(first.getByText(/ago$/)).toBeTruthy();
     expect(first.getByLabelText('Plan: succeeded')).toBeTruthy();
@@ -183,7 +183,7 @@ describe('TodoChildren clock', () => {
     renderChildren({ childTodos: [settled, live] });
 
     expect(clock.useNow).toHaveBeenCalled();
-    expect(screen.getByRole('heading', { name: /children/i }).parentElement!.textContent).toContain('1m 45s');
+    expect(screen.getByRole('heading', { name: /children/i }).parentElement!.textContent).toContain('01:45');
   });
 });
 

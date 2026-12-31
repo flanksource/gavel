@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiChevronDown, UiChevronRight, UiCircleFilled, UiError, UiPass, UiStop, UiWarningTriangle, type IconProps } from '@flanksource/clicky-ui/icons';
+import { UiChevronRight, UiCircleFilled, UiError, UiPass, UiStop, UiWarningTriangle, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoSessionAttempt } from '../../types';
 import { Spinner } from '../../icons/Spinner';
 import { timeAgo } from '../../utils';
@@ -9,7 +9,6 @@ import { ctxBarColor, formatCost, formatDuration, formatTokens } from './TodoSes
 
 /** A run being launched, which the server doesn't list yet. */
 export interface LaunchingRun {
-  id: string;
   ordinal: number;
   step: string;
   status: string;
@@ -18,45 +17,21 @@ export interface LaunchingRun {
 const COLUMNS = ['Run', 'Status', 'Cost', 'Time', 'Model', 'Context', 'Tokens', 'Checks', 'Branch'];
 
 /**
- * Every run of a todo, newest first, one row each with the same figures, and
- * the open run's session directly under its own row. The open session leaves
- * room for the rows after it; a todo's only run fills the pane.
+ * Every run of a todo, newest first, one row each with the same figures.
+ * Choosing a row opens that run's own page. `fill` takes the pane's height, for a
+ * table with nothing below it.
  */
-export function TodoRunsTable({ attempts, launching, openId, onOpenChange, onStop, renderDetail }: {
+export function TodoRunsTable({ attempts, launching, fill, onOpen, onStop }: {
   attempts: TodoSessionAttempt[];
   launching?: LaunchingRun;
-  openId?: string;
-  onOpenChange: (id: string | undefined) => void;
+  fill: boolean;
+  onOpen: (id: string) => void;
   onStop: (attempt: TodoSessionAttempt) => Promise<void>;
-  renderDetail: (id: string) => ReactNode;
 }) {
   const now = useNow(attempts.some(isTicking));
-  const picked = useRef<string | undefined>(undefined);
-  const openRow = useRef<HTMLTableRowElement>(null);
-  // Opening a run closes the one above it, which moves the rows. Only a run the
-  // user picked is scrolled to: a new run must not pull the page away.
-  useEffect(() => {
-    if (openId && picked.current === openId) openRow.current?.scrollIntoView?.({ block: 'start' });
-    picked.current = undefined;
-  }, [openId]);
-  const toggle = (id: string) => {
-    const next = id === openId ? undefined : id;
-    picked.current = next;
-    onOpenChange(next);
-  };
-  const rowCount = attempts.length + (launching ? 1 : 0);
-  const detail = (id: string) => (
-    <tr>
-      <td colSpan={COLUMNS.length} className="border-b border-border p-0">
-        <div data-testid="run-detail" className={`sticky left-0 flex w-[100cqw] flex-col overflow-hidden bg-background ${rowCount > 1 ? 'h-[max(20rem,65cqh)]' : 'h-[max(20rem,calc(100cqh-4.75rem))]'}`}>
-          {renderDetail(id)}
-        </div>
-      </td>
-    </tr>
-  );
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto [container-type:size]">
+    <div className={fill ? 'min-h-0 flex-1 overflow-auto' : 'shrink-0 overflow-x-auto'}>
       <table aria-label="Runs" className="w-full min-w-[52rem] border-separate border-spacing-0 text-left text-xs">
         <thead>
           <tr>
@@ -67,32 +42,23 @@ export function TodoRunsTable({ attempts, launching, openId, onOpenChange, onSto
         </thead>
         <tbody>
           {launching && (
-            <>
-              <tr ref={launching.id === openId ? openRow : undefined} className={rowClass(launching.id === openId)}>
-                <Cell><RunToggle id={launching.id} ordinal={launching.ordinal} step={launching.step} open={launching.id === openId} onToggle={toggle} /></Cell>
-                <Cell><RunStatus status={launching.status} /></Cell>
-                {COLUMNS.slice(2).map(label => <Cell key={label}><Absent /></Cell>)}
-              </tr>
-              {launching.id === openId && detail(launching.id)}
-            </>
+            <tr className="bg-background">
+              <Cell><RunName ordinal={launching.ordinal} step={launching.step} /></Cell>
+              <Cell><RunStatus status={launching.status} /></Cell>
+              {COLUMNS.slice(2).map(label => <Cell key={label}><Absent /></Cell>)}
+            </tr>
           )}
-          {attempts.map(attempt => {
-            const open = attempt.promptRunId === openId;
-            return (
-              <Fragment key={attempt.promptRunId}>
-                <tr
-                  ref={open ? openRow : undefined}
-                  className={`cursor-pointer ${rowClass(open)}`}
-                  onClick={event => {
-                    if (!(event.target as HTMLElement).closest('button, a')) toggle(attempt.promptRunId);
-                  }}
-                >
-                  <RunCells attempt={attempt} open={open} now={now} onToggle={toggle} onStop={onStop} />
-                </tr>
-                {open && detail(attempt.promptRunId)}
-              </Fragment>
-            );
-          })}
+          {attempts.map(attempt => (
+            <tr
+              key={attempt.promptRunId}
+              className="cursor-pointer bg-background hover:bg-muted/50"
+              onClick={event => {
+                if (!(event.target as HTMLElement).closest('button, a')) onOpen(attempt.promptRunId);
+              }}
+            >
+              <RunCells attempt={attempt} now={now} onOpen={onOpen} onStop={onStop} />
+            </tr>
+          ))}
         </tbody>
         {attempts.length > 1 && <RunsTotal attempts={attempts} now={now} />}
       </table>
@@ -100,25 +66,37 @@ export function TodoRunsTable({ attempts, launching, openId, onOpenChange, onSto
   );
 }
 
-function RunCells({ attempt, open, now, onToggle, onStop }: {
+function RunCells({ attempt, now, onOpen, onStop }: {
   attempt: TodoSessionAttempt;
-  open: boolean;
   now: number;
-  onToggle: (id: string) => void;
+  onOpen: (id: string) => void;
   onStop: (attempt: TodoSessionAttempt) => Promise<void>;
 }) {
   const { usage } = attempt;
   const started = attempt.startedAt || attempt.queuedAt;
   const checks = attempt.verification?.summary;
+  const reason = failureReason(attempt);
   const contextPercent = usage.contextWindow > 0 ? Math.min(100, usage.contextTokens / usage.contextWindow * 100) : 0;
   return (
     <>
-      <Cell><RunToggle id={attempt.promptRunId} ordinal={attempt.ordinal} step={attempt.step} open={open} onToggle={onToggle} /></Cell>
+      <Cell>
+        <Button
+          variant="ghost"
+          type="button"
+          aria-label={`Open run #${attempt.ordinal} ${attempt.step}`}
+          onClick={() => onOpen(attempt.promptRunId)}
+          className="-ml-1 inline-flex h-7 items-center gap-1.5 px-1 text-xs"
+        >
+          <RunName ordinal={attempt.ordinal} step={attempt.step} />
+          <UiChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </Button>
+      </Cell>
       <Cell>
         <span className="inline-flex items-center gap-1">
-          <RunStatus status={attempt.stopping ? 'stopping' : attempt.status} error={attempt.error} />
+          <RunStatus status={attempt.stopping ? 'stopping' : attempt.status} />
           <AttemptStopAction attempt={attempt} onStop={onStop} />
         </span>
+        {reason && <span className="block max-w-64 truncate text-[11px] text-red-600" title={reason}>{reason.split('\n', 1)[0]}</span>}
       </Cell>
       <Cell className="font-medium tabular-nums">{formatCost(usage.costUsd) || <Absent />}</Cell>
       <Cell>
@@ -176,21 +154,12 @@ function RunsTotal({ attempts, now }: { attempts: TodoSessionAttempt[]; now: num
   );
 }
 
-function RunToggle({ id, ordinal, step, open, onToggle }: { id: string; ordinal: number; step: string; open: boolean; onToggle: (id: string) => void }) {
-  const Chevron = open ? UiChevronDown : UiChevronRight;
+function RunName({ ordinal, step }: { ordinal: number; step: string }) {
   return (
-    <Button
-      variant="ghost"
-      type="button"
-      aria-expanded={open}
-      aria-label={`Run #${ordinal} ${step}`}
-      onClick={() => onToggle(id)}
-      className="-ml-1 inline-flex h-7 items-center gap-1.5 px-1 text-xs"
-    >
-      <Chevron className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+    <>
       <span className="font-semibold tabular-nums">#{ordinal}</span>
       <span className="font-normal text-muted-foreground">{step}</span>
-    </Button>
+    </>
   );
 }
 
@@ -206,11 +175,11 @@ const STATUS_VIEW: Record<string, { label: string; tone: string; icon: Component
   stopping: { label: 'Stopping', tone: 'text-muted-foreground', icon: Spinner },
 };
 
-function RunStatus({ status, error }: { status: string; error?: string }) {
+export function RunStatus({ status }: { status: string }) {
   const view = STATUS_VIEW[status] ?? { label: status, tone: 'text-muted-foreground', icon: UiCircleFilled };
   const Icon = view.icon;
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${view.tone}`} title={error || undefined}>
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap ${view.tone}`}>
       <Icon className="size-3.5 shrink-0" />
       {view.label}
     </span>
@@ -229,7 +198,10 @@ function Absent() {
   return <span className="text-muted-foreground/60">–</span>;
 }
 
-const rowClass = (open: boolean) => `scroll-mt-8 ${open ? 'bg-accent' : 'bg-background hover:bg-muted/50'}`;
+/** Why a run failed; empty for a run that did not. */
+export function failureReason(attempt: TodoSessionAttempt) {
+  return attempt.status === 'failed' || attempt.status === 'zombie' ? attempt.error?.trim() ?? '' : '';
+}
 
 function tokenBreakdown(usage: TodoSessionAttempt['usage']) {
   return [
@@ -241,14 +213,14 @@ function tokenBreakdown(usage: TodoSessionAttempt['usage']) {
   ].filter(Boolean).join(' · ');
 }
 
-const isTicking = (attempt: TodoSessionAttempt) => !attempt.finishedAt && !!attempt.startedAt && attempt.state === 'running';
+export const isTicking = (attempt: TodoSessionAttempt) => !attempt.finishedAt && !!attempt.startedAt && attempt.state === 'running';
 
 /** The run's own time: live while it works, and as the server counted it otherwise. */
-function runDurationMs(attempt: TodoSessionAttempt, now: number) {
+export function runDurationMs(attempt: TodoSessionAttempt, now: number) {
   return isTicking(attempt) ? Math.max(0, now - Date.parse(attempt.startedAt!) - attempt.usage.waitedMs) : attempt.usage.durationMs;
 }
 
-function useNow(ticking: boolean) {
+export function useNow(ticking: boolean) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!ticking) return;
