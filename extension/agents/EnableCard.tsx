@@ -6,7 +6,7 @@ import { UiChevronRight } from "@flanksource/clicky-ui/icons";
 import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/agent-session-store";
 import type { SessionTarget } from "../host/site-settings";
 import { InlineRuntimeBar, type AgentPickerSession } from "./AgentPicker";
-import { ExistingSessionPicker } from "./ExistingSessionPicker";
+import { ExistingSessionPicker, OTHER_PROJECT_WARNING } from "./ExistingSessionPicker";
 import type { RuntimeCatalog } from "./runtime-families";
 import { SessionBadge } from "./SessionBadge";
 
@@ -129,6 +129,7 @@ function CurrentSession({ session, sessionId, items, idle, onPick, onReplace }: 
     <>
       <SessionSummary sessionId={sessionId} items={items} />
       {session && <p className={muted}>{session.resumable ? "Resumes on the next comment" : (session.status ?? "running")}</p>}
+      {session?.otherProject && <p role="note" className="rounded-md bg-amber-500/10 px-3 py-2">{OTHER_PROJECT_WARNING}</p>}
       <div className="flex items-center gap-2">
         <Button size="sm" variant="outline" disabled={!idle} onClick={onReplace}>New session</Button>
         <Button size="sm" variant="outline" aria-label="Switch session" disabled={!idle} onClick={event => onPick(event.currentTarget)}>

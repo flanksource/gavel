@@ -377,7 +377,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
                 disabled: !isUnresolved(GAVEL_COMMENT_CONFIG, comment.status),
                 onSelect: () => void deliverTo(comment, () => aiDelivery),
               }, ...agentAssignItems({
-                sessions: sessions ?? [],
+                sessions: (sessions ?? []).filter(session => !session.otherProject),
                 currentSessionId: comment.agentRun?.sessionId,
                 runtime,
                 disabled: !isUnresolved(GAVEL_COMMENT_CONFIG, comment.status),

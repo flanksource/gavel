@@ -29,6 +29,10 @@ it("preserves whether ended managed sessions can resume", () => {
   ]);
 });
 
+it("keeps the mark on a session of another project", () => {
+  expect(pickerSessions({ sessions: [{ ...live, otherProject: true }], selectedId: undefined })).toMatchObject([{ id: "s-1", otherProject: true }]);
+});
+
 it("keeps a remembered session that is no longer live so the choice stays visible and can be changed", () => {
   expect(pickerSessions({ sessions: [live], selectedId: "s-9" }).at(-1)).toEqual({ id: "s-9", source: "agent", title: "s-9 (not live)", status: "not live" });
   expect(pickerSessions({ sessions: [live], selectedId: "s-1" })).toHaveLength(1);

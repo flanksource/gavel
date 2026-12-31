@@ -22,6 +22,8 @@ export type AgentPickerSession = {
   status?: string | undefined;
   /** The session has ended and delivering to it resumes it; shown in place of its status. */
   resumable?: boolean | undefined;
+  /** The session works outside the project's directory, so choosing it carries a warning. */
+  otherProject?: boolean | undefined;
 };
 
 export type AgentPickerProps = {
