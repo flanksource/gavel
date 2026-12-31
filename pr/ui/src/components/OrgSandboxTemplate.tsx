@@ -31,33 +31,33 @@ export function OrgSandboxTemplatePanel() {
   const data = template.data;
 
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-2 text-sm">
       <h3 className="font-medium">Sandbox template</h3>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-[13px] text-muted-foreground">
         The substrate template this organization's sandbox environments are created from. A new size makes a new
         template, since a template can't change; gavel deletes the old one once nothing runs from it.
       </p>
       {data && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px] leading-5 [&>dt]:text-sm [&>dt]:font-medium">
           <dt className="text-muted-foreground">Template</dt>
           <dd className="flex flex-col">
-            <span className="font-mono">{data.name}</span>
-            <span className="text-xs text-muted-foreground">
+            <span>{data.name}</span>
+            <span className="text-muted-foreground">
               {data.uid ? `UID ${data.uid}` : 'Not made yet: the next run or sticky sandbox makes it.'}
             </span>
           </dd>
           <dt className="text-muted-foreground">Made from</dt>
           <dd>{`A copy of ${data.base} at ${sizeName(data.size)}`}</dd>
           <dt className="text-muted-foreground">Image</dt>
-          <dd className={data.image ? 'font-mono break-all' : undefined}>{data.image ?? 'the base template\'s image'}</dd>
+          <dd className={data.image ? 'break-all' : undefined}>{data.image ?? 'the base template\'s image'}</dd>
           <dt className="text-muted-foreground">Snapshots</dt>
           <dd>No golden snapshot: each new environment boots from the image, so its first start takes longer; a sticky sandbox resumes from its own snapshots.</dd>
           <dt className="text-muted-foreground">Egress</dt>
           <dd className="flex flex-col gap-1">
-            <ul aria-label="Hosts runs can reach" className="flex flex-wrap gap-x-3 font-mono text-xs">
+            <ul aria-label="Hosts runs can reach" className="flex flex-wrap gap-x-3">
               {data.egress.map(host => <li key={host}>{host}</li>)}
             </ul>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-muted-foreground">
               Over TLS on port 443, besides the APIs of the organization's model keys. Every other host is refused.
             </span>
           </dd>

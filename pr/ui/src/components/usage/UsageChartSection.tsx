@@ -89,7 +89,7 @@ export function UsageChartSection({ url, resource, budget, model }: Props) {
   return (
     <section aria-labelledby="usage-chart-title" className="flex flex-col gap-3 rounded-lg border border-border p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="usage-chart-title" className="text-base font-semibold">{title}</h2>
+        <h2 id="usage-chart-title" className="text-sm font-medium">{title}</h2>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <label className="flex items-center gap-2">
             <span>Window</span>

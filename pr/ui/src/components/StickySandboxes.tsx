@@ -201,7 +201,7 @@ export function StickySandboxesPanel() {
                 return (
                   <tr key={sandbox.id} className="border-t border-border align-top">
                     <td className="px-3 py-3">
-                      <div className="font-mono font-semibold">{sandbox.name}</div>
+                      <div className="font-medium">{sandbox.name}</div>
                       <div className="text-xs text-muted-foreground">{size(sandbox)}</div>
                       {current && sandbox.template && sandbox.template !== current && (
                         <div className="max-w-xs text-xs text-amber-600">
@@ -267,8 +267,8 @@ export function StickySandboxesPanel() {
           }}
         >
           <label className="flex flex-col gap-1">
-            <span>Name</span>
-            <input className={`${inputClass} w-48 font-mono`} aria-label="Sticky sandbox name" placeholder="e.g. gavel" value={name} onChange={event => setName(event.target.value)} />
+            <span className="font-medium">Name</span>
+            <input className={`${inputClass} w-48`} aria-label="Sticky sandbox name" placeholder="e.g. gavel" value={name} onChange={event => setName(event.target.value)} />
           </label>
           <Button type="submit" disabled={create.isPending || name === ''}>Create sticky sandbox</Button>
           {create.error && <p role="alert" className="w-full text-destructive">{errorText(create.error)}</p>}

@@ -34,7 +34,7 @@ export function StickyStorage() {
           <h3 id="sticky-storage" className="text-base font-semibold">Storage</h3>
           {held !== undefined && budgets.data && (
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="text-xl font-semibold">{`${figure(held)} GiB`}</span>
+              <span className="tabular-nums">{`${figure(held)} GiB`}</span>
               <span className="text-muted-foreground">{budget ? `held now, of a ${figure(budget.amount)} GiB budget` : 'held now'}</span>
               {state && <span className="text-xs font-semibold" style={{ color: state.color }}>{state.label}</span>}
             </div>

@@ -20,8 +20,8 @@ function PlanCard({ budget }: { budget: PlanBudget }) {
   const share = budget.amount > 0 ? Math.min(100, (budget.used / budget.amount) * 100) : 0;
   return (
     <div role="group" aria-label={name} className="flex flex-col gap-1 rounded-lg border border-border p-2.5">
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{name}</span>
-      <span className="text-base font-semibold">{`${figure(budget.used)} of ${figure(budget.amount)}${budget.resource === 'storage' ? ' GiB' : ''}`}</span>
+      <span className="text-[13px] font-medium text-muted-foreground">{name}</span>
+      <span className="text-sm font-semibold tabular-nums">{`${figure(budget.used)} of ${figure(budget.amount)}${budget.resource === 'storage' ? ' GiB' : ''}`}</span>
       <span className="text-xs text-muted-foreground">{over(budget)}</span>
       <span aria-hidden className="block h-1.5 overflow-hidden rounded bg-muted">
         <span className="block h-1.5" style={{ width: `${share}%`, background: state.color }} />

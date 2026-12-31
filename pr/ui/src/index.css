@@ -18,10 +18,30 @@ body,
   height: 100%;
 }
 
+/* Hosted dialogs are portalled beside the shell. Share its font with them and
+   with clicky-ui's explicit font-sans utilities. */
+body:has(.inbox) {
+  --clicky-font-sans: -apple-system, BlinkMacSystemFont, 'Open Sans', 'Segoe UI', sans-serif;
+  font-family: var(--clicky-font-sans);
+  -webkit-font-smoothing: antialiased;
+  .org-settings, [role=dialog]:has(> [data-slot=modal-body]) {
+    --text-xs: 0.8125rem;
+    --text-xs--line-height: calc(20 / 13);
+    @apply text-sm;
+  }
+  [role=dialog] > div:has(+ [data-slot=modal-body]) h2, .org-settings header h2 {
+    @apply text-xl font-semibold tracking-tight;
+  }
+  [data-slot=modal-body] textarea[aria-label="Body"] { font-family: inherit; }
+  .org-settings {
+    header p { @apply text-sm leading-relaxed; }
+    h3.text-base, h4, summary { @apply text-sm font-medium; }
+    .cl-table :is(th, td) { @apply text-[13px]; }
+  }
+}
+
 .inbox {
   position: relative;
-  font-family: -apple-system, BlinkMacSystemFont, 'Open Sans', 'Segoe UI', sans-serif;
-  -webkit-font-smoothing: antialiased;
   [data-slot=app-shell-header] { @apply bg-card; }
   [data-slot=app-shell-header] > div:first-child { @apply flex-nowrap; }
   /* Leave the filter list measurable when every facet has folded into Filters. */

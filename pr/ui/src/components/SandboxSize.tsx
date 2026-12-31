@@ -25,7 +25,7 @@ export interface EnteredSize {
 }
 
 const gib = 2 ** 30;
-const inputClass = 'w-28 rounded border border-border bg-background px-2 py-1 text-sm';
+const inputClass = 'w-28 rounded border border-border bg-background px-2 py-1 text-sm tabular-nums';
 
 // figure shows n with at most two decimals.
 export function figure(n: number): string {
@@ -96,12 +96,12 @@ export function SandboxSizeEditor<T extends PlatformSandboxSize>({ className, he
           {data.size
             ? <p>{`${sizeName(data.size)} per environment, set for this organization`}</p>
             : data.default && <p>{`${sizeName(data.default)} per environment, the default`}</p>}
-          {data.size && data.default && <p className="text-muted-foreground">{`The default is ${sizeName(data.default)}.`}</p>}
-          {data.defaultError && <p className="text-muted-foreground">{`gavel couldn't read the default: ${data.defaultError}`}</p>}
+          {data.size && data.default && <p className="text-[13px] text-muted-foreground">{`The default is ${sizeName(data.default)}.`}</p>}
+          {data.defaultError && <p className="text-[13px] text-muted-foreground">{`gavel couldn't read the default: ${data.defaultError}`}</p>}
           {notes?.(data, entered)}
           {canEdit(data) && (
             <>
-              <p className="text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 A new size rebuilds the organization's sticky sandboxes, so their caches start empty, before their next run.
               </p>
               <form
@@ -112,11 +112,11 @@ export function SandboxSizeEditor<T extends PlatformSandboxSize>({ className, he
                 }}
               >
                 <label className="flex flex-col gap-1">
-                  <span>CPU (cores)</span>
+                  <span className="text-sm font-medium">CPU (cores)</span>
                   <input className={inputClass} type="number" min="0.1" step="0.1" value={cpu} onChange={event => setCPU(event.target.value)} />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span>Memory (GiB)</span>
+                  <span className="text-sm font-medium">Memory (GiB)</span>
                   <input className={inputClass} type="number" min="0.25" step="0.25" value={memory} onChange={event => setMemory(event.target.value)} />
                 </label>
                 <Button type="submit" disabled={save.isPending || !cpu || !memory}>Save size</Button>

@@ -23,7 +23,11 @@ export const billingPath = `${settingsPath}/organization-billing`;
 // 1fr 3fr, which leaves an empty band beside its fixed-width nav once the card is wider, so the
 // nav keeps its own width and the section takes the rest.
 const pageAppearance = {
+  variables: { fontFamily: 'var(--clicky-font-sans)', fontSize: '0.875rem' },
   elements: {
+    headerTitle: { fontSize: '1.25rem', fontWeight: 600, letterSpacing: '-0.025em' },
+    navbarButton: { fontSize: '0.875rem', fontWeight: 500 },
+    profileSectionTitleText: { fontSize: '0.875rem', fontWeight: 500 },
     rootBox: { width: '100%', height: '100%' },
     cardBox: { width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none', gridTemplateColumns: 'auto 1fr', boxShadow: 'none', borderRadius: 0, border: 'none' },
   },
@@ -31,7 +35,7 @@ const pageAppearance = {
 
 export function OrganizationSettings() {
   return (
-    <div className="h-full">
+    <div className="org-settings h-full">
       <OrganizationProfile routing="path" path={settingsPath} appearance={pageAppearance}>
         <OrganizationProfile.Page label="Connections" url="connections" labelIcon={<UiPlug />}>
           <OrgConnections />
