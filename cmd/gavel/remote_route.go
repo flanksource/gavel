@@ -102,7 +102,7 @@ func newOffloadRouter(o *remoteOffload, req offloadRequest, placements []remote.
 // routedTestJob drops what selected the units: a shard names its packages.
 // NoMatrix stays, as the runner reads the same test.matrix.
 func routedTestJob(j job.Job) job.Job {
-	j.Cell, j.Shard, j.AssignedFrameworks = "", "", false
+	j.Cell, j.Shard, j.AssignedFrameworks, j.NoRecurse = "", "", false, false
 	j.Paths, j.ChangedFiles, j.Failed = nil, nil, nil
 	return j
 }

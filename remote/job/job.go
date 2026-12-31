@@ -58,14 +58,16 @@ type Job struct {
 	// bootstrap (test only).
 	WholeSuites bool `json:"wholeSuites,omitempty"`
 	// PassThrough are the arguments after --.
-	PassThrough        []string `json:"passThrough,omitempty"`
-	Focus              string   `json:"focus,omitempty"`     // test only
-	ExtraArgs          []string `json:"extraArgs,omitempty"` // test only
-	Bench              string   `json:"bench,omitempty"`     // test only
-	Cell               string   `json:"cell,omitempty"`
-	Shard              string   `json:"shard,omitempty"`
-	NoMatrix           bool     `json:"noMatrix,omitempty"`
-	AssignedFrameworks bool     `json:"assignedFrameworks,omitempty"`
+	PassThrough []string `json:"passThrough,omitempty"`
+	Focus       string   `json:"focus,omitempty"`     // test only
+	ExtraArgs   []string `json:"extraArgs,omitempty"` // test only
+	Bench       string   `json:"bench,omitempty"`     // test only
+	Cell        string   `json:"cell,omitempty"`
+	Shard       string   `json:"shard,omitempty"`
+	NoMatrix    bool     `json:"noMatrix,omitempty"`
+	// NoRecurse tests only Paths, not the packages below them (test only).
+	NoRecurse          bool `json:"noRecurse,omitempty"`
+	AssignedFrameworks bool `json:"assignedFrameworks,omitempty"`
 	// Failed is the snapshot JSON of the tests to re-run, resolved by the
 	// client (test only); the child gets it as --failed=<file>.
 	Failed json.RawMessage `json:"failed,omitempty"`
@@ -150,7 +152,7 @@ func (j Job) Validate() error {
 		return fmt.Errorf("test job lists linters %v: send them as a lint job", j.Linters)
 	case j.Kind == KindLint && len(j.Frameworks) > 0:
 		return fmt.Errorf("lint job lists frameworks %v: send them as a test job", j.Frameworks)
-	case j.Kind == KindLint && (j.Focus != "" || len(j.ExtraArgs) > 0 || j.Bench != "" || len(j.Failed) > 0 || j.Cell != "" || j.Shard != "" || j.NoMatrix || j.AssignedFrameworks || j.Packages || j.WholeSuites):
+	case j.Kind == KindLint && (j.Focus != "" || len(j.ExtraArgs) > 0 || j.Bench != "" || len(j.Failed) > 0 || j.Cell != "" || j.Shard != "" || j.NoMatrix || j.NoRecurse || j.AssignedFrameworks || j.Packages || j.WholeSuites):
 		return fmt.Errorf("lint job sets a test selector")
 	case j.Packages && len(j.Paths) == 0:
 		return fmt.Errorf("job packages: lists none in paths")
@@ -277,6 +279,9 @@ func SelectorArgs(j Job) []string {
 	add("shard", j.Shard)
 	if j.NoMatrix {
 		args = append(args, "--no-matrix")
+	}
+	if j.NoRecurse {
+		args = append(args, "--recursive=false")
 	}
 	if j.Packages {
 		args = append(args, "--exact-packages")

@@ -145,7 +145,7 @@ func (o *remoteOffload) preview(ctx context.Context) router.Dispatcher {
 func testOffloadJobs(opts testrunner.RunOptions) (testJob, lintJob job.Job, err error) {
 	root := opts.Dirs.GitRoot
 	testJob = job.Job{Tags: opts.Tags, PassThrough: opts.PassThroughArgs, Focus: opts.Focus, ExtraArgs: opts.ExtraArgs, Bench: opts.Bench}
-	testJob.Cell, testJob.Shard, testJob.NoMatrix = opts.Cell, opts.Shard, opts.NoMatrix
+	testJob.Cell, testJob.Shard, testJob.NoMatrix, testJob.NoRecurse = opts.Cell, opts.Shard, opts.NoMatrix, !opts.Recursive
 	testJob.AssignedFrameworks = !opts.OptionFields["framework"] || opts.Cell != ""
 	if opts.Timeout > 0 {
 		testJob.Timeout = opts.Timeout.String()

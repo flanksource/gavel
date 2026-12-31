@@ -76,6 +76,20 @@ var _ = Describe("placement", func() {
 		})
 	})
 
+	It("does not wait for a machine that others keep busy, though its runner is slow to open", func() {
+		bubble(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			local, builder := newFake(here, 4, 0), newFake("builder", 4, 47*time.Second)
+			local.others = 4
+			out := run(ctx, fixed{}, goUnits(4, here, "builder"), local, builder)
+			Expect(out.err).NotTo(HaveOccurred())
+			Expect(builder.ran).To(HaveLen(4))
+			// Up to as long as opening takes is spent waiting, then it opens and runs.
+			Expect(out.took).To(BeNumerically("<=", (47+47+10)*time.Second))
+		})
+	})
+
 	It("keeps units on the target that has them warm", func() {
 		bubble(func() {
 			warm := router.Estimate{Duration: 100 * time.Millisecond, Warm: true}

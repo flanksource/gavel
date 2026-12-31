@@ -57,6 +57,7 @@ var _ = Describe("Job", func() {
 		Entry("unknown kind", valid(func(j *Job) { j.Kind = "exec" }), "job kind"),
 		Entry("cell and shard", valid(func(j *Job) { j.Cell, j.Shard = "DB=a", "1/2" }), "conflicts"),
 		Entry("matrix selector on lint", valid(func(j *Job) { j.Kind, j.Frameworks, j.NoMatrix = KindLint, nil, true }), "test selector"),
+		Entry("no recursion on lint", valid(func(j *Job) { j.Kind, j.Frameworks, j.NoRecurse = KindLint, nil, true }), "test selector"),
 		Entry("packages on a lint job", valid(func(j *Job) { j.Kind, j.Frameworks, j.Paths, j.Packages = KindLint, nil, []string{"pkg"}, true }), "test selector"),
 		Entry("packages without paths", valid(func(j *Job) { j.Packages = true }), "lists none in paths"),
 		Entry("linters on a test job", valid(func(j *Job) { j.Linters = []string{"ruff"} }), "send them as a lint job"),
