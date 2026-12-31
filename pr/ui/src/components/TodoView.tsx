@@ -278,6 +278,8 @@ export function TodoFullPane({ todos, projectsLoaded, scopeProject = '', navigat
       )}
       detail={selected && (
         <TodoDetail
+          invalidStep={todos.invalidStep}
+          onInvalidStep={todos.setInvalidStep}
           todo={detail}
           loading={loadingDetail}
           loadError={detailError}
@@ -305,6 +307,8 @@ export function TodoDetailPane({ todos, navigationEnabled = true }: { todos: Wor
   const family = useTodoFamily(todos);
   return (
     <TodoDetail
+      invalidStep={todos.invalidStep}
+      onInvalidStep={todos.setInvalidStep}
       todo={detail}
       loading={loadingDetail}
       loadError={detailError}

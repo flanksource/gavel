@@ -240,6 +240,27 @@ describe('fixture editor', () => {
     await waitFor(() => expect(opened()).toBe('true'));
   });
 
+  it('discards invalid step YAML only after a confirmed reload succeeds even with unchanged disk content', async () => {
+    const read = vi.fn(() => json(fixture(A)));
+    serve({ 'GET /api/fixtures/file': read });
+    await open(`/edit/${A}?dir=%2Fw&step=one`);
+    await view('YAML');
+    fireEvent.change(await screen.findByLabelText('Step YAML'), { target: { value: 'exec: [' } });
+    press('Reload');
+    expect(read).toHaveBeenCalledOnce();
+    confirm.mockReturnValue(true);
+    read.mockReturnValueOnce(json({ error: 'Read failed' }, 500));
+    press('Reload');
+    await screen.findByText(/Read failed/);
+    expect(screen.getByLabelText('Step YAML')).toHaveProperty('value', 'exec: [');
+    expect(button('Run').disabled).toBe(true);
+    press('Reload');
+    await waitFor(() => expect(button('Run').disabled).toBe(false));
+    await view('YAML');
+    expect((await screen.findByLabelText<HTMLTextAreaElement>('Step YAML')).value).toContain('exec: echo 1');
+    expect(button('Save').disabled).toBe(true);
+  });
+
   it('blocks saving and running while a focused step has invalid YAML', async () => {
     const calls = serve();
     await open(`/edit/${A}?dir=%2Fw&step=one`);

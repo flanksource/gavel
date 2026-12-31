@@ -360,6 +360,26 @@ describe('TodoVerification', () => {
     expect([saved, screen.queryByRole('alert')]).toEqual([true, null]);
   });
 
+  it('refuses verification if step YAML becomes invalid during the save', async () => {
+    let complete!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { complete = resolve; });
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => String(input).startsWith('/api/todos/verification/fixture')
+      ? pending : Promise.resolve(Response.json({ fences: {} }))));
+    let save!: () => Promise<boolean>;
+    const item = { ...todo, verificationFormat: 'yaml' as const, verificationYaml: 'kind: Fixture' };
+    render(<TodoVerification dir="/workspace" todo={item} onChanged={() => {}} attempts={null} runAction={given => { save = given; return null; }} />, { wrapper: queryTestWrapper() });
+    await screen.findByTestId('yaml-editor');
+    act(() => yamlEditorCalls.props.at(-1)!.onChange(yamlDocument));
+    let saving!: Promise<boolean>;
+    await act(async () => { saving = save(); });
+    act(() => yamlEditorCalls.props.at(-1)!.onInvalidStep!(true));
+    await act(async () => {
+      complete(Response.json({ ...item, verificationYaml: yamlDocument }));
+      expect(await saving).toBe(false);
+    });
+    expect(screen.getByRole('alert').textContent).toContain('Not saved or run');
+  });
+
   it('saves unsaved edits before a run, and says when it could not', async () => {
     let ok = true;
     const saves: string[] = [];

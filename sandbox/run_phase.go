@@ -6,6 +6,7 @@ import "time"
 
 // RunEvent is one row of sandbox_run_events.
 type RunEvent struct {
+	ID      int64     `json:"id,string"`
 	At      time.Time `json:"at"`
 	Source  string    `json:"source"`
 	Kind    string    `json:"kind"`

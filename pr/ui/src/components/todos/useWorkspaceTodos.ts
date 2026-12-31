@@ -93,6 +93,7 @@ export function useWorkspaceTodos(
   // empty lists, which must not be read as workspaces that hold no todos.
   const listReady = listQuery.data !== undefined;
   const [selected, setSelected] = useState<SelectedTodo | null>(null);
+  const [invalidStep, setInvalidStep] = useState(false);
   // Status / priority / external-issue facets applied to the lists. Defaults to
   // excluding completed (closed) and persists the user's choice across reloads.
   const [filters, setFiltersState] = useState<TodoFilters>(loadTodoFilters);
@@ -168,12 +169,21 @@ export function useWorkspaceTodos(
     else setLocalView(next);
   }, [onViewChange]);
 
-  const select = useCallback((next: SelectedTodo | null) => {
+  const navigate = useCallback((next: SelectedTodo | null) => {
+    setInvalidStep(false);
     appliedId.current = next?.ref ?? '';
     setSelection(next);
     setLocalView({});
     onNavigate?.(next?.ref ?? '');
   }, [onNavigate, setSelection]);
+
+  const select = useCallback((next: SelectedTodo | null) => {
+    if (invalidStep) {
+      if (next?.ref === selectedRef.current?.ref && next?.dir === selectedRef.current?.dir) return;
+      if (!window.confirm('Discard the step YAML that is not valid yet?')) return;
+    }
+    navigate(next);
+  }, [invalidStep, navigate]);
 
   const resolvingRoute = !!selectedId
     && selectedId !== appliedId.current
@@ -237,15 +247,15 @@ export function useWorkspaceTodos(
   }, [queryClient, selected]);
 
   const deleted = useCallback(() => {
-    select(null);
-  }, [select]);
+    navigate(null);
+  }, [navigate]);
 
   // A transferred todo now lives in the target workspace: follow it there so the
   // detail pane keeps showing it after the move (the source list loses it).
   const transferred = useCallback((toDir: string, todo: TodoItem) => {
     setTodoQueryData(queryClient, toDir, todo);
-    select({ dir: toDir, ref: todo.ref });
-  }, [queryClient, select]);
+    navigate({ dir: toDir, ref: todo.ref });
+  }, [queryClient, navigate]);
 
   // This object is the todos data layer: App threads it as a prop into the
   // toolbar, the sidebar list, the detail pane and every navbar control. A
@@ -263,6 +273,8 @@ export function useWorkspaceTodos(
     detailError,
     aggregate,
     selected,
+    invalidStep,
+    setInvalidStep,
     setSelected: setSelection,
     select,
     detail,
@@ -293,7 +305,7 @@ export function useWorkspaceTodos(
     setDetailView,
   }), [
     workspaces, byDir, loadingList, listReady, error, detailError, aggregate,
-    selected, setSelection, select, detail, loadingDetail, refresh,
+    selected, invalidStep, setSelection, select, detail, loadingDetail, refresh,
     created, updateItem, deleted, transferred, filters, setFilters, toggleStatus,
     density, setDensity, groupBy, setGroupBy, layout, setLayout, sortBy, setSortBy,
     timeRange, setTimeRange, span, selection, tagsByDir, detailView, setDetailView,

@@ -409,7 +409,7 @@ function OpenFixture({ file, state, focus, listButton, fileActions, onRunFile, o
               <StepFocusContext.Provider value={stepFocus}>
                 <FixtureEditorContext.Provider value={host}>
                   <EditorRunsContext.Provider value={runs}>
-                    <DocumentForm path={doc.path} value={mode === 'form' ? draft : settled} onChange={setDraft} schema={schema} formOptions={FORM_OPTIONS} Form={Form} />
+                    <DocumentForm key={state.loadVersion} path={doc.path} value={mode === 'form' ? draft : settled} onChange={setDraft} schema={schema} formOptions={FORM_OPTIONS} Form={Form} />
                   </EditorRunsContext.Provider>
                 </FixtureEditorContext.Provider>
               </StepFocusContext.Provider>

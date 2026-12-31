@@ -119,9 +119,18 @@ describe('RunsView', () => {
     expect(await screen.findByText('claude-opus-5-5')).toBeTruthy();
   });
 
+  it('selects each event independently when timestamps and messages match', () => {
+    const event = { at: agentRun.createdAt, source: 'gavel', kind: 'created', message: 'Created' };
+    const events = ['9007199254740992', '9007199254740993'].map(id => ({ ...event, id, data: { worker: id } }));
+    render(<RunEventChain run={{ ...agentRun, events }} />);
+    const buttons = screen.getAllByTitle('Created');
+    fireEvent.click(buttons[1]);
+    expect(buttons.map(button => button.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
+  });
+
   it('keeps the selected event when earlier events arrive', () => {
-    const queued = { at: agentRun.createdAt, source: 'gavel', kind: 'queued', message: 'Waiting' };
-    const running = { at: agentRun.startedAt!, source: 'gavel', kind: 'running', message: 'Started' };
+    const queued = { id: '1', at: agentRun.createdAt, source: 'gavel', kind: 'queued', message: 'Waiting' };
+    const running = { id: '2', at: agentRun.startedAt!, source: 'gavel', kind: 'running', message: 'Started' };
     const { rerender } = render(<RunEventChain run={{ ...agentRun, events: [running] }} />);
     fireEvent.click(screen.getByTitle('Started'));
     rerender(<RunEventChain run={{ ...agentRun, events: [queued, running] }} />);
@@ -132,8 +141,8 @@ describe('RunsView', () => {
     runs = [{
       ...pushCheck,
       events: [
-        { at: '2026-10-22T10:00:00Z', source: 'gavel', kind: 'queued', message: 'queued' },
-        { at: '2026-10-22T10:00:02Z', source: 'substrate', kind: 'assigned', message: 'placed on worker worker-a in pool default on node node-1 (actor running)',
+        { id: '1', at: '2026-10-22T10:00:00Z', source: 'gavel', kind: 'queued', message: 'queued' },
+        { id: '2', at: '2026-10-22T10:00:02Z', source: 'substrate', kind: 'assigned', message: 'placed on worker worker-a in pool default on node node-1 (actor running)',
           data: { worker: 'worker-a', node: 'node-1', workerPod: 'worker-a-0' } },
       ],
     }];

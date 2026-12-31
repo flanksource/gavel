@@ -26,7 +26,7 @@ function openRun(attempts: TodoSessionAttempt[], view: TodoDetailView, launch: T
   return view.sessionIds?.find(id => id === launchedId || attempts.some(attempt => attempt.promptRunId === id));
 }
 
-export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = [], onTransferred, view, onViewChange, childTodos = [] }: TodoDetailProps) {
+export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = [], onTransferred, view, onViewChange, childTodos = [], invalidStep }: TodoDetailProps) {
   const [advancedMode, setAdvancedMode] = useState<string | null>(null);
   const [archivePrompt, setArchivePrompt] = useState<{ openChildren: TodoItem[]; serverMessage?: string } | null>(null);
   const [runSelections, setRunSelections] = useState<PhaseRunOptions>({});
@@ -306,7 +306,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
   // naming the step; verify's mutation invalidates the attempt list too, so
   // the Verification tab it switches to shows the fresh evidence immediately.
   async function runPhase(name: string, options = phaseOptions[name] ?? loadLastTodoRunOptions(name, runContext)) {
-    if (!todo) return;
+    if (!todo || invalidStep) return;
     if (name === 'verify') {
       if (verificationRun.isPending) return;
       setError('');
@@ -330,7 +330,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
   // reconciles its copy against the catalog for the quick-run buttons, but that
   // copy must not replace the request (it would swap an effort nobody chose).
   function submitAdvanced(options: TodoRunOptions) {
-    if (!runContext) return;
+    if (!runContext || invalidStep) return;
     const step = requestStepFor(options);
     const dispatched = step === 'verify'
       ? { step, presets: options.presets, spec: verificationSpec(runSpec(options)) }
@@ -352,7 +352,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
   }
 
   async function runTodo(options?: TodoRunOptions) {
-    if (!todo) return;
+    if (!todo || invalidStep) return;
     // A fresh run's attempt becomes the inspector's selection, so drop any
     // attempts picked earlier.
     onViewChange({ tab: 'session', ...(view.sessionTab ? { sessionTab: view.sessionTab } : {}) });

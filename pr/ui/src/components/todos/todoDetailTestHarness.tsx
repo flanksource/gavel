@@ -9,14 +9,17 @@ export function StatefulTodoDetail({
   initialView = {},
   onViewChange,
   ...props
-}: Omit<TodoDetailProps, 'view' | 'onViewChange'> & {
+}: Omit<TodoDetailProps, 'view' | 'onViewChange' | 'invalidStep' | 'onInvalidStep'> & {
   initialView?: TodoDetailView;
   onViewChange?: TodoDetailProps['onViewChange'];
 }) {
   const [view, setView] = useState(initialView);
+  const [invalidStep, setInvalidStep] = useState(false);
   return (
     <TodoDetail
       {...props}
+      invalidStep={invalidStep}
+      onInvalidStep={setInvalidStep}
       view={view}
       onViewChange={(next, mode) => {
         setView(next);
