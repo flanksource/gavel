@@ -80,8 +80,9 @@ var _ = Describe("a gavel-proxy builder", func() {
 
 		It("returns gavel-proxy's failure", func() {
 			f.runner.errs = map[string]error{"-y": errors.New("gavel-proxy install: exit status 1: the builder is busy")}
-			_, err := f.p.Update(ctx(), opts)
+			result, err := f.p.Update(ctx(), opts)
 			Expect(err).To(MatchError(ContainSubstring("update the gavel-proxy builder me@builder.lan:22: gavel-proxy install: exit status 1: the builder is busy")))
+			Expect(plain(result.Pretty())).To(And(HavePrefix("Updating runner builder failed: "+builderURL+"\n"), Not(ContainSubstring("after"))))
 		})
 
 		It("reports an unchanged builder as such", func() {

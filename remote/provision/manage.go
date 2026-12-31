@@ -44,7 +44,9 @@ type UpdateResult struct {
 	BeforeError string             `json:"beforeError,omitempty"`
 	After       remote.RunnerInfo  `json:"after"`
 	DryRun      bool               `json:"dryRun,omitempty"`
-	Steps       []StepResult       `json:"steps"`
+	// Failed is set when a step failed. After is then zero unless the runner answered.
+	Failed bool         `json:"failed,omitempty"`
+	Steps  []StepResult `json:"steps"`
 	// Builder is a gavel-proxy builder, which gavel-proxy updated.
 	Builder bool `json:"builder,omitempty"`
 	// Hint is the command that saves what the builder says about itself.
@@ -145,7 +147,7 @@ func (p *Provisioner) updateRunner(ctx context.Context, opts UpdateOptions, s *s
 		}),
 	})
 	err = s.undo(ctx, &opts.Runner, err)
-	result.Binary, result.Steps = s.binary, s.steps
+	result.Binary, result.Steps, result.Failed = s.binary, s.steps, err != nil
 	return result, err
 }
 

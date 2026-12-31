@@ -21,17 +21,20 @@ deps: ensure-task
 
 # A checkout build serves .bin/web-assets, so refresh it first when a frontend changed.
 build: deps
-	@$(TASK) ui:local
+	@env -u GOOS -u GOARCH $(TASK) ui:local
 	@$(TASK) build
 
 menu-bar: ensure-task
 	@$(TASK) menu-bar
 
 # Cross-compile .bin/gavel_<GOOS>_<GOARCH>: make build-cross GOOS=linux GOARCH=arm64
+# It holds the web UIs, because the machine it is for has no checkout to serve them from.
 build-cross: deps
 	@test -n "$(GOOS)" || { echo "build-cross: GOOS is required (e.g. make build-cross GOOS=linux GOARCH=amd64)"; exit 1; }
 	@test -n "$(GOARCH)" || { echo "build-cross: GOARCH is required (e.g. make build-cross GOOS=linux GOARCH=amd64)"; exit 1; }
-	@$(TASK) build:cross GOOS=$(GOOS) GOARCH=$(GOARCH)
+	@env -u GOOS -u GOARCH $(TASK) ui:local
+	@$(TASK) ui:embed UI_ASSETS=.bin/web-assets/dist
+	@$(TASK) build:cross GOOS=$(GOOS) GOARCH=$(GOARCH) GO_TAGS=gavel_embed_assets
 
 RUNNER_IMAGE ?= gavel-runner:dev
 RUNNER_GOARCH ?= $(shell go env GOARCH)
