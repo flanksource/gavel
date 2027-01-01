@@ -51,6 +51,8 @@ var _ = Describe("remote add, edit and rm", func() {
 		Entry("kubernetes", RemoteAddOptions{Runtime: "kubernetes", Image: image, Context: "kind-dev", Namespace: "ci", CPULimit: "4"},
 			verify.RemoteRunner{Kubernetes: &verify.KubernetesRunner{Image: image, Context: "kind-dev", Namespace: "ci", Resources: verify.KubernetesResources{
 				Requests: verify.ResourceList{CPU: "100m", Memory: "128Mi"}, Limits: verify.ResourceList{CPU: "4", Memory: "8Gi", EphemeralStorage: "20Gi"}}}}),
+		Entry("substrate", RemoteAddOptions{Runtime: "substrate", Backend: "dev"},
+			verify.RemoteRunner{Substrate: &verify.SubstrateRunner{Backend: "dev"}}),
 		Entry("https", RemoteAddOptions{Runtime: "https", URL: httpsURL, EnvForward: []string{"CI"}},
 			verify.RemoteRunner{HTTPS: &verify.HTTPSRunner{URL: httpsURL}, Env: verify.RemoteEnv{Forward: []string{"CI"}}}),
 	)
@@ -155,15 +157,15 @@ var _ = Describe("remote verbs on each runner kind", func() {
 			}
 			Expect(err).To(MatchError(wantErr))
 		},
-		Entry("start on https", "start", verify.RunnerHTTPS, "gavel remote start: runner r1 is https: start works on ssh, docker, kubernetes runners "+
+		Entry("start on https", "start", verify.RunnerHTTPS, "gavel remote start: runner r1 is https: start works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
-		Entry("stop on https", "stop", verify.RunnerHTTPS, "gavel remote stop: runner r1 is https: stop works on ssh, docker, kubernetes runners "+
+		Entry("stop on https", "stop", verify.RunnerHTTPS, "gavel remote stop: runner r1 is https: stop works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
-		Entry("update on https", "update", verify.RunnerHTTPS, "gavel remote update: runner r1 is https: update works on ssh, docker, kubernetes runners "+
+		Entry("update on https", "update", verify.RunnerHTTPS, "gavel remote update: runner r1 is https: update works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
-		Entry("sync on https", "sync", verify.RunnerHTTPS, "gavel remote sync: runner r1 is https: sync works on ssh, docker, kubernetes runners "+
+		Entry("sync on https", "sync", verify.RunnerHTTPS, "gavel remote sync: runner r1 is https: sync works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
-		Entry("exec on https", "exec", verify.RunnerHTTPS, "gavel remote exec: runner r1 is https: exec works on ssh, docker, kubernetes runners "+
+		Entry("exec on https", "exec", verify.RunnerHTTPS, "gavel remote exec: runner r1 is https: exec works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
 		Entry("shell on ssh", "shell", verify.RunnerSSH, "gavel remote shell: runner r1 is ssh: shell works on docker, kubernetes runners (ssh runners run gavel subcommands only)"),
 		Entry("shell on https", "shell", verify.RunnerHTTPS, "gavel remote shell: runner r1 is https: shell works on docker, kubernetes runners "+

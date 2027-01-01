@@ -15,12 +15,12 @@ import (
 
 const defaultRunnerRoot = "/workspace"
 
-var runnerKinds = []string{RunnerSSH, RunnerHTTPS, RunnerDocker, RunnerKubernetes, RunnerProxy}
+var runnerKinds = []string{RunnerSSH, RunnerHTTPS, RunnerDocker, RunnerKubernetes, RunnerProxy, RunnerSubstrate}
 
 // kinds are the runtimes set on r, in declaration order.
 func (r RemoteRunner) kinds() []string {
 	var kinds []string
-	for i, set := range []bool{r.SSH != nil, r.HTTPS != nil, r.Docker != nil, r.Kubernetes != nil, r.Proxy != nil} {
+	for i, set := range []bool{r.SSH != nil, r.HTTPS != nil, r.Docker != nil, r.Kubernetes != nil, r.Proxy != nil, r.Substrate != nil} {
 		if set {
 			kinds = append(kinds, runnerKinds[i])
 		}
@@ -28,7 +28,7 @@ func (r RemoteRunner) kinds() []string {
 	return kinds
 }
 
-// Kind is ssh, https, docker, kubernetes or proxy; empty for a runner that does not
+// Kind is ssh, https, docker, kubernetes, proxy or substrate; empty for a runner that does not
 // set exactly one, which Validate refuses.
 func (r RemoteRunner) Kind() string {
 	if kinds := r.kinds(); len(kinds) == 1 {
@@ -83,10 +83,10 @@ func (r RemoteRunner) DownPaths() []string {
 func (r RemoteRunner) Validate() error {
 	switch kinds := r.kinds(); len(kinds) {
 	case 0:
-		return errors.New("set one of ssh, https, docker, kubernetes or proxy")
+		return errors.New("set one of ssh, https, docker, kubernetes, proxy or substrate")
 	case 1:
 	default:
-		return fmt.Errorf("set exactly one of ssh, https, docker, kubernetes or proxy, not %s", strings.Join(kinds, " and "))
+		return fmt.Errorf("set exactly one of ssh, https, docker, kubernetes, proxy or substrate, not %s", strings.Join(kinds, " and "))
 	}
 	if err := r.validateKind(); err != nil {
 		return err
@@ -146,6 +146,11 @@ func (r RemoteRunner) validateKind() error {
 			return errors.New("sync and workdir: an https runner runs the pushed commit, so it has neither")
 		}
 		return r.HTTPS.Validate()
+	case r.Substrate != nil:
+		if r.Substrate.Backend == "" {
+			return errors.New("substrate.backend is required")
+		}
+		return nil
 	case r.Docker != nil:
 		if r.Docker.Image == "" {
 			return errors.New("docker.image is required")

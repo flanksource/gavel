@@ -108,6 +108,7 @@ var _ = Describe("Remote runners", func() {
 	},
 		Entry("ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL, Identity: "~/.ssh/id"}, Sync: RemoteRunnerSync{Mode: SyncGit, Down: []string{"out/**"}}}),
 		Entry("https", RemoteRunner{HTTPS: &HTTPSRunner{URL: httpsURL}}),
+		Entry("substrate", RemoteRunner{Substrate: &SubstrateRunner{Backend: "dev"}, WorkDir: "/w"}),
 		Entry("docker", RemoteRunner{Docker: &DockerRunner{Image: image, Binary: "podman"}, Sync: RemoteRunnerSync{Mode: SyncGit}}),
 		Entry("kubernetes", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Connection: "connection://k8s-dev"}, WorkDir: "/w"}),
 		Entry("kubernetes on a kubeconfig context", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Context: "kind-dev"}}),
@@ -119,8 +120,8 @@ var _ = Describe("Remote runners", func() {
 	DescribeTable("rejects an invalid runner", func(runner RemoteRunner, wantErr string) {
 		Expect(runner.Validate()).To(MatchError(ContainSubstring(wantErr)))
 	},
-		Entry("no kind", RemoteRunner{}, "set one of ssh, https, docker, kubernetes or proxy"),
-		Entry("two kinds", RemoteRunner{Docker: &DockerRunner{Image: image}, Kubernetes: &KubernetesRunner{Image: image}}, "exactly one of ssh, https, docker, kubernetes or proxy, not docker and kubernetes"),
+		Entry("no kind", RemoteRunner{}, "set one of ssh, https, docker, kubernetes, proxy or substrate"),
+		Entry("two kinds", RemoteRunner{Docker: &DockerRunner{Image: image}, Kubernetes: &KubernetesRunner{Image: image}}, "exactly one of ssh, https, docker, kubernetes, proxy or substrate, not docker and kubernetes"),
 		Entry("rsync on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, Sync: RemoteRunnerSync{Mode: SyncRsync}}, "ssh runners sync with git"),
 		Entry("workdir on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, WorkDir: "/w"}, "an ssh runner manages its own workspaces"),
 		Entry("ssh url with another scheme", RemoteRunner{SSH: &SSHRunner{URL: httpsURL}}, "scheme must be ssh"),
@@ -129,6 +130,7 @@ var _ = Describe("Remote runners", func() {
 		Entry("https url with another scheme", RemoteRunner{HTTPS: &HTTPSRunner{URL: sshURL}}, "scheme must be https"),
 		Entry("https url without a host", RemoteRunner{HTTPS: &HTTPSRunner{URL: "https:///app.git"}}, "missing host"),
 		Entry("docker without image", RemoteRunner{Docker: &DockerRunner{}}, "docker.image is required"),
+		Entry("substrate without backend", RemoteRunner{Substrate: &SubstrateRunner{}}, "substrate.backend is required"),
 		Entry("kubernetes without image", RemoteRunner{Kubernetes: &KubernetesRunner{}}, "kubernetes.image is required"),
 		Entry("unknown container binary", RemoteRunner{Docker: &DockerRunner{Image: image, Binary: "nerdctl"}}, `docker.binary "nerdctl"`),
 		Entry("unknown sync mode", RemoteRunner{Docker: &DockerRunner{Image: image}, Sync: RemoteRunnerSync{Mode: "scp"}}, `sync.mode "scp"`),

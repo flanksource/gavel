@@ -27,7 +27,7 @@ const defaultGavelSSHPort = 2222
 // applies to the runtimes its help names; one set for another is an error.
 type RemoteAddOptions struct {
 	Args    []string `json:"-" args:"true"`
-	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, docker, podman, kubernetes, proxy or https; default ssh when a host is given"`
+	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, docker, podman, kubernetes, substrate, proxy or https; default ssh when a host is given"`
 	// ssh: provisioning a new runner.
 	DashboardPort *int   `json:"dashboardPort,omitempty" flag:"dashboard-port" help:"Private dashboard port served on the SSH runner host"`
 	Port          int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
@@ -44,6 +44,7 @@ type RemoteAddOptions struct {
 	// https, and editing an ssh runner.
 	Workspace string `json:"workspace,omitempty" flag:"workspace" help:"Proxy workspace to retain across executions; omitted for disposable runs"`
 	URL       string `json:"url,omitempty" flag:"url" help:"https: the endpoint's https:// url; edit of an ssh runner: its ssh:// url"`
+	Backend   string `json:"backend,omitempty" flag:"backend" help:"substrate: backend under sandbox.backends in captain's config"`
 	// docker, podman and kubernetes.
 	Image                   string   `json:"image,omitempty" flag:"image" help:"docker/kubernetes: container image; its entrypoint is replaced with sleep infinity"`
 	Network                 string   `json:"network,omitempty" flag:"network" help:"docker/podman: network the container joins"`
@@ -51,10 +52,10 @@ type RemoteAddOptions struct {
 	Context                 string   `json:"context,omitempty" flag:"context" help:"kubernetes: context of the local kubeconfig; default its current context"`
 	Connection              string   `json:"connection,omitempty" flag:"connection" help:"kubernetes: connection:// ref to a kubernetes connection, instead of a kubeconfig context"`
 	Namespace               string   `json:"namespace,omitempty" flag:"namespace" help:"kubernetes: pod namespace; default the context's namespace"`
-	Workdir                 string   `json:"workdir,omitempty" flag:"workdir" help:"docker/kubernetes: absolute remote root; the workspace syncs to <workdir>/src (default /workspace)"`
-	SyncMode                string   `json:"syncMode,omitempty" flag:"sync-mode" help:"docker/kubernetes: auto, git or rsync (default auto)"`
-	SyncDown                []string `json:"syncDown,omitempty" flag:"sync-down" help:"docker/kubernetes, edit of ssh: path or doublestar glob pulled back after each step (default .gavel/)"`
-	SyncExclude             []string `json:"syncExclude,omitempty" flag:"sync-exclude" help:"docker/kubernetes: extra rsync exclude"`
+	Workdir                 string   `json:"workdir,omitempty" flag:"workdir" help:"docker/kubernetes/substrate: absolute remote root; the workspace syncs to <workdir>/src (default /workspace)"`
+	SyncMode                string   `json:"syncMode,omitempty" flag:"sync-mode" help:"docker/kubernetes/substrate: auto, git or rsync (default auto)"`
+	SyncDown                []string `json:"syncDown,omitempty" flag:"sync-down" help:"docker/kubernetes/substrate, edit of ssh: path or doublestar glob pulled back after each step (default .gavel/)"`
+	SyncExclude             []string `json:"syncExclude,omitempty" flag:"sync-exclude" help:"docker/kubernetes/substrate: extra rsync exclude"`
 	EnvForward              []string `json:"envForward,omitempty" flag:"env-forward" help:"Client variable, or NAME_* prefix, forwarded to the runner (not on ssh add: edit it afterwards)"`
 	EnvSet                  []string `json:"envSet,omitempty" flag:"env-set" help:"NAME=value set on the runner (not on ssh add: edit it afterwards)"`
 	CPURequest              string   `json:"cpuRequest,omitempty" flag:"cpu-request" help:"kubernetes: cpu request (default 100m)"`
@@ -64,7 +65,7 @@ type RemoteAddOptions struct {
 	EphemeralStorageRequest string   `json:"ephemeralStorageRequest,omitempty" flag:"ephemeral-storage-request" help:"kubernetes: ephemeral storage request (default unset: kubernetes uses the limit)"`
 	EphemeralStorageLimit   string   `json:"ephemeralStorageLimit,omitempty" flag:"ephemeral-storage-limit" help:"kubernetes: ephemeral storage limit (default 20Gi)"`
 	Tool                    []string `json:"tool,omitempty" flag:"tool" help:"kubernetes: name=image#/path/in/image copied into the pod by an init container (the image needs cp) and put on PATH as <name>; repeatable, replaces the runner's tools"`
-	Start                   bool     `json:"start,omitempty" flag:"start" help:"docker/kubernetes: start, probe and provision the runner after writing it"`
+	Start                   bool     `json:"start,omitempty" flag:"start" help:"docker/kubernetes/substrate: start, probe and provision the runner after writing it"`
 	// Every runtime but a new ssh runner, which is always written to ~/.gavel.yaml.
 	Project bool `json:"project,omitempty" flag:"project" help:"Write the repository's .gavel.yaml instead of ~/.gavel.yaml (not for ssh runners)"`
 	Yes     bool `json:"yes,omitempty" flag:"yes" help:"Never prompt: take every value from flags and fail on a missing one"`
@@ -285,7 +286,7 @@ func (o RemoteAddOptions) form() (verify.RunnerForm, error) {
 			return verify.RunnerForm{}, fmt.Errorf("--tool: %w", err)
 		}
 	}
-	return verify.RunnerForm{Tools: o.Tool, DashboardPort: dashboardPort, Workspace: o.Workspace, Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
+	return verify.RunnerForm{Tools: o.Tool, DashboardPort: dashboardPort, Workspace: o.Workspace, Runtime: o.Runtime, Backend: o.Backend, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
 		Image: o.Image, Network: o.Network, Volumes: o.Volume, Cluster: o.Context + o.Connection,
 		Namespace: o.Namespace, WorkDir: o.Workdir, SyncMode: o.SyncMode, SyncDown: o.SyncDown, SyncExclude: o.SyncExclude,
 		EnvForward: o.EnvForward, EnvSet: set, CPURequest: o.CPURequest, CPULimit: o.CPULimit, MemoryRequest: o.MemoryRequest,
@@ -301,9 +302,10 @@ const (
 
 var (
 	scopeContainers = []string{verify.RuntimeDocker, verify.RuntimePodman, verify.RuntimeKubernetes}
+	scopeWorkspace  = append([]string{verify.RuntimeSubstrate}, scopeContainers...)
 	scopeDocker     = []string{verify.RuntimeDocker, verify.RuntimePodman}
 	scopeKubernetes = []string{verify.RuntimeKubernetes}
-	scopeConfigured = append([]string{scopeSSHEdit, verify.RuntimeHTTPS, verify.RuntimeProxy}, scopeContainers...)
+	scopeConfigured = append([]string{scopeSSHEdit, verify.RuntimeHTTPS, verify.RuntimeProxy}, scopeWorkspace...)
 )
 
 // flagScope is whether a flag is set and the scopes it applies to.
@@ -323,15 +325,16 @@ func (o RemoteAddOptions) flagScopes() []flagScope {
 		{"identity", o.Identity != "", []string{scopeSSHAdd, scopeSSHEdit, verify.RuntimeProxy}},
 		{"workspace", o.Workspace != "", []string{verify.RuntimeProxy}},
 		{"url", o.URL != "", []string{scopeSSHEdit, verify.RuntimeHTTPS, verify.RuntimeProxy}},
-		{"image", o.Image != "", scopeContainers}, {"workdir", o.Workdir != "", scopeContainers}, {"sync-mode", o.SyncMode != "", scopeContainers},
-		{"sync-exclude", len(o.SyncExclude) > 0, scopeContainers}, {"start", o.Start, scopeContainers},
+		{"backend", o.Backend != "", []string{verify.RuntimeSubstrate}},
+		{"image", o.Image != "", scopeContainers}, {"workdir", o.Workdir != "", scopeWorkspace}, {"sync-mode", o.SyncMode != "", scopeWorkspace},
+		{"sync-exclude", len(o.SyncExclude) > 0, scopeWorkspace}, {"start", o.Start, scopeWorkspace},
 		{"network", o.Network != "", scopeDocker}, {"volume", len(o.Volume) > 0, scopeDocker},
 		{"context", o.Context != "", scopeKubernetes}, {"connection", o.Connection != "", scopeKubernetes}, {"namespace", o.Namespace != "", scopeKubernetes},
 		{"cpu-request", o.CPURequest != "", scopeKubernetes}, {"cpu-limit", o.CPULimit != "", scopeKubernetes},
 		{"memory-request", o.MemoryRequest != "", scopeKubernetes}, {"memory-limit", o.MemoryLimit != "", scopeKubernetes},
 		{"ephemeral-storage-request", o.EphemeralStorageRequest != "", scopeKubernetes}, {"ephemeral-storage-limit", o.EphemeralStorageLimit != "", scopeKubernetes},
 		{"tool", len(o.Tool) > 0, scopeKubernetes},
-		{"sync-down", len(o.SyncDown) > 0, append([]string{scopeSSHEdit, verify.RuntimeProxy}, scopeContainers...)},
+		{"sync-down", len(o.SyncDown) > 0, append([]string{scopeSSHEdit, verify.RuntimeProxy}, scopeWorkspace...)},
 		{"env-forward", len(o.EnvForward) > 0, scopeConfigured}, {"env-set", len(o.EnvSet) > 0, scopeConfigured},
 		{"project", o.Project, scopeConfigured},
 	}

@@ -25,15 +25,16 @@ func remoteRunnerSchema() map[string]any {
 	proxy := sshRunnerSchema()
 	proxy["description"] = "Hosted workspace runner. Use ssh://ws@host:port/owner/repo."
 	proxy["properties"].(map[string]any)["workspace"] = stringProp("Sticky workspace name. Omit for disposable runs.")
-	runner := object("A remote runner: set exactly one of ssh, https, docker, kubernetes or proxy.", map[string]any{
+	runner := object("A remote runner: set exactly one of ssh, https, docker, kubernetes, proxy or substrate.", map[string]any{
 		"proxy":      proxy,
 		"ssh":        sshRunnerSchema(),
 		"https":      httpsRunnerSchema(),
 		"docker":     dockerRunnerSchema(),
+		"substrate":  substrateRunnerSchema(),
 		"kubernetes": kubernetesRunnerSchema(),
-		"workdir": stringWithDefault("Absolute remote root of a docker or kubernetes runner; the workspace syncs to "+
+		"workdir": stringWithDefault("Absolute remote root of a docker, kubernetes or substrate runner; the workspace syncs to "+
 			"<workdir>/src. An ssh runner manages its own workspaces.", "/workspace"),
-		"sync": object("How the workspace reaches a docker, kubernetes or ssh runner and what comes back after each step.", map[string]any{
+		"sync": object("How the workspace reaches a docker, kubernetes, substrate or ssh runner and what comes back after each step.", map[string]any{
 			"mode": map[string]any{"type": "string", "enum": []any{"auto", "git", "rsync"}, "default": "auto",
 				"description": "auto uses rsync when both ends have it, else git when the runner has git and the workspace is a " +
 					"git repository. ssh runners sync with git only."},
@@ -70,6 +71,14 @@ func httpsRunnerSchema() map[string]any {
 	})
 	https["required"] = []any{"url"}
 	return https
+}
+
+func substrateRunnerSchema() map[string]any {
+	substrate := object("Run the runner as an environment on a substrate backend.", map[string]any{
+		"backend": stringProp("Name of a substrate backend under sandbox.backends in captain's config (~/.captain.yaml)."),
+	})
+	substrate["required"] = []any{"backend"}
+	return substrate
 }
 
 func dockerRunnerSchema() map[string]any {

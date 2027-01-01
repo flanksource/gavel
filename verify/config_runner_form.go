@@ -21,6 +21,7 @@ const (
 	RuntimeDocker     = "docker"
 	RuntimePodman     = "podman"
 	RuntimeKubernetes = RunnerKubernetes
+	RuntimeSubstrate  = RunnerSubstrate
 )
 
 const connectionRefPrefix = "connection://"
@@ -32,6 +33,8 @@ type RunnerForm struct {
 	KnownHosts string `json:"knownHosts,omitempty"`
 	Name       string `json:"name,omitempty"`
 	Runtime    string `json:"runtime,omitempty"`
+	// Backend is a substrate backend of captain's config.
+	Backend string `json:"backend,omitempty"`
 	// Host, Port and System are the inputs of provisioning a new ssh runner:
 	// the bootstrap [user@]host[:sshport], the gavel ssh port and whether the
 	// service is a root one. An existing ssh runner is edited through URL.
@@ -87,6 +90,8 @@ func NewRunnerForm(r RemoteRunner) RunnerForm {
 		f.DashboardPort = r.SSH.DashboardPort
 	case r.HTTPS != nil:
 		f.Runtime, f.URL = RuntimeHTTPS, r.HTTPS.URL
+	case r.Substrate != nil:
+		f.Runtime, f.Backend = RuntimeSubstrate, r.Substrate.Backend
 	case r.Docker != nil:
 		f.Runtime, f.Image, f.Network, f.Volumes = RuntimeDocker, r.Docker.Image, r.Docker.Network, r.Docker.Volumes
 		if r.Docker.Binary == RuntimePodman {
@@ -128,6 +133,10 @@ func (f RunnerForm) Missing() []string {
 		if f.URL == "" {
 			return []string{"url"}
 		}
+	case RuntimeSubstrate:
+		if f.Backend == "" {
+			return []string{"backend"}
+		}
 	default:
 		if f.Image == "" {
 			return []string{"image"}
@@ -143,7 +152,7 @@ func (f RunnerForm) Missing() []string {
 func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 	r := base
 	r.Proxy = nil
-	r.SSH, r.HTTPS, r.Docker, r.Kubernetes = nil, nil, nil, nil
+	r.SSH, r.HTTPS, r.Docker, r.Kubernetes, r.Substrate = nil, nil, nil, nil, nil
 	switch f.Runtime {
 	case RuntimeSSH:
 		if f.URL == "" {
@@ -167,6 +176,8 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 		r.Proxy = &p
 	case RuntimeHTTPS:
 		r.HTTPS = &HTTPSRunner{URL: f.URL}
+	case RuntimeSubstrate:
+		r.Substrate = &SubstrateRunner{Backend: f.Backend}
 	case RuntimeDocker, RuntimePodman:
 		r.Docker = f.docker(base.Docker)
 	case RuntimeKubernetes:
@@ -176,7 +187,7 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 		}
 		r.Kubernetes = k
 	default:
-		return RemoteRunner{}, fmt.Errorf("runtime %q: want ssh, https, docker, podman, kubernetes or proxy", f.Runtime)
+		return RemoteRunner{}, fmt.Errorf("runtime %q: want ssh, https, docker, podman, kubernetes, proxy or substrate", f.Runtime)
 	}
 	r.WorkDir = unlessDefault(f.WorkDir, defaultRunnerRoot)
 	r.Sync = RemoteRunnerSync{Mode: unlessDefault(f.SyncMode, SyncAuto), Exclude: f.SyncExclude, Down: f.SyncDown}

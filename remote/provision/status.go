@@ -116,7 +116,7 @@ func (o StatusOptions) names() ([]string, error) {
 		names = []string{o.Name}
 	}
 	for _, name := range names {
-		if kind := o.Runners[name].Kind(); o.Container == nil && (kind == verify.RunnerDocker || kind == verify.RunnerKubernetes) {
+		if kind := o.Runners[name].Kind(); o.Container == nil && (kind == verify.RunnerDocker || kind == verify.RunnerKubernetes || kind == verify.RunnerSubstrate) {
 			return nil, fmt.Errorf("provisioner: StatusOptions.Container is required for %s runner %s", kind, name)
 		}
 	}

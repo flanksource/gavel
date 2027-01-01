@@ -25,7 +25,7 @@ type RunnerFormOptions struct {
 	Clusters []RunnerFormChoice
 }
 
-var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url", "identity", "knownHosts", "dashboardPort", "workspace", "image", "network", "volumes",
+var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url", "identity", "knownHosts", "dashboardPort", "workspace", "backend", "image", "network", "volumes",
 	"cluster", "namespace", "cpuRequest", "cpuLimit", "memoryRequest", "memoryLimit", "ephemeralStorageRequest", "ephemeralStorageLimit", "tools",
 	"workdir", "syncMode", "syncDown", "syncExclude", "envForward", "envSet"}
 
@@ -33,7 +33,7 @@ var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url
 // by the remote.runners config schema. The runtime decides which fields
 // show: host, port, identity and service kind for a new ssh runner, url for
 // https, image, sync and the container or pod fields for docker, podman and
-// kubernetes.
+// kubernetes, backend and sync for substrate.
 func RunnerFormSchema(opts RunnerFormOptions) json.RawMessage {
 	props := map[string]any{"runtime": runnerRuntimeProp(opts.Runtimes)}
 	required := []any{"runtime"}
@@ -60,6 +60,9 @@ func RunnerFormSchema(opts RunnerFormOptions) json.RawMessage {
 			}), "image"),
 			runtimeBranch(map[string]any{"const": RuntimeKubernetes}, containerFormProps(kubernetesFormProps(opts.Clusters)), "image"),
 			runtimeBranch(map[string]any{"const": RuntimeProxy}, proxy, "url"),
+			runtimeBranch(map[string]any{"const": RuntimeSubstrate}, workspaceFormProps(map[string]any{
+				"backend": titled("Backend", runnerSchemaProp("substrate", "backend")),
+			}), "backend"),
 		},
 	}
 	data, err := json.Marshal(schema)
@@ -105,11 +108,17 @@ func kubernetesFormProps(clusters []RunnerFormChoice) map[string]any {
 	}
 }
 
-// containerFormProps adds the image, work dir, sync and env fields every
-// docker, podman and kubernetes runner has to props.
+// containerFormProps adds the image and workspace fields every docker, podman
+// and kubernetes runner has to props.
 func containerFormProps(props map[string]any) map[string]any {
+	props["image"] = titled("Image", runnerSchemaProp("docker", "image"))
+	return workspaceFormProps(props)
+}
+
+// workspaceFormProps adds the work dir, sync and env fields of a runner gavel
+// syncs a workspace into to props.
+func workspaceFormProps(props map[string]any) map[string]any {
 	maps.Copy(props, map[string]any{
-		"image":       titled("Image", runnerSchemaProp("docker", "image")),
 		"workdir":     titled("Work dir", runnerSchemaProp("workdir")),
 		"syncMode":    titled("Sync mode", runnerSchemaProp("sync", "mode")),
 		"syncDown":    titled("Pull back after each step (paths or doublestar globs)", runnerSchemaProp("sync", "down")),
@@ -133,8 +142,8 @@ func runtimeBranch(predicate, props map[string]any, required string) map[string]
 
 func runnerRuntimeProp(descriptions map[string]string) map[string]any {
 	prop := map[string]any{"type": "string", "title": "Runtime",
-		"enum": []any{RuntimeSSH, RuntimeDocker, RuntimePodman, RuntimeKubernetes, RuntimeHTTPS, RuntimeProxy},
-		"description": "Install gavel on a host over ssh, run a docker or podman container or a kubernetes pod, " +
+		"enum": []any{RuntimeSSH, RuntimeDocker, RuntimePodman, RuntimeKubernetes, RuntimeHTTPS, RuntimeProxy, RuntimeSubstrate},
+		"description": "Install gavel on a host over ssh, run a docker or podman container, a kubernetes pod or a substrate environment, " +
 			"or register an https gavel endpoint (test and lint offload only)."}
 	if len(descriptions) > 0 {
 		prop["x-enum-descriptions"] = descriptions

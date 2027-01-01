@@ -115,6 +115,8 @@ func Open(ctx context.Context, name string, cfg verify.RemoteRunner, opts Option
 		return nil, fmt.Errorf("remote runner %s is https: it runs gavel test/lint only, not fixture steps", name)
 	case verify.RunnerSSH:
 		return newSSH(name, *cfg.SSH, opts.Binary.LocalVersion)
+	case verify.RunnerSubstrate:
+		return newSubstrate(name, cfg.Substrate.Backend)
 	case verify.RunnerDocker:
 		return newDocker(name, *cfg.Docker, spec), nil
 	}

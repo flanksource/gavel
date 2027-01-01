@@ -47,14 +47,15 @@ func remoteIntro() api.Text {
 		{"ssh", "standalone Gavel SSH runner or hosted workspace via ssh://ws@host"},
 		{"docker", "a docker or podman (--runtime podman) container gavel starts, syncs and execs into"},
 		{"kubernetes", "a bare pod in a kubeconfig context or a kubernetes connection"},
+		{"substrate", "an environment on a substrate backend of captain's config (--backend)"},
 		{"https", "a gavel endpoint reached by git push; takes test and lint offload, not fixture steps"},
 	})
 	doc = remoteHelpSection(doc, "Lifecycle:", [][2]string{
 		{"add", "ssh: install gavel over your normal ssh and save the runner; others: write its config"},
 		{"edit", "change a runner's config; list shows them all"},
-		{"update", "ssh: rebuild or download gavel, restarting only on change; docker: recreate and provision; kubernetes: recreate from the image"},
+		{"update", "ssh: rebuild or download gavel, restarting only on change; docker: recreate and provision; kubernetes, substrate: recreate"},
 		{"status", "ssh handshake, container or pod state, https config, in one table"},
-		{"start/stop", "docker/kubernetes: start or stop the container or pod"},
+		{"start/stop", "docker/kubernetes/substrate: start or stop the container, pod or environment"},
 		{"sync/exec", "sync into the origin+branch workspace or run a command there (standalone SSH runs Gavel subcommands). Shell supports hosted SSH, Docker and Kubernetes"},
 		{"workspaces", "list a runner's workspaces; workspaces rm removes one"},
 		{"rm", "forget a runner, optionally uninstalling an ssh runner's service"},
