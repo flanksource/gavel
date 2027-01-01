@@ -45,7 +45,7 @@ type agentStream struct {
 	session  string
 	terminal *agentEvent
 	finished bool
-	broken   error
+	failed   chan struct{}
 }
 
 // open answers the request with the stream.
@@ -144,23 +144,41 @@ func (s *agentStream) write(event agentEvent) {
 	s.send([]byte("data: " + string(data) + "\n\n"))
 }
 
-// send writes data at once. After a failed write there is no client to write to; net/http then ends
-// the request's context, which stops the run.
+// The handler stops the run outside the stream lock, even if the request stays live.
 func (s *agentStream) send(data []byte) {
-	if s.broken != nil {
+	select {
+	case <-s.failed:
 		return
+	default:
 	}
+	if err := s.writeAndFlush(data); err != nil {
+		close(s.failed)
+		logger.Debugf("agent session stream: %v", err)
+	}
+}
+
+func (s *agentStream) writeAndFlush(data []byte) error {
 	controller := http.NewResponseController(s.w)
 	if err := controller.SetWriteDeadline(time.Now().Add(agentStreamWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		s.broken = err
-		return
+		return err
 	}
 	if _, err := s.w.Write(data); err != nil {
-		s.broken = err
-	} else if err := controller.Flush(); err != nil {
-		s.broken = fmt.Errorf("flush: %w", err)
+		return err
 	}
-	if s.broken != nil {
-		logger.Debugf("agent session stream: %v", s.broken)
+	// TimingMiddleware implements Flush without forwarding FlushError.
+	writer := s.w
+	for {
+		if _, ok := writer.(interface{ FlushError() error }); ok {
+			break
+		}
+		wrapped, ok := writer.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		writer = wrapped.Unwrap()
 	}
+	if err := http.NewResponseController(writer).Flush(); err != nil {
+		return fmt.Errorf("flush: %w", err)
+	}
+	return nil
 }

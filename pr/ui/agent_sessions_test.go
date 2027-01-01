@@ -143,6 +143,7 @@ type agentSessionsFixture struct {
 	hostedRuns
 	clerk      *clerktest.Server
 	url        string
+	handler    http.Handler
 	auth       *Authenticator
 	sandbox    *scriptedSandbox
 	app, other *agentApp
@@ -180,6 +181,7 @@ func newAgentSessionsFixture(t *testing.T) *agentSessionsFixture {
 	(&AgentSessions{Auth: auth, Enabled: true, LoginClient: agentLoginClient, Issuer: f.clerk.URL, DB: f.db, Dashboard: f.server.Handler()}).Register(mux)
 	mux.Handle("/", auth.Middleware(f.server.Handler(), http.NotFoundHandler()))
 	served := httptest.NewServer(mux)
+	f.handler = mux
 	t.Cleanup(served.Close)
 	f.url, f.auth = served.URL, auth
 	return f
@@ -518,8 +520,45 @@ func TestAgentTurnStopsWhenItsClientLeaves(t *testing.T) {
 
 	status, body := f.call(t, f.tokenOf(agentAppID), agentTestRequest{method: http.MethodPost, path: agentTurnRoute, body: f.turnBody(map[string]any{"sessionId": sandboxSessionID})})
 	assert.Equal(t, http.StatusConflict, status, "its transcript isn't kept yet: %s", body)
+	assert.Contains(t, body, `"error":"session_busy"`)
 
 	leave()
+	f.requireCancelled(t, cleaned)
+}
+
+type failingAgentFlusher struct{ *httptest.ResponseRecorder }
+
+func (w failingAgentFlusher) FlushError() error {
+	if strings.Contains(w.Body.String(), "working") {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func TestAgentTurnStopsWhenFlushFails(t *testing.T) {
+	f := newAgentSessionsFixture(t)
+	f.link(t, agentAppID, f.app)
+	f.givePersonalKey(t)
+	cleaned := make(chan struct{})
+	f.sandbox.run = func(ctx context.Context, in promptrun.Input) (promptrun.Result, error) {
+		defer close(cleaned)
+		in.OnEvent(1, api.Event{Kind: api.EventText, Text: "working"})
+		<-ctx.Done()
+		return promptrun.Result{}, ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, agentTurnRoute, strings.NewReader(f.turnBody(nil)))
+	req.Header.Set("Authorization", "Bearer "+f.tokenOf(agentAppID))
+	w := failingAgentFlusher{httptest.NewRecorder()}
+	f.handler.ServeHTTP(w, req)
+	require.Contains(t, w.Body.String(), "working")
+	require.NoError(t, ctx.Err(), "flush failure must stop the run before the request ends")
+	f.requireCancelled(t, cleaned)
+}
+
+func (f *agentSessionsFixture) requireCancelled(t *testing.T, cleaned <-chan struct{}) {
+	t.Helper()
 	select {
 	case <-cleaned:
 	case <-time.After(30 * time.Second):

@@ -159,7 +159,7 @@ func (s *Server) serveAgentTurn(w http.ResponseWriter, r *http.Request, turn age
 	if failure != nil {
 		return failure
 	}
-	stream := &agentStream{w: w, toolName: turn.tools.bareName}
+	stream := &agentStream{w: w, toolName: turn.tools.bareName, failed: make(chan struct{})}
 	in.OnEvent = func(_ int, event api.Event) { stream.observe(event) }
 	opened, done := make(chan struct{}), make(chan struct{})
 	run, err := agent.Start(ctx, s.context(), in, func(runCtx context.Context, input promptrun.Input) (promptrun.Result, error) {
@@ -182,7 +182,7 @@ func (s *Server) serveAgentTurn(w http.ResponseWriter, r *http.Request, turn age
 	if err != nil {
 		turn.tools.Close()
 		if errors.Is(err, captaindb.ErrPromptRunConflict) {
-			return &authFailure{http.StatusConflict, "session_busy", "this session's last turn is still running"}
+			return sessionBusy()
 		}
 		return agentUnavailable("start the agent", err)
 	}
@@ -196,13 +196,19 @@ func (s *Server) serveAgentTurn(w http.ResponseWriter, r *http.Request, turn age
 			return nil
 		case <-keepAlive.C:
 			stream.keepAlive()
+			continue
+		case <-stream.failed:
 		case <-ctx.Done():
-			// Stop waits until the run's environment is deleted.
-			agent.Stop(context.WithoutCancel(ctx), run.ID)
-			<-done
-			return nil
 		}
+		// Stop waits until the run's environment is deleted.
+		agent.Stop(context.WithoutCancel(ctx), run.ID)
+		<-done
+		return nil
 	}
+}
+
+func sessionBusy() *authFailure {
+	return &authFailure{http.StatusConflict, "session_busy", "this session's last turn is still running"}
 }
 
 // checkAgentTurn checks what the turn runs on that is the caller's own: their model key, and the
@@ -218,8 +224,11 @@ func (s *Server) checkAgentTurn(ctx context.Context, turn *agentTurnRun) *authFa
 	if turn.SessionID == "" {
 		return nil
 	}
-	var found []uuid.UUID
-	if err := s.orgDB.WithContext(ctx).Raw(`SELECT run.session_id FROM captain_prompt_runs run
+	var found []struct {
+		SessionID uuid.UUID
+		Busy      bool
+	}
+	if err := s.orgDB.WithContext(ctx).Raw(`SELECT run.session_id, run.finished_at IS NULL AS busy FROM captain_prompt_runs run
 		JOIN captain_sessions session ON session.id = run.session_id
 		WHERE run.origin = ? AND session.provider_session_id = ? AND run.metadata->>'initiator' = ? AND run.metadata->>'orgId' = ?
 		AND run.metadata->>'clientId' = ? AND run.metadata->>'workspace' = ?
@@ -230,6 +239,9 @@ func (s *Server) checkAgentTurn(ctx context.Context, turn *agentTurnRun) *authFa
 	if len(found) == 0 {
 		return &authFailure{http.StatusNotFound, "unknown_session", "you have no such session in this workspace"}
 	}
+	if found[0].Busy {
+		return sessionBusy()
+	}
 	seeds, err := s.agentRuns.Transcripts.Seeds(turn.scope.OrgID, turn.SessionID)
 	if err != nil {
 		return agentUnavailable("read the session", err)
@@ -237,7 +249,7 @@ func (s *Server) checkAgentTurn(ctx context.Context, turn *agentTurnRun) *authFa
 	if len(seeds) == 0 {
 		return &authFailure{http.StatusConflict, "session_expired", "this session's transcript is no longer kept; start a new one"}
 	}
-	turn.session = &found[0]
+	turn.session = &found[0].SessionID
 	return nil
 }
 
