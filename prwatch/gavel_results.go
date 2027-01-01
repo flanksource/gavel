@@ -64,6 +64,8 @@ type GavelResultsSummary struct {
 	// Lint holds the linters that found violations or errored, with their
 	// violations trimmed to maxDetailItems in total across linters.
 	Lint []*linters.LinterResult `json:"lint,omitempty"`
+	// Only the full artifact can establish a passing verdict. The preview may omit errors.
+	lintPassed bool
 
 	// Commands are the local `gavel` invocations that re-run this shard's
 	// failures. They are PR-scoped rather than shard-scoped: `--pr` merges
@@ -153,6 +155,7 @@ func artifactRunURL(artifactURL string) string {
 // showing: those with violations, and those that failed outright (an eslint
 // config error is the most useful thing in the artifact when it happens).
 func appendLintSummary(data report.ResultFile, summary *GavelResultsSummary) {
+	summary.lintPassed = !linters.HasFailures(data.Lint)
 	remaining := maxDetailItems
 	for _, result := range data.Lint {
 		if result == nil || result.Skipped {
@@ -241,6 +244,7 @@ func AggregateGavelSummaries(shards []*GavelResultsSummary) *GavelResultsSummary
 }
 
 func aggregateGavelSummary(aggregate, shard *GavelResultsSummary) {
+	aggregate.lintPassed = !aggregate.lintBlocksVerification() && !shard.lintBlocksVerification()
 	aggregate.TestsPassed += shard.TestsPassed
 	aggregate.TestsFailed += shard.TestsFailed
 	aggregate.TestsTimedOut += shard.TestsTimedOut
