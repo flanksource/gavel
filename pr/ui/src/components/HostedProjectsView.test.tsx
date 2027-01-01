@@ -16,6 +16,7 @@ const run = (overrides: Partial<SandboxRun>): SandboxRun => ({
 });
 
 let runs: SandboxRun[];
+let ciRuns: unknown[];
 let started: { action: string; branch: string }[];
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -25,6 +26,7 @@ function respond(status: number, body: unknown) {
 
 beforeEach(() => {
   started = [];
+  ciRuns = [];
   runs = [
     run({ id: 'run-lint', kind: 'lint', status: 'failed', exitCode: 1, ref: 'refs/heads/feat/x' }),
     run({ id: 'run-push', kind: 'push-check' }),
@@ -42,6 +44,7 @@ beforeEach(() => {
       if (body.branch === 'feat/x') return respond(202, { action: body.action, runId: 'run-a', href: '/runs/run-a', running: true, runs: [{ runId: 'run-a' }, { runId: 'run-b' }] });
       return respond(202, { action: body.action, runId: 'run-new', href: '/runs/run-new', running: true });
     }
+    if (url === '/api/projects/acme%2Fapp/ci-runs') return respond(200, ciRuns);
     throw new Error(`unexpected fetch ${init?.method ?? 'GET'} ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -112,5 +115,20 @@ describe('HostedProjectPane', () => {
     ]);
     fireEvent.click(items[0]);
     expect(onSelectRun).toHaveBeenCalledWith('run-lint');
+  });
+
+  it('lists the CI runs with their results, commit and how long each took', async () => {
+    ciRuns = [
+      { runId: 'ci-1', sha: 'abc1234def', started: '2026-10-25T10:00:00Z', ended: '2026-10-25T10:05:00Z', updated: '2026-10-25T10:05:00Z', passed: 209, failed: 3, skipped: 2, total: 214 },
+      { runId: 'ci-2', updated: '2026-10-24T10:00:00Z', passed: 1, failed: 0, skipped: 0, total: 1 },
+    ];
+    render(<HostedProjectPane project={app} onSelectRun={vi.fn()} />, { wrapper: queryTestWrapper() });
+
+    const list = await screen.findByRole('list', { name: 'CI runs' });
+    const items = await within(list).findAllByRole('button');
+    expect(items.map(item => item.textContent)).toEqual([
+      expect.stringMatching(/^209 passed, 3 failed, 2 skipped.*abc1234 · 5m 0s$/),
+      expect.stringMatching(/^1 passed, 0 failed.*no upload for 2m\+$/),
+    ]);
   });
 });

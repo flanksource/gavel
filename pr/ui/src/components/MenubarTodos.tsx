@@ -84,7 +84,7 @@ export function MenubarTodos({ projects, projectsLoaded, projectError }: {
             <div role="alert" className="px-3 py-6 text-center text-xs text-destructive">{projectError}</div>
           ) : (
             <div className="px-3 py-6 text-center text-xs text-muted-foreground">
-              <StatusIcon className="mb-2 text-2xl" />
+              <StatusIcon className="mx-auto mb-2 text-2xl" />
               <p>{pending ? 'Loading' : 'No workspaces configured'}</p>
             </div>
           )

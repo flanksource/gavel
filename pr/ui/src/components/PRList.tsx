@@ -5,6 +5,7 @@ import { IconButton, ListMenu, ListMenuHeader, ListMenuSection } from '@flanksou
 import { useProcStatus } from '../procStatusQuery';
 import type { PRItem, PRSyncStatus, GavelResultsSummary, Project, TodoCounts } from '../types';
 import { PRRow } from './PRRow';
+import { EmptyPane } from './DashboardLayout';
 import { ProcControl } from './ProcControl';
 import { groupByOrg, prKey, computeCounts, type RepoGroup } from '../utils';
 import { Avatar } from './Avatar';
@@ -99,12 +100,7 @@ export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResul
     );
   }
   if (prs.length === 0) {
-    return (
-      <div className="p-6 text-center text-muted-foreground">
-        <UiGitPr className="text-3xl mb-2" />
-        <p>No pull requests found</p>
-      </div>
-    );
+    return <EmptyPane icon={UiGitPr}>No pull requests found</EmptyPane>;
   }
 
   const orgs = groupByOrg(prs);
@@ -171,7 +167,7 @@ function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResul
           onClick={() => setOpen(o => !o)}
           className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
         />
-        <a
+        {!inbox && <a
           href={group.webUrl}
           target="_blank"
           rel="noopener"
@@ -180,16 +176,16 @@ function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResul
           onClick={(e) => e.stopPropagation()}
         >
           <RepoIcon repo={group.repo} homepageUrl={group.repoHomepageUrl} size={20} />
-        </a>
+        </a>}
         <a
           href={group.webUrl}
           target="_blank"
           rel="noopener"
           onClick={(e) => e.stopPropagation()}
-          className="text-sm font-medium text-foreground truncate min-w-0 flex-1 hover:underline"
+          className={`min-w-0 flex-1 truncate text-sm hover:underline ${inbox ? 'font-semibold text-muted-foreground' : 'font-medium text-foreground'}`}
           title={group.repo}
         >
-          {inbox ? group.repo : group.repoShort}
+          {group.repoShort}
         </a>
         {onProcChanged && (
           <ProcControl

@@ -157,11 +157,12 @@ describe('RunsView', () => {
     expect(screen.queryByRole('region', { name: 'queued details' }), 'an event without details shows none').toBeNull();
   });
 
-  it('says when the organization has no runs yet', async () => {
+  it('says when the organization has no runs yet, keeping the list beside the detail pane', async () => {
     runs = [];
     renderRuns();
 
     expect(await screen.findByText('No sandbox runs yet. Pushes and hosted agent runs show up here.')).toBeTruthy();
+    expect([screen.queryByRole('heading', { name: 'Runs' }), screen.queryByText('Select a run')]).not.toContain(null);
   });
 
   it('reports a failure to list the runs', async () => {

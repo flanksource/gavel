@@ -64,10 +64,15 @@ describe('SSHKeysPanel', () => {
     expect(await screen.findByText(/at least 3072 bits/)).toBeTruthy();
   });
 
-  it('deletes a key', async () => {
+  it('deletes a key once the user confirms', async () => {
     const requests = stubServer([laptop]);
     renderPanel();
     fireEvent.click(await screen.findByRole('button', { name: 'Delete SSH key laptop' }));
+    expect(requests.filter(request => request.method === 'DELETE')).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete SSH key laptop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('laptop')).toBeNull());
     expect(requests).toContainEqual({ method: 'DELETE', url: '/api/ssh-keys/k1', body: undefined });
   });

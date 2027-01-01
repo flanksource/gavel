@@ -92,10 +92,6 @@ body:where(:has(.inbox)) {
   :is([data-slot=app-shell-body-sidebar], .run-queue) h1 {
     @apply flex items-baseline gap-2 text-lg font-semibold tracking-tight;
   }
-  [aria-label="Comment inbox"] {
-    .no-threads { @apply h-auto items-start px-3 text-muted-foreground; }
-    .no-threads > svg { display: none; }
-  }
   [aria-label="Comment thread"] { @apply mx-auto max-w-[54rem] px-4 md:px-8; }
   [aria-label="Comment thread"] > header { @apply px-0 pt-4 pb-5 md:pt-8; }
   .run-queue { container-type: inline-size; }

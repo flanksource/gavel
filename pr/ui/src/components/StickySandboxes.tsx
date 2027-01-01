@@ -3,11 +3,11 @@
 // week and month.
 // Every member sees them and picks one for a run; only an admin creates and deletes them, since
 // each holds its size, and counts towards the budgets, for as long as it runs.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Badge, type BadgeTone } from '@flanksource/clicky-ui/data';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal } from '@flanksource/clicky-ui/components';
-import { UiAdd, UiBoxes, UiTrash } from '@flanksource/clicky-ui/icons';
+import { UiBoxes, UiTrash } from '@flanksource/clicky-ui/icons';
 import { HttpError, fetchJSON, mutationJSON, queryKeys } from '../query';
 import { timeAgo } from '../utils';
 import { useSandboxTemplate } from './OrgSandboxTemplate';
@@ -127,16 +127,19 @@ function endedRuns(sandbox: StickySandbox): string | undefined {
 export function StickySandboxesPage() {
   return (
     <div className="flex flex-col gap-6 text-sm">
-      <SettingsHeader title="Sticky sandboxes">
-        Reuse Go, golangci-lint, npm and pnpm caches between test and lint runs.
-      </SettingsHeader>
-      <StickySandboxesPanel />
+      <StickySandboxesPanel renderHeader={newSandbox => (
+        <SettingsHeader title="Sticky sandboxes" action={newSandbox}>
+          Reuse Go, golangci-lint, npm and pnpm caches between test and lint runs.
+        </SettingsHeader>
+      )} />
       <StickyStorage />
     </div>
   );
 }
 
-export function StickySandboxesPanel() {
+// StickySandboxesPanel lists the organization's sandboxes under the header renderHeader makes around
+// the button that creates one, which only an admin gets.
+export function StickySandboxesPanel({ renderHeader }: { renderHeader: (newSandbox: ReactNode) => ReactNode }) {
   const queryClient = useQueryClient();
   const sandboxes = useStickySandboxes();
   const utilization = useQuery({
@@ -172,144 +175,143 @@ export function StickySandboxesPanel() {
     },
   });
   // A dashboard without --sandbox substrate has none to show.
-  if (sandboxes.error instanceof HttpError && sandboxes.error.status === 404) return null;
+  if (sandboxes.error instanceof HttpError && sandboxes.error.status === 404) return <>{renderHeader(undefined)}</>;
   const data = sandboxes.data;
   const error = sandboxes.error;
   const newSandbox = data?.canEdit && (
-    <Button onClick={() => { create.reset(); setName(''); setCreating(true); }}>
-      <UiAdd /> New sandbox
-    </Button>
+    <Button onClick={() => { create.reset(); setName(''); setCreating(true); }}>New sandbox</Button>
   );
 
   return (
-    <section className="flex min-w-0 flex-col gap-3">
-      <h3 className="sr-only">This organization's sticky sandboxes</h3>
-      {data && data.sandboxes.length === 0 && (
-        <div className="flex flex-col items-center gap-3 py-8 text-center">
-          <UiBoxes className="size-9 text-muted-foreground" />
-          <div className="space-y-1">
-            <p className="font-medium">No sticky sandboxes yet</p>
-            <p className="text-[13px]! text-muted-foreground">Each run currently starts in a fresh environment.</p>
+    <>
+      {renderHeader(newSandbox)}
+      <section className="flex min-w-0 flex-col gap-3">
+        <h3 className="sr-only">This organization's sticky sandboxes</h3>
+        {data && data.sandboxes.length === 0 && (
+          <div className="flex flex-col items-center gap-3 py-8 text-center">
+            <UiBoxes className="size-9 text-muted-foreground" />
+            <div className="space-y-1">
+              <p className="font-medium">No sticky sandboxes yet</p>
+              <p className="text-[13px]! text-muted-foreground">Each run currently starts in a fresh environment.</p>
+            </div>
           </div>
-          {newSandbox}
-        </div>
-      )}
-      {data && data.sandboxes.length > 0 && newSandbox && <div className="self-end">{newSandbox}</div>}
-      {data && data.sandboxes.length > 0 && (
-        <div className="overflow-x-auto">
-          <table aria-label="Sticky sandboxes" className="w-full min-w-[720px] border-collapse text-sm">
-            <thead className="bg-muted/50 text-left text-muted-foreground">
-              <tr>
-                <th className="px-3 py-2 font-semibold">Sandbox</th>
-                <th className="px-3 py-2 font-semibold">Status</th>
-                <th className="px-3 py-2 font-semibold">In use, of the time it ran · day / 7 days / 30 days</th>
-                <th className="px-3 py-2 font-semibold">Storage</th>
-                {data.canEdit && <th className="px-3 py-2"><span className="sr-only">Actions</span></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {data.sandboxes.map(sandbox => {
-                const state = sandboxState(sandbox);
-                const windows = usedBy.get(sandbox.id);
-                return (
-                  <tr key={sandbox.id} className="border-t border-border align-top">
-                    <td className="px-3 py-3">
-                      <div className="font-mono font-semibold">{sandbox.name}</div>
-                      <div className="text-xs text-muted-foreground">{size(sandbox)}</div>
-                      {current && sandbox.template && sandbox.template !== current && (
-                        <div className="max-w-xs text-xs text-amber-600">
-                          {`Runs template ${sandbox.template}, not the organization's ${current}: gavel rebuilds it from that once no run uses it, its caches starting empty.`}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-3">
-                      <Badge tone={state.tone}>{state.label}</Badge>
-                      {sandbox.statusMessage && <div className="mt-1 max-w-xs text-xs text-muted-foreground">{sandbox.statusMessage}</div>}
-                    </td>
-                    <td className="px-3 py-3">
-                      {windows && windows.length > 0
-                        ? (
-                            <>
-                              <div>{inUse(windows)}</div>
-                              <div className="text-xs text-muted-foreground">{lastWindow(windows)}</div>
-                            </>
-                          )
-                        : <span className="text-muted-foreground">No runs yet</span>}
-                    </td>
-                    <td className="px-3 py-3">
-                      {sandbox.storageBytes === undefined
-                        ? <span className="text-muted-foreground">Not measured yet</span>
-                        : (
-                            <>
-                              <div>{`${figure(sandbox.storageBytes / gib)} GiB`}</div>
-                              {sandbox.storageMeasuredAt && <div className="text-xs text-muted-foreground">{`measured ${timeAgo(sandbox.storageMeasuredAt)}`}</div>}
-                            </>
-                          )}
-                    </td>
-                    {data.canEdit && (
-                      <td className="px-3 py-3 text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          type="button"
-                          aria-label={`Delete sticky sandbox ${sandbox.name}`}
-                          onClick={() => {
-                            remove.reset();
-                            setDeleting(sandbox);
-                          }}
-                        >
-                          <UiTrash />
-                        </Button>
+        )}
+        {data && data.sandboxes.length > 0 && (
+          <div className="overflow-x-auto">
+            <table aria-label="Sticky sandboxes" className="w-full min-w-[720px] border-collapse text-sm">
+              <thead className="bg-muted/50 text-left text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Sandbox</th>
+                  <th className="px-3 py-2 font-semibold">Status</th>
+                  <th className="px-3 py-2 font-semibold">In use, of the time it ran · day / 7 days / 30 days</th>
+                  <th className="px-3 py-2 font-semibold">Storage</th>
+                  {data.canEdit && <th className="px-3 py-2"><span className="sr-only">Actions</span></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {data.sandboxes.map(sandbox => {
+                  const state = sandboxState(sandbox);
+                  const windows = usedBy.get(sandbox.id);
+                  return (
+                    <tr key={sandbox.id} className="border-t border-border align-top">
+                      <td className="px-3 py-3">
+                        <div className="font-mono font-semibold">{sandbox.name}</div>
+                        <div className="text-xs text-muted-foreground">{size(sandbox)}</div>
+                        {current && sandbox.template && sandbox.template !== current && (
+                          <div className="max-w-xs text-xs text-amber-600">
+                            {`Runs template ${sandbox.template}, not the organization's ${current}: gavel rebuilds it from that once no run uses it, its caches starting empty.`}
+                          </div>
+                        )}
                       </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can create and delete sticky sandboxes.</p>}
-      {data?.canEdit && creating && (
-        <Modal open title="New sandbox" size="sm" onClose={() => { if (!create.isPending) setCreating(false); }}>
-          <form className="flex flex-col gap-4 text-sm" onSubmit={event => {
-            event.preventDefault();
-            if (!create.isPending && name.trim()) create.mutate();
-          }}>
-            <label className="flex flex-col gap-1.5 font-medium">
-              Name
-              <input className={inputClass} aria-label="Sticky sandbox name" autoFocus placeholder="e.g. gavel" disabled={create.isPending} value={name} onChange={event => setName(event.target.value)} />
-            </label>
-            <p className="text-[13px] text-muted-foreground">Each sandbox runs one job at a time and counts toward CPU and memory budgets even when idle.</p>
-            {create.error && <p role="alert" className="text-destructive">{errorText(create.error)}</p>}
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" disabled={create.isPending} onClick={() => setCreating(false)}>Cancel</Button>
-              <Button type="submit" loading={create.isPending} disabled={!name.trim()}>Create sandbox</Button>
-            </div>
-          </form>
-        </Modal>
-      )}
-      {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
-      {deleting && (
-        <Modal
-          open
-          onClose={() => setDeleting(undefined)}
-          title={`Delete sticky sandbox ${deleting.name}?`}
-          size="sm"
-          footer={
-            <div className="flex items-center justify-end gap-2">
-              <Button variant="outline" onClick={() => setDeleting(undefined)}>Cancel</Button>
-              <Button variant="destructive" onClick={() => remove.mutate(deleting)} loading={remove.isPending}>Delete sandbox</Button>
-            </div>
-          }
-        >
-          <div className="flex flex-col gap-2 text-sm">
-            <p>Gavel deletes its environment, and the caches in it.</p>
-            {endedRuns(deleting) && <p>{endedRuns(deleting)}</p>}
-            {remove.error && <p role="alert" className="text-destructive">{errorText(remove.error)}</p>}
+                      <td className="px-3 py-3">
+                        <Badge tone={state.tone}>{state.label}</Badge>
+                        {sandbox.statusMessage && <div className="mt-1 max-w-xs text-xs text-muted-foreground">{sandbox.statusMessage}</div>}
+                      </td>
+                      <td className="px-3 py-3">
+                        {windows && windows.length > 0
+                          ? (
+                              <>
+                                <div>{inUse(windows)}</div>
+                                <div className="text-xs text-muted-foreground">{lastWindow(windows)}</div>
+                              </>
+                            )
+                          : <span className="text-muted-foreground">No runs yet</span>}
+                      </td>
+                      <td className="px-3 py-3">
+                        {sandbox.storageBytes === undefined
+                          ? <span className="text-muted-foreground">Not measured yet</span>
+                          : (
+                              <>
+                                <div>{`${figure(sandbox.storageBytes / gib)} GiB`}</div>
+                                {sandbox.storageMeasuredAt && <div className="text-xs text-muted-foreground">{`measured ${timeAgo(sandbox.storageMeasuredAt)}`}</div>}
+                              </>
+                            )}
+                      </td>
+                      {data.canEdit && (
+                        <td className="px-3 py-3 text-right">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            type="button"
+                            aria-label={`Delete sticky sandbox ${sandbox.name}`}
+                            onClick={() => {
+                              remove.reset();
+                              setDeleting(sandbox);
+                            }}
+                          >
+                            <UiTrash />
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        </Modal>
-      )}
-    </section>
+        )}
+        {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can create and delete sticky sandboxes.</p>}
+        {data?.canEdit && creating && (
+          <Modal open title="New sandbox" size="sm" onClose={() => { if (!create.isPending) setCreating(false); }}>
+            <form className="flex flex-col gap-4 text-sm" onSubmit={event => {
+              event.preventDefault();
+              if (!create.isPending && name.trim()) create.mutate();
+            }}>
+              <label className="flex flex-col gap-1.5 font-medium">
+                Name
+                <input className={inputClass} aria-label="Sticky sandbox name" autoFocus placeholder="e.g. gavel" disabled={create.isPending} value={name} onChange={event => setName(event.target.value)} />
+              </label>
+              <p className="text-[13px] text-muted-foreground">Each sandbox runs one job at a time and counts toward CPU and memory budgets even when idle.</p>
+              {create.error && <p role="alert" className="text-destructive">{errorText(create.error)}</p>}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" disabled={create.isPending} onClick={() => setCreating(false)}>Cancel</Button>
+                <Button type="submit" loading={create.isPending} disabled={!name.trim()}>Create sandbox</Button>
+              </div>
+            </form>
+          </Modal>
+        )}
+        {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
+        {deleting && (
+          <Modal
+            open
+            onClose={() => setDeleting(undefined)}
+            title={`Delete sticky sandbox ${deleting.name}?`}
+            size="sm"
+            footer={
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="outline" onClick={() => setDeleting(undefined)}>Cancel</Button>
+                <Button variant="destructive" onClick={() => remove.mutate(deleting)} loading={remove.isPending}>Delete sandbox</Button>
+              </div>
+            }
+          >
+            <div className="flex flex-col gap-2 text-sm">
+              <p>Gavel deletes its environment, and the caches in it.</p>
+              {endedRuns(deleting) && <p>{endedRuns(deleting)}</p>}
+              {remove.error && <p role="alert" className="text-destructive">{errorText(remove.error)}</p>}
+            </div>
+          </Modal>
+        )}
+      </section>
+    </>
   );
 }

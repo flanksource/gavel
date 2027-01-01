@@ -1,7 +1,8 @@
 // The organization's budgets as a table: each with how much of it is used, in its window or held
 // now, when it resets and how near its limit it is, which every member sees and only an admin edits or removes.
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button } from '@flanksource/clicky-ui/components';
+import { Button, ConfirmDialog } from '@flanksource/clicky-ui/components';
 import { Badge } from '@flanksource/clicky-ui/data';
 import { UiChartBar, UiEdit, UiTrash } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
@@ -57,14 +58,19 @@ interface Props {
 export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
   const queryClient = useQueryClient();
   const budgets = useBudgets(api);
+  // removing is the budget an admin is asked to confirm removing.
+  const [removing, setRemoving] = useState<BudgetStatus>();
   const remove = useMutation({
     mutationFn: (budget: BudgetStatus) => mutationJSON<unknown>({
       url: budgetURL(budget.resource, budget.kind, budget.model), method: 'DELETE', context: `remove the ${budgetName(budget)} budget`,
     }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
+    onSuccess: () => {
+      setRemoving(undefined);
+      return queryClient.invalidateQueries({ queryKey: queryKeys.budgets() });
+    },
   });
   const data = budgets.data;
-  const error = budgets.error ?? remove.error;
+  const error = budgets.error;
 
   return (
     <section className="flex flex-col gap-2">
@@ -129,8 +135,10 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
                           size="icon"
                           type="button"
                           aria-label={`Remove the ${budgetName(budget)} budget`}
-                          disabled={remove.isPending}
-                          onClick={() => remove.mutate(budget)}
+                          onClick={() => {
+                            remove.reset();
+                            setRemoving(budget);
+                          }}
                         >
                           <UiTrash />
                         </Button>
@@ -145,6 +153,19 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
       )}
       {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can change budgets; ask one to set them.</p>}
       {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
+      {removing && (
+        <ConfirmDialog
+          open
+          title={`Remove the ${budgetName(removing)} budget?`}
+          message="Runs and model calls are no longer held to this limit."
+          confirmLabel="Remove budget"
+          variant="destructive"
+          pending={remove.isPending}
+          error={remove.error ? errorText(remove.error) : undefined}
+          onConfirm={() => remove.mutate(removing)}
+          onCancel={() => setRemoving(undefined)}
+        />
+      )}
     </section>
   );
 }

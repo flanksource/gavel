@@ -3,6 +3,7 @@ import { UiRobotAi } from '@flanksource/clicky-ui/icons';
 import { SessionInspector } from '@flanksource/clicky-ui/ai';
 import type { AgentSessionsResponse } from '../../types';
 import { Spinner } from '../../icons/Spinner';
+import { EmptyPane } from '../DashboardLayout';
 import { SessionDetail, type SessionDetailProps } from './SessionDetail';
 import { SessionList } from './SessionList';
 import { sessionFamilies } from './sessionView';
@@ -63,11 +64,6 @@ export function SessionsDetailPane({ query, selectedId, ...actions }: {
     return <SessionInspector key={id} src={captainSessionUrl(id)} className="h-full min-h-0" />;
   }
   return (
-    <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-      <div className="text-center">
-        <UiRobotAi className="mb-2 text-4xl" />
-        <p>Select a session to view details</p>
-      </div>
-    </div>
+    <EmptyPane icon={UiRobotAi}>Select a session to view details</EmptyPane>
   );
 }

@@ -87,8 +87,10 @@ export function FilterBar({ filters, onChange, counts, repos, authors, leading, 
   const repoOpts: MultiSelectOption[] = repos.map(r => ({ value: r, label: shortName(r) }));
   const authorOpts: MultiSelectOption[] = authors.map(a => ({ value: a, label: authorLabel(a) }));
 
+  // State stays narrow enough to sit beside Filters, except next to a title, where it folds like
+  // the todos' filters do.
   const fb: FilterBarFilter[] = [
-    { key: 'state', kind: 'multi', label: 'State', className: 'min-w-24 max-w-32', options: stateOpts, value: filters.state, onChange: (v) => setFacet('state', v) },
+    { key: 'state', kind: 'multi', label: 'State', ...(leading ? {} : { className: 'min-w-24 max-w-32' }), options: stateOpts, value: filters.state, onChange: (v) => setFacet('state', v) },
     { key: 'age', kind: 'multi', label: 'Age since update', options: PR_AGE_OPTIONS, value: filters.age, onChange: (v) => setFacet('age', v) },
   ];
   if (checkOpts.length) fb.push({ key: 'checks', kind: 'multi', label: 'Checks', options: checkOpts, value: filters.checks, onChange: (v) => setFacet('checks', v) });

@@ -506,14 +506,14 @@ describe('mobile shell', () => {
 describe('hosted repository picker', () => {
   afterEach(() => setAuthMode('none'));
 
-  it('is in the header of the dashboard, but not of the organization settings', () => {
+  it.each(['/settings/runtime-presets', '/platform'])('is in the header of the dashboard, but not of %s, which it does not filter', path => {
     setAuthMode('clerk');
     window.history.replaceState({}, '', '/prs');
     const { unmount } = renderApp();
     expect(screen.getByRole('button', { name: /repositories/ })).toBeTruthy();
     unmount();
 
-    window.history.replaceState({}, '', '/settings/runtime-presets');
+    window.history.replaceState({}, '', path);
     renderApp();
     expect(screen.getByTestId('actions')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /repositories/ })).toBeNull();

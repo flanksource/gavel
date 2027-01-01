@@ -47,7 +47,7 @@ function cells(table: HTMLElement) {
 
 it('lists each sandbox in a table: its size, what it is doing, its share in use in each window and its disk', async () => {
   stubServer(false);
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   const table = await screen.findByRole('table', { name: 'Sticky sandboxes' });
   await within(table).findByText('25% · 10% · 0.5%');
@@ -69,7 +69,7 @@ it('shows the disk each sandbox holds and when it was measured, once it was', as
     }
     return new Response(JSON.stringify({ sandboxes: [] }));
   }));
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   const row = within(await screen.findByRole('table', { name: 'Sticky sandboxes' })).getAllByRole('row')[1];
   expect(within(row).getByText('1.5 GiB')).toBeTruthy();
@@ -95,7 +95,7 @@ it('says what each sandbox is doing, and why when the status says', async () => 
     }
     return new Response(JSON.stringify({ sandboxes: [] }));
   }));
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   const table = await screen.findByRole('table', { name: 'Sticky sandboxes' });
   await within(table).findByText('busy');
@@ -116,7 +116,7 @@ it('says a sandbox the utilization has nothing on has no runs yet', async () => 
     }
     return new Response(JSON.stringify({ sandboxes: [] }));
   }));
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   const row = within(await screen.findByRole('table', { name: 'Sticky sandboxes' })).getAllByRole('row')[1];
   expect(within(row).getByText('fresh')).toBeTruthy();
@@ -132,7 +132,7 @@ it('sums up a sandbox in a line for the run picker', () => {
 
 it('says when a sandbox runs an older template, and that it is rebuilt from the organization\'s', async () => {
   stubServer(false, 'gavel-beta-older');
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   expect(await screen.findByText(
     'Runs template gavel-beta-older, not the organization\'s gavel-beta-current: gavel rebuilds it from that once no run uses it, its caches starting empty.',
@@ -141,7 +141,7 @@ it('says when a sandbox runs an older template, and that it is rebuilt from the 
 
 it('says nothing of the template of a sandbox on the organization\'s', async () => {
   stubServer(false);
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   await screen.findByText('25% · 10% · 0.5%');
   expect(screen.queryByText(/Runs template/)).toBeNull();
@@ -186,7 +186,7 @@ function stubDeletable(waiting: number) {
 
 it('asks before deleting a sandbox, saying what deleting it ends, and deletes it once confirmed', async () => {
   const requests = stubDeletable(2);
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   fireEvent.click(await screen.findByRole('button', { name: 'Delete sticky sandbox cache' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Delete sticky sandbox cache?' }));
@@ -201,7 +201,7 @@ it('asks before deleting a sandbox, saying what deleting it ends, and deletes it
 
 it('says nothing of runs when deleting a sandbox no run uses, and deletes nothing when cancelled', async () => {
   const requests = stubDeletable(-1);
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   fireEvent.click(await screen.findByRole('button', { name: 'Delete sticky sandbox cache' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Delete sticky sandbox cache?' }));
@@ -220,7 +220,7 @@ it('shows in the dialog why the server refused to delete a sandbox', async () =>
     }
     return new Response(JSON.stringify({ sandboxes: [] }));
   }));
-  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+  render(<StickySandboxesPanel renderHeader={button => button} />, { wrapper: queryTestWrapper() });
 
   fireEvent.click(await screen.findByRole('button', { name: 'Delete sticky sandbox cache' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Delete sticky sandbox cache?' }));
