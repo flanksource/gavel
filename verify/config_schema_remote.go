@@ -39,6 +39,9 @@ func remoteRunnerSchema() map[string]any {
 					"git repository. ssh runners sync with git only."},
 			"exclude": stringArray("Extra rsync excludes, on top of .gitignore filtering."),
 			"down":    stringArrayWithDefault("Source-relative paths copied back after each step.", []string{".gavel/"}),
+			"links": boolWithDefault("Sync the sibling checkouts the workspace links to (go.work use/replace, package.json "+
+				"link:/file: refs, node_modules symlinks) beside it on the runner, with their uncommitted changes. false builds "+
+				"against the released versions.", true),
 		}),
 		"env": remoteEnvSchema("Environment for this runner's jobs and steps, added to remote.env; its set values win."),
 	})

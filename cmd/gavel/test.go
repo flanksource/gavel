@@ -107,7 +107,8 @@ func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase stri
 		if name == "" {
 			name = phase
 		}
-		err := reportStep(phase, name, step.Run, func(out io.Writer) error {
+		logger.Infof("===== %s: %s =====", phase, name)
+		err := reportStep(phase, name, step.Run, os.Stderr, func(out io.Writer) error {
 			return verify.RunHookStep(workDir, name, step, out)
 		})
 		if err != nil {
@@ -117,20 +118,17 @@ func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase stri
 	return nil
 }
 
-// reportStep runs one hook or prepare step, streaming its output to stderr so
-// a non-UI observer (ssh push output, a remote client) sees it live. With the
-// test UI up, the step also shows as a pseudo-test that keeps its output in
-// the live and in-flight snapshots.
-func reportStep(phase, name, command string, run func(out io.Writer) error) error {
-	logger.Infof("===== %s: %s =====", phase, name)
+// reportStep retains hook and preparation output in UI snapshots while
+// streaming it to the task, runner or plain terminal.
+func reportStep(phase, name, command string, output io.Writer, run func(io.Writer) error) error {
 	if uiServer == nil {
-		return run(os.Stderr)
+		return run(output)
 	}
 	idx := extraTests.appendRunningHook(phase, name, command)
 	publishHookSnapshotToUI()
 	start := time.Now()
 	var buf bytes.Buffer
-	runErr := run(io.MultiWriter(&buf, os.Stderr))
+	runErr := run(io.MultiWriter(&buf, output))
 	extraTests.finishHook(idx, time.Since(start), buf.String(), runErr)
 	publishHookSnapshotToUI()
 	return runErr

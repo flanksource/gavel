@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,7 +41,7 @@ var _ = Describe("fixtures UI command", func() {
 			Runner:  &fixtures.RunnerOptions{Context: pullrequest.WithMutations(context.Background()), Paths: []string{file}, WorkDir: dir},
 			Command: &fixtures.RerunBase{Cwd: dir},
 		})
-		setTestUIRerun(opts, nil)
+		setTestUIRerun(opts, nil, nil)
 		for name, reason := range map[string]string{
 			"other.fixture.yaml": "outside the original fixture selection",
 			"*.fixture.yaml":     "outside the original fixture selection",
@@ -175,7 +176,7 @@ var _ = Describe("fixtures UI command", func() {
 				Command: &fixtures.RerunBase{Cwd: dir},
 			})
 			opts.Context = context.Background()
-			setTestUIRerun(opts, nil)
+			setTestUIRerun(opts, nil, io.Discard)
 		})
 
 		rerun := func(body string) *httptest.ResponseRecorder {

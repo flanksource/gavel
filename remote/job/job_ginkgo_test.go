@@ -14,7 +14,7 @@ var _ = Describe("Job", func() {
 		return job
 	}
 
-	It("round-trips protocol 4 with its environment and cell selection", func() {
+	It("round-trips the current protocol with its environment and cell selection", func() {
 		job := valid(func(j *Job) {
 			j.Cell, j.AssignedFrameworks = "DB=a,partition=api", true
 			j.Env = map[string]string{"NPM_TOKEN": "line one\nline two", "AWS_REGION": "eu-west-1"}
@@ -25,7 +25,7 @@ var _ = Describe("Job", func() {
 		var decoded Job
 		Expect(json.Unmarshal(data, &decoded)).To(Succeed())
 		Expect(decoded).To(Equal(job))
-		Expect(decoded.Protocol).To(Equal(4))
+		Expect(decoded.Protocol).To(Equal(5))
 		Expect(SelectorArgs(decoded)).To(ContainElements("--cell=DB=a,partition=api", "--assigned-framework=go"))
 		Expect(string(data)).NotTo(ContainSubstring(`"sha"`), "a job run in a synced source names no commit")
 	})

@@ -14,6 +14,7 @@ import (
 	commonsContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/baseline"
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/processruntime"
@@ -166,6 +167,11 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 	if opts.Prepare && opts.Preparation == nil {
 		opts.Preparation = prepare.NewSession(nil)
 	}
+	nodeLinks, err := linkeddeps.ParseNodeLinks(opts.NodeLinks)
+	if err != nil {
+		return nil, err
+	}
+	plan.nodeLinks = nodeLinks
 	for _, name := range requestedLinters {
 		linter, ok := registry.Get(name)
 		if !ok {
@@ -195,6 +201,7 @@ type lintPlan struct {
 	progress         *lintProgress
 	root             string
 	explicit, single bool
+	nodeLinks        []linkeddeps.NodeLink
 	results          []*linters.LinterResult
 	jobs             []lintJob
 }
@@ -240,6 +247,9 @@ func (p *lintPlan) schedule(ctx context.Context, opts Options, linter linters.Li
 		if opts.Prepare {
 			inv.environment, err = opts.Preparation.Ensure(ctx, prepare.Target{Category: "lint", Name: linter.Name(), WorkDir: inv.projectRoot, Root: p.root, Config: projectCfg})
 			if err != nil {
+				return err
+			}
+			if err := prepare.LinkNodePackages(ctx, opts.Preparation, p.root, p.nodeLinks); err != nil {
 				return err
 			}
 		}

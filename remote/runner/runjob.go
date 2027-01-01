@@ -7,9 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/text"
+	"github.com/flanksource/gavel/linkeddeps"
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
@@ -26,6 +30,11 @@ const RunJobCommand = "__run-job"
 // is its syncer.
 const PhaseSync = "sync"
 
+// JobResultGrace is how long before the run's deadline a job is told to stop,
+// so the runner's own timeout fires first and its partial result still comes
+// back before the local deadline closes the session.
+const JobResultGrace = 30 * time.Second
+
 // JobResolver resolves the runners a job may run on, and tells an https
 // runner, which has no runnerapi.Runner, from the others.
 type JobResolver interface {
@@ -40,9 +49,19 @@ type JobResolver interface {
 type JobRunner interface {
 	// Syncer names how Job moves the workspace: "rsync" or "git".
 	Syncer() string
-	// Job syncs localRoot's snapshot into a workspace for one job; release
-	// frees it and must be called once the job ends, whatever its outcome.
-	Job(ctx context.Context, localRoot string) (r runnerapi.Runner, release func(context.Context) error, err error)
+	// Job syncs localRoot's snapshot, with its linked checkouts, into a
+	// workspace for one job.
+	Job(ctx context.Context, localRoot string, selection *job.Selection) (JobWorkspace, error)
+}
+
+// JobWorkspace is one job's workspace on a runner. Release frees it and must
+// be called once the job ends, whatever its outcome. NodeLinks are the
+// node_modules symlinks into linked checkouts the job recreates
+// (job.Job.NodeLinks).
+type JobWorkspace struct {
+	Runner    runnerapi.Runner
+	Release   func(context.Context) error
+	NodeLinks []linkeddeps.NodeLink
 }
 
 // RunJobOptions are the local side of one job.
@@ -113,6 +132,21 @@ func (o RunJobOptions) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
+// selectionOf is what j runs, or nil when j leaves that to the runner.
+func selectionOf(j job.Job) *job.Selection {
+	targets := slices.Concat(j.Frameworks, j.Linters)
+	if len(targets) == 0 {
+		return nil
+	}
+	s := &job.Selection{Targets: targets}
+	for _, name := range targets {
+		if toolchain := prepare.Toolchain(name); toolchain != "" && !slices.Contains(s.Toolchains, toolchain) {
+			s.Toolchains = append(s.Toolchains, toolchain)
+		}
+	}
+	return s
+}
+
 // RunJob runs j on the named runner and returns its result and exit code. An
 // https runner takes the job as a push; on any other GitRoot's snapshot is
 // synced into a workspace for the job (JobRunner.Job), `gavel __run-job
@@ -132,17 +166,28 @@ func RunJob(ctx context.Context, resolver JobResolver, name string, j job.Job, o
 	if err := j.Validate(); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", name, err)
 	}
+	timeout := j.Timeout
+	j.Timeout = jobTimeout(ctx, j.Timeout)
 	opts.phase(remote.PhaseConnect, name)
 	jobRunner, err := resolver.JobRunner(ctx, name)
 	if err != nil {
 		return nil, 0, err
 	}
 	opts.phase(PhaseSync, jobRunner.Syncer())
-	r, release, err := jobRunner.Job(ctx, opts.GitRoot)
+	ws, err := jobRunner.Job(ctx, opts.GitRoot, selectionOf(j))
 	if err != nil {
 		return nil, 0, fmt.Errorf("runner %s: sync %s: %w", name, opts.GitRoot, err)
 	}
-	snapshot, code, err := runExecJob(ctx, r, j, opts)
+	release := ws.Release
+	j.NodeLinks = ws.NodeLinks
+	if err := j.Validate(); err != nil {
+		return nil, 0, fmt.Errorf("runner %s: %w", name, errors.Join(err, release(ctx)))
+	}
+	snapshot, code, err := runExecJob(ctx, ws.Runner, j, opts)
+	if err != nil && ctx.Err() != nil {
+		logger.Debugf("runner %s: the job's session ended with the run: %v", name, err)
+		err = stoppedBeforeResult(ctx.Err(), timeout)
+	}
 	releaseErr := release(ctx)
 	if err != nil {
 		return nil, code, fmt.Errorf("runner %s: %w", name, errors.Join(err, releaseErr))
@@ -155,6 +200,38 @@ func RunJob(ctx context.Context, resolver JobResolver, name string, j job.Job, o
 		fmt.Fprintf(opts.Stderr, "warning: %s\n", warning)
 	}
 	return snapshot, code, nil
+}
+
+// jobTimeout caps the job's timeout at the time ctx leaves less
+// JobResultGrace, so the runner stops the job and sends what it has before
+// the local deadline cuts the session. A run with no deadline, or too little
+// of one left to spare the grace, keeps the job's own timeout.
+func jobTimeout(ctx context.Context, timeout string) string {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return timeout
+	}
+	left := (time.Until(deadline) - JobResultGrace).Truncate(time.Second)
+	if left <= 0 {
+		return timeout
+	}
+	if current, _ := time.ParseDuration(timeout); current > 0 && current <= left {
+		return timeout
+	}
+	return left.String()
+}
+
+// stoppedBeforeResult names a run whose context ended before the job's result
+// came back, in place of the error the cut session reported.
+func stoppedBeforeResult(cause error, timeout string) error {
+	switch {
+	case !errors.Is(cause, context.DeadlineExceeded):
+		return fmt.Errorf("stopped before the job sent its result: %w", cause)
+	case timeout == "":
+		return fmt.Errorf("timed out waiting for the job's result: %w", cause)
+	default:
+		return fmt.Errorf("timed out waiting for the job's result (job timeout %s): %w", timeout, cause)
+	}
 }
 
 type execExit struct {

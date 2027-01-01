@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
@@ -31,12 +32,12 @@ type proxyTarget struct {
 }
 
 func (t proxyTarget) Syncer() string { return verify.SyncGit }
-func (t proxyTarget) Job(ctx context.Context, root string) (runnerapi.Runner, func(context.Context) error, error) {
+func (t proxyTarget) Job(ctx context.Context, root string, _ *job.Selection) (JobWorkspace, error) {
 	p, err := t.open(ctx, root)
 	if err != nil {
-		return nil, nil, err
+		return JobWorkspace{}, err
 	}
-	return p, p.release, nil
+	return JobWorkspace{Runner: p, Release: p.release}, nil
 }
 
 type proxyRunner struct {
@@ -91,7 +92,7 @@ func (t proxyTarget) open(ctx context.Context, dir string) (*proxyRunner, error)
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := remote.SnapshotCommit(ctx, local)
+	snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: local})
 	if err != nil {
 		return nil, err
 	}

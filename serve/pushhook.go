@@ -41,6 +41,9 @@ type HookRequest struct {
 	Env []string
 	// Out reaches the pusher's terminal.
 	Out io.Writer
+	// RepoDir is the server's repository directory, from RepoDirEnv: where a
+	// push's linked repositories live.
+	RepoDir string
 	// GavelPath is the gavel binary the push's jobs run.
 	GavelPath string
 	// PushConfig is the server's own commands; nil reads the pushed repository's.
@@ -78,7 +81,7 @@ func hookMain(ctx context.Context, phase string, shim HookShim) (int, error) {
 		}
 	}
 	return RunHook(ctx, HookRequest{Phase: phase, GitDir: gitDir, Updates: os.Stdin, Env: os.Environ(), Out: os.Stderr,
-		GavelPath: shim.GavelPath, PushConfig: config})
+		GavelPath: shim.GavelPath, PushConfig: config, RepoDir: os.Getenv(RepoDirEnv)})
 }
 
 // RunHook runs a push's jobs. Pre-receive refuses invalid gavel.* push
@@ -100,6 +103,11 @@ func RunHook(ctx context.Context, req HookRequest) (int, error) {
 	options, err := pushOptions(req.Env)
 	if err != nil {
 		return 0, err
+	}
+	if slices.ContainsFunc(options, func(o string) bool { return strings.HasPrefix(o, remote.PushOptionStore+"=") }) {
+		if done, code, err := storePush(req, updates, options); done {
+			return code, err
+		}
 	}
 	if slices.ContainsFunc(updates, func(u RefUpdate) bool { return strings.HasPrefix(u.Name, remote.HTTPSRunRefPrefix) }) {
 		return runHTTPSOffload(ctx, req, updates, options)
@@ -128,6 +136,28 @@ func RunHook(ctx context.Context, req HookRequest) (int, error) {
 		}
 	}
 	return code, nil
+}
+
+// storePush handles a push with gavel.store=true: it may only add or move
+// offload refs, which it keeps for a later push to link, and runs nothing.
+// done is false for gavel.store=false, which RunHook handles as any push.
+func storePush(req HookRequest, updates []RefUpdate, options []string) (done bool, code int, err error) {
+	push, err := remote.ParsePushOptions(options, req.PushConfig.pushKinds())
+	if err != nil {
+		code, err = reject(req.Out, err)
+		return true, code, err
+	}
+	if !push.Store {
+		return false, 0, nil
+	}
+	for _, u := range updates {
+		id, ok := strings.CutPrefix(u.Name, remote.OffloadRefPrefix)
+		if !ok || !offloadIDPattern.MatchString(id) {
+			code, err = reject(req.Out, fmt.Errorf("a push with %s=true may only update %s<id> refs, not %s", remote.PushOptionStore, remote.OffloadRefPrefix, u.Name))
+			return true, code, err
+		}
+	}
+	return true, 0, nil
 }
 
 // readRefUpdates parses a receive hook's stdin.
@@ -197,6 +227,11 @@ func runPushUpdate(ctx context.Context, req HookRequest, push remote.PushRequest
 	if err := checkoutPush(req.GitDir, dir, update.New, req.Env); err != nil {
 		return 0, err
 	}
+	releaseLinks, err := checkoutPushLinks(ctx, req, root, push.Links)
+	if err != nil {
+		return reject(req.Out, err)
+	}
+	defer releaseLinks()
 	plan := pushPlan{Push: push, Server: req.PushConfig, GavelPath: req.GavelPath, Dir: dir, Environment: envValue(req.Env, PushEnvironmentEnv)}
 	if req.PushConfig == nil {
 		if plan.SSH, err = readPushSSHConfig(dir); err != nil {

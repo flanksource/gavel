@@ -234,6 +234,8 @@ func runRemoteSync(ctx context.Context, opts RemoteSyncOptions) (any, error) {
 	direction := "up"
 	if opts.Down {
 		direction, err = "down", remote.SyncDown(ctx, root, nil)
+	} else if remote.Syncer() == "git" {
+		err = syncRemoteGit(ctx, remote, root)
 	} else {
 		err = remote.SyncUp(ctx, root, nil)
 	}

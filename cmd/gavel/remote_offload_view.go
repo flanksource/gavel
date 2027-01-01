@@ -1,10 +1,6 @@
 package main
 
 import (
-	"fmt"
-
-	"github.com/flanksource/clicky"
-	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )
@@ -18,14 +14,12 @@ func (o *remoteOffload) publishRemoteView(progress *jobProgress, snap *testui.Sn
 		job.view.ProcessRun, job.view.Process = status.ProcessRun, status.Process
 	}
 	var rows []parsers.Test
-	for _, test := range snap.Tests {
-		if test.Framework == "task" {
-			rows = append(rows, remoteTaskRows(job.view.ID, test)...)
+	if snap.Status.Running {
+		for _, test := range snap.Tests {
+			if test.Framework == "task" {
+				rows = append(rows, remoteTaskRows(job.view.ID, test)...)
+			}
 		}
-	}
-	progress.showRemoteTasks(rows)
-	if !snap.Status.Running {
-		rows = nil
 	}
 	if o.ui != nil {
 		o.ui.SetRemoteRun(job.view, progress.token, rows)
@@ -45,50 +39,6 @@ func remoteTaskRows(runID string, group parsers.Test) []parsers.Test {
 		rows = append(rows, remoteTaskRows(runID, child)...)
 	}
 	return rows
-}
-
-func (p *jobProgress) showRemoteTasks(rows []parsers.Test) {
-	if clicky.Flags.NoProgress {
-		return
-	}
-	if p.children == nil {
-		p.children = map[string]*clickytask.ManagedRun{}
-	}
-	for _, row := range rows {
-		observed := p.children[row.TaskID]
-		if observed == nil {
-			if !row.Running && !row.Pending {
-				continue
-			}
-			observed = clickytask.StartManagedRun(fmt.Sprintf("%s · %s", p.job.label(), row.Name))
-			p.children[row.TaskID] = observed
-		}
-		observed.Task().SetDescription(row.Message)
-		if row.Progress != nil {
-			observed.Task().SetProgress(row.Progress.Done, row.Progress.Total)
-		}
-		taskContext, _ := row.Context.(map[string]any)
-		switch {
-		case taskContext["status"] == string(clickytask.StatusCancelled):
-			observed.Finish(clickytask.StatusCancelled, nil)
-		case row.Passed || row.Skipped:
-			observed.Finish(clickytask.StatusSuccess, nil)
-		case row.Failed:
-			observed.Finish(clickytask.StatusFailed, nil)
-		}
-	}
-}
-
-func (p *jobProgress) finishRemoteTasks(success bool) {
-	status := clickytask.StatusCancelled
-	if success {
-		status = clickytask.StatusSuccess
-	}
-	for _, run := range p.children {
-		if run.Task().Status() == clickytask.StatusRunning {
-			run.Finish(status, nil)
-		}
-	}
 }
 
 func (o *remoteOffload) attachRemoteRuns(snapshot *testui.Snapshot) {

@@ -205,6 +205,7 @@ type RunOptions struct {
 	NoRemote                 bool                             `json:"no_remote,omitempty" yaml:"-" flag:"no-remote" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
 	Prepare                  bool                             `json:"prepare,omitempty" yaml:"-" flag:"prepare" help:"Prepare the selected test frameworks and lint invocations; remote runners enable this automatically"`
 	Preparation              *prepare.Session                 `json:"-" yaml:"-" flag:"-"`
+	NodeLinks                []string                         `json:"-" yaml:"-" flag:"node-link" hidden:"true" help:"Internal (set by remote runners): re-link <dir>=<package>=<target> into a linked checkout after preparing"`
 	Remote                   string                           `json:"remote,omitempty" yaml:"-" flag:"remote" help:"Offload every selected framework/linter to this named remote runner"`
 
 	Ref      string `json:"-" yaml:"-" flag:"ref" help:"Run on this git ref (a branch, tag, commit or pull/12/head) in a temporary checkout instead of the working tree; a ref missing here is fetched from origin"` // CLI-only: the command checks it out into WorkDir before the run starts.

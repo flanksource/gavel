@@ -22,6 +22,7 @@ import (
 // Step is one preparation step, run in order before any framework or linter.
 type Step struct {
 	Name      string // shown in logs and the UI
+	Project   string // module or workspace relative to the checkout
 	Command   string // what it runs, for display
 	Run       func(ctx context.Context, out io.Writer) error
 	dir       string
@@ -32,6 +33,8 @@ type Step struct {
 	family    string
 	inherits  bool
 	ready     func(context.Context, Step, []string) (bool, error)
+	binDir    string
+	key       string
 	// connections are given to the command when it runs, and are no part of
 	// what its cached output depends on.
 	connections []connectionuse.Use
@@ -55,6 +58,9 @@ func (s Step) runWith(ctx context.Context, environment []string, out io.Writer) 
 	}
 	argv := slices.Clone(s.argv)
 	argv[0] = executable(argv[0], environment)
+	if s.binDir != "" && s.argv[0] == "go" {
+		environment = append(environment, "GOBIN="+s.binDir)
+	}
 	return runCommand(ctx, s.dir, argv, environment, out)
 }
 
@@ -104,7 +110,7 @@ func Toolchain(name string) string {
 	switch {
 	case slices.Contains(goFamily, name):
 		return ToolchainGo
-	case slices.Contains(nodeFamily, name):
+	case name == ToolchainNode || slices.Contains(nodeFamily, name):
 		return ToolchainNode
 	case slices.Contains(pythonFamily, name):
 		return ToolchainPython

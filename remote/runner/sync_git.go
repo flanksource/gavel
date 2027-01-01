@@ -1,12 +1,13 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/flanksource/gavel/remote"
@@ -34,7 +35,7 @@ func gitPushArgs(t Transport, localRoot, repo, sha, ref string) []string {
 		ext = append(ext, extArg(arg))
 	}
 	ext = append(ext, extArg(t.Runner), "%S", extArg(utils.ShellQuote(repo)))
-	return []string{"-C", localRoot, "-c", "protocol.ext.allow=always", "push", "-q", "--force",
+	return []string{"-C", localRoot, "-c", "protocol.ext.allow=always", "push", "--progress", "--force",
 		"ext::" + strings.Join(ext, " "), sha + ":" + ref}
 }
 
@@ -51,13 +52,14 @@ const repoLockWaitSeconds = 300
 // repoLockFunctions are the POSIX sh functions every script that changes a
 // bare repository's worktrees runs under. lock_repo serializes them per bare
 // repository across processes in the runner: flock on <bare>.gavel-lock
-// when the runner has it, else the lock directory <bare>.gavel-lock.d.
+// when the runner's flock takes a timeout (-w; BusyBox's does not), else the
+// lock directory <bare>.gavel-lock.d.
 // clear_stale_index_locks removes the index.lock files a killed git left in
 // the bare repository or its worktrees' records, once older than 30s. The
 // signal traps turn a hang-up or kill into an exit, so the EXIT trap runs.
 var repoLockFunctions = fmt.Sprintf(`gavel_lockdir=
 lock_repo() {
-  if command -v flock >/dev/null 2>&1; then
+  if command -v flock >/dev/null 2>&1 && case "$(flock --help 2>&1)" in *-w*) true;; *) false;; esac; then
     exec 9>"$1.gavel-lock"
     flock -w %[1]d 9 || { echo "gavel: timed out after %[1]ds waiting for $1.gavel-lock" >&2; exit 1; }
     return 0
@@ -146,25 +148,35 @@ func gitJobScript(repo, src, ref string) string {
 }
 
 // gitRemoveWorktreeScript removes the workspace or job directory dir whose
-// src may be a worktree of the bare repo, then prunes the repo's worktrees.
-func gitRemoveWorktreeScript(repo, dir string) string {
+// src may be a worktree of the bare repo, then prunes the repo's worktrees
+// and, each under its own lock, those of the linked bare repos whose
+// worktrees dir held beside src.
+func gitRemoveWorktreeScript(repo, dir string, linked []string) string {
 	r, d, s := utils.ShellQuote(repo), utils.ShellQuote(dir), utils.ShellQuote(path.Join(dir, "src"))
-	return lockedRepoScript(repo, ":",
-		"test -d "+d+" || { echo 'no such workspace: '"+d+" >&2; exit 1; }",
-		"if [ -e "+s+"/.git ]; then git -C "+r+" worktree remove --force "+s+"; fi",
-		"rm -rf -- "+d,
-		"if [ -d "+r+" ]; then git -C "+r+" worktree prune; fi",
-	)
+	body := []string{
+		"test -d " + d + " || { echo 'no such workspace: '" + d + " >&2; exit 1; }",
+		"if [ -e " + s + "/.git ]; then git -C " + r + " worktree remove --force " + s + "; fi",
+		"rm -rf -- " + d,
+		"if [ -d " + r + " ]; then git -C " + r + " worktree prune; fi",
+	}
+	if len(linked) > 0 {
+		body = append(body, "unlock_repo")
+	}
+	for _, bare := range linked {
+		b := utils.ShellQuote(bare)
+		body = append(body, "if [ -d "+b+" ]; then lock_repo "+b+"; git -C "+b+" worktree prune; unlock_repo; fi")
+	}
+	return lockedRepoScript(repo, ":", body...)
 }
 
-// snapshotWithTree is localRoot's snapshot commit and its tree, which names
-// the snapshot's content whatever commit it builds on.
-func snapshotWithTree(ctx context.Context, localRoot string) (remote.WorkingTreeSnapshot, string, error) {
-	snapshot, err := remote.SnapshotCommit(ctx, localRoot)
+// snapshotWithTree is opts.GitRoot's snapshot commit and its tree, which
+// names the snapshot's content whatever commit it builds on.
+func snapshotWithTree(ctx context.Context, opts remote.SnapshotOptions) (remote.WorkingTreeSnapshot, string, error) {
+	snapshot, err := remote.SnapshotCommit(ctx, opts)
 	if err != nil {
 		return snapshot, "", err
 	}
-	tree, err := exec.CommandContext(ctx, "git", "-C", localRoot, "rev-parse", snapshot.SHA+"^{tree}").Output()
+	tree, err := exec.CommandContext(ctx, "git", "-C", opts.GitRoot, "rev-parse", snapshot.SHA+"^{tree}").Output()
 	if err != nil {
 		return snapshot, "", fmt.Errorf("tree of snapshot %s: %w", snapshot.SHA, err)
 	}
@@ -179,23 +191,27 @@ func (up SyncUp) snapshot(runner string) (remote.WorkingTreeSnapshot, error) {
 	return *up.Snapshot, nil
 }
 
-// push pushes localRoot's snapshot into repo's shared bare repository.
-func (s gitSyncer) push(ctx context.Context, localRoot, repo string, snapshot remote.WorkingTreeSnapshot) (pushedSnapshot, error) {
-	ref, err := newOffloadRef(snapshot.SHA)
+// push pushes req's snapshot into its repository's shared bare repository.
+// req.Store needs nothing here: the bare repository runs no push hook, and
+// offers no push options to carry it.
+func (s gitSyncer) push(ctx context.Context, req pushRequest) (pushedSnapshot, error) {
+	ref, err := newOffloadRef(req.Snapshot.SHA)
 	if err != nil {
 		return pushedSnapshot{}, err
 	}
-	bare := repoPath(s.t.Root, repo)
+	bare := repoPath(s.t.Root, req.Repo)
 	if _, err := runScript(ctx, s.t.Exec, gitInitScript(bare), nil); err != nil {
 		return pushedSnapshot{}, fmt.Errorf("remote runner %s: init %s: %w", s.t.Runner, bare, err)
 	}
-	cmd := exec.CommandContext(ctx, "git", gitPushArgs(s.t, localRoot, bare, snapshot.SHA, ref)...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return pushedSnapshot{}, fmt.Errorf("remote runner %s: git push %s: %w: %s", s.t.Runner, snapshot.SHA, err, strings.TrimSpace(stderr.String()))
+	cmd := exec.CommandContext(ctx, "git", gitPushArgs(s.t, req.LocalRoot, bare, req.Snapshot.SHA, ref)...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	if err := runGitPush(ctx, req.Repo, nil, func(out io.Writer) error {
+		cmd.Stdout, cmd.Stderr = out, out
+		return cmd.Run()
+	}); err != nil {
+		return pushedSnapshot{}, fmt.Errorf("remote runner %s: git push %s: %w", s.t.Runner, req.Snapshot.SHA, err)
 	}
-	return pushedSnapshot{ref: ref, sha: snapshot.SHA, base: snapshot.Base}, nil
+	return pushedSnapshot{ref: ref, sha: req.Snapshot.SHA, base: req.Snapshot.Base}, nil
 }
 
 func (s gitSyncer) Up(ctx context.Context, up SyncUp) error {
@@ -203,12 +219,32 @@ func (s gitSyncer) Up(ctx context.Context, up SyncUp) error {
 	if err != nil {
 		return err
 	}
-	pushed, err := s.push(ctx, up.LocalRoot, up.Key.Repo, snapshot)
+	pushed, err := s.push(ctx, pushRequest{LocalRoot: up.LocalRoot, Repo: up.Key.Repo, Snapshot: snapshot})
 	if err != nil {
 		return err
 	}
-	if _, err := runScript(ctx, s.t.Exec, gitWorktreeSyncScript(repoPath(s.t.Root, up.Key.Repo), up.RemoteRoot, pushed.sha, pushed.ref), nil); err != nil {
-		return fmt.Errorf("remote runner %s: check out %s: %w", s.t.Runner, pushed.sha, err)
+	if err := s.checkout(ctx, up.Key.Repo, up.RemoteRoot, pushed.sha, pushed.ref); err != nil {
+		return err
+	}
+	links, err := pushLinks(ctx, s, up.LinkSnapshots)
+	if err != nil || len(links) == 0 {
+		return err
+	}
+	for _, l := range links {
+		if err := s.checkout(ctx, l.Link.Repo, path.Join(up.RemoteRoot, l.Link.Path), l.Link.SHA, l.Ref); err != nil {
+			return fmt.Errorf("linked checkout %s: %w", l.Link.Path, err)
+		}
+	}
+	if _, err := runScript(ctx, s.t.Exec, mainAliasScript(path.Dir(up.RemoteRoot), filepath.Base(up.LocalRoot)), nil); err != nil {
+		return fmt.Errorf("remote runner %s: link the main checkout beside its linked checkouts: %w", s.t.Runner, err)
+	}
+	return nil
+}
+
+// checkout syncs src, a worktree of repo's bare repository, to sha.
+func (s gitSyncer) checkout(ctx context.Context, repo, src, sha, ref string) error {
+	if _, err := runScript(ctx, s.t.Exec, gitWorktreeSyncScript(repoPath(s.t.Root, repo), src, sha, ref), nil); err != nil {
+		return fmt.Errorf("remote runner %s: check out %s: %w", s.t.Runner, sha, err)
 	}
 	return nil
 }

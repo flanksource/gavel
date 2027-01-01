@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/testrunner/runners"
@@ -38,8 +39,35 @@ func (t Target) planProject(family, dir string) ([]Step, error) {
 		if err != nil {
 			return nil, err
 		}
-	} else if family != "" || len(configured) > 0 {
+	} else if len(configured) > 0 {
+		// Configured commands can use any of the project's toolchains.
+		steps = append(steps, t.toolchain(dir, ""))
+	} else if family != "" {
 		steps = append(steps, t.toolchain(dir, family))
+	}
+	if set && len(configured) == 0 {
+		return steps, nil
+	}
+	if family == ToolchainGo {
+		var g generators
+		if !set {
+			var err error
+			g, err = goGeneratorProjects(dir)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// A module's tools are for its generators and configured commands. Tests and linters call none.
+		if set || len(g.commands) > 0 {
+			tools, err := t.goTools(dir, g.commands)
+			if err != nil {
+				return nil, err
+			}
+			steps = append(steps, tools...)
+		}
+		if !set {
+			return t.goGenerateSteps(dir, g, steps)
+		}
 	}
 	if set {
 		for _, hook := range configured {
@@ -51,25 +79,7 @@ func (t Target) planProject(family, dir string) ([]Step, error) {
 }
 
 func (t Target) defaultSteps(family, dir string, steps []Step) ([]Step, error) {
-	switch family {
-	case ToolchainGo:
-		found, projects, err := goGeneratorProjects(dir)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			for _, project := range projects {
-				if project != dir {
-					prerequisites, err := t.nodeToolchainSteps(project)
-					if err != nil {
-						return nil, err
-					}
-					steps = append(steps, prerequisites...)
-				}
-			}
-			steps = append(steps, commandStep(t.label("go generate", dir), dir, "go", "generate", "./..."))
-		}
-	case ToolchainNode:
+	if family == ToolchainNode {
 		if manager, _ := runners.DetectPackageManager(dir); manager == "yarn" || manager == "bun" {
 			steps = append(steps, commandStep(t.label("node install", dir), dir, runners.NodeInstallArgs(manager)...))
 		}
@@ -97,14 +107,18 @@ func (t Target) nodeToolchainSteps(dir string) ([]Step, error) {
 }
 
 func (t Target) toolchain(dir, family string) Step {
-	return Step{Name: t.label("toolchains", dir), Command: "deps use " + dir, dir: dir, provision: true, family: family}
+	return Step{Name: t.label("toolchains", dir), Command: strings.TrimSpace("deps use " + dir + " " + family), dir: dir, provision: true, family: family}
 }
 
 func (t Target) label(name, dir string) string {
+	return name + " " + t.projectLabel(dir)
+}
+
+func (t Target) projectLabel(dir string) string {
 	if rel, err := filepath.Rel(t.Root, dir); err == nil && filepath.IsLocal(rel) {
-		return name + " " + rel
+		return rel
 	}
-	return name + " " + dir
+	return dir
 }
 
 func (t Target) projectDir(family string) (string, error) {

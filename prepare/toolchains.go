@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/flanksource/commons/xdg"
 
@@ -14,7 +15,9 @@ import (
 	"github.com/flanksource/deps/pkg/projectenv"
 )
 
-func useToolchains(ctx context.Context, workDir string, out io.Writer) (projectenv.Result, error) {
+// useToolchains provisions family's toolchain for the project in workDir, or every toolchain the project
+// uses when family is empty. deps use fails when it cannot provide a version the project accepts.
+func useToolchains(ctx context.Context, workDir, family string, out io.Writer) (projectenv.Result, error) {
 	cfg, err := depsconfig.LoadDefaultConfig()
 	if err != nil {
 		return projectenv.Result{}, fmt.Errorf("deps use: %w", err)
@@ -26,9 +29,17 @@ func useToolchains(ctx context.Context, workDir string, out io.Writer) (projecte
 	root := filepath.Join(cache, "gavel", "deps")
 	options := installer.DefaultOptions()
 	options.AppDir, options.BinDir, options.CacheDir = filepath.Join(root, "opt"), filepath.Join(root, "bin"), filepath.Join(root, "cache")
-	result, err := projectenv.Use(ctx, projectenv.Options{Directory: workDir, Config: cfg, Installer: options, Output: out})
+	opts := projectenv.Options{Directory: workDir, Config: cfg, Installer: options, Output: out}
+	if family != "" {
+		opts.Only = []string{family}
+	}
+	result, err := projectenv.Use(ctx, opts)
 	if err != nil {
 		return projectenv.Result{}, fmt.Errorf("deps use %s: %w", workDir, err)
+	}
+	// Python linters also run outside Python projects, which need no interpreter.
+	if (family == ToolchainGo || family == ToolchainNode) && !slices.ContainsFunc(result.Tools, func(t projectenv.Tool) bool { return t.Name == family }) {
+		return projectenv.Result{}, fmt.Errorf("deps use %s: the project does not say which %s it uses, so none was installed", workDir, family)
 	}
 	for _, tool := range result.Tools {
 		fmt.Fprintf(out, "%s %s (%s)\n", tool.Name, tool.Version, tool.Path)

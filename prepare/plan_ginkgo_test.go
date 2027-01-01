@@ -47,6 +47,35 @@ var _ = Describe("Framework preparation plans", func() {
 		Expect([]string{steps[0].Name, steps[1].Name, steps[2].Name}).To(Equal([]string{"toolchains .", "toolchains web", "go generate ."}))
 	})
 
+	DescribeTable("provisions only the selected family, except for commands the project configures",
+		func(name string, prepared []verify.PrepareStep, want string) {
+			writeTree(root, map[string]string{"go.mod": goMod, "package.json": "{}", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n"})
+			cfg := verify.GavelConfig{Lint: verify.LintConfig{Linters: map[string]verify.LintLinterConfig{name: {Prepare: prepared}}}}
+			steps, err := (Target{Category: "lint", Name: name, WorkDir: root, Root: root, Config: cfg}).plan()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(steps).NotTo(BeEmpty())
+			Expect(steps[0].family).To(Equal(want))
+		},
+		Entry("Go", "golangci-lint", nil, ToolchainGo),
+		Entry("Node", "eslint", nil, ToolchainNode),
+		Entry("a configured command", "golangci-lint", []verify.PrepareStep{{Name: "assets", Run: "task assets"}}, ""),
+	)
+
+	It("adds Node to a Go module whose generators run it from the module root", func() {
+		writeTree(root, map[string]string{"go.mod": goMod, "package.json": "{}", "pkg/gen.go": "package pkg\n\n//go:generate pnpm --dir .. run schema\n"})
+		steps, err := (Target{Category: "test", Name: "ginkgo", WorkDir: root, Root: root}).plan()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(steps).To(HaveLen(3))
+		Expect([]string{steps[0].family, steps[1].family, steps[2].Command}).To(Equal([]string{ToolchainGo, ToolchainNode, "go generate ./..."}))
+	})
+
+	It("does not install a module's tools when nothing generates code with them", func() {
+		writeTree(root, map[string]string{"go.mod": goMod + "\ntool github.com/air-verse/air\n"})
+		steps, err := (Target{Category: "lint", Name: "golangci-lint", WorkDir: root, Root: root}).plan()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(steps).To(HaveLen(1))
+	})
+
 	It("does not require toolchains for linters without preparation", func() {
 		Expect((Target{Category: "lint", Name: "betterleaks", WorkDir: root, Root: root}).plan()).To(BeEmpty())
 	})

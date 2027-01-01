@@ -252,12 +252,12 @@ var _ = Describe("gavel __workspace", func() {
 	It("reports the machine, its disk, workspaces and which jobs are running", func() {
 		synced, err := w.sync(context.Background(), workspaceSync{Repo: repo, Name: name, Ref: push()})
 		Expect(err).NotTo(HaveOccurred())
-		running, src, err := w.job(context.Background(), repo, push(), nil)
+		running, src, err := w.job(context.Background(), workspaceJob{Repo: repo, Ref: push()})
 		Expect(err).NotTo(HaveOccurred())
 		release, err := holdWorkspace(filepath.Dir(src), time.Now(), 0)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(release)
-		finished, idle, err := w.job(context.Background(), repo, push(), nil)
+		finished, idle, err := w.job(context.Background(), workspaceJob{Repo: repo, Ref: push()})
 		Expect(err).NotTo(HaveOccurred())
 
 		out, err := command("status")
@@ -276,7 +276,7 @@ var _ = Describe("gavel __workspace", func() {
 	})
 
 	It("never takes a concurrent probe for a running command", func() {
-		_, src, err := w.job(context.Background(), repo, push(), nil)
+		_, src, err := w.job(context.Background(), workspaceJob{Repo: repo, Ref: push()})
 		Expect(err).NotTo(HaveOccurred())
 		dir := filepath.Dir(src)
 		release, err := holdWorkspace(dir, time.Now(), 0)
@@ -304,7 +304,7 @@ var _ = Describe("gavel __workspace", func() {
 	})
 
 	It("does not bring back the lock of a job released before it is probed", func() {
-		id, src, err := w.job(context.Background(), repo, push(), nil)
+		id, src, err := w.job(context.Background(), workspaceJob{Repo: repo, Ref: push()})
 		Expect(err).NotTo(HaveOccurred())
 		dir := filepath.Dir(src)
 		release, err := holdWorkspace(dir, time.Now(), 0)
@@ -416,7 +416,7 @@ var _ = Describe("workspace GC", func() {
 		newJob := func(id string) string {
 			ref := "refs/gavel/offload/" + id
 			gitIn(client, "push", "--quiet", bare, "HEAD:"+ref)
-			_, src, err := w.job(ctx, repo, ref, nil)
+			_, src, err := w.job(ctx, workspaceJob{Repo: repo, Ref: ref})
 			Expect(err).NotTo(HaveOccurred())
 			return src
 		}

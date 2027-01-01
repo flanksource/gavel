@@ -133,6 +133,8 @@ type SSHPush struct {
 	GitRoot  string
 	SHA, Ref string
 	Output   io.Writer // git's progress and errors
+	// Options are git push options (-o), such as PushOptionStore=true.
+	Options []string
 }
 
 // PushSSH force-pushes push.SHA to push.Ref with the system git, with strict
@@ -142,7 +144,11 @@ func PushSSH(ctx context.Context, push SSHPush) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", "push", "--progress", "--no-verify", "--force", "--", push.Runner.URL, push.SHA+":"+push.Ref)
+	args := []string{"push", "--progress", "--no-verify", "--force"}
+	for _, option := range push.Options {
+		args = append(args, "-o", option)
+	}
+	cmd := exec.CommandContext(ctx, "git", append(args, "--", push.Runner.URL, push.SHA+":"+push.Ref)...)
 	cmd.Dir = push.GitRoot
 	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+sshCommand, "LC_ALL=C")
 	cmd.Stdout, cmd.Stderr = push.Output, push.Output

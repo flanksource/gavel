@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
@@ -145,7 +146,7 @@ var _ = Describe("streams over Exec", func() {
 		src := filepath.Join(remoteRoot, "src")
 		writeFiles(src, map[string]string{"stale.txt": "left from an earlier sync"})
 
-		snapshot, _, err := snapshotWithTree(context.Background(), repo)
+		snapshot, _, err := snapshotWithTree(context.Background(), remote.SnapshotOptions{GitRoot: repo})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(gitSyncer{transport}.Up(context.Background(), SyncUp{LocalRoot: repo, RemoteRoot: src, Key: WorkspaceKey{Repo: "acme/app", Name: "main"}, Snapshot: &snapshot})).To(Succeed())
 

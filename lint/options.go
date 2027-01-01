@@ -48,6 +48,7 @@ type Options struct {
 	NoRemote     bool                   `flag:"no-remote" yaml:"-" json:"-" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
 	Prepare      bool                   `flag:"prepare" yaml:"-" json:"-" help:"Prepare the selected lint invocations; remote runners enable this automatically"`
 	Preparation  *prepare.Session       `flag:"-" yaml:"-" json:"-"`
+	NodeLinks    []string               `flag:"node-link" hidden:"true" yaml:"-" json:"-" help:"Internal (set by remote runners): re-link <dir>=<package>=<target> into a linked checkout after preparing"`
 	Remote       string                 `flag:"remote" yaml:"-" json:"-" help:"Offload every selected framework/linter to this named remote runner"`
 	DryRun       bool                   `flag:"dry-run" yaml:"dry-run,omitempty" help:"Print the linter commands that would run without executing them"`
 	Baseline     string                 `flag:"baseline" yaml:"baseline,omitempty" help:"Path to previous results JSON; only report NEW violations not in baseline"`

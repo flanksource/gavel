@@ -101,7 +101,7 @@ func main(){
  if err!=nil{panic(err)}
  if err=os.WriteFile("result.txt",append(draft,os.Getenv("FIXTURE_TARGET")...),0600);err!=nil{panic(err)}
 }`), 0600)).To(Succeed())
-	snapshot, err := remote.SnapshotCommit(ctx, repo)
+	snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: repo})
 	Expect(err).NotTo(HaveOccurred())
 	const name = "gavel-runner"
 	cfg := verify.RemoteRunner{Env: verify.RemoteEnv{Set: map[string]string{"FIXTURE_TARGET": "hosted"}}, Proxy: &verify.ProxyRunner{SSHRunner: verify.SSHRunner{URL: "ssh://ws@localhost:2222/acme/app"}}}

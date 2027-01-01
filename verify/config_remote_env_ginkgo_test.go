@@ -61,6 +61,26 @@ var _ = Describe("RemoteConfig.ResolveEnv", func() {
 		Expect(err).To(MatchError("remote runner linux env.forward: MISSING_TOKEN is not set in this environment"))
 	})
 
+	DescribeTable("carries the client's GOWORK=off to the runner",
+		func(clientGoWork string, global RemoteEnv, want map[string]string) {
+			goWorkLookup := func(name string) (string, bool) {
+				if name == "GOWORK" && clientGoWork != "" {
+					return clientGoWork, true
+				}
+				return lookup(name)
+			}
+			Expect(RemoteConfig{Env: global}.ResolveEnv("remote runner "+runner, RemoteEnv{}, goWorkLookup, environ())).To(Equal(want))
+		},
+		Entry("GOWORK=off with nothing configured", "off", RemoteEnv{}, map[string]string{"GOWORK": "off"}),
+		Entry("GOWORK=off alongside other forwards", "off", RemoteEnv{Forward: []string{"NPM_TOKEN"}},
+			map[string]string{"GOWORK": "off", "NPM_TOKEN": "npm-secret"}),
+		Entry("GOWORK=off already forwarded", "off", RemoteEnv{Forward: []string{"GOWORK"}}, map[string]string{"GOWORK": "off"}),
+		Entry("a configured GOWORK wins over the client's", "off", RemoteEnv{Set: map[string]string{"GOWORK": "auto"}},
+			map[string]string{"GOWORK": "auto"}),
+		Entry("a GOWORK path is the client's own file, not the runner's", "/home/dev/go.work", RemoteEnv{}, map[string]string(nil)),
+		Entry("GOWORK unset", "", RemoteEnv{}, map[string]string(nil)),
+	)
+
 	It("appends forwards and merges set values by key across layers", func() {
 		base := GavelConfig{Remote: RemoteConfig{Env: RemoteEnv{Forward: []string{"NPM_TOKEN"}, Set: map[string]string{"A": "1", "B": "1"}}}}
 		override := GavelConfig{Remote: RemoteConfig{Env: RemoteEnv{Forward: []string{"AWS_*", "NPM_TOKEN"}, Set: map[string]string{"B": "2"}}}}
