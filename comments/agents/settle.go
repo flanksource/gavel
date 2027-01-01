@@ -37,7 +37,7 @@ func (d delivery) settle(ctx context.Context, thread comments.Comment) error {
 	if err != nil || run == nil {
 		return err
 	}
-	if run.State == "error" {
+	if run.State == "error" && !run.Unconfirmed {
 		if run.RetryAt == nil || run.RetryAt.After(time.Now()) {
 			return nil
 		}
@@ -47,6 +47,7 @@ func (d delivery) settle(ctx context.Context, thread comments.Comment) error {
 	if err != nil || !ended {
 		return err
 	}
+	settled.Unconfirmed = false
 	_, err = d.setAgentRun(ctx, runUpdate{Thread: thread.ID, Run: settled, Replaces: run})
 	return err
 }
@@ -60,12 +61,12 @@ func (d delivery) outcome(ctx context.Context, thread comments.Comment, run Agen
 		if err != nil || status.Running {
 			return run, false, err
 		}
-		if status.Success && run.Target.Label == routeLabel {
+		if status.Success && run.Routing {
 			run.State, run.Error = "error", undelivered
 			return run, true, nil
 		}
 		if status.Success {
-			run.State = "done"
+			run.State, run.Error = "done", ""
 			return run, true, nil
 		}
 		if status.Error != "" {
@@ -81,8 +82,12 @@ func (d delivery) outcome(ctx context.Context, thread comments.Comment, run Agen
 			return run, false, err
 		}
 	}
-	if replied(thread, run) {
-		run.State = "done"
+	latest, err := d.service.Get(ctx, thread.ID)
+	if err != nil {
+		return run, false, err
+	}
+	if replied(latest, run) {
+		run.State, run.Error = "done", ""
 		return run, true, nil
 	}
 	run.State, run.Error = "error", failure

@@ -12,6 +12,7 @@ import { UiChatDots, UiCheck, UiCopy, UiFile, UiGlobe, UiImage } from '@flanksou
 import { cn } from '@flanksource/clicky-ui/utils';
 import type { Project } from '../../types';
 import { useCopyFeedback } from '../../useCopyFeedback';
+import { useNow } from '../../useNow';
 import { ageShort } from '../../utils';
 import { toggleSelectionKeys, type SelectionState } from '../todos/todoSelection';
 import { deliveryStatus } from './deliveryStatus';
@@ -37,6 +38,7 @@ function CommentRow({ item, selected, onSelect, checked, onToggle }: {
   const phase = phaseLabels.get(thread.phase) ?? thread.phase;
   const replies = thread.messages?.length ?? 0;
   const meta = [thread.author.label ?? thread.author.id, line && `Line ${line}`, phase, replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`].filter(Boolean).join(' · ');
+  useNow();
   const delivery = deliveryStatus(thread);
   const statusLabel = delivery?.label ?? status?.label ?? thread.status;
   const statusBadge = <span title={delivery?.title}><Badge tone={delivery?.tone ?? (status?.tone === 'default' ? undefined : status?.tone)} variant="soft" size="xs" clickToCopy={false} className="whitespace-nowrap">{statusLabel}</Badge></span>;

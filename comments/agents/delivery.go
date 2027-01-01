@@ -85,25 +85,32 @@ type delivery struct {
 // A batch operation delivers all its threads in one message and records the
 // same run, or the same failure, on each.
 func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawMessage, error) {
-	return d.execute(ctx, op, d.deliver)
+	return d.execute(ctx, op, delivery.deliver)
 }
 
-func (d delivery) execute(ctx context.Context, op comments.Operation, send func(context.Context, []comments.Comment, comments.DeliverOperation) (AgentRun, error)) (json.RawMessage, error) {
+func (d delivery) execute(ctx context.Context, op comments.Operation, send func(delivery, context.Context, []comments.Comment, comments.DeliverOperation) (AgentRun, error)) (json.RawMessage, error) {
 	var payload comments.DeliverOperation
 	if err := json.Unmarshal(op.Payload, &payload); err != nil {
 		return nil, fmt.Errorf("decode delivery target: %w", err)
 	}
 	d.operation, d.attempt = op.ID, payload.Attempt
+	d.expected = payload.Expected
 	threads, err := d.threads(ctx, op.CommentID, payload.Threads)
 	if err != nil {
-		return nil, errors.Join(unsent{err}, d.RecordFailure(context.WithoutCancel(ctx), op.CommentID, payload.DeliverTarget, err))
+		if payload.Takeover || len(threads) == 0 || errors.Is(err, comments.ErrConflict) {
+			return nil, unsent{err}
+		}
+		run, cause := d.failed(AgentRun{RequestedAt: op.CreatedAt, SessionID: payload.SessionID, Target: AgentRunTarget{Label: targetLabel(payload.DeliverTarget)}, Edits: payload.Edits}, err)
+		return nil, errors.Join(cause, d.setRuns(context.WithoutCancel(ctx), threads, run))
 	}
 	run, err := AgentRun{}, requireEdits(payload.DeliverTarget)
 	if err == nil && payload.Takeover {
-		err = d.takeOver(ctx, threads, payload.DeliverTarget)
+		if err := d.takeOver(ctx, threads, payload.DeliverTarget); err != nil {
+			return nil, unsent{err}
+		}
 	}
 	if err == nil {
-		run, err = send(ctx, threads, payload)
+		run, err = send(d, ctx, threads, payload)
 	}
 	if d.exclusive && errors.Is(err, comments.ErrConflict) && run.RequestedAt.IsZero() {
 		return nil, err
@@ -126,22 +133,33 @@ func (d delivery) threads(ctx context.Context, lead string, batch []string) ([]c
 		return nil, fmt.Errorf("delivery batch is led by thread %s, not its operation's thread %s", batch[0], lead)
 	}
 	threads := make([]comments.Comment, 0, len(batch))
+	var failures error
 	for _, id := range batch {
 		thread, err := d.service.Get(ctx, id)
 		if err != nil {
-			return nil, fmt.Errorf("read thread %s of the delivery: %w", id, err)
+			failures = errors.Join(failures, fmt.Errorf("read thread %s of the delivery: %w", id, err))
+			thread.ID = id
+		} else if expected, ok := d.expected[id]; ok {
+			prior, err := AgentRunOf(thread)
+			if err != nil {
+				return nil, err
+			}
+			if (prior == nil && !expected.IsZero()) || (prior != nil && !prior.RequestedAt.Equal(expected)) {
+				return nil, fmt.Errorf("%w: thread %s was handed to another agent meanwhile", comments.ErrConflict, id)
+			}
 		}
 		threads = append(threads, thread)
 	}
-	return threads, nil
+	return threads, failures
 }
 
 // RecordFailure records cause as the thread's errored agentRun. The target's
 // edits policy is recorded as resolved; it is empty when resolving it is what
 // failed, and the failure is recorded all the same.
-func (d delivery) RecordFailure(ctx context.Context, commentID string, target comments.DeliverTarget, cause error) error {
-	run := AgentRun{SessionID: target.SessionID, RequestedAt: time.Now().UTC(), State: "error", Error: cause.Error(), Target: AgentRunTarget{Label: targetLabel(target)}, Edits: target.Edits}
-	_, err := d.setAgentRun(ctx, runUpdate{Thread: commentID, Run: run})
+func (d delivery) RecordFailure(ctx context.Context, failure comments.DeliveryFailure) error {
+	target := failure.Target
+	run := AgentRun{SessionID: target.SessionID, RequestedAt: failure.RequestedAt, State: "error", Error: failure.Cause.Error(), Target: AgentRunTarget{Label: targetLabel(target)}, Edits: target.Edits}
+	_, err := d.setAgentRun(ctx, runUpdate{Thread: failure.CommentID, Run: run})
 	return err
 }
 

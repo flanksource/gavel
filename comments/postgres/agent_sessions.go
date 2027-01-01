@@ -33,7 +33,7 @@ func (s *Store) UnsettledRuns(ctx context.Context, tenant string) ([]comments.Co
 	var ids []string
 	err := s.db.WithContext(ctx).Table("comments").Select("id").
 		Where("tenant_id = ? AND phase = ? AND payload->>'deletedAt' IS NULL", tenant, comments.Active).
-		Where("(payload#>>'{content,agentRun,state}' IN ('queued','sent','delivered') OR payload#>>'{content,agentRun,retryAt}' IS NOT NULL)").
+		Where("(payload#>>'{content,agentRun,state}' IN ('queued','sent','delivered') OR payload#>>'{content,agentRun,retryAt}' IS NOT NULL OR payload#>>'{content,agentRun,unconfirmed}' = 'true')").
 		Order("id").Find(&ids).Error
 	if err != nil {
 		return nil, err

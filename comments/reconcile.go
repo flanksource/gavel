@@ -25,8 +25,9 @@ const (
 type DeliveryStore interface {
 	OperationStore
 	// ExpireOperations marks the tenant's operations whose lease ran out as
-	// unknown and answers those it marked.
+	// unknown and returns deliveries still awaiting a thread record.
 	ExpireOperations(ctx context.Context, tenant string) ([]Operation, error)
+	MarkDeliveryRecorded(ctx context.Context, tenant, id string) error
 	// PendingOperations are the tenant's operations of kind still pending since before.
 	PendingOperations(ctx context.Context, tenant, kind string, before time.Time) ([]Operation, error)
 }
@@ -80,9 +81,11 @@ func (s *Service) recordExpired(ctx context.Context, store DeliveryStore, tenant
 	}
 	var failures error
 	for _, op := range expired {
-		if op.Kind == DeliverAgent {
-			failures = errors.Join(failures, s.recordAbandoned(ctx, op, errors.New(op.Error)))
+		if err := s.recordAbandoned(ctx, op, errors.New(op.Error)); err != nil {
+			failures = errors.Join(failures, err)
+			continue
 		}
+		failures = errors.Join(failures, store.MarkDeliveryRecorded(ctx, tenant, op.ID))
 	}
 	return failures
 }
@@ -133,7 +136,7 @@ func (s *Service) recordAbandoned(ctx context.Context, op Operation, cause error
 			_, err = contentValue(c.Content, "agentRun", &run)
 		}
 		if err == nil && run.RequestedAt.Before(op.CreatedAt) {
-			err = s.delivery.RecordFailure(ctx, id, payload.DeliverTarget, cause)
+			err = s.delivery.RecordFailure(ctx, DeliveryFailure{CommentID: id, Target: payload.DeliverTarget, Cause: cause, RequestedAt: op.CreatedAt})
 		}
 		if err != nil {
 			failures = errors.Join(failures, fmt.Errorf("recording the abandoned delivery of comment %s: %w", id, err))

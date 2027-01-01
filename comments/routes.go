@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/flanksource/commons/logger"
 )
@@ -155,7 +156,7 @@ func (s *Service) recordFailure(ctx context.Context, c Comment, target DeliverTa
 	if err != nil {
 		cause = errors.Join(cause, err)
 	}
-	return errors.Join(err, s.delivery.RecordFailure(ctx, c.ID, resolved, cause))
+	return errors.Join(err, s.delivery.RecordFailure(ctx, DeliveryFailure{CommentID: c.ID, Target: resolved, Cause: cause, RequestedAt: time.Now().UTC()}))
 }
 
 // deliverRoute delivers c through explicit, or else through its route, queued
@@ -193,6 +194,9 @@ func (s *Service) deliverThrough(ctx context.Context, id, requestID string, r Ro
 	if r.Assign {
 		agent := RouteAgent(r)
 		if _, err := s.WithLatest(ctx, id, func(latest Comment) (Comment, error) {
+			if err := s.delivery.Admit(ctx, []Comment{latest}, r.Target); err != nil {
+				return Comment{}, err
+			}
 			return s.Act(ctx, ActionRequest{ID: id, ExpectedVersion: latest.Version, Action: "assign", Assignee: &agent})
 		}); err != nil {
 			return fmt.Errorf("assigning comment %s to route %s: %w", id, r.Source, err)

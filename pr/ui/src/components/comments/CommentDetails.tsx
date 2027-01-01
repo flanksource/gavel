@@ -7,6 +7,7 @@ import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { buildRoute, emptyRouteState } from '../../routes';
 import { mutationJSON } from '../../query';
+import { useNow } from '../../useNow';
 import { deliveryStatus } from './deliveryStatus';
 import { capabilitiesQuery, commentClient, commentSessionsQuery } from './queries';
 import { SendCommentDialog, SendHostedCommentDialog, type SendCommentChoice } from './SendCommentDialog';
@@ -28,6 +29,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   };
   const transition = phase === 'active' ? 'resolve' : 'reopen';
   const run = content?.agentRun;
+  useNow();
   const delivery = deliveryStatus(item.thread);
   const canInspect = local || (!capabilities.isPlaceholderData && has('inspect-agent-run'));
   const stop = useMutation({

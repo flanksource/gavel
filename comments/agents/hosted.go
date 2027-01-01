@@ -152,7 +152,8 @@ func (h hosted) Execute(ctx context.Context, op comments.Operation) (json.RawMes
 	return h.execute(ctx, op, h.send)
 }
 
-func (h hosted) send(ctx context.Context, threads []comments.Comment, target comments.DeliverOperation) (AgentRun, error) {
+func (h hosted) send(admitted delivery, ctx context.Context, threads []comments.Comment, target comments.DeliverOperation) (AgentRun, error) {
+	h.delivery = admitted
 	if len(threads) != 1 || target.Edits != comments.EditsDirect {
 		return AgentRun{}, comments.ErrInvalid
 	}
@@ -171,7 +172,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 			return AgentRun{}, fmt.Errorf("%w: preview the current sandbox settings again before starting", comments.ErrConflict)
 		}
 	}
-	run := AgentRun{RequestedAt: time.Now().UTC(), State: "queued", SessionID: in.Record.Placement.AdmittedSessionID().String(), Target: AgentRunTarget{Label: "Sandbox · " + modelkeys.DisplayName(in.Config.Model.Name)}}
+	run := h.stamp(AgentRun{ActorID: actor.ID, RequestedAt: time.Now().UTC(), State: "queued", SessionID: in.Record.Placement.AdmittedSessionID().String(), Target: AgentRunTarget{Label: "Sandbox · " + modelkeys.DisplayName(in.Config.Model.Name)}})
 	// Make the reservation visible only once its session can be stopped.
 	in.Record.Metadata["agentId"] = actor.ID
 	in.Record.Link = func(ctx context.Context, tx *captaindb.DB, _ *captaindb.PromptRun) error {

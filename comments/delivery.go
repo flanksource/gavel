@@ -167,7 +167,7 @@ type Delivery interface {
 	Preview(context.Context, Comment, DeliverTarget) (json.RawMessage, error)
 	// RecordFailure records on the thread an automatic delivery to target that
 	// failed before its executor ran (a route lookup, or a queue that kept conflicting).
-	RecordFailure(ctx context.Context, commentID string, target DeliverTarget, cause error) error
+	RecordFailure(context.Context, DeliveryFailure) error
 	// StartSession starts a named managed session for a page ahead of its
 	// threads and answers it once the session reports its id; later deliveries
 	// to that id resume it with their threads.
@@ -252,10 +252,19 @@ type DeliverThread struct {
 type DeliverOperation struct {
 	DeliverTarget
 	Threads []string `json:"threads,omitempty"`
+	// Expected records each batch member's hand-off at admission, including no hand-off.
+	Expected map[string]time.Time `json:"expected,omitempty"`
 	// Routed marks automatic deliveries (including mentions) that have no confirmation dialog.
 	Routed bool `json:"routed,omitempty"`
 	// Attempt counts the automatic retries that led to this delivery.
 	Attempt int `json:"attempt,omitempty"`
+}
+
+type DeliveryFailure struct {
+	CommentID   string
+	Target      DeliverTarget
+	Cause       error
+	RequestedAt time.Time
 }
 
 // threads are the operation's threads: its batch, or its own comment.
@@ -403,7 +412,7 @@ type deliveryRun struct {
 // they now are; a failed delivery answers them with ErrDelivery.
 func (s *Service) runDelivery(ctx context.Context, run deliveryRun) ([]Comment, error) {
 	threads := run.Operation.threads(run.CommentID)
-	if err := s.admit(ctx, run, threads); err != nil {
+	if err := s.admit(ctx, &run, threads); err != nil {
 		return nil, err
 	}
 	payload, err := json.Marshal(run.Operation)
@@ -443,7 +452,7 @@ func (s *Service) runDelivery(ctx context.Context, run deliveryRun) ([]Comment, 
 // admit has the host admit run's threads to its target. A replayed request,
 // whose own agent may be the one working, is left to Queue to match, and a
 // stale one conflicts before the host is asked.
-func (s *Service) admit(ctx context.Context, run deliveryRun, ids []string) error {
+func (s *Service) admit(ctx context.Context, run *deliveryRun, ids []string) error {
 	store, ok := s.store.(OperationStore)
 	if !ok {
 		return fmt.Errorf("comment store does not support operations")
@@ -452,9 +461,19 @@ func (s *Service) admit(ctx context.Context, run deliveryRun, ids []string) erro
 	if err != nil {
 		return err
 	}
-	if _, err = store.OperationByRequest(ctx, p.TenantID, run.RequestID); !errors.Is(err, ErrNotFound) {
+	previous, err := store.OperationByRequest(ctx, p.TenantID, run.RequestID)
+	if err == nil && previous.Kind == DeliverAgent {
+		var saved DeliverOperation
+		if err := json.Unmarshal(previous.Payload, &saved); err != nil {
+			return err
+		}
+		run.Operation.Expected = saved.Expected
+		return nil
+	}
+	if !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	run.Operation.Expected = make(map[string]time.Time, len(ids))
 	threads := make([]Comment, 0, len(ids))
 	for _, id := range ids {
 		c, err := s.Get(ctx, id)
@@ -464,6 +483,11 @@ func (s *Service) admit(ctx context.Context, run deliveryRun, ids []string) erro
 		if err = s.access.Authorize(ctx, p, DeliverAgent, c.Target); err != nil {
 			return err
 		}
+		var prior threadAgentRun
+		if _, err := contentValue(c.Content, "agentRun", &prior); err != nil {
+			return fmt.Errorf("comment %s agentRun: %w", id, err)
+		}
+		run.Operation.Expected[id] = prior.RequestedAt
 		threads = append(threads, c)
 	}
 	if threads[0].Version != run.ExpectedVersion {

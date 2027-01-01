@@ -13,6 +13,9 @@ import (
 // AgentRun is a thread's hand-off to an agent session, kept under "agentRun" in
 // the comment's content in clicky-ui's CommentAgentRun shape.
 type AgentRun struct {
+	ActorID     string         `json:"actorId,omitempty"`
+	Unconfirmed bool           `json:"unconfirmed,omitempty"`
+	Routing     bool           `json:"routing,omitempty"`
 	SessionID   string         `json:"sessionId"`
 	RequestedAt time.Time      `json:"requestedAt"`
 	State       string         `json:"state"`
@@ -36,7 +39,7 @@ type AgentRun struct {
 
 // unsettled reports whether the run has no outcome yet.
 func (r AgentRun) unsettled() bool {
-	return r.State == "queued" || r.State == "sent" || r.State == "delivered"
+	return r.Unconfirmed || r.State == "queued" || r.State == "sent" || r.State == "delivered"
 }
 
 // holder names who the run handed its thread to.
@@ -133,8 +136,8 @@ func (d delivery) setAgentRun(ctx context.Context, update runUpdate) (comments.C
 				return comments.Comment{}, fmt.Errorf("comment %s content is not a JSON object: %w", id, err)
 			}
 		}
+		var current AgentRun
 		if raw := content["agentRun"]; len(raw) > 0 {
-			var current AgentRun
 			if err := json.Unmarshal(raw, &current); err != nil {
 				return comments.Comment{}, fmt.Errorf("comment %s agentRun: %w", id, err)
 			}
@@ -146,15 +149,15 @@ func (d delivery) setAgentRun(ctx context.Context, update runUpdate) (comments.C
 				}
 				return comments.Comment{}, fmt.Errorf("%w: this thread already has an active agent run", comments.ErrConflict)
 			}
-			if expected, ok := d.expected[id]; ok && run.State == "queued" && !current.RequestedAt.Equal(run.RequestedAt) && current.RequestedAt.After(expected) {
-				return comments.Comment{}, fmt.Errorf("%w: thread %s was handed to another agent meanwhile", comments.ErrConflict, id)
+		}
+		if expected, ok := d.expected[id]; ok && !current.RequestedAt.Equal(run.RequestedAt) && !current.RequestedAt.Equal(expected) {
+			return comments.Comment{}, fmt.Errorf("%w: thread %s was handed to another agent meanwhile", comments.ErrConflict, id)
+		}
+		if !update.supersedes(current) {
+			if d.exclusive && run.State == "queued" {
+				return comments.Comment{}, comments.ErrConflict
 			}
-			if !update.supersedes(current) {
-				if d.exclusive && run.State == "queued" {
-					return comments.Comment{}, comments.ErrConflict
-				}
-				return c, nil
-			}
+			return c, nil
 		}
 		content["agentRun"] = encoded
 		merged, err := json.Marshal(content)

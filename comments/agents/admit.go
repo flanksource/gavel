@@ -46,7 +46,7 @@ func (d delivery) busy(ctx context.Context, threads []comments.Comment, target c
 			return nil, err
 		}
 		// A run still choosing a session yields to whoever hands the thread on.
-		if run == nil || !run.unsettled() || run.Target.Label == routeLabel || (destination != "" && destination == run.SessionID) {
+		if run == nil || !run.unsettled() || run.Routing || (destination != "" && destination == run.SessionID) {
 			continue
 		}
 		working, err := d.working(ctx, thread, *run)
@@ -155,6 +155,6 @@ func (d delivery) servesOthers(ctx context.Context, run AgentRun, delivered []co
 // replied reports whether an agent answered thread after run was requested.
 func replied(thread comments.Comment, run AgentRun) bool {
 	return slices.ContainsFunc(thread.Messages, func(message comments.Message) bool {
-		return message.Author.Kind == "agent" && message.CreatedAt.After(run.RequestedAt)
+		return run.ActorID != "" && message.Author.Kind == "agent" && message.Author.ID == run.ActorID && message.CreatedAt.After(run.RequestedAt)
 	})
 }

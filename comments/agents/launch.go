@@ -105,6 +105,7 @@ func (d delivery) start(ctx context.Context, s sessionStart) (AgentRun, error) {
 		return s.Run, err
 	}
 	agent := comments.Actor{Kind: "agent", ID: "gavel:" + uuid.NewString(), Label: "Gavel agent"}
+	s.Run.ActorID = agent.ID
 	if s.Threads, err = d.claim(ctx, s.Threads, agent, s.Run); err != nil {
 		return s.Run, err
 	}
@@ -116,7 +117,7 @@ func (d delivery) start(ctx context.Context, s sessionStart) (AgentRun, error) {
 	if err != nil {
 		return s.Run, fmt.Errorf("starting an agent session for %s: %w", startedFor(s), err)
 	}
-	return prepared.recorder.launched(run.RunID), nil
+	return prepared.recorder.launched(run.RunID)
 }
 
 // sessionDir is where session runs. A resumed one runs where it always has: its

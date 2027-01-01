@@ -34,6 +34,7 @@ func (d delivery) failed(run AgentRun, cause error) (AgentRun, error) {
 	run.State, run.Error = "error", cause.Error()
 	run.OperationID, run.Attempt = d.operation, d.attempt
 	if errors.Is(cause, captaincli.ErrDeliveryUnconfirmed) {
+		run.Unconfirmed = true
 		return run, cause
 	}
 	if retryable(cause) {
@@ -58,7 +59,7 @@ func retryable(cause error) bool {
 	if errors.As(cause, &gone) {
 		return false
 	}
-	for _, permanent := range []error{comments.ErrInvalid, comments.ErrForbidden, comments.ErrNotFound, comments.ErrNoWorkdir, comments.ErrAgentBusy} {
+	for _, permanent := range []error{comments.ErrInvalid, comments.ErrForbidden, comments.ErrNotFound, comments.ErrNoWorkdir, comments.ErrAgentBusy, comments.ErrConflict} {
 		if errors.Is(cause, permanent) {
 			return false
 		}

@@ -46,6 +46,43 @@ func takingOver(target comments.DeliverTarget) comments.DeliverTarget {
 }
 
 var _ = Describe("Handing a thread to another agent", func() {
+	It("refuses a batch when a non-lead thread changes hands after admission", func(ctx SpecContext) {
+		f := newFixture(ctx, "comment_batch_overlap", nil)
+		a, b := f.create(ctx, "a", "First"), f.create(ctx, "b", "Second")
+		f.bridge.BeforeLive = func() {
+			f.bridge.BeforeLive = nil
+			Expect(f.deliver(ctx, b, "single", freshRun)).To(Succeed())
+		}
+		_, err := f.svc.DeliverBatch(ctx, comments.DeliverBatchRequest{
+			RequestID: "batch", Target: toLive1,
+			Threads: []comments.DeliverThread{{ID: a.ID, ExpectedVersion: a.Version}, {ID: b.ID, ExpectedVersion: b.Version}},
+		})
+		Expect(err).To(HaveOccurred())
+		sent, launched := f.bridge.Snapshot()
+		Expect(sent).To(BeEmpty())
+		Expect(launched).To(HaveLen(1))
+		Expect(f.runOf(ctx, b.ID)().SessionID).To(Equal("managed-1"))
+	})
+
+	It("keeps the managed run stoppable after sending to its own session", func(ctx SpecContext) {
+		f := newFixture(ctx, "comment_nudge_stop", nil)
+		thread := f.create(ctx, "a", "Nudge")
+		Expect(f.deliver(ctx, thread, "first", freshRun)).To(Succeed())
+		Expect(f.deliver(ctx, thread, "again", comments.DeliverTarget{Kind: "session", SessionID: "managed-1"})).To(Succeed())
+		Expect(f.deliver(ctx, thread, "take", takingOver(freshRun))).To(Succeed())
+		Expect(f.bridge.StoppedRuns()).To(Equal([]string{"run-1"}))
+	})
+
+	It("keeps the recipient busy after another agent replies", func(ctx SpecContext) {
+		f := newFixture(ctx, "comment_other_reply", nil)
+		thread := f.create(ctx, "a", "Waiting")
+		Expect(f.deliver(ctx, thread, "send", toLive1)).To(Succeed())
+		other := commentapi.WithActor(ctx, comments.Actor{Kind: "agent", ID: "claude:live-2"})
+		_, err := f.svc.Act(other, comments.ActionRequest{ID: thread.ID, ExpectedVersion: f.get(ctx, thread.ID).Version, Action: "reply", Body: "Old answer"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.deliver(ctx, thread, "next", freshRun)).To(MatchError(comments.ErrAgentBusy))
+	})
+
 	It("is refused while a managed run works on it, and taking over stops that run before the next starts", func(ctx SpecContext) {
 		f := newFixture(ctx, "comment_takeover", nil)
 		thread := f.create(ctx, "a", "Draw the diagram")
@@ -131,6 +168,22 @@ var _ = Describe("Handing a thread to another agent", func() {
 })
 
 var _ = Describe("Reconciling deliveries", func() {
+	It("counts a recipient reply posted during the final liveness check", func(ctx SpecContext) {
+		f := newFixture(ctx, "comment_last_reply", nil)
+		thread := f.create(ctx, "a", "Finish")
+		Expect(f.deliver(ctx, thread, "send", toLive1)).To(Succeed())
+		f.age(thread.ID, time.Hour)
+		f.bridge.BeforeLive = func() {
+			f.bridge.BeforeLive = nil
+			agent := commentapi.WithActor(ctx, comments.Actor{Kind: "agent", ID: "claude:live-1"})
+			_, err := f.svc.Act(agent, comments.ActionRequest{ID: thread.ID, ExpectedVersion: f.get(ctx, thread.ID).Version, Action: "reply", Body: "Done"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(f.bridge.End("live-1")).To(Succeed())
+		}
+		f.reconcile(ctx)
+		Expect(f.runOf(ctx, thread.ID)().State).To(Equal("done"))
+	})
+
 	It("fails a delivered thread whose session ended without replying, and closes one it answered", func(ctx SpecContext) {
 		f := newFixture(ctx, "comment_settle", nil)
 		silent, answered, working := f.create(ctx, "a", "Silent"), f.create(ctx, "b", "Answered"), f.create(ctx, "c", "Working")
@@ -243,6 +296,7 @@ var _ = Describe("Reconciling deliveries", func() {
 		op, err := f.store.OperationByRequest(ctx, "tenant-agents", "send")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(op.State).To(Equal("unknown"))
+		Expect(f.deliver(ctx, thread, "next", freshRun)).To(MatchError(comments.ErrAgentBusy))
 	})
 
 	queue := func(ctx context.Context, f *fixture, c comments.Comment) comments.Operation {
@@ -277,7 +331,11 @@ var _ = Describe("Reconciling deliveries", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(f.deliver(ctx, thread, "locked", toLive1)).To(MatchError(comments.ErrConflict))
 		Expect(f.db.Exec("UPDATE comment_operations SET lease_until = now() - interval '1 second' WHERE id = ?", op.ID).Error).To(Succeed())
+		queue(ctx, f, f.create(ctx, "b", "Expire the first lease while queueing"))
 		f.reconcile(ctx)
+		expired, err := f.store.ExpireOperations(ctx, "tenant-agents")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(expired).To(BeEmpty())
 		Expect(f.runOf(ctx, thread.ID)()).To(And(HaveField("State", "error"), HaveField("Error", ContainSubstring("lease"))))
 		Expect(f.deliver(ctx, thread, "unlocked", toLive1)).To(Succeed(), fmt.Sprintf("thread %s accepts another delivery", thread.ID))
 	})

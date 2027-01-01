@@ -58,7 +58,7 @@ type router struct {
 // route starts the run that chooses where threads go and returns without
 // waiting for it; the threads it leaves undelivered are recorded as failed.
 func (d delivery) route(ctx context.Context, threads []comments.Comment, target comments.DeliverTarget) (AgentRun, error) {
-	run := AgentRun{RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: routeLabel}, Edits: target.Edits}
+	run := d.stamp(AgentRun{Routing: true, RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: routeLabel}, Edits: target.Edits})
 	dir, err := d.Workdir(ctx, threads[0].Target)
 	if err != nil {
 		return run, err
@@ -205,7 +205,8 @@ func (r *router) handOff(ids []string, target comments.DeliverTarget, reason str
 		}
 	}
 	if unconfirmed {
-		run.State, run.Error, run.Edits = "error", err.Error(), target.Edits
+		run, err = d.failed(run, err)
+		run.Edits = target.Edits
 		err = errors.Join(fmt.Errorf("%w; the session may already have it, so do not deliver it again", err), d.setRuns(r.ctx, threads, run))
 	}
 	return run, err

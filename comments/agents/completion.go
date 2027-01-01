@@ -31,17 +31,16 @@ type runRecorder struct {
 
 // launched records captain's run on the threads, unless it already ended, and
 // answers the run as it now is.
-func (r *runRecorder) launched(runID string) AgentRun {
+func (r *runRecorder) launched(runID string) (AgentRun, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.run.RunID = runID
 	if !r.finished {
 		if err := r.delivery.setRuns(r.ctx, r.threads, r.run); err != nil {
-			// The agent has the threads: failing the delivery would have them sent twice.
-			logger.Errorf("recording agent run %s of %s: %v", runID, threadIDs(r.threads), err)
+			return r.run, fmt.Errorf("%w: recording agent run %s of %s: %w", captaincli.ErrDeliveryUnconfirmed, runID, threadIDs(r.threads), err)
 		}
 	}
-	return r.run
+	return r.run, nil
 }
 
 // startOutcome is the session a started run reported, or why it reported none.

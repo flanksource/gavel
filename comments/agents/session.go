@@ -58,6 +58,17 @@ func (d delivery) toLive(ctx context.Context, threads []comments.Comment, target
 	session := target.Session
 	run := d.stamp(AgentRun{SessionID: session.ID, RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: session.Title}, Edits: target.Edits})
 	agent := comments.Actor{Kind: "agent", ID: session.Source + ":" + session.ID, Label: session.Model}
+	run.ActorID = agent.ID
+	for _, thread := range threads {
+		previous, err := AgentRunOf(thread)
+		if err != nil {
+			return run, err
+		}
+		if previous != nil && previous.SessionID == session.ID && previous.unsettled() && previous.RunID != "" {
+			run.RunID = previous.RunID
+			break
+		}
+	}
 	if agent.Label == "" {
 		agent.Label = session.Source
 	}
@@ -87,14 +98,21 @@ func (d delivery) toLive(ctx context.Context, threads []comments.Comment, target
 		if resume, err = d.prepare(ctx, threadStart(threads, *target.Managed, run, false), agent, dir); err != nil {
 			return run, err
 		}
-		ctx, request.Resume = resume.ctx, &resume.invocation
+		request.Resume = &resume.invocation
+		if deadline, ok := ctx.Deadline(); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(resume.ctx, deadline)
+			defer cancel()
+		} else {
+			ctx = resume.ctx
+		}
 	}
 	delivered, err := d.Bridge.Deliver(ctx, request)
 	if err != nil {
 		return run, fmt.Errorf("delivering %s to session %s: %w", threadIDs(threads), session.ID, err)
 	}
 	if delivered.Run != nil {
-		return resume.recorder.launched(delivered.Run.RunID), nil
+		return resume.recorder.launched(delivered.Run.RunID)
 	}
 	run.State, run.Target.Channel = string(delivered.Sent.Status), string(delivered.Sent.Channel)
 	lead := threads[0]
@@ -117,15 +135,10 @@ func (d delivery) stamp(run AgentRun) AgentRun {
 func (d delivery) claim(ctx context.Context, threads []comments.Comment, agent comments.Actor, run AgentRun) ([]comments.Comment, error) {
 	claimed := make([]comments.Comment, 0, len(threads))
 	for _, thread := range threads {
-		if d.expected != nil {
-			if _, err := d.setAgentRun(ctx, runUpdate{Thread: thread.ID, Run: run}); err != nil {
-				return nil, err
-			}
-		}
-		if _, err := claimForAgent(ctx, d.service, thread.ID, agent); err != nil {
+		if _, err := d.setAgentRun(ctx, runUpdate{Thread: thread.ID, Run: run}); err != nil {
 			return nil, err
 		}
-		updated, err := d.setAgentRun(ctx, runUpdate{Thread: thread.ID, Run: run})
+		updated, err := claimForAgent(ctx, d.service, thread.ID, agent)
 		if err != nil {
 			return nil, err
 		}

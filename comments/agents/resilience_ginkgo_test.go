@@ -18,6 +18,23 @@ import (
 // brokenTouch is a session store that cannot record a delivery into a live session.
 type brokenTouch struct{ agents.SessionStore }
 
+type failingStop struct{ agents.Bridge }
+
+func (failingStop) Stop(context.Context, string) error { return context.DeadlineExceeded }
+
+type interruptedRead struct {
+	comments.Store
+	thread string
+}
+
+func (s *interruptedRead) Get(ctx context.Context, tenant, id string) (comments.Comment, error) {
+	if id == s.thread {
+		s.thread = ""
+		return comments.Comment{}, errors.New("read interrupted")
+	}
+	return s.Store.Get(ctx, tenant, id)
+}
+
 func (brokenTouch) TouchSession(context.Context, string, string, string, time.Time) error {
 	return errors.New("database restarted")
 }
@@ -29,6 +46,37 @@ func (f *fixture) deliver(ctx context.Context, c comments.Comment, requestID str
 }
 
 var _ = Describe("Deliveries that lose their session or their caller", func() {
+	It("keeps the previous run when stopping it fails", func(ctx SpecContext) {
+		f := newFixture(ctx, "comment_failed_stop", nil)
+		thread := f.create(ctx, "a", "Keep working")
+		Expect(f.deliver(ctx, thread, "first", freshRun)).To(Succeed())
+		before := f.runOf(ctx, thread.ID)()
+		sources, err := promptlibrary.HostSources(nil)
+		Expect(err).NotTo(HaveOccurred())
+		delivery, err := agents.Delivery(agents.Options{Bridge: failingStop{f.bridge}, Groups: f.store, PromptSources: sources, Workdir: func(context.Context, comments.Target) (string, error) { return f.dir, nil }})
+		Expect(err).NotTo(HaveOccurred())
+		f.svc = f.service(comments.Options{Delivery: delivery})
+		Expect(f.deliver(ctx, thread, "take", takingOver(freshRun))).To(MatchError(comments.ErrDelivery))
+		Expect(f.runOf(ctx, thread.ID)()).To(Equal(before))
+		Expect(f.deliver(ctx, thread, "next", freshRun)).To(MatchError(comments.ErrAgentBusy))
+	})
+
+	It("records retry metadata on every batch member after a transient read failure", func(ctx SpecContext) {
+		f := newFixture(ctx, "comment_batch_read", nil)
+		a, b := f.create(ctx, "a", "First"), f.create(ctx, "b", "Second")
+		target := toLive1
+		target.Edits = comments.EditsDirect
+		payload, err := json.Marshal(comments.DeliverOperation{DeliverTarget: target, Threads: []string{a.ID, b.ID}, Attempt: 1})
+		Expect(err).NotTo(HaveOccurred())
+		delivery := f.newDelivery(f.svc.WithStore(&interruptedRead{Store: f.store, thread: b.ID}))
+		_, err = delivery.Execute(ctx, comments.Operation{ID: "retry", CommentID: a.ID, Payload: payload, CreatedAt: time.Now().UTC()})
+		Expect(err).To(MatchError(comments.ErrNotSent))
+		for _, id := range []string{a.ID, b.ID} {
+			run := f.runOf(ctx, id)()
+			Expect([]any{run.OperationID, run.Attempt, run.RetryAt != nil}).To(Equal([]any{"retry", 1, true}))
+		}
+	})
+
 	group := comments.DeliverTarget{Kind: "run", Prompt: "editor-comments", GroupKey: "page:resilience"}
 
 	It("has captain replace a group's session it cannot resume, on the group's model, and the group follows it", func(ctx SpecContext) {
