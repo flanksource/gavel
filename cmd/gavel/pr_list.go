@@ -18,6 +18,7 @@ import (
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/filters"
 	"github.com/flanksource/gavel/github"
 	ghcache "github.com/flanksource/gavel/github/cache"
@@ -426,6 +427,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		if err := srv.StartWorkspaceData(ctx, runtime.DB); err != nil {
 			return err
 		}
+		comments.StartDeliveryReconciler(ctx, ui.OpenComments)
 	}
 	if err := startGitChangeFeed(ctx, srv, tracker, runtime.DB); err != nil {
 		return err

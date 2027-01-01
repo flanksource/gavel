@@ -59,11 +59,11 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
   const { toast } = useToast();
   const mutationKey = prActionMutationKey(draft.repo, draft.number);
   const mutations = useIsMutating({ mutationKey, exact: true });
-  const action = useMutation({ mutationKey, mutationFn: sendAction, retry: false });
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.prSnapshot(), exact: true }),
     queryClient.invalidateQueries({ queryKey: queryKeys.prDetail(draft.repo, draft.number), exact: true }),
   ]);
+  const action = useMutation({ mutationKey, mutationFn: sendAction, retry: false, onSuccess: refresh });
   const notify = () => { if (availability?.anchor?.isConnected) onChanged?.(); };
   const rebase = usePromptRun({
     prompt: 'pr-rebase',
@@ -97,7 +97,7 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
           return { status: 'unknown', error: error instanceof Error ? error.message : 'Could not update pull request' };
         }
       },
-      onSuccess: async () => { await refresh(); notify(); },
+      onSuccess: notify,
     });
   }
 

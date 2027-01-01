@@ -4,10 +4,11 @@ package agents
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
-	"github.com/flanksource/captain/pkg/session/deliver"
 	"github.com/flanksource/gavel/internal/database"
 )
 
@@ -18,11 +19,16 @@ type Bridge interface {
 	Recent(ctx context.Context, since time.Time) ([]captaincli.SessionRecord, error)
 	// Session is session id with the last tail rows of its transcript.
 	Session(ctx context.Context, id string, tail int) (captaincli.SessionGetResult, error)
-	Deliver(ctx context.Context, sessionID, text string) (deliver.Result, error)
+	// Deliver sends a message into a session, or resumes it with the message, as captaincli.DeliverOrResume.
+	Deliver(context.Context, captaincli.SessionDelivery) (captaincli.SessionDelivered, error)
 	// Launch starts a managed session from a prompt, as captaincli.LaunchPrompt.
 	Launch(context.Context, captaincli.PromptInvocation) (captaincli.PromptRunResult, error)
 	// Render resolves a session's prompt without starting it, as captaincli.RenderPrompt.
 	Render(context.Context, captaincli.PromptInvocation) (captaincli.PromptRenderResult, error)
+	// Status is how a launched run stands, whichever process launched it, as captaincli.GetPromptRunStatus.
+	Status(ctx context.Context, runID string) (captaincli.PromptRunStatus, error)
+	// Stop ends a run this process launched and waits for it to end.
+	Stop(ctx context.Context, runID string) error
 }
 
 // OpenCaptain opens gavel's process database first, which hands its pool to
@@ -42,7 +48,7 @@ func (Captain) Live(ctx context.Context) ([]captaincli.SessionRecord, error) {
 	if err := OpenCaptain(ctx); err != nil {
 		return nil, err
 	}
-	result, err := captaincli.RunSessionList(ctx, captaincli.SessionListOptions{Live: true, Source: "all", All: true, Limit: 100})
+	result, err := captaincli.RunSessionList(ctx, captaincli.SessionListOptions{Live: true, Source: "all", All: true, Full: true})
 	return result.Sessions, err
 }
 
@@ -72,6 +78,39 @@ func (Captain) Session(ctx context.Context, id string, tail int) (captaincli.Ses
 	return captaincli.RunSessionGet(ctx, captaincli.SessionGetOptions{ID: id, Primary: true, Tail: tail})
 }
 
+func (Captain) Deliver(ctx context.Context, request captaincli.SessionDelivery) (captaincli.SessionDelivered, error) {
+	if err := OpenCaptain(ctx); err != nil {
+		return captaincli.SessionDelivered{}, err
+	}
+	return captaincli.DeliverOrResume(ctx, request)
+}
+
+func (Captain) Status(ctx context.Context, runID string) (captaincli.PromptRunStatus, error) {
+	if err := OpenCaptain(ctx); err != nil {
+		return captaincli.PromptRunStatus{}, err
+	}
+	return captaincli.GetPromptRunStatus(ctx, runID)
+}
+
+// stopTimeout bounds how long Stop waits for the run to end.
+const stopTimeout = 10 * time.Second
+
+func (Captain) Stop(ctx context.Context, runID string) error {
+	if err := captaincli.StopPromptRun(runID); err != nil {
+		if errors.Is(err, captaincli.ErrPromptRunTerminal) {
+			return nil
+		}
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
+	// The run's own error is that it was stopped.
+	if _, err := captaincli.AwaitPromptRun(ctx, runID); err != nil && ctx.Err() != nil {
+		return fmt.Errorf("agent run %s did not stop within %s: %w", runID, stopTimeout, err)
+	}
+	return nil
+}
+
 // Current is the live session this process runs inside, as captain detects
 // it; nil outside an agent. The database opens only inside one, so a process
 // that is not an agent's child needs none.
@@ -83,13 +122,6 @@ func (Captain) Current(ctx context.Context) (*captaincli.SessionRecord, error) {
 		return nil, err
 	}
 	return captaincli.CurrentLiveSession(ctx)
-}
-
-func (Captain) Deliver(ctx context.Context, sessionID, text string) (deliver.Result, error) {
-	if err := OpenCaptain(ctx); err != nil {
-		return deliver.Result{}, err
-	}
-	return captaincli.RunSessionDeliver(ctx, captaincli.SessionDeliverOptions{ID: sessionID, Text: text})
 }
 
 func (Captain) Launch(ctx context.Context, invocation captaincli.PromptInvocation) (captaincli.PromptRunResult, error) {

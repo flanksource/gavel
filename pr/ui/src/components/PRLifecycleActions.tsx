@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { SessionApprovalsPanel } from '@flanksource/clicky-ui/ai';
 import { Button } from '@flanksource/clicky-ui/components';
@@ -63,7 +63,7 @@ function FailureDetails({ event }: { event: Action['event'] }) {
       (linter.violations ?? []).map(violation => ({ ...violation, name: linter.linter })));
     return <div className="mt-1 space-y-1 break-words text-xs text-muted-foreground">
       <p>{summary.stickyId && `${summary.stickyId} · `}{count} {tests ? 'failed' : count === 1 ? 'violation' : 'violations'}</p>
-      {examples?.slice(0, 2).map(({ file, line, name, message }, i) => <p key={i} className="line-clamp-2">
+      {examples?.slice(0, 2).map(({ file, line, name, message }) => <p key={JSON.stringify([name, file, line, message])} className="line-clamp-2">
         <span className="font-medium text-foreground">{name}</span>{file && ` · ${file}${line ? `:${line}` : ''}`}{message && ` — ${stripAnsi(message)}`}
       </p>)}
     </div>;
@@ -94,7 +94,7 @@ function HostedPrompt({ preview, onStart, disabled }: { preview: HostedPreview; 
 
 export function PRLifecycleActions({ pr, info, projects }: { pr: PRItem; info?: PRInfo; projects: Project[] }) {
   const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState<{ action: Action; context: Context; result: Prepared }>();
+  const [preview, setPreview] = useState<{ action: Action; context: Context; updatedAt: number; result: Prepared }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<Request['operation']>();
   const hosted = currentAuthMode() === 'clerk';
@@ -102,8 +102,9 @@ export function PRLifecycleActions({ pr, info, projects }: { pr: PRItem; info?: 
   const params = new URLSearchParams({ repo: pr.repo, number: String(pr.number) });
   if (!hosted && project) params.set('project', project.name);
   const url = `/api/pr/lifecycle?${params}`;
+  const queryKey = ['pr-lifecycle', url, pr.updatedAt, info?.headRefOid, info?.baseRefOid, info?.mergeable];
   const query = useQuery({
-    queryKey: ['pr-lifecycle', url, pr.updatedAt, info?.headRefOid, info?.baseRefOid, info?.mergeable],
+    queryKey,
     queryFn: ({ signal }) => fetchJSON<Context>({ url, signal, context: 'Load lifecycle actions' }),
     enabled: open && (hosted || !!project),
     staleTime: hosted ? Infinity : 0,
@@ -112,7 +113,16 @@ export function PRLifecycleActions({ pr, info, projects }: { pr: PRItem; info?: 
   // A full snapshot already contains history. Only poll the cheap endpoint until a run finishes.
   const history = useQuery({
     queryKey: ['pr-lifecycle-history', url, query.dataUpdatedAt],
-    queryFn: ({ signal }) => fetchJSON<{ runs: Run[] }>({ url: `${url}&history=1`, signal, context: 'Load lifecycle history' }),
+    queryFn: async ({ signal, client }) => {
+      const result = await fetchJSON<{ runs: Run[] }>({ url: `${url}&history=1`, signal, context: 'Load lifecycle history' });
+      if (hosted && data && !result.runs?.some(isActive)) {
+        const previous = new Map(data.runs?.map(run => [run.id, run.state]));
+        if (result.runs?.some(run => previous.get(run.id) !== run.state)) {
+          await client.invalidateQueries({ queryKey, exact: true });
+        }
+      }
+      return result;
+    },
     enabled: hosted && open && !!data,
     initialData: hosted && data ? { runs: data.runs } : undefined,
     staleTime: Infinity,
@@ -121,17 +131,9 @@ export function PRLifecycleActions({ pr, info, projects }: { pr: PRItem; info?: 
   const runs = history.data?.runs ?? data?.runs ?? [];
   const active = runs.some(isActive);
   const refresh = query.refetch;
-  useEffect(() => {
-    if (!open || !hosted || !data || active || runs === data.runs) return;
-    const previous = new Map(data.runs?.map(run => [run.id, run.state]));
-    if (runs.some(run => previous.get(run.id) !== run.state)) {
-      setPreview(undefined);
-      void refresh();
-    }
-  }, [open, hosted, data, active, runs, refresh]);
 
   const actions = data?.actions ?? [];
-  const prepared = preview && preview.context === data && !query.isFetching ? preview.result : undefined;
+  const prepared = preview && preview.context === data && preview.updatedAt === query.dataUpdatedAt && !query.isFetching ? preview.result : undefined;
   const disabled = !!busy || query.isFetching || active || !!history.error || history.isFetching;
   async function act(request: Request) {
     if (busy) return;
@@ -153,7 +155,7 @@ export function PRLifecycleActions({ pr, info, projects }: { pr: PRItem; info?: 
           specHash: operation === 'start' ? prepared?.specHash : undefined,
         } });
         if (operation === 'preview') {
-          setPreview({ action, context: data, result });
+          setPreview({ action, context: data, updatedAt: query.dataUpdatedAt, result });
           return;
         }
       } else {

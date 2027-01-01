@@ -137,6 +137,12 @@ func TestGroupPathsByGitRoot(t *testing.T) {
 	os.MkdirAll(filepath.Join(repoA, "pkg"), 0755)
 	os.MkdirAll(filepath.Join(repoB, "cmd"), 0755)
 
+	testRepoPaths(t, repoA, repoB)
+	testRelativeRepoPaths(t)
+	testNestedModulePaths(t)
+}
+
+func testRepoPaths(t *testing.T, repoA, repoB string) {
 	t.Run("single repo stays unchanged", func(t *testing.T) {
 		groups, err := groupPathsByGitRoot(repoA, []string{"./pkg"})
 		if err != nil {
@@ -203,6 +209,24 @@ func TestGroupPathsByGitRoot(t *testing.T) {
 		}
 	})
 
+	t.Run("empty paths returns single group with workdir", func(t *testing.T) {
+		groups, err := groupPathsByGitRoot(repoA, nil)
+		if err != nil {
+			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
+		}
+		if len(groups) != 1 {
+			t.Fatalf("expected 1 group, got %d", len(groups))
+		}
+		if groups[0].workDir != repoA {
+			t.Errorf("expected workDir=%s, got %s", repoA, groups[0].workDir)
+		}
+		if len(groups[0].paths) != 0 {
+			t.Errorf("expected empty paths, got %v", groups[0].paths)
+		}
+	})
+}
+
+func testRelativeRepoPaths(t *testing.T) {
 	t.Run("relative cross-repo path", func(t *testing.T) {
 		// Simulate: cwd=repoA, paths=["../otherrepo/cmd"] where otherrepo is repoB
 		// We need to actually use a relative path, so put both repos under a shared parent
@@ -239,23 +263,9 @@ func TestGroupPathsByGitRoot(t *testing.T) {
 			t.Errorf("rB paths: expected [./lib], got %v", g.paths)
 		}
 	})
+}
 
-	t.Run("empty paths returns single group with workdir", func(t *testing.T) {
-		groups, err := groupPathsByGitRoot(repoA, nil)
-		if err != nil {
-			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
-		}
-		if len(groups) != 1 {
-			t.Fatalf("expected 1 group, got %d", len(groups))
-		}
-		if groups[0].workDir != repoA {
-			t.Errorf("expected workDir=%s, got %s", repoA, groups[0].workDir)
-		}
-		if len(groups[0].paths) != 0 {
-			t.Errorf("expected empty paths, got %v", groups[0].paths)
-		}
-	})
-
+func testNestedModulePaths(t *testing.T) {
 	t.Run("nested go module path gets its own workdir", func(t *testing.T) {
 		repo := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {

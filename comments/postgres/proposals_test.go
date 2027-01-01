@@ -64,9 +64,13 @@ func (d *revisionDelivery) Mentionables(context.Context, comments.MentionQuery) 
 func (d *revisionDelivery) Preview(context.Context, comments.Comment, comments.DeliverTarget) (json.RawMessage, error) {
 	return nil, nil
 }
-func (d *revisionDelivery) RecordFailure(context.Context, string, comments.DeliverTarget, error) error {
+func (d *revisionDelivery) RecordFailure(context.Context, comments.DeliveryFailure) error {
 	return nil
 }
+func (d *revisionDelivery) Admit(context.Context, []comments.Comment, comments.DeliverTarget) error {
+	return nil
+}
+func (d *revisionDelivery) Settle(context.Context, string) error { return nil }
 func (d *revisionDelivery) StartSession(context.Context, comments.StartSessionRequest) (comments.AgentSession, error) {
 	return comments.AgentSession{}, comments.ErrUnsupported
 }

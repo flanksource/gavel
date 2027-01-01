@@ -25,6 +25,7 @@ const (
 	// captain's sessions and never offered as a place to deliver to.
 	routeMarker = "<!-- gavel:comments-route -->"
 	routeLabel  = "Choosing a session"
+	undelivered = "the AI ended without delivering this comment"
 )
 
 func isRoutingRun(record captaincli.SessionRecord) bool {
@@ -57,7 +58,7 @@ type router struct {
 // route starts the run that chooses where threads go and returns without
 // waiting for it; the threads it leaves undelivered are recorded as failed.
 func (d delivery) route(ctx context.Context, threads []comments.Comment, target comments.DeliverTarget) (AgentRun, error) {
-	run := AgentRun{RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: routeLabel}, Edits: target.Edits}
+	run := d.stamp(AgentRun{Routing: true, RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: routeLabel}, Edits: target.Edits})
 	dir, err := d.Workdir(ctx, threads[0].Target)
 	if err != nil {
 		return run, err
@@ -82,13 +83,15 @@ func (d delivery) route(ctx context.Context, threads []comments.Comment, target 
 	if err = d.setRuns(ctx, threads, run); err != nil {
 		return run, err
 	}
-	_, err = d.Bridge.Launch(background, captaincli.PromptInvocation{
+	launched, err := d.Bridge.Launch(background, captaincli.PromptInvocation{
 		Reference: routePrompt, Name: routePrompt, Options: captaincli.AIPromptOptions{Vars: string(vars)},
 		Stdin: strings.NewReader(""), Tools: r.tools(), OnComplete: r.complete,
 	})
 	if err != nil {
 		return run, fmt.Errorf("choosing a session for %s: %w", threadIDs(threads), err)
 	}
+	run.RunID = launched.RunID
+	r.launched(run)
 	return run, nil
 }
 
@@ -105,6 +108,21 @@ func routeMessage(threads []comments.Comment, baseURL string) (string, error) {
 	return strings.Join(sections, "\n\n"), nil
 }
 
+// launched records captain's run on the threads it has yet to deliver, so they
+// are not taken for interrupted however long choosing takes.
+func (r *router) launched(run AgentRun) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	for id := range r.pending {
+		if _, err := r.delivery.setAgentRun(r.ctx, runUpdate{Thread: id, Run: run}); err != nil {
+			logger.Errorf("recording the routing run %s on thread %s: %v", run.RunID, id, err)
+		}
+	}
+}
+
 // complete records the threads the run ended without delivering as failed.
 func (r *router) complete(summary captaincli.PromptRunSummary) {
 	r.mu.Lock()
@@ -113,7 +131,7 @@ func (r *router) complete(summary captaincli.PromptRunSummary) {
 		return
 	}
 	r.closed = true
-	cause := "the AI ended without delivering this comment"
+	cause := undelivered
 	if detail := strings.TrimSpace(summary.Error); detail != "" {
 		cause += ": " + detail
 	} else if r.failure != nil {
@@ -122,12 +140,12 @@ func (r *router) complete(summary captaincli.PromptRunSummary) {
 		cause += ": " + detail
 	}
 	for _, id := range r.order {
-		requested, undelivered := r.pending[id]
-		if !undelivered {
+		requested, pending := r.pending[id]
+		if !pending {
 			continue
 		}
 		run := AgentRun{RequestedAt: requested, State: "error", Error: cause, Target: AgentRunTarget{Label: routeLabel}, Edits: r.target.Edits}
-		if _, err := r.delivery.setAgentRun(r.ctx, id, run); err != nil {
+		if _, err := r.delivery.setAgentRun(r.ctx, runUpdate{Thread: id, Run: run}); err != nil {
 			logger.Errorf("recording the undelivered thread %s: %v", id, err)
 		}
 	}
@@ -144,8 +162,8 @@ func (r *router) handOff(ids []string, target comments.DeliverTarget, reason str
 	}
 	threads := make([]comments.Comment, 0, len(ids))
 	for i, id := range ids {
-		requested, undelivered := r.pending[id]
-		if !undelivered || slices.Contains(ids[:i], id) {
+		requested, pending := r.pending[id]
+		if !pending || slices.Contains(ids[:i], id) {
 			return AgentRun{}, fmt.Errorf("thread %s is not one of the threads left to deliver: %s", id, strings.Join(r.left(), ", "))
 		}
 		thread, err := r.delivery.service.Get(r.ctx, id)
@@ -187,7 +205,8 @@ func (r *router) handOff(ids []string, target comments.DeliverTarget, reason str
 		}
 	}
 	if unconfirmed {
-		run.State, run.Error, run.Edits = "error", err.Error(), target.Edits
+		run, err = d.failed(run, err)
+		run.Edits = target.Edits
 		err = errors.Join(fmt.Errorf("%w; the session may already have it, so do not deliver it again", err), d.setRuns(r.ctx, threads, run))
 	}
 	return run, err

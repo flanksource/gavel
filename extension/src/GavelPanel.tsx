@@ -26,7 +26,7 @@ import { commentPins } from "../comments/comment-pins";
 import { AgentRunActions } from "./AgentRunActions";
 import { CommentDeliveryMenu, type DraftTarget } from "./CommentDeliveryMenu";
 import { CommentQueue, useCommentQueue } from "./CommentQueue";
-import { freshTarget, retryTarget, withEdits } from "./agent-retry";
+import { deliverAsking, freshTarget, retryTarget, withEdits } from "./agent-retry";
 import { FloatingDraft } from "../host/FloatingDraft";
 import { externalUrl, type AnchorState, type HostState, type Presentation, type Selection } from "../host/model";
 import { requestPanelMode, saveHostSession, saveHostTarget, sendToHost, useHostBridge } from "../host/useHostBridge";
@@ -199,12 +199,13 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     }
   }, [queue.rows, pageUrl, watchNew]);
 
-  async function handOff(choose: () => DeliverTarget, send: (target: DeliverTarget) => Promise<unknown>) {
+  async function handOff(choose: () => DeliverTarget, send: (target: DeliverTarget) => Promise<unknown>, onFailure?: () => void) {
     setDeliveryError("");
     setHandingOff(true);
     try {
-      await send(choose());
+      await deliverAsking({ target: choose(), send, confirm: question => window.confirm(question) });
     } catch (cause) {
+      onFailure?.();
       setDeliveryError(describe(cause));
     } finally {
       setHandingOff(false);
@@ -274,14 +275,11 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
         pendingAdoption.current = { page: page.url, revision };
         adoption.watch(ids);
       }
-      void handOff(() => delivery, async target => {
-        try {
-          await comments.deliverAll(ids, resolvedSession ? { kind: "session", sessionId: resolvedSession.id, ...(target.edits ? { edits: target.edits } : {}) } : target);
-        } catch (cause) {
-          if (adopts) adoption.cancel();
-          throw cause;
-        }
-      });
+      void handOff(
+        () => resolvedSession ? withEdits({ kind: "session", sessionId: resolvedSession.id }, delivery.edits) : delivery,
+        target => comments.deliverAll(ids, target),
+        adopts ? adoption.cancel : undefined,
+      );
     },
   };
   const renderRunDetails = (comment: Comment) => {

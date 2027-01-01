@@ -44,6 +44,13 @@ func (h hosted) Sessions(context.Context, comments.SessionQuery) ([]comments.Age
 func (h hosted) StartSession(context.Context, comments.StartSessionRequest) (comments.AgentSession, error) {
 	return comments.AgentSession{}, comments.ErrUnsupported
 }
+
+// Admit leaves a busy thread to the reservation send makes, which conflicts.
+func (h hosted) Admit(context.Context, []comments.Comment, comments.DeliverTarget) error { return nil }
+
+// Settle has nothing to do: FinishHostedRun records how every sandbox run ends.
+func (h hosted) Settle(context.Context, string) error { return nil }
+
 func (h hosted) Mentionables(context.Context, comments.MentionQuery) ([]comments.Mentionable, error) {
 	target := comments.DeliverTarget{Kind: "run", Prompt: verify.DefaultCommentAgentPrompt, Fresh: true}
 	return []comments.Mentionable{{Name: comments.MentionAgent, ID: comments.MentionAgent, Kind: "agent", Route: comments.Route{Source: "mention:agent", Target: target}}}, nil
@@ -66,7 +73,7 @@ func hostedModel(raw json.RawMessage) (string, error) {
 }
 
 func (h hosted) NormalizeTarget(t comments.DeliverTarget) (comments.DeliverTarget, error) {
-	if t.Kind != "run" || t.Prompt != verify.DefaultCommentAgentPrompt || t.SessionID != "" || t.GroupKey != "" || t.Edits != "" {
+	if t.Kind != "run" || t.Prompt != verify.DefaultCommentAgentPrompt || t.SessionID != "" || t.GroupKey != "" || t.Edits != "" || t.Takeover {
 		return t, fmt.Errorf("%w: hosted comments only support a fresh, read-only editor-comments run", comments.ErrInvalid)
 	}
 	if _, err := hostedModel(t.RunOptions); err != nil {
@@ -145,7 +152,8 @@ func (h hosted) Execute(ctx context.Context, op comments.Operation) (json.RawMes
 	return h.execute(ctx, op, h.send)
 }
 
-func (h hosted) send(ctx context.Context, threads []comments.Comment, target comments.DeliverOperation) (AgentRun, error) {
+func (h hosted) send(admitted delivery, ctx context.Context, threads []comments.Comment, target comments.DeliverOperation) (AgentRun, error) {
+	h.delivery = admitted
 	if len(threads) != 1 || target.Edits != comments.EditsDirect {
 		return AgentRun{}, comments.ErrInvalid
 	}
@@ -164,7 +172,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 			return AgentRun{}, fmt.Errorf("%w: preview the current sandbox settings again before starting", comments.ErrConflict)
 		}
 	}
-	run := AgentRun{RequestedAt: time.Now().UTC(), State: "queued", SessionID: in.Record.Placement.AdmittedSessionID().String(), Target: AgentRunTarget{Label: "Sandbox · " + modelkeys.DisplayName(in.Config.Model.Name)}}
+	run := h.stamp(AgentRun{ActorID: actor.ID, RequestedAt: time.Now().UTC(), State: "queued", SessionID: in.Record.Placement.AdmittedSessionID().String(), Target: AgentRunTarget{Label: "Sandbox · " + modelkeys.DisplayName(in.Config.Model.Name)}})
 	// Make the reservation visible only once its session can be stopped.
 	in.Record.Metadata["agentId"] = actor.ID
 	in.Record.Link = func(ctx context.Context, tx *captaindb.DB, _ *captaindb.PromptRun) error {
@@ -174,7 +182,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 		}
 		d := h.delivery
 		d.service = h.service.WithStore(store)
-		if _, err := d.setAgentRun(ctx, c.ID, run); err != nil {
+		if _, err := d.setAgentRun(ctx, runUpdate{Thread: c.ID, Run: run}); err != nil {
 			return err
 		}
 		_, err = claimForAgent(ctx, d.service, c.ID, actor)
@@ -213,7 +221,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 			started.State = "sent"
 			write, cancel := context.WithTimeout(user, 10*time.Second)
 			defer cancel()
-			if _, err := h.setAgentRun(write, c.ID, started); err != nil {
+			if _, err := h.setAgentRun(write, runUpdate{Thread: c.ID, Run: started}); err != nil {
 				logger.Errorf("record comment start %s: %v", input.Record.PromptRunID, err)
 			}
 		})
@@ -283,7 +291,7 @@ func FinishHostedRun(ctx context.Context, service *comments.Service, id, session
 				return c, err
 			}
 		}
-		return (delivery{service: service, exclusive: true}).setAgentRun(ctx, id, run)
+		return (delivery{service: service, exclusive: true}).setAgentRun(ctx, runUpdate{Thread: id, Run: run})
 	})
 	return err
 }

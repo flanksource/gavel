@@ -25,6 +25,9 @@ type SessionStore interface {
 	TouchSession(ctx context.Context, tenant, scope, id string, at time.Time) error
 	// ManagedSessions are the scope's resumable managed sessions, newest first.
 	ManagedSessions(ctx context.Context, tenant, scope string) ([]comments.ManagedSession, error)
+	// UnsettledRuns are the tenant's open threads whose agentRun has no outcome
+	// yet, or failed and is due to be retried.
+	UnsettledRuns(ctx context.Context, tenant string) ([]comments.Comment, error)
 }
 
 // Options opt a comments host into agent delivery.
@@ -72,6 +75,9 @@ type delivery struct {
 	// expected, when set, is the hand-off each thread must still have when this
 	// delivery claims it: a later one is someone else's, and the claim fails.
 	expected map[string]time.Time
+	// operation and attempt are the deliver-agent operation being executed.
+	operation string
+	attempt   int
 }
 
 // Execute runs one deliver-agent operation; any failure is recorded on the
@@ -79,34 +85,40 @@ type delivery struct {
 // A batch operation delivers all its threads in one message and records the
 // same run, or the same failure, on each.
 func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawMessage, error) {
-	return d.execute(ctx, op, d.deliver)
+	return d.execute(ctx, op, delivery.deliver)
 }
 
-func (d delivery) execute(ctx context.Context, op comments.Operation, send func(context.Context, []comments.Comment, comments.DeliverOperation) (AgentRun, error)) (json.RawMessage, error) {
+func (d delivery) execute(ctx context.Context, op comments.Operation, send func(delivery, context.Context, []comments.Comment, comments.DeliverOperation) (AgentRun, error)) (json.RawMessage, error) {
 	var payload comments.DeliverOperation
 	if err := json.Unmarshal(op.Payload, &payload); err != nil {
 		return nil, fmt.Errorf("decode delivery target: %w", err)
 	}
+	d.operation, d.attempt = op.ID, payload.Attempt
+	d.expected = payload.Expected
 	threads, err := d.threads(ctx, op.CommentID, payload.Threads)
 	if err != nil {
-		return nil, err
+		if payload.Takeover || len(threads) == 0 || errors.Is(err, comments.ErrConflict) {
+			return nil, unsent{err}
+		}
+		run, cause := d.failed(AgentRun{RequestedAt: op.CreatedAt, SessionID: payload.SessionID, Target: AgentRunTarget{Label: targetLabel(payload.DeliverTarget)}, Edits: payload.Edits}, err)
+		return nil, errors.Join(cause, d.setRuns(context.WithoutCancel(ctx), threads, run))
 	}
 	run, err := AgentRun{}, requireEdits(payload.DeliverTarget)
+	if err == nil && payload.Takeover {
+		if err := d.takeOver(ctx, threads, payload.DeliverTarget); err != nil {
+			return nil, unsent{err}
+		}
+	}
 	if err == nil {
-		run, err = send(ctx, threads, payload)
+		run, err = send(d, ctx, threads, payload)
 	}
 	if d.exclusive && errors.Is(err, comments.ErrConflict) && run.RequestedAt.IsZero() {
 		return nil, err
 	}
 	if err != nil {
-		if run.RequestedAt.IsZero() {
-			run.RequestedAt = time.Now().UTC()
-		}
-		run.State, run.Error, run.Edits = "error", err.Error(), payload.Edits
-		for _, thread := range threads {
-			_, recordErr := d.setAgentRun(context.WithoutCancel(ctx), thread.ID, run)
-			err = errors.Join(err, recordErr)
-		}
+		run, err = d.failed(run, err)
+		run.Edits = payload.Edits
+		err = errors.Join(err, d.setRuns(context.WithoutCancel(ctx), threads, run))
 	}
 	receipt, marshalErr := json.Marshal(run)
 	return receipt, errors.Join(err, marshalErr)
@@ -121,22 +133,33 @@ func (d delivery) threads(ctx context.Context, lead string, batch []string) ([]c
 		return nil, fmt.Errorf("delivery batch is led by thread %s, not its operation's thread %s", batch[0], lead)
 	}
 	threads := make([]comments.Comment, 0, len(batch))
+	var failures error
 	for _, id := range batch {
 		thread, err := d.service.Get(ctx, id)
 		if err != nil {
-			return nil, fmt.Errorf("read thread %s of the delivery: %w", id, err)
+			failures = errors.Join(failures, fmt.Errorf("read thread %s of the delivery: %w", id, err))
+			thread.ID = id
+		} else if expected, ok := d.expected[id]; ok {
+			prior, err := AgentRunOf(thread)
+			if err != nil {
+				return nil, err
+			}
+			if (prior == nil && !expected.IsZero()) || (prior != nil && !prior.RequestedAt.Equal(expected)) {
+				return nil, fmt.Errorf("%w: thread %s was handed to another agent meanwhile", comments.ErrConflict, id)
+			}
 		}
 		threads = append(threads, thread)
 	}
-	return threads, nil
+	return threads, failures
 }
 
 // RecordFailure records cause as the thread's errored agentRun. The target's
 // edits policy is recorded as resolved; it is empty when resolving it is what
 // failed, and the failure is recorded all the same.
-func (d delivery) RecordFailure(ctx context.Context, commentID string, target comments.DeliverTarget, cause error) error {
-	run := AgentRun{SessionID: target.SessionID, RequestedAt: time.Now().UTC(), State: "error", Error: cause.Error(), Target: AgentRunTarget{Label: targetLabel(target)}, Edits: target.Edits}
-	_, err := d.setAgentRun(ctx, commentID, run)
+func (d delivery) RecordFailure(ctx context.Context, failure comments.DeliveryFailure) error {
+	target := failure.Target
+	run := AgentRun{SessionID: target.SessionID, RequestedAt: failure.RequestedAt, State: "error", Error: failure.Cause.Error(), Target: AgentRunTarget{Label: targetLabel(target)}, Edits: target.Edits}
+	_, err := d.setAgentRun(ctx, runUpdate{Thread: failure.CommentID, Run: run})
 	return err
 }
 
@@ -168,17 +191,18 @@ func (d delivery) deliver(ctx context.Context, threads []comments.Comment, paylo
 	if err != nil {
 		return AgentRun{SessionID: session, Edits: edits}, err
 	}
-	if live != nil {
-		return d.toLive(ctx, threads, *live, edits)
-	}
 	managed, err := d.managed(ctx, lead, session)
 	if err != nil {
 		return AgentRun{SessionID: session, Edits: edits}, err
 	}
-	if managed == nil {
+	switch {
+	case live != nil:
+		return d.toLive(ctx, threads, liveTarget{Session: *live, Managed: managed, Edits: edits})
+	case managed != nil:
+		return d.resume(ctx, threads, *managed, edits)
+	default:
 		return d.launch(ctx, threads, target)
 	}
-	return d.resume(ctx, threads, *managed, edits)
 }
 
 func (d delivery) NormalizeTarget(target comments.DeliverTarget) (comments.DeliverTarget, error) {

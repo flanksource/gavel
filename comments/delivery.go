@@ -20,13 +20,23 @@ var (
 	// ErrNoWorkdir is a scope with no local working directory for an agent
 	// session: its threads can start no managed session and mention none.
 	ErrNoWorkdir = errors.New("scope has no local working directory")
+	// ErrAgentBusy is a thread handed to another agent while the one it was
+	// handed to may still be working on it; DeliverTarget.Takeover sends it anyway.
+	ErrAgentBusy = errors.New("another agent may still be working on this")
+	// ErrNotSent marks a delivery that failed before anything reached an agent,
+	// so sending it again cannot have two turns act on it.
+	ErrNotSent = errors.New("nothing was sent to an agent")
 )
 
 // DeliverAgent is the operation kind that hands a thread to an agent.
 const DeliverAgent = "deliver-agent"
 
-// deliveryLease bounds one inline delivery: a live-session send or a session launch.
-const deliveryLease = 5 * time.Minute
+const (
+	// deliveryLease bounds one inline delivery: a live-session send or a session launch.
+	deliveryLease = 5 * time.Minute
+	// deliveryTimeout ends an inline delivery while its lease still lets its outcome be recorded.
+	deliveryTimeout = deliveryLease - 30*time.Second
+)
 
 // DeliverAI is the target kind that has an AI choose the session a thread
 // belongs to, or start the target's run when none fits.
@@ -53,6 +63,10 @@ type DeliverTarget struct {
 	// the target's comment agent rule (AgentRules), EditsDirect when it sets none;
 	// the service resolves it before a delivery reaches the host's Delivery.
 	Edits string `json:"edits,omitempty"`
+	// Takeover hands the thread over although the agent it was handed to may
+	// still be working on it. The host stops that agent first when it runs it
+	// for these threads alone; any other agent keeps running.
+	Takeover bool `json:"takeover,omitempty"`
 }
 
 // EffectiveGroupKey is the group a run reuses when no explicit group is configured.
@@ -153,11 +167,18 @@ type Delivery interface {
 	Preview(context.Context, Comment, DeliverTarget) (json.RawMessage, error)
 	// RecordFailure records on the thread an automatic delivery to target that
 	// failed before its executor ran (a route lookup, or a queue that kept conflicting).
-	RecordFailure(ctx context.Context, commentID string, target DeliverTarget, cause error) error
+	RecordFailure(context.Context, DeliveryFailure) error
 	// StartSession starts a named managed session for a page ahead of its
 	// threads and answers it once the session reports its id; later deliveries
 	// to that id resume it with their threads.
 	StartSession(context.Context, StartSessionRequest) (AgentSession, error)
+	// Admit answers ErrAgentBusy when target would put a second agent on
+	// threads another may still be working on, unless target takes over; it runs
+	// before a delivery is queued.
+	Admit(ctx context.Context, threads []Comment, target DeliverTarget) error
+	// Settle records the outcome of the tenant's hand-offs that nothing will
+	// report on any more, and retries (RetryDelivery) those that are due.
+	Settle(ctx context.Context, tenant string) error
 }
 
 // StartSessionRequest starts a managed session for the page Target of
@@ -231,8 +252,27 @@ type DeliverThread struct {
 type DeliverOperation struct {
 	DeliverTarget
 	Threads []string `json:"threads,omitempty"`
+	// Expected records each batch member's hand-off at admission, including no hand-off.
+	Expected map[string]time.Time `json:"expected,omitempty"`
 	// Routed marks automatic deliveries (including mentions) that have no confirmation dialog.
 	Routed bool `json:"routed,omitempty"`
+	// Attempt counts the automatic retries that led to this delivery.
+	Attempt int `json:"attempt,omitempty"`
+}
+
+type DeliveryFailure struct {
+	CommentID   string
+	Target      DeliverTarget
+	Cause       error
+	RequestedAt time.Time
+}
+
+// threads are the operation's threads: its batch, or its own comment.
+func (o DeliverOperation) threads(commentID string) []string {
+	if len(o.Threads) == 0 {
+		return []string{commentID}
+	}
+	return o.Threads
 }
 
 func (s *Service) requireDelivery() error {
@@ -274,11 +314,7 @@ func (s *Service) deliver(ctx context.Context, req DeliverRequest, routed bool) 
 	if req.Target, err = s.withRuleRun(ctx, c.Target, req.Target); err != nil {
 		return Comment{}, err
 	}
-	payload, err := json.Marshal(DeliverOperation{DeliverTarget: req.Target, Routed: routed})
-	if err != nil {
-		return Comment{}, err
-	}
-	delivered, err := s.runDelivery(ctx, QueueRequest{CommentID: req.CommentID, ExpectedVersion: req.ExpectedVersion, Kind: DeliverAgent, RequestID: req.RequestID, Payload: payload}, []string{req.CommentID})
+	delivered, err := s.runDelivery(ctx, deliveryRun{CommentID: req.CommentID, ExpectedVersion: req.ExpectedVersion, RequestID: req.RequestID, Operation: DeliverOperation{DeliverTarget: req.Target, Routed: routed}})
 	if len(delivered) == 0 {
 		return Comment{}, err
 	}
@@ -308,11 +344,7 @@ func (s *Service) DeliverBatch(ctx context.Context, req DeliverBatchRequest) ([]
 	if req.Target, err = s.batchRuleRun(ctx, ids, req.Target); err != nil {
 		return nil, err
 	}
-	payload, err := json.Marshal(DeliverOperation{DeliverTarget: req.Target, Threads: ids})
-	if err != nil {
-		return nil, err
-	}
-	return s.runDelivery(ctx, QueueRequest{CommentID: ids[0], ExpectedVersion: req.Threads[0].ExpectedVersion, Kind: DeliverAgent, RequestID: req.RequestID, Payload: payload}, ids)
+	return s.runDelivery(ctx, deliveryRun{CommentID: ids[0], ExpectedVersion: req.Threads[0].ExpectedVersion, RequestID: req.RequestID, Operation: DeliverOperation{DeliverTarget: req.Target, Threads: ids}})
 }
 
 // batchEdits is target with an empty edits policy resolved from each thread's
@@ -367,16 +399,36 @@ func (s *Service) batchRuleRun(ctx context.Context, ids []string, target Deliver
 	return first, nil
 }
 
+// deliveryRun is one deliver-agent operation to queue on CommentID, its lead thread.
+type deliveryRun struct {
+	CommentID       string
+	ExpectedVersion int64
+	RequestID       string
+	Operation       DeliverOperation
+}
+
 // runDelivery queues a deliver-agent operation, processes exactly it inline
 // unless a replay finds it already run, and answers the delivered threads as
 // they now are; a failed delivery answers them with ErrDelivery.
-func (s *Service) runDelivery(ctx context.Context, queue QueueRequest, threads []string) ([]Comment, error) {
-	op, err := s.Queue(ctx, queue)
+func (s *Service) runDelivery(ctx context.Context, run deliveryRun) ([]Comment, error) {
+	threads := run.Operation.threads(run.CommentID)
+	if err := s.admit(ctx, &run, threads); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(run.Operation)
+	if err != nil {
+		return nil, err
+	}
+	op, err := s.Queue(ctx, QueueRequest{CommentID: run.CommentID, ExpectedVersion: run.ExpectedVersion, Kind: DeliverAgent, RequestID: run.RequestID, Payload: payload})
 	if err != nil {
 		return nil, err
 	}
 	if op.State == "pending" {
-		if op, err = s.Process(ctx, ProcessRequest{Executor: s.delivery, Lease: deliveryLease, OperationID: op.ID}); err != nil {
+		// A caller that gives up cannot take the message back from the agent, so
+		// the delivery and its record finish without it.
+		sending, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryTimeout)
+		defer cancel()
+		if op, err = s.Process(sending, ProcessRequest{Executor: s.delivery, Lease: deliveryLease, OperationID: op.ID}); err != nil {
 			return nil, fmt.Errorf("process delivery %s: %w", op.ID, err)
 		}
 	}
@@ -395,6 +447,53 @@ func (s *Service) runDelivery(ctx context.Context, queue QueueRequest, threads [
 		return delivered, fmt.Errorf("%w: %s", ErrDelivery, op.Error)
 	}
 	return delivered, nil
+}
+
+// admit has the host admit run's threads to its target. A replayed request,
+// whose own agent may be the one working, is left to Queue to match, and a
+// stale one conflicts before the host is asked.
+func (s *Service) admit(ctx context.Context, run *deliveryRun, ids []string) error {
+	store, ok := s.store.(OperationStore)
+	if !ok {
+		return fmt.Errorf("comment store does not support operations")
+	}
+	p, err := s.principal(ctx)
+	if err != nil {
+		return err
+	}
+	previous, err := store.OperationByRequest(ctx, p.TenantID, run.RequestID)
+	if err == nil && previous.Kind == DeliverAgent {
+		var saved DeliverOperation
+		if err := json.Unmarshal(previous.Payload, &saved); err != nil {
+			return err
+		}
+		run.Operation.Expected = saved.Expected
+		return nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	run.Operation.Expected = make(map[string]time.Time, len(ids))
+	threads := make([]Comment, 0, len(ids))
+	for _, id := range ids {
+		c, err := s.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err = s.access.Authorize(ctx, p, DeliverAgent, c.Target); err != nil {
+			return err
+		}
+		var prior threadAgentRun
+		if _, err := contentValue(c.Content, "agentRun", &prior); err != nil {
+			return fmt.Errorf("comment %s agentRun: %w", id, err)
+		}
+		run.Operation.Expected[id] = prior.RequestedAt
+		threads = append(threads, c)
+	}
+	if threads[0].Version != run.ExpectedVersion {
+		return ErrConflict
+	}
+	return s.delivery.Admit(ctx, threads, run.Operation.DeliverTarget)
 }
 
 // checkBatch answers the batch's thread ids once each is an active thread of

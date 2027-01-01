@@ -311,8 +311,14 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
   const inUse = keys.find(k => k.provider === kind.provider && k.inUse);
   const provider = kind.providerLabel;
 
-  const check = useMutation({
-    mutationFn: () => mutationJSON<CheckResult>({ url: '/api/model-keys/check', method: 'POST', body: { kind: kind.name, key }, context: 'check the key' }),
+  // Validation is read-only. Scope it to the dialog without putting the token in a query key.
+  const checkKey = ['model-key-check', id];
+  const check = useQuery({
+    queryKey: checkKey,
+    enabled: false,
+    retry: false,
+    gcTime: 0,
+    queryFn: ({ signal }) => mutationJSON<CheckResult>({ url: '/api/model-keys/check', method: 'POST', body: { kind: kind.name, key }, signal, context: 'check the key' }),
   });
   const save = useMutation({
     mutationFn: () => {
@@ -344,7 +350,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
       .filter(k => next.trim().startsWith(k.keyPrefix) && telling(k))
       .reduce<ModelKeyKind | undefined>((longest, k) => (longest && longest.keyPrefix.length >= k.keyPrefix.length ? longest : k), undefined);
     if (match && !kind.keyPrefix.startsWith(match.keyPrefix)) setKindName(match.name);
-    check.reset();
+    void queryClient.resetQueries({ queryKey: checkKey, exact: true });
   };
 
   return (
@@ -381,7 +387,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
                 aria-pressed={k.name === kind.name}
                 onClick={() => {
                   setKindName(k.name);
-                  check.reset();
+                  void queryClient.resetQueries({ queryKey: checkKey, exact: true });
                 }}
                 className={`h-auto flex-col items-start justify-start gap-1 whitespace-normal rounded-lg px-3 py-2 text-left font-normal sm:last:odd:col-span-2 ${k.name === kind.name ? 'border-2 border-primary' : ''}`}
               >
@@ -433,7 +439,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
           <div className="flex flex-col gap-0.5">
             <span className="font-medium">{`Check it with ${provider}`}</span>
-            {check.data ? (
+            {check.isSuccess && !check.isFetching ? (
               <span className={check.data.accepted ? 'text-green-700' : 'text-destructive'}>{check.data.message}</span>
             ) : check.error ? (
               <span role="alert" className="text-destructive">{errorText(check.error)}</span>
@@ -441,7 +447,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
               <span className="text-xs text-muted-foreground">{`Gavel asks ${provider} whether it accepts the key, before you save it.`}</span>
             )}
           </div>
-          <Button variant="outline" disabled={!keyOk} loading={check.isPending} onClick={() => check.mutate()}>Check key</Button>
+          <Button variant="outline" disabled={!keyOk} loading={check.isFetching} onClick={() => void check.refetch()}>Check key</Button>
         </div>
         <p className="text-xs text-muted-foreground">Gavel keeps the key encrypted and shows only its last four characters.</p>
         {save.error && <p role="alert" className="text-destructive">{errorText(save.error)}</p>}

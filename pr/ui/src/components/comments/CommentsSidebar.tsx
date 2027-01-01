@@ -12,9 +12,11 @@ import { UiChatDots, UiCheck, UiCopy, UiFile, UiGlobe, UiImage } from '@flanksou
 import { cn } from '@flanksource/clicky-ui/utils';
 import type { Project } from '../../types';
 import { useCopyFeedback } from '../../useCopyFeedback';
+import { useNow } from '../../useNow';
 import { ageShort } from '../../utils';
 import { toggleSelectionKeys, type SelectionState } from '../todos/todoSelection';
 import { SendToTodoDialog } from './SendToTodoDialog';
+import { deliveryStatus } from './deliveryStatus';
 import { canSendToTodo, commentClient, invalidateCommentListings, linkedTodo, type CommentListings } from './queries';
 
 const targetIcons = { file: UiFile, page: UiGlobe, image: UiImage } as const;
@@ -36,7 +38,10 @@ function CommentRow({ item, selected, onSelect, checked, onToggle }: {
   const phase = phaseLabels.get(thread.phase) ?? thread.phase;
   const replies = thread.messages?.length ?? 0;
   const meta = [thread.author.label ?? thread.author.id, line && `Line ${line}`, phase, replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`].filter(Boolean).join(' · ');
-  const statusBadge = <Badge tone={status?.tone === 'default' ? undefined : status?.tone} variant="soft" size="xs" clickToCopy={false} className="whitespace-nowrap">{status?.label ?? thread.status}</Badge>;
+  useNow();
+  const delivery = deliveryStatus(thread);
+  const statusLabel = delivery?.label ?? status?.label ?? thread.status;
+  const statusBadge = <span title={delivery?.title}><Badge tone={delivery?.tone ?? (status?.tone === 'default' ? undefined : status?.tone)} variant="soft" size="xs" clickToCopy={false} className="whitespace-nowrap">{statusLabel}</Badge></span>;
   return (
     <li className={cn('flex items-center border-b border-border/50', checked && 'bg-accent/60')}>
       {todo ?
@@ -47,7 +52,7 @@ function CommentRow({ item, selected, onSelect, checked, onToggle }: {
             title={sendable ? undefined : 'Only active comments without an ongoing agent delivery can be sent'} />
         </label>}
       <Button type="button" variant="ghost" aria-current={selected || undefined} aria-label={`View ${title}`}
-        aria-description={[thread.unread && 'Unread', status?.label ?? thread.status, meta].filter(Boolean).join(' · ')} onClick={onSelect}
+        aria-description={[thread.unread && 'Unread', statusLabel, meta].filter(Boolean).join(' · ')} onClick={onSelect}
         className={cn('grid h-auto min-h-12 flex-1 min-w-0 items-center gap-2 rounded-none pl-1 pr-3 py-2 text-left hover:bg-muted/50 focus-visible:ring-inset @max-[560px]:grid-cols-[minmax(0,1fr)_auto] @min-[560px]:grid-cols-[minmax(0,1fr)_6rem_3rem]', selected && 'bg-accent')}>
         <span className="flex min-w-0 items-center gap-2">
           <UiChatDots className={cn('size-5 shrink-0', thread.unread ? 'text-primary' : 'text-muted-foreground')} title={thread.unread ? 'Unread' : undefined} />

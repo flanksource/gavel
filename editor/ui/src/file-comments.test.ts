@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { capturePatch } from "@flanksource/clicky-ui/file-findings";
-import { threadItems, type NativeComment } from "./file-comments";
+import { ApiError } from "./api";
+import { deliverAsking, threadItems, type NativeComment } from "./file-comments";
 
 const proposal = { ref: "refs/gavel/proposals/c-1/m-2", base: "abc123", commit: "def456", files: [{ path: "docs/a.mdx", additions: 3, deletions: 1 }], state: "proposed" as const };
 
@@ -42,5 +43,27 @@ describe("threadItems", () => {
       root: { quote, cell },
       reply: [false, false],
     });
+  });
+});
+
+describe("deliverAsking", () => {
+  const busy = new ApiError(423, JSON.stringify({ code: "agent_busy", error: "session first has not finished" }));
+
+  it("takes a thread from an agent that may still be working only once the person agrees", async () => {
+    const send = vi.fn().mockRejectedValueOnce(busy).mockResolvedValueOnce(undefined);
+    const confirm = vi.fn(() => true);
+    await deliverAsking(send, confirm);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("session first has not finished"));
+    expect(send.mock.calls).toEqual([[], [{ takeover: true }]]);
+  });
+
+  it("sends nothing more when the person declines, and reports any other failure without asking", async () => {
+    const declined = vi.fn().mockRejectedValue(busy);
+    await expect(deliverAsking(declined, () => false)).rejects.toBe(busy);
+    expect(declined).toHaveBeenCalledTimes(1);
+    const confirm = vi.fn(() => true);
+    const stale = new ApiError(409, "stale version");
+    await expect(deliverAsking(vi.fn().mockRejectedValue(stale), confirm)).rejects.toBe(stale);
+    expect(confirm).not.toHaveBeenCalled();
   });
 });
