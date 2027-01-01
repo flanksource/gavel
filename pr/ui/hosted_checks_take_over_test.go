@@ -140,6 +140,11 @@ func checkingServer(t *testing.T, db *gorm.DB, org uuid.UUID, executor sandbox.E
 }
 
 func TestAJobsChecksAreCompletedByTheServeThatTakesItOver(t *testing.T) {
+	t.Run("both attached", func(t *testing.T) { verifyRecoveredGroup(t, false) })
+	t.Run("interrupted sibling", func(t *testing.T) { verifyRecoveredGroup(t, true) })
+}
+
+func verifyRecoveredGroup(t *testing.T, interrupted bool) {
 	useHostedTenancy(t)
 	db, _, org := openOrgDB(t)
 	github := &checkRuns{runs: map[int64]*checkRun{}}
@@ -177,6 +182,23 @@ func TestAJobsChecksAreCompletedByTheServeThatTakesItOver(t *testing.T) {
 		require.ErrorIs(t, err, promptrun.ErrDetached)
 	}
 	next := checkingServer(t, db, org, executor, github)
+	if interrupted {
+		// The second job never reported an attachment before the deploy.
+		require.NoError(t, db.Exec("DELETE FROM sandbox_run_events WHERE run_id = ? AND kind = 'attached'", runs[1].ID).Error)
+		failed, _, err := next.agentRuns.Dispatcher.FailInterruptedRuns(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, failed)
+		require.NoError(t, next.TakeOverJob(ctx, runs[0].ID))
+		executor.end(runs[0].ID)
+		require.Eventually(t, func() bool { return len(github.completedRuns()) == 3 }, 10*time.Second, 20*time.Millisecond)
+		assert.ElementsMatch(t, []string{"Gavel / Test / a", "Gavel / Test / b", "Gavel / Verify"}, github.completedRuns())
+		for _, check := range github.runs {
+			if check.name == groupCheckName {
+				assert.Contains(t, check.summary, "interrupted")
+			}
+		}
+		return
+	}
 	detached, err := sandbox.DetachedJobs(ctx, db)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []sandbox.DetachedJob{{Run: runs[0].ID, Org: org}, {Run: runs[1].ID, Org: org}}, detached)

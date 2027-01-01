@@ -40,6 +40,43 @@ func UsedUpTokens(ctx context.Context, store modelkeys.Store, keys []modelkeys.S
 		ErrBudgetUsedUp, strings.Join(refusals, "; "))
 }
 
+func (d *Dispatcher) resumeKeys(ctx context.Context, run RunRecord) ([]modelkeys.Summary, error) {
+	var pins []struct {
+		Provider  string
+		Personal  bool
+		UserKeyID *uuid.UUID
+	}
+	if err := d.DB.WithContext(ctx).Raw("SELECT provider, personal, user_key_id FROM sandbox_run_model_keys WHERE run_id = ?", run.ID).Scan(&pins).Error; err != nil {
+		return nil, fmt.Errorf("read pinned model keys: %w", err)
+	}
+	var keys []modelkeys.Summary
+	for _, pin := range pins {
+		if pin.Personal {
+			if run.User == nil || pin.UserKeyID == nil {
+				return nil, fmt.Errorf("%w: personal %s key was removed", ErrNoModelKey, pin.Provider)
+			}
+			key, err := d.Keys.PersonalInUse(ctx, *run.User, pin.Provider)
+			if err != nil {
+				return nil, err
+			}
+			if key == nil || key.ID != *pin.UserKeyID {
+				return nil, fmt.Errorf("%w: personal %s key was removed", ErrNoModelKey, pin.Provider)
+			}
+			keys = append(keys, *key)
+			continue
+		}
+		key, ok, err := d.Keys.RunOrgKey(ctx, run.Org, run.ID, pin.Provider)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("%w: no remaining %s key", ErrNoModelKey, pin.Provider)
+		}
+		keys = append(keys, key)
+	}
+	return keys, UsedUpTokens(ctx, d.Keys, keys)
+}
+
 // usedUpTokens says, by key, which of org's tokens its running runs started with have used up
 // their budgets, and how far.
 func (d *Dispatcher) usedUpTokens(ctx context.Context, org uuid.UUID) (map[uuid.UUID]string, error) {

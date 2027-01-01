@@ -14,6 +14,13 @@ import (
 )
 
 var _ = ginkgo.Describe("the run registry", func() {
+	ginkgo.It("refuses new claims when hosted shutdown starts", func() {
+		registry := NewRegistry()
+		registry.StopAdmission()
+		_, err := registry.Register(RegisterOptions{Concurrent: true, Cancel: func(error) {}})
+		Expect(err).To(MatchError(ContainSubstring("shutting down")))
+	})
+
 	ginkgo.It("is idle only while no run holds a claim", func() {
 		registry := NewRegistry()
 		Expect(registry.Idle()).To(BeTrue(), "a registry no run has claimed")

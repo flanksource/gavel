@@ -38,8 +38,14 @@ func (s *Server) TakeOverRun(ctx context.Context, detached sandbox.DetachedRun) 
 	if step == "" {
 		return fmt.Errorf("take over sandbox run %s: prompt run %s is no todo step's", detached.SandboxRun, detached.PromptRun)
 	}
-	// Who started the run is the user it runs as; their role isn't kept, so they act as a member.
-	ctx = tenant.WithScope(ctx, tenant.Scope{OrgID: detached.Org, UserID: detached.User, Role: "org:member"})
+	scope := tenant.Scope{OrgID: detached.Org, UserID: detached.User}
+	if err := s.orgDB.WithContext(ctx).Raw("SELECT role FROM org_memberships WHERE org_id = ? AND user_id = ?", scope.OrgID, *scope.UserID).Scan(&scope.Role).Error; err != nil {
+		return fmt.Errorf("take over sandbox run %s: read membership: %w", detached.SandboxRun, err)
+	}
+	if scope.Role == "" {
+		return fmt.Errorf("take over sandbox run %s: its user has no current organization membership", detached.SandboxRun)
+	}
+	ctx = tenant.WithScope(ctx, scope)
 	ref := detached.Todo.String()
 	payload := todoRunPayload{Dir: "repo:" + detached.Repo.String(), Ref: ref, Step: step}
 	provider, source, todoList, opts, _, err := s.resolveTodoRunPayload(ctx, payload, []string{ref}, todoSource{}, "")

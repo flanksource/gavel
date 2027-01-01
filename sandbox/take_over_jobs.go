@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flanksource/gavel/modelkeys"
+	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -31,9 +31,29 @@ func (d *Dispatcher) letGoBy(id uuid.UUID, letGo func(context.Context) error) {
 	}
 }
 
+var errShuttingDown = errors.New("cannot start a sandbox job while serve is shutting down")
+
+// StopAdmission prevents new submissions, including jobs waking up in the queue.
+func (d *Dispatcher) StopAdmission() {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	d.stopping = true
+}
+
 // DetachJobs lets go of every job this serve follows that runs on when let go, which the serve
 // after this one takes over, and waits until each has, or ctx ends.
 func (d *Dispatcher) DetachJobs(ctx context.Context) error {
+	d.StopAdmission()
+	ready := make(chan struct{})
+	go func() {
+		d.launching.Wait()
+		close(ready)
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		return fmt.Errorf("wait for sandbox submissions before detaching: %w", ctx.Err())
+	}
 	d.activeMu.Lock()
 	var letGo []func(context.Context) error
 	for _, run := range d.active {
@@ -88,11 +108,8 @@ func (d *Dispatcher) ResumeJob(ctx context.Context, id uuid.UUID, scope tenant.S
 	if record.Org != scope.OrgID {
 		return nil, fmt.Errorf("take over sandbox run %s: it is another organization's", id)
 	}
-	var placed struct {
-		Attachment *string
-		StartedAt  *time.Time
-	}
-	if err := d.DB.WithContext(ctx).Raw(`SELECT r.started_at,
+	var placed jobPlacement
+	if err := d.DB.WithContext(ctx).Raw(`SELECT r.started_at, r.cpu_millicores, r.memory_bytes,
 		(SELECT data::text FROM sandbox_run_events WHERE run_id = r.id AND kind = 'attached' ORDER BY id DESC LIMIT 1) AS attachment
 		FROM sandbox_runs r WHERE r.id = ? AND `+takeableJob, id).Scan(&placed).Error; err != nil {
 		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
@@ -101,53 +118,56 @@ func (d *Dispatcher) ResumeJob(ctx context.Context, id uuid.UUID, scope tenant.S
 		return nil, fmt.Errorf("take over sandbox run %s: it is a %s run that is %s, which no serve takes over", id, record.Spec.Kind, record.Status)
 	}
 	scope.UserID = record.User
-	handle, keys, ticket, err := d.takeOverJob(ctx, executor, id, scope, record.Spec, json.RawMessage(*placed.Attachment), placed.StartedAt)
+	ticket := d.Admission.Hold(scope.OrgID, Demand{Size: placed.Size, Models: record.Spec.Models})
+	handle, err := d.takeOverJob(ctx, executor, record, placed)
 	if err != nil {
+		ticket.Release()
 		// Nothing follows the job any more, nor will: it fails, and what is left of its environment goes.
 		failed := d.finish(context.WithoutCancel(ctx), id, "failed", nil, "serve could not take the job over after a deploy: "+err.Error())
 		return nil, errors.Join(fmt.Errorf("take over sandbox run %s: %w", id, err), failed, d.deleteEnvironment(context.WithoutCancel(ctx), id))
 	}
 	run := &Run{ID: id, done: make(chan struct{})}
-	d.followJob(ctx, run, scope, record.Spec, keys, nil, handle, ticket.Release, nil, false)
+	d.followJob(ctx, run, scope, record.Spec, nil, nil, handle, ticket.Release, nil, false)
 	return run, nil
 }
 
-// takeOverJob takes over run id's job in the environment attachment names, for what is left of its
-// timeout since it started, holding room for it in its organization, and records that this serve
-// follows it. It returns the job, the model keys it runs with, and its room.
-func (d *Dispatcher) takeOverJob(ctx context.Context, executor TakesOver, id uuid.UUID, scope tenant.Scope, spec RunSpec, attachment json.RawMessage, started *time.Time) (Handle, []modelkeys.Summary, *Ticket, error) {
-	timeout := d.Limits.withDefaults().Timeout
-	left := timeout
-	if started != nil {
-		left -= time.Since(*started)
-	}
-	if left <= 0 {
-		return nil, nil, nil, fmt.Errorf("it ran out of its %s", timeout)
-	}
-	credentials, keys, err := d.credentials(ctx, scope.OrgID, scope.UserID, id, spec)
+type jobPlacement struct {
+	Attachment *string
+	StartedAt  *time.Time
+	Size       substrate.Size `gorm:"embedded"`
+}
+
+func (d *Dispatcher) takeOverJob(ctx context.Context, executor TakesOver, record RunRecord, placed jobPlacement) (Handle, error) {
+	id, spec := record.ID, record.Spec
+	scope := tenant.Scope{OrgID: record.Org, UserID: record.User}
+	credentials, _, err := d.credentials(ctx, scope.OrgID, scope.UserID, id, spec)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	token, err := d.runToken(id, scope.OrgID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	job := d.newJob(ctx, id, scope, recordedRun{credentials: credentials, keys: keys}, token)
-	job.Limits.Timeout = left
+	job := d.newJob(ctx, id, scope, recordedRun{credentials: credentials}, token)
 	if d.Sources != nil {
 		if job.Source, err = d.jobSource(ctx, scope, spec); err != nil {
-			return nil, nil, nil, fmt.Errorf("find its commit: %w", err)
+			return nil, fmt.Errorf("find its commit: %w", err)
 		}
 	}
-	ticket := d.Admission.Hold(scope.OrgID, Demand{Models: spec.Models})
-	handle, err := executor.TakeOver(ctx, job, attachment, 0)
+	timeout := d.RunTimeout()
+	job.Limits.Timeout = timeout
+	if placed.StartedAt != nil {
+		job.Limits.Timeout = time.Until(placed.StartedAt.Add(timeout))
+		if job.Limits.Timeout <= 0 {
+			return nil, fmt.Errorf("it ran out of its %s", timeout)
+		}
+	}
+	handle, err := executor.TakeOver(ctx, job, json.RawMessage(*placed.Attachment), 0)
 	if err != nil {
-		ticket.Release()
-		return nil, nil, nil, err
+		return nil, err
 	}
 	if err := d.Adopted(ctx, id); err != nil {
-		ticket.Release()
-		return nil, nil, nil, errors.Join(err, handle.Cancel(context.WithoutCancel(ctx)))
+		return nil, errors.Join(err, handle.Cancel(context.WithoutCancel(ctx)))
 	}
-	return handle, keys, ticket, nil
+	return handle, nil
 }

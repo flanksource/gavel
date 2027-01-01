@@ -146,22 +146,11 @@ created from the runner image. The environment is deleted once the job exits or 
   no actor runs that are no longer their organization's (an old size or an old base template),
   or whose organization gavel no longer has. Substrate's access policy must let serve's identity
   list the atespace's actors and templates for this.
-- **Deploys.** A serve that stops, as a deploy replaces its pod, first detaches from its agent
-  runs, for up to 20 seconds: each runs on in its environment. The serve that starts takes each
-  over where it runs, at its start and every minute, as the user who started it, and the step
-  finishes as the one run it is. A run waiting on an approval keeps its question, which can be
-  answered meanwhile. Serve keeps what it answered each call a run made of it, its todo tools
-  and its pull request's host calls, so a run taken over hears the same answer when it replays
-  a call, and the tool doesn't run again; a call the detach cut short runs again. A run whose
-  serve stopped without detaching, as when its pod crashed, is taken over once that serve has
-  stopped reporting for 90 seconds; one that can't be taken over is reclaimed then, failed with
-  the reason, and its environment deleted. Test, lint and push-check jobs are let go of the same
-  way, and the serve that starts takes each over once, at its start, for what is left of its
-  timeout; its log is read again from its start, posting its results again is answered as the
-  first post was, and its GitHub checks are completed once it ends, the Gavel / Verify of several
-  cells once the last of them ends. A job that can't be taken over or that ran out of its time
-  fails then, and one that never said where it runs fails at serve's start; so does a job in a
-  sticky sandbox, whose lease only the serve that took it knew.
+- **Deploys.** Before shutting down, serve stops accepting new runs and allows up to 20 seconds for active runs to detach. The agent processes keep running in their environments. At startup and every minute afterward, serve checks for detached agents and resumes each step as the original user with their current organization role. Pending questions stay open. If the previous pod crashed, serve can take over after 90 seconds without a heartbeat. It reclaims runs it cannot resume, records the failure and deletes their environments.
+
+  When an agent replays a todo tool or pull request host call, serve reuses the saved answer. If detachment interrupted the call, serve runs it again. If the call completed but saving its answer failed, the caller may have received the result and a later takeover may repeat the call.
+
+  Serve takes over test, lint and push-check jobs once at startup. Each job retains its remaining timeout and resource reservation. Serve reads the log from the start and reuses saved answers for repeated result posts. It completes each GitHub check when the job ends and **Gavel / Verify** when the last job in the group ends. Startup marks jobs as failed if they timed out, cannot be resumed, never reported their location, or used a sticky sandbox whose lease belonged to the previous process.
 - **Sticky sandboxes.** An organization admin creates a sticky sandbox, by name, on the Sandboxes
   page of its settings (`POST /api/sticky-sandboxes`): an environment, `gavel-sandbox-<id>`, created from
   the organization's template and kept running, outside the `gavel-run-` sweep. A member starting

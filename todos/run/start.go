@@ -176,6 +176,10 @@ func defaultStart(req Request) (StartResult, error) {
 // run's own error: nil when the step ran and its outcome was persisted.
 func runStep(execCtx *todos.ExecutorContext, req Request, prepared *Prepared) error {
 	outcome, err := prepared.Host.Dispatch(execCtx, req.Todo, prepared.Resolution, runOptions(req, execCtx))
+	if errors.Is(err, promptrun.ErrDetached) {
+		logger.Infof("todo run %s detached: it runs on for the serve that takes it over", Label(req.Todo))
+		return err
+	}
 	if outcome == nil {
 		if err == nil {
 			err = fmt.Errorf("lifecycle step %s produced no outcome", prepared.Step.Name)
@@ -186,10 +190,7 @@ func runStep(execCtx *todos.ExecutorContext, req Request, prepared *Prepared) er
 	err = settleOutcome(outcome, err, req.OnComplete, func(outcome *lifecycle1.StepOutcome, status string) error {
 		return prepared.Host.OnOutcome(execCtx, req.Todo, prepared.Step, outcome, status)
 	})
-	switch {
-	case errors.Is(err, promptrun.ErrDetached):
-		logger.Infof("todo run %s detached: it runs on for the serve that takes it over", Label(req.Todo))
-	case err != nil && !outcome.Execution.Cancelled:
+	if err != nil && !outcome.Execution.Cancelled {
 		logger.Warnf("todo run %s failed: %v", Label(req.Todo), err)
 	}
 	return err

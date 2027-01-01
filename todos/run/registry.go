@@ -57,8 +57,16 @@ type activeRun struct {
 // started deliberately, after the caller confirmed it — and stopping one of
 // them must not stop the other.
 type Registry struct {
-	mu    sync.Mutex
-	byRun map[uuid.UUID]*activeRun
+	mu       sync.Mutex
+	byRun    map[uuid.UUID]*activeRun
+	stopping bool
+}
+
+// StopAdmission closes registration before hosted shutdown snapshots active runs.
+func (r *Registry) StopAdmission() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopping = true
 }
 
 func NewRegistry() *Registry {
@@ -103,6 +111,9 @@ func (r *Registry) Register(opts RegisterOptions) (*Handle, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.stopping {
+		return nil, errors.New("cannot start a todo run while serve is shutting down")
+	}
 	if r.byRun == nil {
 		r.byRun = map[uuid.UUID]*activeRun{}
 	}

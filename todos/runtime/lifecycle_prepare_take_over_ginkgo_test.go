@@ -57,6 +57,24 @@ var _ = Describe("taking over a run another serve detached from", func() {
 		Expect(links[0].Owner().Token).To(Equal(local.Token), "this process drives it now")
 	})
 
+	It("claims a waiting run without answering its question", func(ctx SpecContext) {
+		const question = `{"endStatus":"ask","questions":[{"text":"Which branch?"}]}`
+		Expect(provider.db.Exec("UPDATE captain_prompt_runs SET state = 'waiting', result_json = ?::jsonb WHERE id = ?", question, running.PromptRunID).Error).To(Succeed())
+		issue := uuid.MustParse(todo.ID)
+		before, err := provider.repository.ListEvents(ctx, issue)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = provider.PrepareRun(ctx, todo, todos.RunPreparation{
+			Mode: types.ModeRun, Prompt: "run", PromptMarkdown: "Fix the build", ExecutorName: "headless-claude", TakeOver: running.PromptRunID,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		after, err := provider.repository.ListEvents(ctx, issue)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).To(Equal(before))
+		var result string
+		Expect(provider.db.Raw("SELECT result_json::text FROM captain_prompt_runs WHERE id = ?", running.PromptRunID).Scan(&result).Error).To(Succeed())
+		Expect(result).To(MatchJSON(question))
+	})
+
 	It("refuses to take over a run that isn't the todo's active one", func(ctx SpecContext) {
 		other := uuid.New()
 		_, err := provider.PrepareRun(ctx, todo, todos.RunPreparation{

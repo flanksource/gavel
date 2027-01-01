@@ -446,6 +446,8 @@ func TestAHostedRunLeftRunningByTheServeBeforeIsTakenOverAndFinishes(t *testing.
 	h.substrate.mu.Lock()
 	h.substrate.holds = false
 	h.substrate.mu.Unlock()
+	require.ErrorContains(t, h.server.TakeOverRun(t.Context(), runs[0]), "membership")
+	require.NoError(t, h.db.Exec("INSERT INTO org_memberships (user_id, org_id, role, synced_at) VALUES (?, ?, 'org:admin', now())", h.ada, h.org).Error)
 	require.NoError(t, h.server.TakeOverRun(t.Context(), runs[0]))
 
 	planStepSucceeds(t, h, todo, promptRunID, 30*time.Second)

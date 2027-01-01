@@ -67,7 +67,7 @@ func TestHostedServeFailsTheRunsItWasFollowingBeforeItServes(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
-	startSandboxWorkers(ctx, dispatcher, nil)
+	require.NoError(t, startSandboxWorkers(ctx, dispatcher, nil))
 
 	var status string
 	require.NoError(t, db.Raw(`SELECT status FROM sandbox_runs WHERE id = ?`, interrupted).Scan(&status).Error)
@@ -99,27 +99,22 @@ func TestHostedServeTakesOverTheJobsTheServeBeforeLeftRunning(t *testing.T) {
 	dispatcher := &sandbox.Dispatcher{DB: db, Executor: &deletingExecutor{}, Image: "runner", Server: "https://gavel.example", TokenKey: []byte(strings.Repeat("k", 32))}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	var mu sync.Mutex
 	var taken []sandbox.DetachedJob
 	takeOver := func(_ context.Context, job sandbox.DetachedJob) error {
-		mu.Lock()
-		defer mu.Unlock()
+		var interrupted string
+		require.NoError(t, db.Raw("SELECT status FROM sandbox_runs WHERE id = ?", unplaced).Scan(&interrupted).Error)
+		assert.Equal(t, "failed", interrupted, "group recovery must see every interrupted member as finished")
 		taken = append(taken, job)
 		return nil
 	}
 
-	startSandboxWorkers(ctx, dispatcher, takeOver)
+	require.NoError(t, startSandboxWorkers(ctx, dispatcher, takeOver))
 
 	var status string
 	require.NoError(t, db.Raw(`SELECT status FROM sandbox_runs WHERE id = ?`, placed).Scan(&status).Error)
 	assert.Equal(t, "running", status, "the job runs on, for this serve to take over")
 	require.NoError(t, db.Raw(`SELECT status FROM sandbox_runs WHERE id = ?`, unplaced).Scan(&status).Error)
 	assert.Equal(t, "failed", status, "a job that never said where it runs can't be taken over")
-	require.Eventually(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(taken) > 0
-	}, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []sandbox.DetachedJob{{Run: placed, Org: org}}, taken)
 }
 

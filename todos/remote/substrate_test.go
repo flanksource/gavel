@@ -48,6 +48,12 @@ type exitingExecutor struct {
 	exitCode  int
 	submitted []sandbox.Job
 	cancelled int
+	deleted   []uuid.UUID
+}
+
+func (e *exitingExecutor) Delete(_ context.Context, id uuid.UUID) error {
+	e.deleted = append(e.deleted, id)
+	return nil
 }
 
 func (e *exitingExecutor) Name() string { return "exiting" }
@@ -303,6 +309,39 @@ func TestSubstrateRunnerGivesTheEnvironmentTheVariablesItsCredentialsAreReadWith
 	assert.Equal(t, "github.com/acme/*", runEnv["GOPRIVATE"])
 	assert.Equal(t, "Authorization: "+substrate.Placeholder, runEnv["GIT_CONFIG_VALUE_0"])
 	assert.Equal(t, "off", runEnv["GAVEL_DB"], "the run's own variables stay")
+}
+
+func TestSubstrateRunnerCleansUpAfterTakeoverSetupFails(t *testing.T) {
+	env := &environment{t: t, holds: true}
+	hosted := newHostedRun(t, env)
+	ctx, detach := context.WithCancelCause(t.Context())
+	env.detach = detach
+	_, err := hosted.runner.Run(ctx, step())
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	id := onlyRun(t, hosted).ID
+	hosted.runner.TakeOver = id
+	hosted.runner.Repo.Source = "unsupported"
+	_, err = hosted.runner.Run(t.Context(), step())
+	require.ErrorContains(t, err, "unsupported")
+	assert.Equal(t, []uuid.UUID{id}, hosted.runner.Dispatcher.Executor.(*exitingExecutor).deleted)
+	assert.Equal(t, "failed", onlyRun(t, hosted).Status)
+}
+
+func TestSubstrateRunnerRestoresTheBranchItContinuedOn(t *testing.T) {
+	env := &environment{t: t, holds: true}
+	hosted := newHostedRun(t, env)
+	branch := sandbox.RunBranch(hosted.todo, uuid.New())
+	gitRun(t, hosted.gitDir, "branch", branch, hosted.base)
+	ctx, detach := context.WithCancelCause(t.Context())
+	env.detach = detach
+	_, err := hosted.runner.Run(ctx, continuing(branch))
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	hosted.runner.TakeOver = onlyRun(t, hosted).ID
+	env.holds = false
+	result, err := hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	assert.Equal(t, branch, result.Response.Workspace.Worktree.Branch)
+	assert.Equal(t, result.Response.Workspace.Worktree.Head, gitRun(t, hosted.gitDir, "rev-parse", branch))
 }
 
 // continuing is a hosted step that continues on branch, a run branch of the todo's.
@@ -570,11 +609,20 @@ func TestSubstrateRunnerRecordsHowManyOfARunsMessagesItHandledWhenItDetaches(t *
 func TestSubstrateRunnerTakesOverARunAnEarlierServeDetachedFrom(t *testing.T) {
 	env := &environment{t: t, holds: true, relays: 5}
 	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	keys := hosted.runner.Dispatcher.Keys
+	original, ok, err := keys.InUseOf(t.Context(), hosted.org, "anthropic")
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = keys.SetSessionLimits(t.Context(), hosted.org, original.ID, modelkeys.SessionLimits{MaxTurns: 7})
+	require.NoError(t, err)
 	ctx, detach := context.WithCancelCause(t.Context())
 	env.detach = detach
-	_, err := hosted.runner.Run(ctx, step())
+	_, err = hosted.runner.Run(ctx, step())
 	require.ErrorIs(t, err, promptrun.ErrDetached)
 	detached := onlyRun(t, hosted)
+	_, err = keys.Add(t.Context(), hosted.org, nil, modelkeys.NewKey{Name: "Replacement", Kind: "anthropic-api-key", Value: "sk-ant-api03-remote-research", InUse: true})
+	require.NoError(t, err)
 
 	env.holds, env.relays = false, 0
 	hosted.runner.TakeOver = detached.ID
@@ -583,6 +631,7 @@ func TestSubstrateRunnerTakesOverARunAnEarlierServeDetachedFrom(t *testing.T) {
 
 	assert.Equal(t, "done", result.Response.Text)
 	assert.JSONEq(t, `{"environment":"`+sandbox.JobName(detached.ID)+`","process":"p-1"}`, string(env.in.TakeOver), "the run is taken over where it reported it lives")
+	assert.EqualValues(t, 7, env.in.Resolved.Spec.Budget.MaxTurns)
 	assert.Equal(t, 5, env.in.Seen, "the messages the serve before handled are replayed")
 	var runs int
 	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT count(*) FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&runs).Error)

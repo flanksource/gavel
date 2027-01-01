@@ -28,6 +28,7 @@ type heldExecutor struct {
 	exitCode int
 	// takeOverErr, when set, is why a job can't be taken over.
 	takeOverErr error
+	onTakeOver  func()
 
 	mu        sync.Mutex
 	submitted []Job
@@ -55,6 +56,9 @@ func (e *heldExecutor) TakeOver(_ context.Context, job Job, attachment json.RawM
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.takenOver = append(e.takenOver, takenOverJob{job: job, attachment: string(attachment)})
+	if e.onTakeOver != nil {
+		e.onTakeOver()
+	}
 	if e.takeOverErr != nil {
 		return nil, e.takeOverErr
 	}
@@ -118,6 +122,8 @@ func TestAJobItsServeDetachesFromIsLeftRunningForTheNextServe(t *testing.T) {
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return readRun(t, db, run.ID).Status == "running" }, 10*time.Second, 20*time.Millisecond)
 	require.NoError(t, dispatcher.DetachJobs(ctx))
+	_, err = dispatcher.Start(ctx, tenant.Scope{OrgID: org}, spec, nil)
+	require.ErrorIs(t, err, errShuttingDown)
 	_, err = run.Wait(ctx)
 	require.ErrorIs(t, err, promptrun.ErrDetached)
 	row := readRun(t, db, run.ID)
@@ -133,10 +139,17 @@ func TestAJobItsServeDetachesFromIsLeftRunningForTheNextServe(t *testing.T) {
 	// The next serve takes the job over, from where its environment said it runs.
 	next := &Dispatcher{DB: db, Executor: executor, Logs: dispatcher.Logs, Image: dispatcher.Image, Server: dispatcher.Server,
 		TokenKey: dispatcher.TokenKey, Limits: dispatcher.Limits}
+	size := substrate.Size{CPUMillicores: 2000, MemoryBytes: 4 << 30}
+	require.NoError(t, db.Exec("UPDATE sandbox_runs SET cpu_millicores = ?, memory_bytes = ? WHERE id = ?", size.CPUMillicores, size.MemoryBytes, run.ID).Error)
+	next.Admission = &Admission{}
+	executor.onTakeOver = func() {
+		assert.Equal(t, size, next.Admission.held[org])
+	}
 	taken, err := next.ResumeJob(ctx, run.ID, tenant.Scope{OrgID: org})
 	require.NoError(t, err)
 	result, err := taken.Wait(ctx)
 	require.NoError(t, err)
+	assert.Zero(t, next.Admission.held[org])
 	assert.Equal(t, 0, result.ExitCode)
 	require.Len(t, executor.takenOver, 1)
 	assert.JSONEq(t, `{"environment":"`+JobName(run.ID)+`","process":"p-1"}`, executor.takenOver[0].attachment)

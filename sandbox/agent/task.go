@@ -4,6 +4,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -72,49 +73,27 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	if r.Backend == nil || r.Dispatcher == nil || r.Sources == nil || r.Scope.OrgID == uuid.Nil || r.Repo.Org != r.Scope.OrgID {
 		return result, fmt.Errorf("agent task requires a sandbox and repository in the running organization")
 	}
-	id, in, spec := task.ID, &task.Input, &task.Spec
-	spec.Kind, spec.RepoID = "agent", r.Repo.ID
-	model, err := r.stepModel(ctx, *in, spec)
+	id, in := task.ID, &task.Input
+	recorded, err := r.recordTask(ctx, &task)
 	if err != nil {
 		return result, err
 	}
-	in.Resolved.Spec.Model = model
-	if spec.Ref == "" {
-		spec.Ref, spec.SHA = "HEAD", r.SHA
-	}
-	follow := r.Dispatcher.RecordRun
-	if task.TakeOver {
-		follow = func(ctx context.Context, id uuid.UUID, scope tenant.Scope, _ sandbox.RunSpec) (*sandbox.RecordedRun, error) {
-			return r.Dispatcher.ResumeRun(ctx, id, scope)
+	started := false
+	defer func() {
+		if task.TakeOver && !started && err != nil {
+			err = errors.Join(err, r.Dispatcher.DeleteEnvironments(context.WithoutCancel(ctx), []uuid.UUID{id}))
 		}
-	}
-	recorded, err := follow(ctx, id, r.Scope, *spec)
-	if err != nil {
-		return promptrun.Result{}, err
-	}
-	defer func() { recorded.Finish(err) }()
-	gitDir, err := r.Sources.GitDir(recorded.Context(), r.Repo)
-	if err != nil {
-		return promptrun.Result{}, err
-	}
-	branch, from := task.PublishBranch, ""
-	// A plan-mode step proposes rather than edits, but its run edits unenforced where its agent
-	// has no read-only sandbox in the environment (Codex), so what it commits comes back on a
-	// branch of its own, which is discarded.
-	planning := in.Resolved.Spec.Permissions.Mode == api.PermissionPlan
-	if task.Continue {
-		tip, err := r.Sources.RunBranchTip(recorded.Context(), r.Repo, branch)
+		recorded.Finish(err)
+	}()
+	gitDir := in.Repo
+	if task.TakeOver || !task.Continue {
+		gitDir, err = r.Sources.GitDir(recorded.Context(), r.Repo)
 		if err != nil {
-			return promptrun.Result{}, err
-		}
-		if planning {
-			// Only a todo's step continues on a branch: one of the todo's run branches.
-			branch = sandbox.RunBranch(*spec.TodoID, id)
-		} else {
-			from = tip
+			return result, err
 		}
 	}
-
+	branch, from := recorded.Spec.PublishBranch, recorded.Spec.ContinueFrom
+	planning := in.Resolved.Spec.Permissions.Mode == api.PermissionPlan
 	in.Repo = gitDir
 	if err := r.configureInput(ctx, &task, recorded, branch); err != nil {
 		return promptrun.Result{}, err
@@ -127,6 +106,7 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	// within its environment's lifetime; the dispatcher stops it sooner once its budgets are used up.
 	runCtx, cancel := context.WithTimeout(recorded.Context(), r.Dispatcher.RunTimeout())
 	defer cancel()
+	started = true
 	result, err = promptrun.Run(runCtx, *in)
 	r.recordSubstrate(context.WithoutCancel(ctx), in.Record, id)
 	if stopped := context.Cause(recorded.Context()); stopped != nil && err != nil {
@@ -144,6 +124,45 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 		}
 	}
 	return result, nil
+}
+
+func (r *Runner) recordTask(ctx context.Context, task *Task) (*sandbox.RecordedRun, error) {
+	if task.TakeOver {
+		run, err := r.Dispatcher.ResumeRun(ctx, task.ID, r.Scope)
+		if err != nil {
+			return nil, err
+		}
+		task.Spec = run.Spec
+		return run, nil
+	}
+	spec, in := &task.Spec, &task.Input
+	spec.Kind, spec.RepoID = "agent", r.Repo.ID
+	model, err := r.stepModel(ctx, *in, spec)
+	if err != nil {
+		return nil, err
+	}
+	in.Resolved.Spec.Model = model
+	if spec.Ref == "" {
+		spec.Ref, spec.SHA = "HEAD", r.SHA
+	}
+	spec.PublishBranch = task.PublishBranch
+	if task.Continue {
+		in.Repo, err = r.Sources.GitDir(ctx, r.Repo)
+		if err != nil {
+			return nil, err
+		}
+		tip, err := r.Sources.RunBranchTip(ctx, r.Repo, task.PublishBranch)
+		if err != nil {
+			return nil, err
+		}
+		if in.Resolved.Spec.Permissions.Mode == api.PermissionPlan {
+			// Planning commits go to a disposable branch even when continuing a todo.
+			spec.PublishBranch = sandbox.RunBranch(*spec.TodoID, task.ID)
+		} else {
+			spec.ContinueFrom = tip
+		}
+	}
+	return r.Dispatcher.RecordRun(ctx, task.ID, r.Scope, *spec)
 }
 
 func (r *Runner) configureInput(ctx context.Context, task *Task, recorded *sandbox.RecordedRun, branch string) error {

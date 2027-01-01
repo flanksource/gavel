@@ -66,7 +66,9 @@ type RunSpec struct {
 	Requested string `json:"requested,omitempty"`
 	// PresetKeys are the organization's keys, by provider, that the runtime presets of an agent
 	// run's step name, which it uses for those providers.
-	PresetKeys map[string]uuid.UUID `json:"presetKeys,omitempty"`
+	PresetKeys    map[string]uuid.UUID `json:"presetKeys,omitempty"`
+	PublishBranch string               `json:"publishBranch,omitempty"`
+	ContinueFrom  string               `json:"continueFrom,omitempty"`
 }
 
 // Dispatcher starts sandbox runs on an Executor.
@@ -109,8 +111,10 @@ type Dispatcher struct {
 	Plans *billing.Catalog
 
 	// active are the running runs Enforce can stop.
-	activeMu sync.Mutex
-	active   map[uuid.UUID]*activeRun
+	activeMu  sync.Mutex
+	active    map[uuid.UUID]*activeRun
+	stopping  bool
+	launching sync.WaitGroup
 }
 
 // ErrNoModelKey refuses an agent run whose organization has no key of its model's provider.
@@ -273,6 +277,12 @@ func (d *Dispatcher) Start(ctx context.Context, scope tenant.Scope, spec RunSpec
 // one that must wait for room is returned queued, its job submitted once it has room, and output
 // is told why it waits.
 func (d *Dispatcher) StartRun(ctx context.Context, id uuid.UUID, scope tenant.Scope, spec RunSpec, output io.Writer) (*Run, error) {
+	d.activeMu.Lock()
+	stopping := d.stopping
+	d.activeMu.Unlock()
+	if stopping {
+		return nil, errShuttingDown
+	}
 	recorded, err := d.record(ctx, id, scope, spec)
 	if err != nil {
 		return nil, err
@@ -420,6 +430,17 @@ func (d *Dispatcher) waitForRoom(ctx context.Context, run uuid.UUID, ticket *Tic
 // launch submits run's job, signing its token now, and follows it in the background, giving
 // back its ticket's room when it ends.
 func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, recorded recordedRun, ticket *Ticket, output io.Writer) error {
+	// A queued job can get its ticket after admission closed.
+	d.activeMu.Lock()
+	if d.stopping {
+		d.activeMu.Unlock()
+		ticket.Release()
+		recorded.sandbox.Release()
+		return errors.Join(errShuttingDown, d.finish(context.WithoutCancel(ctx), run.ID, "cancelled", nil, errShuttingDown.Error()))
+	}
+	d.launching.Add(1)
+	d.activeMu.Unlock()
+	defer d.launching.Done()
 	d.withCache(ctx, run.ID, scope.OrgID, spec, &recorded)
 	token, err := d.runToken(run.ID, scope.OrgID)
 	if err != nil {
@@ -717,7 +738,8 @@ func (d *Dispatcher) runToken(run, org uuid.UUID) (string, error) {
 // RecordedRun is a run recorded here that executes elsewhere than in a job of the dispatcher's
 // executor, as an agent run does through captain's substrate sandbox.
 type RecordedRun struct {
-	ID uuid.UUID
+	ID   uuid.UUID
+	Spec RunSpec
 	// Token is the run's token, which its program in the environment calls the run API with.
 	Token string
 	// Credentials are its organization's model keys, and its repository's GitHub token, which
@@ -832,7 +854,7 @@ func (d *Dispatcher) ResumeRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	if row.Attachment == nil {
 		return nil, fmt.Errorf("take over sandbox run %s: it never reported where it runs", id)
 	}
-	_, keys, err := d.credentials(ctx, scope.OrgID, scope.UserID, id, record.Spec)
+	keys, err := d.resumeKeys(ctx, record)
 	if err != nil {
 		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
 	}
@@ -898,7 +920,7 @@ func (d *Dispatcher) following(ctx context.Context, id, org uuid.UUID, spec RunS
 	})
 	var startOnce sync.Once
 	relayed := &relayedMessages{db: d.DB, run: id, every: relayedFlushInterval}
-	return &RecordedRun{ID: id, Token: token, relayed: relayed, calls: answeredCalls{db: d.DB, run: id}, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Spec: spec, Token: token, relayed: relayed, calls: answeredCalls{db: d.DB, run: id}, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
 		BeforeEnvironment: recorded.beforeEnvironment,
 		report:            func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
