@@ -127,7 +127,7 @@ go env GOFLAGS
 gavel slots
 ```
 
-Use the same user cache directory across processes. The hook runs for builds, tests and installs that honor these flags, including nested Go commands under a Gavel lease. It passes version queries and other tools through unchanged. Each tool holds a separate OS lock until it exits. Direct tool invocations and commands that replace the hook bypass the caps. Remove the hook from `GOFLAGS` before uninstalling the binary or removing its configuration.
+Use the same user cache directory across processes. The hook runs for builds, tests and installs that honor these flags, including nested Go commands under a Gavel lease. It passes version queries and other tools through unchanged. Each tool holds a separate OS lock until it exits. Direct tool invocations and commands that replace the hook bypass the caps. When the home directory has no `~/.gavel.yaml`, as in a build that sets its own `HOME`, tools run without a limit. A `~/.gavel.yaml` that sets neither `compile` nor `link` fails the build. Remove the hook from `GOFLAGS` before uninstalling the binary or removing those keys.
 
 ### Seeing who holds slots
 

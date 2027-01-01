@@ -58,6 +58,19 @@ var _ = Describe("Go -toolexec", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(out)).To(Equal("-V=full\n"))
 	})
+	It("runs tools without a limit for a home that has no configuration", func(ctx SpecContext) {
+		runs("/bin/echo")
+		out, err := exec.CommandContext(ctx, wrapper, tool, "unlimited").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+		Expect(string(out)).To(Equal("unlimited\n"))
+	})
+	It("refuses a configuration that limits neither tool", func(ctx SpecContext) {
+		runs("/bin/echo")
+		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {global: 2}\n"), 0600)).To(Succeed())
+		out, err := exec.CommandContext(ctx, wrapper, tool, "unlimited").CombinedOutput()
+		Expect(err).To(HaveOccurred())
+		Expect(string(out)).To(ContainSubstring("configure slots.go.compile or slots.go.link"))
+	})
 	It("admits adaptive compiles from host pressure the slots daemon samples", func(ctx SpecContext) {
 		runs("/bin/echo")
 		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {go: {compile: 1, adaptive: true}}\n"), 0600)).To(Succeed())
