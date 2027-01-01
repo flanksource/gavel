@@ -45,9 +45,10 @@ describe('usePromptRun.follow', () => {
     const onSettled = vi.fn();
     const { result } = renderHook(() => usePromptRun({ label: 'conflict resolution', onSuccess, onSettled }));
     act(() => result.current.follow(RUN_ID));
-    emit('done', { sessionId: SESSION_ID, success: true });
+    const summary = { sessionId: SESSION_ID, success: true, structuredOutput: { title: 'Persist saved records' } };
+    emit('done', summary);
     expect(result.current.state).toEqual({ status: 'idle' });
-    expect([onSuccess.mock.calls.length, onSettled.mock.calls.length]).toEqual([1, 1]);
+    expect([onSuccess.mock.calls, onSettled.mock.calls.length]).toEqual([[[summary]], 1]);
     expect(streams.at(-1)?.closed).toBe(true);
   });
 

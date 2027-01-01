@@ -80,7 +80,7 @@ function RunFacts({ run }: { run: SandboxRun }) {
       {step && stepIcon && <Fact icon={stepIcon} title={`Step: ${run.spec?.step}`}>{step}</Fact>}
       <Source run={run} />
       {run.user && <Fact icon={UiUser} title="Started by">{run.user}</Fact>}
-      {size && <Fact icon={UiChip} title="Sandbox size">{size}</Fact>}
+      {size.length > 0 && <Fact icon={UiChip} title="Sandbox size">{size}</Fact>}
     </div>
   );
 }

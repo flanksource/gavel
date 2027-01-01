@@ -1,7 +1,8 @@
 import type React from 'react';
 import { createContext, useContext, useState } from 'react';
-import { fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from '@testing-library/react';
+import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setAuthMode } from '../../query';
 import type { PRDetail, PRItem, Project } from '../../types';
 import { CreateTodoFromPRDialog as PRTodoForm } from './CreateTodoFromPRDialog';
 import { queryTestWrapper, queryToastTestWrapper } from './queryTestWrapper';
@@ -17,7 +18,22 @@ vi.mock('./run', async importOriginal => ({
   ...await importOriginal<typeof import('./run')>(),
   useTodoRunContext: () => ({ context: CREATE_RUNTIME_CONTEXT, loading: false, error: '' }),
 }));
-vi.mock('./TodoRunActionButton', async () => ({ TodoRunRuntimeBar: (await import('./createRuntimeTestHelpers')).CreateRuntimeBarStub }));
+interface TitleRun {
+  prompt?: string;
+  onSuccess?: (summary: { success: boolean; structuredOutput?: Record<string, unknown> }) => void;
+}
+const titleRun = vi.hoisted(() => ({
+  start: vi.fn(),
+  state: { status: 'idle' } as { status: string; error?: string },
+  options: {} as TitleRun,
+}));
+vi.mock('../promptRun', () => ({
+  usePromptRun: (options: TitleRun) => {
+    titleRun.options = options;
+    return { state: titleRun.state, active: titleRun.state.status === 'running', start: titleRun.start };
+  },
+}));
+vi.mock('./TodoRunActionButton', async () =>({ TodoRunRuntimeBar: (await import('./createRuntimeTestHelpers')).CreateRuntimeBarStub }));
 
 function render(ui: React.ReactElement, options?: RenderOptions) {
   return rtlRender(ui, { wrapper: queryTestWrapper(), ...options });
@@ -69,7 +85,7 @@ vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
       {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
     </select>
   ),
-  Field: ({ label, children }: { label: string; helper?: React.ReactNode; children: React.ReactNode }) => <label>{label}{children}</label>,
+  Field: ({ label, helper, children }: { label: string; helper?: React.ReactNode; children: React.ReactNode }) => <><label>{label}{children}</label>{helper}</>,
   ListMenu: ({ children, selection }: { children: React.ReactNode; selection: Selection }) => (
     <SelectionContext.Provider value={selection}>{children}</SelectionContext.Provider>
   ),
@@ -136,6 +152,9 @@ vi.mock('./newTodoSteps', () => ({
 
 afterEach(() => {
   viewport.mobile = false;
+  titleRun.start.mockReset();
+  titleRun.state = { status: 'idle' };
+  setAuthMode('none');
   window.sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -226,6 +245,89 @@ function createdResponse() {
     }),
   } as Response;
 }
+
+describe('CreateTodoFromPRDialog title suggestion', () => {
+  const dialog = (props: { pr?: PRItem; detail?: PRDetail | null } = {}) =>
+    <CreateTodoFromPRDialog open onClose={vi.fn()} pr={pr} detail={detail} workspaces={workspaces} {...props} />;
+  const title = () => screen.getByLabelText<HTMLInputElement>('Title').value;
+  const suggest = (structuredOutput?: Record<string, unknown>) =>
+    act(() => titleRun.options.onSuccess?.({ success: true, structuredOutput }));
+
+  it('asks once the detail arrives, from the preselected signals, and fills in the answer', () => {
+    const { rerender } = render(dialog({ detail: null }));
+    expect(titleRun.start).not.toHaveBeenCalled();
+    rerender(dialog());
+    rerender(dialog({ detail: { ...detail } }));
+    expect(titleRun.options.prompt).toBe('todos-pr-title');
+    expect(titleRun.start.mock.calls).toEqual([[{
+      prTitle: 'Keep PR failure context',
+      signals: [
+        'Test `storage › saves records` passes\nexpected record to persist',
+        'Resolve golangci-lint (errcheck) violation at pkg/store/save.go:23\nreturn value is not checked',
+        'CI check "unit-tests" passes\ncheck log must stay out of the body',
+      ],
+    }]]);
+    expect(title()).toBe('Address feedback on acme/widget#17');
+    suggest({ title: ' Persist saved records ' });
+    expect(title()).toBe('Persist saved records');
+  });
+
+  it('waits for failures before choosing signals from a PR with comments and no check summary', () => {
+    const item = { ...pr, checkStatus: undefined };
+    const { rerender } = render(dialog({ pr: item, detail: { comments: detail.comments } }));
+    expect(titleRun.start).not.toHaveBeenCalled();
+    rerender(dialog({ pr: item, detail: { comments: detail.comments, gavelResults: detail.gavelResults } }));
+    expect(titleRun.start).toHaveBeenCalledExactlyOnceWith({
+      prTitle: item.title,
+      signals: [
+        'Test `storage › saves records` passes\nexpected record to persist',
+        'Resolve golangci-lint (errcheck) violation at pkg/store/save.go:23\nreturn value is not checked',
+      ],
+    });
+  });
+
+  it('keeps the default title when detail loading fails', () => {
+    render(dialog({ detail: { ...detail, error: 'Connection lost' } }));
+    expect(titleRun.start).not.toHaveBeenCalled();
+    expect(title()).toBe('Address feedback on acme/widget#17');
+  });
+
+  it('asks from the review comments when the PR has nothing else', () => {
+    render(dialog({ pr: { ...pr, checkStatus: undefined }, detail: { comments: detail.comments, gavelResults: [] } }));
+    const [{ signals }] = titleRun.start.mock.calls[0] as [{ signals: string[] }];
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toContain('Please keep the public API stable.');
+  });
+
+  it('keeps a title the user typed or took from a preset', () => {
+    render(dialog());
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'My title' } });
+    suggest({ title: 'Persist saved records' });
+    expect(title()).toBe('My title');
+    fireEvent.click(screen.getByRole('button', { name: 'Fix failing tests' }));
+    suggest({ title: 'Persist saved records' });
+    expect(title()).toBe('Fix failing tests in acme/widget#17');
+  });
+
+  it('shows progress and failures without losing the default title', () => {
+    titleRun.state = { status: 'running' };
+    const { rerender } = render(dialog());
+    expect(screen.getByText('Suggesting a title…')).toBeTruthy();
+    titleRun.state = { status: 'failed', error: 'no API key for openai' };
+    rerender(dialog());
+    expect(screen.getByText('no API key for openai')).toBeTruthy();
+    titleRun.state = { status: 'idle' };
+    suggest({});
+    expect(screen.getByText('The title suggestion returned no title.')).toBeTruthy();
+    expect(title()).toBe('Address feedback on acme/widget#17');
+  });
+
+  it('does not ask on a hosted dashboard, which runs no library prompts', () => {
+    setAuthMode('clerk');
+    render(dialog());
+    expect(titleRun.start).not.toHaveBeenCalled();
+  });
+});
 
 describe('CreateTodoFromPRDialog', () => {
   it('recovers the submitted PR todo draft after reload without creating another todo', async () => {
