@@ -99,7 +99,7 @@ func TestReclaimingTheRunsWithoutADriverReleasesTheirSandboxesAfterward(t *testi
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		reclaimOrphanedRunsEvery(ctx, runs, release)
+		reclaimOrphanedRunsEvery(ctx, runs, nil, release)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -115,4 +115,49 @@ func TestReclaimingTheRunsWithoutADriverReleasesTheirSandboxesAfterward(t *testi
 	require.Eventually(t, func() bool {
 		return strings.Contains(logged.String(), "released the sandboxes of 1 runs whose prompt run was reclaimed")
 	}, 10*time.Second, 50*time.Millisecond, "serve says how many sandboxes it released: %s", logged.String())
+}
+
+func TestServeTakesOverTheRunsItCanBeforeReclaimingTheRest(t *testing.T) {
+	original := orphanedRunInterval
+	orphanedRunInterval = 50 * time.Millisecond
+	t.Cleanup(func() { orphanedRunInterval = original })
+	logged := logtest.Capture(t)
+	// The database alone, so no other sweep than the one under test reclaims the runs.
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_orphaned_runs"}).DSN())
+	opened, err := database.Open(t.Context(), database.WithMigrations())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, opened.Close()) })
+	db := opened.Gorm()
+	runs, err := captaindb.Use(db)
+	require.NoError(t, err)
+	takenOver := insertDrivenRun(t, db, captaindb.PromptRunStateRunning, 5*time.Minute)
+	orphaned := insertDrivenRun(t, db, captaindb.PromptRunStateRunning, 5*time.Minute)
+
+	// Taking a run over claims it for this serve, as Captain admits it again.
+	takeOver := func(ctx context.Context) (int, error) {
+		return 1, db.WithContext(ctx).Exec(`UPDATE captain_prompt_runs SET owner_host_id = 'gavel-new-pod', owner_token = ?,
+			owner_heartbeat_at = now() WHERE id = ? AND owner_host_id = 'gavel-old-pod'`, uuid.New(), takenOver).Error
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reclaimOrphanedRunsEvery(ctx, runs, takeOver, nil)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	require.Eventually(t, func() bool {
+		run, err := runs.GetPromptRun(t.Context(), orphaned)
+		require.NoError(t, err)
+		return run.State == captaindb.PromptRunStateCancelled
+	}, 10*time.Second, 50*time.Millisecond, "serve reclaims the run it didn't take over")
+	run, err := runs.GetPromptRun(t.Context(), takenOver)
+	require.NoError(t, err)
+	assert.Equal(t, captaindb.PromptRunStateRunning, run.State, "the run serve took over runs on: %s", run.Error)
+	require.Eventually(t, func() bool {
+		return strings.Contains(logged.String(), "took over 1 agent runs the serve before left running")
+	}, 10*time.Second, 50*time.Millisecond, "serve says how many runs it took over: %s", logged.String())
 }

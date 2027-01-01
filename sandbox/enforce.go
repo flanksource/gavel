@@ -27,6 +27,8 @@ type activeRun struct {
 	stop func(reason error)
 	// stopped is why the run was stopped; nil while it runs.
 	stopped error
+	// letGo, for a job that runs on when let go, leaves it running for the serve after this one.
+	letGo func(context.Context) error
 }
 
 // track keeps run id of org, which makes model calls when modelCalls is set, of models as far as

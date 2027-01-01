@@ -115,7 +115,9 @@ created from the runner image. The environment is deleted once the job exits or 
   todo's commit (or its PR's head) out of serve's copy of the repository, and runs
   `gavel runner run-task`, which rebuilds the step's hooks there and runs it. Its events, tool
   calls and approvals come back to serve over the environment's stdout and stdin; its log is the
-  run's log, its transcripts are ingested as it works (an API-mode step's from the transcript
+  run's log, its transcripts are ingested as it works, each into a session of the run's
+  organization's whichever serve keeps it, so a serve that takes the run over counts its calls once
+  (an API-mode step's from the transcript
   captain writes on serve's host of the turns its environment relays, kept at each turn; an agent
   step's API-mode fallback's and an API-mode model's verification judgements from the transcripts
   its environment ships as `api`), and its commits come back on its own
@@ -144,6 +146,11 @@ created from the runner image. The environment is deleted once the job exits or 
   no actor runs that are no longer their organization's (an old size or an old base template),
   or whose organization gavel no longer has. Substrate's access policy must let serve's identity
   list the atespace's actors and templates for this.
+- **Deploys.** Before shutting down, serve stops accepting new runs and allows up to 20 seconds for active runs to detach. The agent processes keep running in their environments. At startup and every minute afterward, serve checks for detached agents and resumes each step as the original user with their current organization role. Pending questions stay open. If the previous pod crashed, serve can take over after 90 seconds without a heartbeat. It reclaims runs it cannot resume, records the failure and deletes their environments.
+
+  When an agent replays a todo tool or pull request host call, serve reuses the saved answer. If detachment interrupted the call, serve runs it again. If the call completed but saving its answer failed, the caller may have received the result and a later takeover may repeat the call.
+
+  Serve takes over test, lint and push-check jobs once at startup. Each job retains its remaining timeout and resource reservation. Serve reads the log from the start and reuses saved answers for repeated result posts. It completes each GitHub check when the job ends and **Gavel / Verify** when the last job in the group ends. Startup marks jobs as failed if they timed out, cannot be resumed, never reported their location, or used a sticky sandbox whose lease belonged to the previous process.
 - **Sticky sandboxes.** An organization admin creates a sticky sandbox, by name, on the Sandboxes
   page of its settings (`POST /api/sticky-sandboxes`): an environment, `gavel-sandbox-<id>`, created from
   the organization's template and kept running, outside the `gavel-run-` sweep. A member starting
@@ -499,8 +506,12 @@ Then run:
 
 ```sh
 GAVEL_SANDBOX_SUBSTRATE_TEST=1 GAVEL_SUBSTRATE_TOKEN_FILE=gavel.token go test ./sandbox ./pr/ui \
-  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate|TestAnIdleStickySandboxIsSuspendedOnSubstrate'
+  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestAPushCheckOutlivesItsServeOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate|TestAnIdleStickySandboxIsSuspendedOnSubstrate'
 ```
+
+`TestAPushCheckOutlivesItsServeOnSubstrate` (`pr/ui`) lets go of a push check mid-job, as a deploying
+serve does, and has another serve take it over in its environment: the check passes, its log is
+the whole job's, once, its results are stored once, and its environment is deleted at its end.
 
 `TestStickySandboxStorageOnSubstrate` (`sandbox`) measures a sticky sandbox's disk with the guest's
 own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, don't.

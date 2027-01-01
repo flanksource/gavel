@@ -47,6 +47,7 @@ import (
 	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/serve/workspaceauth"
 	"github.com/flanksource/gavel/tenant"
+	"github.com/flanksource/gavel/todos/run"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -118,16 +119,19 @@ func runHostedDashboard(opts DashboardOptions) error {
 	if err != nil {
 		return err
 	}
-	go http.Serve(listener, telemetry.HTTPHandler(stack.handler)) //nolint:errcheck
+	server := &http.Server{Handler: telemetry.HTTPHandler(stack.handler), ReadHeaderTimeout: 10 * time.Second}
+	go server.Serve(listener) //nolint:errcheck
+	defer server.Close()      //nolint:errcheck
 	logger.Infof("Hosted dashboard at %s (listening on %s)", opts.PublicURL, listener.Addr())
 
+	var pushListener net.Listener
 	if opts.SSHAddr != "" {
 		push, err := hostedPushServer(opts, db, stack)
 		if err != nil {
 			return err
 		}
 		defer push.Close() //nolint:errcheck
-		pushListener, err := net.Listen("tcp", opts.SSHAddr)
+		pushListener, err = net.Listen("tcp", opts.SSHAddr)
 		if err != nil {
 			return fmt.Errorf("listen for pushes on %s: %w", opts.SSHAddr, err)
 		}
@@ -137,15 +141,68 @@ func runHostedDashboard(opts DashboardOptions) error {
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sig)
 	<-sig
+	stack.stopRecovery()
+	run.Shared().StopAdmission()
+	if stack.dispatcher != nil {
+		stack.dispatcher.StopAdmission()
+	}
+	server.SetKeepAlivesEnabled(false)
+	if err := listener.Close(); err != nil {
+		logger.Warnf("stop hosted HTTP listener: %v", err)
+	}
+	if pushListener != nil {
+		if err := pushListener.Close(); err != nil {
+			logger.Warnf("stop hosted SSH listener: %v", err)
+		}
+	}
+	detachRuns(run.Shared(), stack.dispatcher)
 	return nil
+}
+
+// takeOverJobs takes over each of jobs through takeOver.
+func takeOverJobs(ctx context.Context, jobs []sandbox.DetachedJob, takeOver func(context.Context, sandbox.DetachedJob) error) {
+	taken := 0
+	for _, job := range jobs {
+		if err := takeOver(ctx, job); err != nil {
+			logger.Warnf("take over the job the serve before left running: %v", err)
+			continue
+		}
+		taken++
+	}
+	if taken > 0 {
+		logger.Infof("took over %d sandbox jobs the serve before left running", taken)
+	}
+}
+
+// runDetachTimeout bounds how long a stopping serve waits for its runs to let go, within the
+// 30 seconds Kubernetes gives a pod to stop.
+const runDetachTimeout = 20 * time.Second
+
+// detachRuns lets go of the runs in flight before anything else stops, and of the jobs
+// dispatcher follows when it is set, so they run on in their environments for the serve after this
+// one to take over rather than being stopped with it.
+func detachRuns(runs *run.Registry, dispatcher *sandbox.Dispatcher) {
+	ctx, cancel := context.WithTimeout(context.Background(), runDetachTimeout)
+	defer cancel()
+	if err := runs.Detach(ctx); err != nil {
+		logger.Warnf("detach the runs in flight: %v", err)
+	}
+	if dispatcher == nil {
+		return
+	}
+	if err := dispatcher.DetachJobs(ctx); err != nil {
+		logger.Warnf("%v", err)
+	}
 }
 
 // hostedStack is what --auth clerk serves over HTTP, and the membership resolver the
 // push server shares with it.
 type hostedStack struct {
-	handler http.Handler
-	members *api.Members
+	handler      http.Handler
+	members      *api.Members
+	stopRecovery context.CancelFunc
 	// dispatcher runs push checks; nil without --sandbox.
 	dispatcher *sandbox.Dispatcher
 	// stop releases every organization's Server.
@@ -227,40 +284,61 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		measured:   ui.MeasuredUsage{MissionControl: missionControl, View: opts.MissionControlOrgView},
 		authConfig: authConfig, listings: listings, billingWebhook: billingWebhook,
 	}
+	return host.start(ctx, hostedStartup{
+		auth: auth, backend: backend, app: app, secret: secret, closeListings: closeListings,
+	})
+}
+
+type hostedStartup struct {
+	auth          *ui.Authenticator
+	backend       api.ClerkOrganizations
+	app           *github.App
+	secret        []byte
+	closeListings func()
+}
+
+func (host *hostedDashboards) start(ctx context.Context, startup hostedStartup) (hostedStack, error) {
+	dispatcher := host.dispatcher
 	orgs := ui.NewOrgServers(host.newServer, orgIdleTTL)
 	shellCtx, stopShell := context.WithCancel(ctx)
-	shell := ui.NewServer(gavelctx.New(shellCtx), interval, github.Options{TokenSource: githubNotConnected}, ui.SearchConfig{})
+	recoveryCtx, stopRecovery := context.WithCancel(ctx)
+	shell := ui.NewServer(gavelctx.New(shellCtx), host.interval, github.Options{TokenSource: githubNotConnected}, ui.SearchConfig{})
 	stop := func() {
+		stopRecovery()
 		orgs.Close()
 		stopShell()
 		host.orgWork.Wait()
-		closeListings()
+		startup.closeListings()
 	}
-	if opts.prepareHostedAssets != nil {
-		if err := opts.prepareHostedAssets(shell); err != nil {
+	if host.opts.prepareHostedAssets != nil {
+		if err := host.opts.prepareHostedAssets(shell); err != nil {
 			stop()
 			return hostedStack{}, err
 		}
 	}
 	shell.SetHostedMode(true)
 	disablePlugins()
-	shell.SetAuthConfig(authConfig)
+	shell.SetAuthConfig(host.authConfig)
 	if dispatcher != nil {
-		startSandboxWorkers(ctx, dispatcher)
+		if err := startSandboxWorkers(ctx, dispatcher, orgs.TakeOverJob); err != nil {
+			stop()
+			return hostedStack{}, err
+		}
 	}
-	captain, err := captaindb.Use(db)
+	captain, err := captaindb.Use(host.db)
 	if err != nil {
 		stop()
 		return hostedStack{}, fmt.Errorf("open Captain's prompt runs: %w", err)
 	}
-	// A deploy replaces serve's pod; the runs the old one drove are reclaimed once it stops
-	// reporting, and their sandboxes deleted.
-	var release func(context.Context) (int, error)
+	// A deploy replaces serve's pod; the agent runs the old one left running are taken over, and
+	// the other runs it drove are reclaimed once it stops reporting, and their sandboxes deleted.
+	var takeOver, release func(context.Context) (int, error)
 	if dispatcher != nil {
+		takeOver = func(ctx context.Context) (int, error) { return takeOverDetachedRuns(ctx, host.db, orgs) }
 		release = dispatcher.ReleaseReclaimedRuns
 	}
-	go reclaimOrphanedRunsEvery(ctx, captain, release)
-	handler, err := host.handler(ctx, auth, backend, app, secret, orgs, shell)
+	go reclaimOrphanedRunsEvery(recoveryCtx, captain, takeOver, release)
+	handler, err := host.handler(ctx, startup.auth, startup.backend, startup.app, startup.secret, orgs, shell)
 	if err != nil {
 		stop()
 		return hostedStack{}, err
@@ -268,7 +346,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	if dispatcher != nil && dispatcher.Sticky != nil {
 		go dispatcher.Sticky.Watch(ctx, stickyInterval)
 	}
-	return hostedStack{handler: handler, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
+	return hostedStack{handler: handler, members: startup.auth.Members, stop: stop, stopRecovery: stopRecovery, dispatcher: dispatcher}, nil
 }
 
 func hostedAuth(opts DashboardOptions, db *gorm.DB) (ui.AuthConfigResponse, api.ClerkOrganizations, *ui.Authenticator) {
@@ -324,18 +402,20 @@ func hostedGitHubAccount(opts DashboardOptions, db *gorm.DB) (*github.App, hoste
 	return app, account, nil
 }
 
-func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher) {
+// startSandboxWorkers readies the sandbox for serve to take requests: the jobs the serve before
+// left running are taken over through takeOver, when set, and the other runs it left are failed.
+func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher, takeOver func(context.Context, sandbox.DetachedJob) error) error {
 	// A run left waiting for room when serve stopped lost its caller with it.
 	if failed, err := dispatcher.FailQueuedRuns(ctx); err != nil {
-		logger.Warnf("%v", err)
+		return err
 	} else if failed > 0 {
 		logger.Infof("failed %d sandbox runs left waiting for room when serve stopped", failed)
 	}
-	// A run serve was following when it stopped can't report how it ended; it is failed before
-	// serve takes a request that could start another, and its environment deleted meanwhile.
+	// Another run serve was following when it stopped can't report how it ended; it is failed
+	// before serve takes a request that could start another, and its environment deleted meanwhile.
 	failed, environments, err := dispatcher.FailInterruptedRuns(ctx)
 	if err != nil {
-		logger.Warnf("%v", err)
+		return err
 	} else if failed > 0 {
 		logger.Infof("failed %d sandbox runs serve was following when it stopped", failed)
 	}
@@ -345,6 +425,15 @@ func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher) {
 				logger.Warnf("%v", err)
 			}
 		}()
+	}
+	// Recovery must see interrupted group members as finished. ResumeJob reserves
+	// capacity synchronously and follows each job in the background.
+	if takeOver != nil {
+		jobs, err := sandbox.DetachedJobs(ctx, dispatcher.DB)
+		if err != nil {
+			return err
+		}
+		takeOverJobs(ctx, jobs, takeOver)
 	}
 	sweeper, _ := dispatcher.Executor.(sandbox.Sweeper)
 	var templates templateSweeper
@@ -356,6 +445,7 @@ func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher) {
 		// Running runs stop once a cumulative budget of their organization is used up.
 		go dispatcher.WatchBudgets(ctx, dispatcher.Admission.Recheck)
 	}
+	return nil
 }
 
 type hostedDashboards struct {

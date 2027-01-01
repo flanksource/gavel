@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 )
@@ -32,6 +33,7 @@ type OrgServers struct {
 }
 
 type orgEntry struct {
+	server   *Server
 	handler  http.Handler
 	cancel   context.CancelFunc
 	lastUsed time.Time
@@ -66,6 +68,28 @@ func (o *OrgServers) Handler() http.Handler {
 	})
 }
 
+// TakeOverRun takes over detached, an agent run the serve before this one left running, through its
+// organization's Server, which it builds when the organization has none yet.
+func (o *OrgServers) TakeOverRun(ctx context.Context, detached sandbox.DetachedRun) error {
+	entry, err := o.acquire(tenant.Scope{OrgID: detached.Org})
+	if err != nil {
+		return fmt.Errorf("take over sandbox run %s: open its organization's dashboard: %w", detached.SandboxRun, err)
+	}
+	defer o.release(entry)
+	return entry.server.TakeOverRun(ctx, detached)
+}
+
+// TakeOverJob takes over detached, a test, lint or push-check job the serve before this one left
+// running, through its organization's Server, which it builds when the organization has none yet.
+func (o *OrgServers) TakeOverJob(ctx context.Context, detached sandbox.DetachedJob) error {
+	entry, err := o.acquire(tenant.Scope{OrgID: detached.Org})
+	if err != nil {
+		return fmt.Errorf("take over sandbox run %s: open its organization's dashboard: %w", detached.Run, err)
+	}
+	defer o.release(entry)
+	return entry.server.TakeOverJob(ctx, detached.Run)
+}
+
 // acquire returns scope's entry, building its Server on first use, and counts the request open.
 func (o *OrgServers) acquire(scope tenant.Scope) (*orgEntry, error) {
 	o.mu.Lock()
@@ -79,7 +103,7 @@ func (o *OrgServers) acquire(scope tenant.Scope) (*orgEntry, error) {
 			cancel()
 			return nil, err
 		}
-		entry = &orgEntry{handler: srv.Handler(), cancel: cancel}
+		entry = &orgEntry{server: srv, handler: srv.Handler(), cancel: cancel}
 		o.servers[scope.OrgID] = entry
 	}
 	entry.open++

@@ -4,6 +4,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -63,76 +64,141 @@ type Task struct {
 	RunAPI        bool
 	PublishBranch string
 	Continue      bool
+	// TakeOver takes over the running run ID, which a serve before this one started and detached
+	// from, rather than starting one: it is followed where it runs, from its start.
+	TakeOver bool
 }
 
 func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Result, err error) {
 	if r.Backend == nil || r.Dispatcher == nil || r.Sources == nil || r.Scope.OrgID == uuid.Nil || r.Repo.Org != r.Scope.OrgID {
 		return result, fmt.Errorf("agent task requires a sandbox and repository in the running organization")
 	}
-	id, in, spec := task.ID, task.Input, task.Spec
-	spec.Kind, spec.RepoID = "agent", r.Repo.ID
-	model, err := r.stepModel(ctx, in, &spec)
+	id, in := task.ID, &task.Input
+	recorded, err := r.recordTask(ctx, &task)
 	if err != nil {
 		return result, err
+	}
+	started := false
+	defer func() {
+		if task.TakeOver && !started && err != nil {
+			err = errors.Join(err, r.Dispatcher.DeleteEnvironments(context.WithoutCancel(ctx), []uuid.UUID{id}))
+		}
+		recorded.Finish(err)
+	}()
+	gitDir := in.Repo
+	if task.TakeOver || !task.Continue {
+		gitDir, err = r.Sources.GitDir(recorded.Context(), r.Repo)
+		if err != nil {
+			return result, err
+		}
+	}
+	branch, from := recorded.Spec.PublishBranch, recorded.Spec.ContinueFrom
+	planning := in.Resolved.Spec.Permissions.Mode == api.PermissionPlan
+	in.Repo = gitDir
+	if err := r.configureInput(ctx, &task, recorded, branch); err != nil {
+		return promptrun.Result{}, err
+	}
+	sandbox.WatchStart(in, func() {
+		recorded.Started()
+		r.recordSubstrate(context.WithoutCancel(ctx), in.Record, id)
+	})
+	// The dispatcher's timeout bounds every run, whatever its step's own budget, so the run ends
+	// within its environment's lifetime; the dispatcher stops it sooner once its budgets are used up.
+	runCtx, cancel := context.WithTimeout(recorded.Context(), r.Dispatcher.RunTimeout())
+	defer cancel()
+	started = true
+	result, err = promptrun.Run(runCtx, *in)
+	r.recordSubstrate(context.WithoutCancel(ctx), in.Record, id)
+	if stopped := context.Cause(recorded.Context()); stopped != nil && err != nil {
+		return result, fmt.Errorf("agent run %s stopped: %w", id, stopped)
+	}
+	if err != nil || branch == "" {
+		return result, err
+	}
+	if planning {
+		return result, discardRunBranch(ctx, gitDir, branch, &result)
+	}
+	if worktree := runWorktree(result); worktree != nil && worktree.Branch == branch {
+		if err := r.publish(ctx, branch, from, worktree.Head); err != nil {
+			return result, fmt.Errorf("agent run %s: %w", id, err)
+		}
+	}
+	return result, nil
+}
+
+func (r *Runner) recordTask(ctx context.Context, task *Task) (*sandbox.RecordedRun, error) {
+	if task.TakeOver {
+		run, err := r.Dispatcher.ResumeRun(ctx, task.ID, r.Scope)
+		if err != nil {
+			return nil, err
+		}
+		task.Spec = run.Spec
+		return run, nil
+	}
+	spec, in := &task.Spec, &task.Input
+	spec.Kind, spec.RepoID = "agent", r.Repo.ID
+	model, err := r.stepModel(ctx, *in, spec)
+	if err != nil {
+		return nil, err
 	}
 	in.Resolved.Spec.Model = model
 	if spec.Ref == "" {
 		spec.Ref, spec.SHA = "HEAD", r.SHA
 	}
+	spec.PublishBranch = task.PublishBranch
+	if task.Continue {
+		in.Repo, err = r.Sources.GitDir(ctx, r.Repo)
+		if err != nil {
+			return nil, err
+		}
+		tip, err := r.Sources.RunBranchTip(ctx, r.Repo, task.PublishBranch)
+		if err != nil {
+			return nil, err
+		}
+		if in.Resolved.Spec.Permissions.Mode == api.PermissionPlan {
+			// Planning commits go to a disposable branch even when continuing a todo.
+			spec.PublishBranch = sandbox.RunBranch(*spec.TodoID, task.ID)
+		} else {
+			spec.ContinueFrom = tip
+		}
+	}
+	return r.Dispatcher.RecordRun(ctx, task.ID, r.Scope, *spec)
+}
+
+func (r *Runner) configureInput(ctx context.Context, task *Task, recorded *sandbox.RecordedRun, branch string) error {
+	id, in, spec := task.ID, &task.Input, task.Spec
+	model := in.Resolved.Spec.Model
 	ref := task.BundleRef
 	if ref == "" {
 		ref = spec.SHA
 	}
-	recorded, err := r.Dispatcher.RecordRun(ctx, id, r.Scope, spec)
-	if err != nil {
-		return promptrun.Result{}, err
-	}
-	defer func() { recorded.Finish(err) }()
-	gitDir, err := r.Sources.GitDir(recorded.Context(), r.Repo)
-	if err != nil {
-		return promptrun.Result{}, err
-	}
-	branch, from := task.PublishBranch, ""
-	// A plan-mode step proposes rather than edits, but its run edits unenforced where its agent
-	// has no read-only sandbox in the environment (Codex), so what it commits comes back on a
-	// branch of its own, which is discarded.
-	planning := in.Resolved.Spec.Permissions.Mode == api.PermissionPlan
-	if task.Continue {
-		tip, err := r.Sources.RunBranchTip(recorded.Context(), r.Repo, branch)
-		if err != nil {
-			return promptrun.Result{}, err
-		}
-		if planning {
-			// Only a todo's step continues on a branch: one of the todo's run branches.
-			branch = sandbox.RunBranch(*spec.TodoID, id)
-		} else {
-			from = tip
-		}
-	}
-
 	// A fresh environment holds no earlier session: one the run resumes starts from the
-	// transcripts its earlier runs uploaded.
-	if session := in.Resolved.Spec.SessionID; session != "" {
-		if in.SeedTranscripts, err = r.Seeds(r.Scope.OrgID, session); err != nil {
-			return promptrun.Result{}, fmt.Errorf("agent run %s can't resume session %s: %w", id, session, err)
+	// transcripts its earlier runs uploaded. A run taken over runs with what it started with.
+	in.TakeOver, in.Seen = recorded.Attachment, recorded.Relayed
+	if session := in.Resolved.Spec.SessionID; session != "" && !task.TakeOver {
+		seeds, err := r.Seeds(r.Scope.OrgID, session)
+		if err != nil {
+			return fmt.Errorf("agent run %s can't resume session %s: %w", id, session, err)
 		}
-		if len(in.SeedTranscripts) == 0 {
-			return promptrun.Result{}, fmt.Errorf("agent run %s can't resume session %s: none of its transcripts are kept any more; start a fresh run", id, session)
+		in.SeedTranscripts = seeds
+		if len(seeds) == 0 {
+			return fmt.Errorf("agent run %s can't resume session %s: none of its transcripts are kept any more; start a fresh run", id, session)
 		}
 	}
 	in.Config.SandboxSelection = &api.SandboxConfig{Kind: api.SandboxSubstrate, Name: "gavel-hosted", Options: r.RunOptions(recorded, ref, branch)}
 	in.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxSubstrate}
-	in.Repo = gitDir
 	in.EnvironmentOutput = recorded.Log
 	in.OnEnvironmentEvent = recorded.EnvironmentEvent
+	in.OnRelaying = recorded.Relaying
 	in.BeforeEnvironment = recorded.BeforeEnvironment
 	record := sandbox.RunRecord{ID: id, Org: r.Scope.OrgID, User: r.Scope.UserID, Spec: spec}
 	in.HostCalls = nil
 	if task.RunAPI {
-		in.HostCalls = map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
+		in.HostCalls = recorded.HostCallsAnsweredOnce(map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 			runclient.HostCallName: runclient.AnswerHostCall(r.RunAPI, id.String(), recorded.Token, runclient.PRReach),
-		}
+		})
 	}
+	in.Config.Tools = recorded.ToolsAnsweredOnce(in.Config.Tools)
 	keep := func(source, name string, data io.Reader) {
 		models, err := r.Transcripts(context.WithoutCancel(ctx), record, source, name, data)
 		if err != nil {
@@ -174,35 +240,11 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	// The run's spend stops at what the organization's model cost budgets for its step's model
 	// leave, or its step's own ceiling when that is lower.
 	if remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID, chainModels(model)); err != nil {
-		return promptrun.Result{}, err
+		return err
 	} else if capped && (in.Resolved.Spec.Budget.Cost == 0 || remaining < in.Resolved.Spec.Budget.Cost) {
 		in.Resolved.Spec.Budget.Cost = remaining
 	}
-	sandbox.WatchStart(&in, func() {
-		recorded.Started()
-		r.recordSubstrate(context.WithoutCancel(ctx), in.Record, id)
-	})
-	// The dispatcher's timeout bounds every run, whatever its step's own budget, so the run ends
-	// within its environment's lifetime; the dispatcher stops it sooner once its budgets are used up.
-	runCtx, cancel := context.WithTimeout(recorded.Context(), r.Dispatcher.RunTimeout())
-	defer cancel()
-	result, err = promptrun.Run(runCtx, in)
-	r.recordSubstrate(context.WithoutCancel(ctx), in.Record, id)
-	if stopped := context.Cause(recorded.Context()); stopped != nil && err != nil {
-		return result, fmt.Errorf("agent run %s stopped: %w", id, stopped)
-	}
-	if err != nil || branch == "" {
-		return result, err
-	}
-	if planning {
-		return result, discardRunBranch(ctx, gitDir, branch, &result)
-	}
-	if worktree := runWorktree(result); worktree != nil && worktree.Branch == branch {
-		if err := r.publish(ctx, branch, from, worktree.Head); err != nil {
-			return result, fmt.Errorf("agent run %s: %w", id, err)
-		}
-	}
-	return result, nil
+	return nil
 }
 
 // stepModel is the model a step's run, in, calls: its resolved model on the keys the run uses, as

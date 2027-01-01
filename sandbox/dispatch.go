@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/substrate"
 	clickytask "github.com/flanksource/clicky/task"
@@ -65,7 +66,9 @@ type RunSpec struct {
 	Requested string `json:"requested,omitempty"`
 	// PresetKeys are the organization's keys, by provider, that the runtime presets of an agent
 	// run's step name, which it uses for those providers.
-	PresetKeys map[string]uuid.UUID `json:"presetKeys,omitempty"`
+	PresetKeys    map[string]uuid.UUID `json:"presetKeys,omitempty"`
+	PublishBranch string               `json:"publishBranch,omitempty"`
+	ContinueFrom  string               `json:"continueFrom,omitempty"`
 }
 
 // Dispatcher starts sandbox runs on an Executor.
@@ -108,8 +111,10 @@ type Dispatcher struct {
 	Plans *billing.Catalog
 
 	// active are the running runs Enforce can stop.
-	activeMu sync.Mutex
-	active   map[uuid.UUID]*activeRun
+	activeMu  sync.Mutex
+	active    map[uuid.UUID]*activeRun
+	stopping  bool
+	launching sync.WaitGroup
 }
 
 // ErrNoModelKey refuses an agent run whose organization has no key of its model's provider.
@@ -272,6 +277,12 @@ func (d *Dispatcher) Start(ctx context.Context, scope tenant.Scope, spec RunSpec
 // one that must wait for room is returned queued, its job submitted once it has room, and output
 // is told why it waits.
 func (d *Dispatcher) StartRun(ctx context.Context, id uuid.UUID, scope tenant.Scope, spec RunSpec, output io.Writer) (*Run, error) {
+	d.activeMu.Lock()
+	stopping := d.stopping
+	d.activeMu.Unlock()
+	if stopping {
+		return nil, errShuttingDown
+	}
 	recorded, err := d.record(ctx, id, scope, spec)
 	if err != nil {
 		return nil, err
@@ -419,7 +430,17 @@ func (d *Dispatcher) waitForRoom(ctx context.Context, run uuid.UUID, ticket *Tic
 // launch submits run's job, signing its token now, and follows it in the background, giving
 // back its ticket's room when it ends.
 func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, recorded recordedRun, ticket *Ticket, output io.Writer) error {
-	limits := d.Limits.withDefaults()
+	// A queued job can get its ticket after admission closed.
+	d.activeMu.Lock()
+	if d.stopping {
+		d.activeMu.Unlock()
+		ticket.Release()
+		recorded.sandbox.Release()
+		return errors.Join(errShuttingDown, d.finish(context.WithoutCancel(ctx), run.ID, "cancelled", nil, errShuttingDown.Error()))
+	}
+	d.launching.Add(1)
+	d.activeMu.Unlock()
+	defer d.launching.Done()
 	d.withCache(ctx, run.ID, scope.OrgID, spec, &recorded)
 	token, err := d.runToken(run.ID, scope.OrgID)
 	if err != nil {
@@ -428,35 +449,12 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 		_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, err.Error())
 		return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
 	}
-	job := Job{
-		RunID:       run.ID,
-		Scope:       scope,
-		Image:       d.Image,
-		Command:     []string{"gavel", "runner", "exec", "--run", run.ID.String()},
-		Env:         map[string]string{"GAVEL_SERVER": d.Server, "GAVEL_RUN_ID": run.ID.String(), "GAVEL_DB": "off", "CI": "1"},
-		SecretEnv:   map[string]string{"GAVEL_RUN_TOKEN": token},
-		Credentials: recorded.credentials,
-		Limits:      limits,
-		Template:    recorded.template.Name,
-		OnEnvironmentEvent: func(event promptrun.EnvironmentEvent) {
-			d.environmentEvent(ctx, run.ID, event)
-		},
-		BeforeEnvironment: recorded.beforeEnvironment,
-	}
-	maps.Copy(job.Env, recorded.env)
+	job := d.newJob(ctx, run.ID, scope, recorded, token)
 	lease := recorded.sandbox
-	if lease != nil {
-		job.Environment, job.Template = lease.Sandbox.Environment, lease.Sandbox.Template
-	}
 	// What the run held, its room or its sticky sandbox, goes back once it ends or fails to start.
 	release := func() {
 		ticket.Release()
 		lease.Release()
-	}
-	for key, value := range d.SecretEnv {
-		if key != "GAVEL_RUN_TOKEN" {
-			job.SecretEnv[key] = value
-		}
 	}
 	if d.Sources != nil {
 		source, err := d.jobSource(ctx, scope, spec)
@@ -476,11 +474,50 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 		_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, fmt.Sprintf("%s could not start the job: %v", d.Executor.Name(), err))
 		return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
 	}
+	d.followJob(ctx, run, scope, spec, recorded.keys, lease, handle, release, output, true)
+	return nil
+}
+
+// newJob is the job of run id: the runner's command, with the run's token, its credentials and its
+// sticky sandbox's environment, and the ledger that answers each of its calls once.
+func (d *Dispatcher) newJob(ctx context.Context, id uuid.UUID, scope tenant.Scope, recorded recordedRun, token string) Job {
+	job := Job{
+		RunID:       id,
+		Scope:       scope,
+		Image:       d.Image,
+		Command:     []string{"gavel", "runner", "exec", "--run", id.String()},
+		Env:         map[string]string{"GAVEL_SERVER": d.Server, "GAVEL_RUN_ID": id.String(), "GAVEL_DB": "off", "CI": "1"},
+		SecretEnv:   map[string]string{"GAVEL_RUN_TOKEN": token},
+		Credentials: recorded.credentials,
+		Limits:      d.Limits.withDefaults(),
+		Template:    recorded.template.Name,
+		OnEnvironmentEvent: func(event promptrun.EnvironmentEvent) {
+			d.environmentEvent(ctx, id, event)
+		},
+		BeforeEnvironment: recorded.beforeEnvironment,
+		calls:             answeredCalls{db: d.DB, run: id},
+	}
+	maps.Copy(job.Env, recorded.env)
+	if lease := recorded.sandbox; lease != nil {
+		job.Environment, job.Template = lease.Sandbox.Environment, lease.Sandbox.Template
+	}
+	for key, value := range d.SecretEnv {
+		if key != "GAVEL_RUN_TOKEN" {
+			job.SecretEnv[key] = value
+		}
+	}
+	return job
+}
+
+// followJob follows run's job, handle, to its end, recording how it ended, and gives back through
+// release what the run held. A job just submitted is recorded as submitted first; one taken over
+// already was.
+func (d *Dispatcher) followJob(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, keys []modelkeys.Summary, lease *StickyLease, handle Handle, release func(), output io.Writer, submitted bool) {
 	run.mu.Lock()
 	run.handle = handle
 	cancelled := run.cancelled
 	run.mu.Unlock()
-	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
+	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
 		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
 			logger.Warnf("stop sandbox run %s: %v", run.ID, err)
@@ -488,15 +525,22 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	})
 	// Its sticky sandbox stops it when the sandbox is deleted, or its worker is shutting down.
 	lease.OnStop(func(reason error) { d.stop(run.ID, reason) })
-	logKey := "runs/" + run.ID.String() + "/log.txt"
+	// A sticky sandbox's job is not let go: which run holds the sandbox only this serve knows, so
+	// no serve could take it over.
+	if detachable, ok := handle.(Detachable); ok && lease == nil {
+		d.letGoBy(run.ID, detachable.Detach)
+	}
+	logKey := runLogKey(run.ID)
 	provisioned, waits := handle.(Provisioned)
-	d.submitted(ctx, run.ID, handle.Ref(), logKey, waits)
+	if submitted {
+		d.submitted(ctx, run.ID, handle.Ref(), logKey, waits)
+	}
 	if waits {
 		// The watcher stops once the job ends, and at the run's lifetime whatever happens.
 		watchCtx, stopWatching := context.WithTimeout(context.WithoutCancel(ctx), d.RunLifetime())
 		environment := JobName(run.ID)
-		if job.Environment != "" {
-			environment = job.Environment
+		if lease != nil {
+			environment = lease.Sandbox.Environment
 		}
 		go d.watchActor(watchCtx, run.ID, environment, provisioned.Started())
 		go func() {
@@ -530,7 +574,6 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 			clickytask.WithRetryConfig(clickytask.RetryConfig{Retryable: func(error) bool { return false }}))
 		run.result, run.err = typed.GetResult()
 	}()
-	return nil
 }
 
 // jobSource is where on serve the commit spec runs is.
@@ -695,7 +738,8 @@ func (d *Dispatcher) runToken(run, org uuid.UUID) (string, error) {
 // RecordedRun is a run recorded here that executes elsewhere than in a job of the dispatcher's
 // executor, as an agent run does through captain's substrate sandbox.
 type RecordedRun struct {
-	ID uuid.UUID
+	ID   uuid.UUID
+	Spec RunSpec
 	// Token is the run's token, which its program in the environment calls the run API with.
 	Token string
 	// Credentials are its organization's model keys, and its repository's GitHub token, which
@@ -711,13 +755,22 @@ type RecordedRun struct {
 	// BeforeEnvironment, when set, must be called with the UID of the run's actor before it first
 	// resumes: it registers the actor with gavel-proxy, which serves its cache volume.
 	BeforeEnvironment func(ctx context.Context, actorUID string) error
+	// Attachment is where a run taken over lives, as its sandbox reported it, and Relayed how many of
+	// its messages the serve before handled; both empty for a run this serve starts.
+	Attachment json.RawMessage
+	Relayed    int
 	// Log takes the run's output, which is stored as its log and shown on its task.
 	Log     io.Writer
 	ctx     context.Context
 	started func()
 	finish  func(err error)
 	report  func(promptrun.EnvironmentEvent)
+	relayed *relayedMessages
+	calls   answeredCalls
 }
+
+// Relaying records that serve handles the run's message n, as captain's Input.OnRelaying is told.
+func (r *RecordedRun) Relaying(n int, _ bool) { r.relayed.handled(n) }
 
 // EnvironmentEvent records what captain reported of the run's environment as an event of the run,
 // even once the run has finished, as its environment's deletion comes after.
@@ -747,17 +800,8 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	if err != nil {
 		return nil, err
 	}
-	logKey := "runs/" + id.String() + "/log.txt"
-	reader, writer := io.Pipe()
-	stored := make(chan struct{})
-	go func() {
-		defer close(stored)
-		typed := clickytask.StartTask(fmt.Sprintf("Sandbox %s run %s", spec.Kind, id.String()[:8]), func(_ commonscontext.Context, task *clickytask.Task) (Result, error) {
-			d.storeLog(context.WithoutCancel(ctx), id, scope.OrgID, logKey, reader, task, nil)
-			return Result{}, nil
-		})
-		_, _ = typed.GetResult()
-	}()
+	logKey := runLogKey(id)
+	writer, stored := d.storeRunLog(ctx, id, scope.OrgID, spec.Kind, logKey)
 	if queued, reason := ticket.Queued(); queued {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "waiting", reason)
 		if err := d.waitForRoom(ctx, id, ticket, writer); err != nil {
@@ -776,17 +820,107 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		return nil, err
 	}
 	d.submitted(ctx, id, JobName(id), logKey, true)
+	return d.following(ctx, id, scope.OrgID, spec, recorded, ticket, token, writer, stored), nil
+}
+
+// ResumeRun takes up agent run id of scope's organization, which a serve before this one started
+// and detached from, for this serve to follow on where it runs: the run holds its room in its
+// organization's budgets again, its model calls count again, and its log is stored afresh, as the
+// run relays it again from its start. The returned run carries where the run lives and how many of
+// its messages the serve before handled.
+func (d *Dispatcher) ResumeRun(ctx context.Context, id uuid.UUID, scope tenant.Scope) (*RecordedRun, error) {
+	record, err := LoadRun(ctx, d.DB, id)
+	if err != nil {
+		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
+	}
+	switch {
+	case record.Org != scope.OrgID:
+		return nil, fmt.Errorf("take over sandbox run %s: it is another organization's", id)
+	case record.Status != "provisioning" && record.Status != "running":
+		return nil, fmt.Errorf("take over sandbox run %s: it is %s, so it no longer runs", id, record.Status)
+	case record.Spec.Kind != "agent":
+		return nil, fmt.Errorf("take over sandbox run %s: it is a %s run, and only agent runs run on without serve", id, record.Spec.Kind)
+	}
+	var row struct {
+		RelayedMessages            int
+		CPUMillicores, MemoryBytes *int64
+		Attachment                 *string
+	}
+	if err := d.DB.WithContext(ctx).Raw(`SELECT relayed_messages, cpu_millicores, memory_bytes,
+		(SELECT data::text FROM sandbox_run_events WHERE run_id = r.id AND kind = 'attached' ORDER BY id DESC LIMIT 1) AS attachment
+		FROM sandbox_runs r WHERE id = ?`, id).Scan(&row).Error; err != nil {
+		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
+	}
+	if row.Attachment == nil {
+		return nil, fmt.Errorf("take over sandbox run %s: it never reported where it runs", id)
+	}
+	keys, err := d.resumeKeys(ctx, record)
+	if err != nil {
+		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
+	}
+	var size substrate.Size
+	if row.CPUMillicores != nil && row.MemoryBytes != nil {
+		size = substrate.Size{CPUMillicores: *row.CPUMillicores, MemoryBytes: *row.MemoryBytes}
+	}
+	ticket := d.Admission.Hold(scope.OrgID, Demand{Size: size, ModelCalls: true, Models: record.Spec.Models})
+	logKey := runLogKey(id)
+	writer, stored := d.storeRunLog(ctx, id, scope.OrgID, record.Spec.Kind, logKey)
+	token, err := d.runToken(id, scope.OrgID)
+	if err != nil {
+		ticket.Release()
+		_ = writer.Close()
+		<-stored
+		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
+	}
+	run := d.following(ctx, id, scope.OrgID, record.Spec, recordedRun{keys: keys}, ticket, token, writer, stored)
+	run.Attachment, run.Relayed = json.RawMessage(*row.Attachment), row.RelayedMessages
+	return run, nil
+}
+
+// Adopted records that this serve takes over run id, which a serve before it left running, so no
+// later pass takes it over again while this serve follows it.
+func (d *Dispatcher) Adopted(ctx context.Context, id uuid.UUID) error {
+	if err := d.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message) VALUES (?, 'gavel', 'adopted', ?)`,
+		id, "taken over by serve on "+captaindb.LocalHostID()).Error; err != nil {
+		return fmt.Errorf("record that serve takes over sandbox run %s: %w", id, err)
+	}
+	return nil
+}
+
+// runLogKey is where run id's log is stored in its organization's blob store.
+func runLogKey(id uuid.UUID) string { return "runs/" + id.String() + "/log.txt" }
+
+// storeRunLog stores what is written to the returned writer as run id's log under logKey, until
+// the writer is closed; stored closes once the log is stored.
+func (d *Dispatcher) storeRunLog(ctx context.Context, id, org uuid.UUID, kind, logKey string) (writer *io.PipeWriter, stored <-chan struct{}) {
+	reader, writer := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		typed := clickytask.StartTask(fmt.Sprintf("Sandbox %s run %s", kind, id.String()[:8]), func(_ commonscontext.Context, task *clickytask.Task) (Result, error) {
+			d.storeLog(context.WithoutCancel(ctx), id, org, logKey, reader, task, nil)
+			return Result{}, nil
+		})
+		_, _ = typed.GetResult()
+	}()
+	return writer, done
+}
+
+// following is run id of org as serve follows it in its environment: stopped when its budgets are
+// used up, its actor watched until its lifetime, and settled by Finish.
+func (d *Dispatcher) following(ctx context.Context, id, org uuid.UUID, spec RunSpec, recorded recordedRun, ticket *Ticket, token string, writer *io.PipeWriter, stored <-chan struct{}) *RecordedRun {
 	runCtx, stop := context.WithCancelCause(ctx)
 	// The watcher stops once the run ends or is stopped, and at its lifetime whatever happens.
 	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
 	running := make(chan struct{})
 	go d.watchActor(watchCtx, id, JobName(id), running)
-	d.track(id, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
+	d.track(id, org, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
+	relayed := &relayedMessages{db: d.DB, run: id, every: relayedFlushInterval}
+	return &RecordedRun{ID: id, Spec: spec, Token: token, relayed: relayed, calls: answeredCalls{db: d.DB, run: id}, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
 		BeforeEnvironment: recorded.beforeEnvironment,
 		report:            func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
@@ -801,6 +935,13 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			<-stored
 			ticket.Release()
 			defer stop(nil)
+			if errors.Is(err, promptrun.ErrDetached) {
+				// The run runs on in its environment, for the serve after this one to take over:
+				// this serve only stops counting it, and says how far it relayed it.
+				_ = d.untrack(id)
+				relayed.flush(context.WithoutCancel(ctx))
+				return
+			}
 			status, message := "succeeded", ""
 			if err != nil {
 				status, message = "failed", err.Error()
@@ -810,7 +951,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			}
 			// A stop has already recorded its reason on the run and cancelled the run's context with it.
 			_ = d.finish(context.WithoutCancel(ctx), id, status, nil, message)
-		}}, nil
+		}}
 }
 
 // follow stores the job's log, waits for it and records how it ended.
@@ -823,6 +964,12 @@ func (d *Dispatcher) follow(ctx context.Context, id, org uuid.UUID, handle Handl
 		_ = logs.Close()
 	}
 	result, err := handle.Wait(ctx)
+	if errors.Is(err, promptrun.ErrDetached) {
+		// The job runs on in its environment, for the serve after this one to take over: this serve
+		// only stops following it.
+		_ = d.untrack(id)
+		return Result{}, fmt.Errorf("sandbox run %s: %w", id, err)
+	}
 	// A start the job signalled is recorded before how it ended, which would otherwise race it.
 	if provisioned, ok := handle.(Provisioned); ok {
 		select {

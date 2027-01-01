@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"sort"
@@ -47,6 +48,10 @@ type Job struct {
 	// BeforeEnvironment, when set, is called with the UID of the actor created for the job, before
 	// it first resumes. An error ends the job. Other executors don't call it.
 	BeforeEnvironment func(ctx context.Context, actorUID string) error
+	// calls keeps what each of the job's calls to serve was answered, so a job taken over that
+	// replays a call, such as posting its results, is answered as it was rather than serve acting
+	// again. Without one, each call is answered as it comes. Other executors ignore it.
+	calls answeredCalls
 }
 
 // JobSource is the repository on serve a job's commit is in.
@@ -100,6 +105,19 @@ type Handle interface {
 // ran. A Handle that isn't one runs its job once it is submitted.
 type Provisioned interface {
 	Started() <-chan struct{}
+}
+
+// Detachable is a Handle whose job runs on in its environment when let go: Detach leaves it running
+// for a serve to take over, and its Wait then returns promptrun.ErrDetached.
+type Detachable interface {
+	Detach(ctx context.Context) error
+}
+
+// TakesOver is an executor that takes over a job a serve before this one detached from, in the
+// environment its attachment names, handing over the job's messages from its start, the first seen
+// of them as replayed.
+type TakesOver interface {
+	TakeOver(ctx context.Context, job Job, attachment json.RawMessage, seen int) (Handle, error)
 }
 
 // Executor submits jobs to a backend.

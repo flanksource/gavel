@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/flanksource/gavel/todos/types"
+	"github.com/google/uuid"
 )
 
 // runOrigin is the origin every gavel todo run is admitted under.
@@ -23,6 +24,28 @@ func promptNameOrDefault(name string, mode types.RunMode) string {
 		return trimmed
 	}
 	return string(mode)
+}
+
+// takeOver resumes in place the todo's active run that launch takes over, which a serve before this
+// one started and detached from and which still runs where it was started.
+func (p *Provider) takeOver(ctx context.Context, todo *types.TODO, launch *launchPlan) (todos.RunAdmission, error) {
+	id := launch.preparation.TakeOver
+	active := launch.issue.ActivePromptRunID
+	if active == nil || *active != id {
+		current := "none"
+		if active != nil {
+			current = active.String()
+		}
+		return todos.RunAdmission{}, fmt.Errorf("take over prompt run %s: the todo's active run is %s", id, current)
+	}
+	run, err := p.captain.GetPromptRun(ctx, id)
+	if err != nil {
+		return todos.RunAdmission{}, fmt.Errorf("take over prompt run %s: %w", id, err)
+	}
+	if terminalPromptRun(run.State) {
+		return todos.RunAdmission{}, fmt.Errorf("take over prompt run %s: it is %s", id, run.State)
+	}
+	return p.resumeInPlace(ctx, todo, launch, run)
 }
 
 // launchPlan is one dispatch cleared against the issue as it stands: which
@@ -50,6 +73,9 @@ func (p *Provider) PrepareRun(ctx context.Context, todo *types.TODO, preparation
 	launch, err := p.planLaunch(ctx, todo, preparation)
 	if err != nil {
 		return todos.RunAdmission{}, err
+	}
+	if preparation.TakeOver != uuid.Nil {
+		return p.takeOver(ctx, todo, launch)
 	}
 	if preparation.Resume && launch.issue.ActivePromptRunID != nil {
 		previousRun, err := p.captain.GetPromptRun(ctx, *launch.issue.ActivePromptRunID)

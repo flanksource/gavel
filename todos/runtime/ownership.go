@@ -114,6 +114,11 @@ func (p *Provider) resolveActiveRunConflict(
 	if issue.ActivePromptRunID == nil {
 		return false, nil
 	}
+	if preparation.TakeOver != uuid.Nil {
+		// A run taken over is not contended for: PrepareRun checks it is the active run and
+		// resumes it in place.
+		return false, nil
+	}
 	run, err := p.captain.GetPromptRun(ctx, *issue.ActivePromptRunID)
 	if err != nil {
 		return false, err

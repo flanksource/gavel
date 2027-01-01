@@ -11,9 +11,10 @@ import (
 )
 
 // FailInterruptedRuns fails the test, lint and push-check runs still provisioning or running when
-// serve starts. Serve runs as one pod, replaced whole on a deploy, so each such run was followed by
-// a serve that is gone: how it ends reaches no one. An agent run is left to its prompt run, which
-// Captain reclaims once its driver stops reporting. It returns how many runs it failed, and those of
+// serve starts that it can't take over. Serve runs as one pod, replaced whole on a deploy, so each
+// such run was followed by a serve that is gone: how it ends reaches no one, unless the run said
+// where it runs, and this serve takes it over there (DetachedJobs). An agent run is left to its
+// prompt run, which Captain reclaims once its driver stops reporting. It returns how many runs it failed, and those of
 // them whose environment was theirs alone, to delete; a sticky sandbox's environment outlives its
 // runs.
 func (d *Dispatcher) FailInterruptedRuns(ctx context.Context) (int64, []uuid.UUID, error) {
@@ -23,9 +24,9 @@ func (d *Dispatcher) FailInterruptedRuns(ctx context.Context) (int64, []uuid.UUI
 		Sticky bool
 	}
 	if err := d.DB.WithContext(ctx).Raw(`WITH run AS (
-			UPDATE sandbox_runs SET status = 'failed', status_message = ?, finished_at = now()
-			WHERE status IN ('provisioning', 'running') AND kind <> 'agent'
-			RETURNING id, sticky_sandbox_id
+			UPDATE sandbox_runs r SET status = 'failed', status_message = ?, finished_at = now()
+			WHERE r.status IN ('provisioning', 'running') AND r.kind <> 'agent' AND NOT (`+takeableJob+`)
+			RETURNING r.id, r.sticky_sandbox_id
 		), event AS (
 			INSERT INTO sandbox_run_events (run_id, source, kind, message) SELECT id, 'gavel', 'failed', ? FROM run
 		)

@@ -14,6 +14,7 @@ import (
 
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -163,4 +164,16 @@ func TestOrgServersCloseCancelsEveryServer(t *testing.T) {
 	f.servers.Close()
 	assert.Error(t, f.builds(a)[0].Err())
 	assert.Error(t, f.builds(b)[0].Err())
+}
+
+func TestARunIsTakenOverByItsOrganizationsServer(t *testing.T) {
+	f := newOrgServersFixture(t)
+	org := uuid.New()
+	todo, repo, user := uuid.New(), uuid.New(), uuid.New()
+	detached := sandbox.DetachedRun{SandboxRun: uuid.New(), PromptRun: uuid.New(), Org: org, Todo: &todo, Repo: &repo, User: &user}
+
+	err := f.servers.TakeOverRun(context.Background(), detached)
+
+	require.ErrorIs(t, err, errAgentRunsNeedSubstrate, "the organization's own Server takes it over, which runs no agents here")
+	assert.Len(t, f.builds(org), 1, "the organization's Server is built to take the run over")
 }

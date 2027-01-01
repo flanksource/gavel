@@ -73,7 +73,10 @@ func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source,
 	if err != nil {
 		return nil, fmt.Errorf("open Captain's store: %w", err)
 	}
-	input, err := monitor.BuildIngestInput(ctx, captain, captaindb.LocalHostID(), source, path)
+	// The session is the run's organization's, not serve's host's: the transcript was written in
+	// the run's environment, and a deploy's new pod, taking the run over, must find the session the
+	// pod before it kept, while another organization's transcript naming the same session stays apart.
+	input, err := monitor.BuildIngestInput(ctx, captain, "org:"+run.Org.String(), source, path)
 	if err != nil {
 		return nil, &TranscriptRefusedError{Reason: fmt.Sprintf("read transcript %s of run %s: %v", clean, run.ID, err)}
 	}

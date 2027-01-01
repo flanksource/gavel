@@ -6,6 +6,7 @@ package sandbox
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -64,11 +65,22 @@ func runSubstrateTask() int {
 
 // runSubstrateJob is the job, as `gavel runner exec` is: it reads its spec through the run API,
 // says what it found, posts its results and exits with code, or, given sleep, sleeps until killed.
+// Given pause first, it says so and waits three seconds before it starts; given pause-after, it
+// says so and waits three seconds once its results are posted.
 func runSubstrateJob(args []string) int {
 	if len(args) == 1 && args[0] == "sleep" {
 		fmt.Println("sleeping")
 		time.Sleep(time.Minute)
 		return 0
+	}
+	if len(args) > 1 && args[0] == "pause" {
+		fmt.Println("paused")
+		time.Sleep(3 * time.Second)
+		args = args[1:]
+	}
+	pauseAfter := len(args) > 1 && args[0] == "pause-after"
+	if pauseAfter {
+		args = args[1:]
 	}
 	code, err := strconv.Atoi(args[0])
 	if err != nil {
@@ -93,6 +105,10 @@ func runSubstrateJob(args []string) int {
 	if _, err := client.Do(context.Background(), http.MethodPost, "results", strings.NewReader(`{"tests":[]}`)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
+	}
+	if pauseAfter {
+		fmt.Println("posted")
+		time.Sleep(3 * time.Second)
 	}
 	return code
 }
@@ -325,6 +341,96 @@ func TestSubstrateCancelKillsTheJobAndRemovesItsEnvironment(t *testing.T) {
 	assert.Equal(t, []string{"ate-env/gavel-run-" + run.String()}, server.Deleted())
 	_, err = handle.Wait(ctx)
 	require.Error(t, err, "a cancelled job did not finish")
+}
+
+// A job its serve detaches from runs on in its environment, and the serve after takes it over
+// there: the job's log comes back whole, and it ends with its own exit code, its results posted
+// once, and its environment deleted.
+func TestSubstrateJobDetachedFromIsTakenOverAndFinishes(t *testing.T) {
+	run := uuid.New()
+	api := &fakeRunAPI{}
+	server, executor, _ := startSubstrate(t, api.handler())
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	job := testJob(t, run, "pause", "3")
+	var attachment json.RawMessage
+	job.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "attached" {
+			attachment, _ = json.Marshal(event.Data)
+		}
+	}
+
+	handle, err := executor.Submit(ctx, job)
+	require.NoError(t, err)
+	logs, err := handle.Logs(ctx)
+	require.NoError(t, err)
+	lines := bufio.NewScanner(logs)
+	paused := false
+	for !paused && lines.Scan() {
+		paused = lines.Text() == "paused"
+	}
+	require.True(t, paused, "the job started")
+	go func() { _, _ = io.Copy(io.Discard, logs) }()
+	require.NoError(t, handle.(Detachable).Detach(ctx))
+	_, err = handle.Wait(ctx)
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	assert.Empty(t, server.Deleted(), "the environment is left for the serve that takes the job over")
+	require.NotEmpty(t, attachment)
+
+	taken, err := executor.(TakesOver).TakeOver(ctx, job, attachment, 0)
+	require.NoError(t, err)
+	logs, err = taken.Logs(ctx)
+	require.NoError(t, err)
+	output, err := io.ReadAll(logs)
+	require.NoError(t, err)
+	result, err := taken.Wait(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 3, result.ExitCode)
+	assert.Contains(t, string(output), "paused\n", "the log comes back from its start")
+	assert.Contains(t, string(output), `spec={"kind":"test"}`)
+	assert.Equal(t, []string{`{"tests":[]}`}, api.results, "its results reached serve once")
+	assert.Equal(t, []string{"ate-env/gavel-run-" + run.String()}, server.Deleted(), "the environment is deleted once the job exits")
+}
+
+// A job taken over after it posted its results replays posting them, which serve answers as it was
+// answered, without storing them again: the hosted check counts each test once.
+func TestSubstrateJobTakenOverAfterPostingItsResultsPostsThemOnce(t *testing.T) {
+	_, db, _, org := newDispatcher(t, &memoryExecutor{})
+	run := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend) VALUES (?, ?, 'test', 'running', 'substrate')`, run, org).Error)
+	api := &fakeRunAPI{}
+	server, executor, _ := startSubstrate(t, api.handler())
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	job := testJob(t, run, "pause-after", "0")
+	job.calls = answeredCalls{db: db, run: run}
+	var attachment json.RawMessage
+	job.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "attached" {
+			attachment, _ = json.Marshal(event.Data)
+		}
+	}
+
+	handle, err := executor.Submit(ctx, job)
+	require.NoError(t, err)
+	logs, err := handle.Logs(ctx)
+	require.NoError(t, err)
+	lines := bufio.NewScanner(logs)
+	posted := false
+	for !posted && lines.Scan() {
+		posted = lines.Text() == "posted"
+	}
+	require.True(t, posted, "the job posted its results")
+	go func() { _, _ = io.Copy(io.Discard, logs) }()
+	require.NoError(t, handle.(Detachable).Detach(ctx))
+
+	taken, err := executor.(TakesOver).TakeOver(ctx, job, attachment, 0)
+	require.NoError(t, err)
+	result, err := taken.Wait(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 0, result.ExitCode)
+	assert.Equal(t, []string{`{"tests":[]}`}, api.results, "the replayed post is answered as it was, not stored again")
+	assert.Equal(t, []string{"ate-env/gavel-run-" + run.String()}, server.Deleted())
 }
 
 func TestSubstrateReportsAJobItsSubstrateCannotRun(t *testing.T) {

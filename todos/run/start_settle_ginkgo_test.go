@@ -2,6 +2,9 @@ package run
 
 import (
 	"errors"
+	"fmt"
+
+	"github.com/flanksource/captain/pkg/promptrun"
 
 	"github.com/flanksource/gavel/lifecycle"
 	"github.com/flanksource/gavel/todos"
@@ -62,6 +65,18 @@ var _ = ginkgo.Describe("settling a finished run", func() {
 		Expect(reported).To(Equal(lifecycle.OutcomeKeep), "an unclassified failure keeps the todo's status")
 		Expect(reportErr).To(MatchError(runFailed))
 		Expect(err).To(MatchError(runFailed))
+	})
+
+	ginkgo.It("neither reports nor persists a run its serve detached from, which runs on for the serve after it", func() {
+		detached := fmt.Errorf("agent run 1 stopped: %w", promptrun.ErrDetached)
+
+		err := settleOutcome(outcome, detached, report, func(*lifecycle1.StepOutcome, string) error {
+			steps = append(steps, "persist")
+			return nil
+		})
+
+		Expect(steps).To(BeEmpty())
+		Expect(err).To(MatchError(detached))
 	})
 
 	ginkgo.It("persists a run with no reporter", func() {

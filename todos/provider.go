@@ -100,7 +100,11 @@ type RunPreparation struct {
 	// --force flag, or the dashboard's confirmation), so the two runs get
 	// distinct Captain identities and each reports its own outcome.
 	Concurrent bool
-	Requested  captaindb.PromptRunRuntimeSelection
+	// TakeOver is the todo's active run, which a serve before this one started and detached from,
+	// to resume in place under this process whatever its former driver's heartbeat says; nil
+	// dispatches as usual.
+	TakeOver  uuid.UUID
+	Requested captaindb.PromptRunRuntimeSelection
 	// PromptMarkdown is the rendered user prompt the run is given: the prompt
 	// Captain files on the run, and the answer a resumed ask records.
 	PromptMarkdown string

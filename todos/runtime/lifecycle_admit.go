@@ -93,8 +93,10 @@ func (p *Provider) resumeInPlace(ctx context.Context, todo *types.TODO, launch *
 		return todos.RunAdmission{}, fmt.Errorf("%w: active Captain prompt run %s is step %q and cannot resume as %q",
 			todos.ErrRunResumeModeMismatch, previousRun.ID, activeStep, launch.step)
 	}
-	if issue, err = p.recordResumedAnswer(ctx, issue, previousRun, launch.preparation.PromptMarkdown); err != nil {
-		return todos.RunAdmission{}, err
+	if launch.preparation.TakeOver == uuid.Nil {
+		if issue, err = p.recordResumedAnswer(ctx, issue, previousRun, launch.preparation.PromptMarkdown); err != nil {
+			return todos.RunAdmission{}, err
+		}
 	}
 	p.markPrepared(issue.ID, previousRun.ID)
 	if err := p.claimRun(ctx, previousRun.ID, launch.owner); err != nil {
