@@ -101,8 +101,16 @@ func (h hostKeys) algorithms() []string {
 // verifyTLS accepts a certificate for the builder's own host key, and otherwise only one that is valid for host, as
 // an Ingress has. The login then proves which builder is behind it.
 func (h hostKeys) verifyTLS(state tls.ConnectionState, host string, roots *x509.CertPool) error {
+	if len(state.PeerCertificates) == 0 {
+		return h.differs(host, "sent no TLS certificate")
+	}
 	leaf := state.PeerCertificates[0]
 	if key, err := ssh.NewPublicKey(leaf.PublicKey); err == nil && h.known(key) {
+		pinned := x509.NewCertPool()
+		pinned.AddCert(leaf)
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: pinned}); err != nil {
+			return h.differs(host, fmt.Sprintf("has an invalid pinned certificate (%v)", err))
+		}
 		return nil
 	}
 	// crypto/tls leaves the server's name empty when it is an IP address, and x509 would then check no name at all.

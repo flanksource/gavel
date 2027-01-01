@@ -60,14 +60,14 @@ func DialAPI(ctx context.Context, options APIOptions) (Client, error) {
 	a := &api{base: base, host: host, ssh: options.SSH}
 	a.life, a.end = context.WithCancel(context.Background())
 	a.tokens.api = a
-	a.transport = newTransport(options, func(state tls.ConnectionState) error { return host.verifyTLS(state, base.Hostname(), options.Roots) })
+	a.transport = newTransport(options, host, base.Hostname())
 	if _, err := a.tokens.get(ctx, ""); err != nil {
 		return nil, errors.Join(err, a.Close())
 	}
 	return a, nil
 }
 
-func newTransport(options APIOptions, verify func(tls.ConnectionState) error) *http.Transport {
+func newTransport(options APIOptions, host hostKeys, hostname string) *http.Transport {
 	silence := options.SSH.maxSilence()
 	return &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
@@ -78,8 +78,14 @@ func newTransport(options APIOptions, verify func(tls.ConnectionState) error) *h
 		IdleConnTimeout:     90 * time.Second,
 		// A proxy that compresses a stream also holds it back.
 		DisableCompression: true,
-		// verify takes the place of the usual checks, for a builder has no certificate that passes them.
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: verify},
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS13,
+			// Direct builders use their pinned SSH key instead of a DNS identity.
+			InsecureSkipVerify: true,
+			VerifyConnection: func(state tls.ConnectionState) error {
+				return host.verifyTLS(state, hostname, options.Roots)
+			},
+		},
 	}
 }
 
