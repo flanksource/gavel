@@ -18,7 +18,7 @@ import { Icon } from '@iconify/react/offline';
 import sortDescendingThin from '@iconify-icons/ph/sort-descending-thin';
 import type { AgentSession, TodoRunEffort } from '../../types';
 import { Spinner } from '../../icons/Spinner';
-import { buildFacet, parseFacet } from '../../routes';
+import { buildFacet, parseFacet } from '../../prFilters';
 import { ageShort, timeAgo, type FacetModes } from '../../utils';
 import { todoRunEffortPresentation } from '../todos/TodoRunEffortBadge';
 import {

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -20,6 +21,7 @@ const devUIBuildID = "dev"
 type dashboardAssets struct {
 	files    fs.FS
 	css      template.CSS
+	inbox    bool
 	id       string
 	frontend BuildInfo
 }
@@ -56,7 +58,13 @@ func newDashboardAssets(files fs.FS) (*dashboardAssets, error) {
 	hash := sha256.New()
 	hash.Write(entry)
 	hash.Write(css)
-	return &dashboardAssets{files: files, css: template.CSS(css), id: hex.EncodeToString(hash.Sum(nil))[:12]}, nil
+	// Older, independently released web bundles only have the full dashboard.
+	inbox, err := fs.ReadFile(files, "inbox.js")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read PR inbox entry: %w", err)
+	}
+	hash.Write(inbox)
+	return &dashboardAssets{files: files, css: template.CSS(css), inbox: len(inbox) > 0, id: hex.EncodeToString(hash.Sum(nil))[:12]}, nil
 }
 
 // PrepareAssets loads and validates the production dashboard before starting its HTTP server.

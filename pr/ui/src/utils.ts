@@ -289,6 +289,21 @@ export function failedTestsLabel(counts: FailedCounts): string {
   return `${counts.testsFailed} failed${timedOutNote(counts)}`;
 }
 
+// Both the initial inbox and the dashboard give Gavel failures precedence
+// over draft/open state, then show the provider's check status.
+export function prStatus(pr: PRItem, gavel?: GavelResultsSummary) {
+  if (gavel?.testsFailed) return { icon: 'failed', color: 'text-red-600', title: `${gavel.testsFailed} gavel test${gavel.testsFailed !== 1 ? 's' : ''} failed${timedOutNote(gavel)}` } as const;
+  if (gavel?.lintViolations) return { icon: 'warning', color: 'text-yellow-600', title: `${gavel.lintViolations} lint violation${gavel.lintViolations !== 1 ? 's' : ''}` } as const;
+  if (gavel?.benchRegressions) return { icon: 'regression', color: 'text-red-600', title: `${gavel.benchRegressions} bench regression${gavel.benchRegressions !== 1 ? 's' : ''}` } as const;
+  if (pr.state === 'MERGED') return { icon: 'merged', color: 'text-purple-600', title: 'Merged' } as const;
+  if (pr.state === 'CLOSED') return { icon: 'pr', color: 'text-red-600', title: 'Closed' } as const;
+  if (pr.isDraft) return { icon: 'pr', color: 'text-muted-foreground', title: 'Draft' } as const;
+  if (pr.checkStatus?.failed) return { icon: 'failed', color: 'text-red-600', title: `${pr.checkStatus.failed} checks failed` } as const;
+  if (pr.checkStatus?.running) return { icon: 'running', color: 'text-yellow-600', title: `${pr.checkStatus.running} checks running` } as const;
+  if (pr.checkStatus?.passed) return { icon: 'passed', color: 'text-green-600', title: 'All checks passed' } as const;
+  return { icon: 'pr', color: 'text-green-600', title: 'Open' } as const;
+}
+
 const NS_PER_MS = 1_000_000;
 
 // testDuration formats a gavel duration in nanoseconds, keeping sub-second

@@ -26,10 +26,26 @@ const pageTemplateSource = `<!DOCTYPE html>
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="gavel">
     <meta name="gavel-ui-build" content="{{.UIBuild}}">
+    {{if .Inbox}}
+    <script>
+        // Apply Clicky's theme before first paint, without mounting ThemeProvider.
+        (function () {
+            var theme;
+            try { theme = localStorage.getItem('clicky-ui-theme'); } catch (_) {}
+            var dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+            document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        })();
+    </script>
+    <template id="dashboard-styles">{{end}}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet">
+    {{if .Inbox}}
+    <link rel="stylesheet" href="/_assets/prui.css?v={{.UIBuild}}">
+    </template>
+    {{else}}
     <style>{{.BundleCSS}}</style>
+    {{end}}
     <style>
         @keyframes gavel-progress-slide {
             0%   { left: -35%; }
@@ -43,7 +59,11 @@ const pageTemplateSource = `<!DOCTYPE html>
 <body class="bg-background text-foreground">
     <div id="root"></div>
     <script>window.__GAVEL__={{.Build}}; window.__GAVEL_UI__={{.Frontend}};</script>
+    {{if .Inbox}}
+    <script type="module" src="/_assets/inbox.js?v={{.UIBuild}}"></script>
+    {{else}}
     <script type="module" src="/_assets/prui.js"></script>
+    {{end}}
 </body>
 </html>`
 
@@ -55,6 +75,7 @@ var pageTemplate = template.Must(template.New("page").Parse(pageTemplateSource))
 // and neutralizes any quote or `</script>` a build stamp might carry. UIBuild is
 // the embedded bundle's id, compared by the page against the /api/events hello.
 type pageData struct {
+	Inbox     bool
 	BundleCSS template.CSS
 	Build     BuildInfo
 	Frontend  BuildInfo

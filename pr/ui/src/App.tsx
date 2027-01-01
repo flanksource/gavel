@@ -42,6 +42,7 @@ import { CommandPalette, SearchTrigger } from './components/CommandPalette';
 import { chatPageContextItems } from './components/chatPageContext';
 import { flattenTodos, type TodoEntry } from './components/todos/todoGroup';
 import { computeCounts, collectRepos, collectAuthors, filterPRs, prsAwaitingFirstFetch } from './utils';
+import { defaultPRFilters, prFilterKeys } from './prFilters';
 import { useCopyFeedback } from './useCopyFeedback';
 import {
   annotateRoutePaths,
@@ -124,7 +125,8 @@ function mergePRItemFromDetail(pr: PRItem, info: PRInfo): PRItem {
   };
 }
 
-export function App() {
+export function App({ inboxAction: initialAction }: { inboxAction?: string }) {
+  const [inboxAction, setInboxAction] = useState(initialAction);
   const initialRoute: RouteState = typeof window !== 'undefined'
     ? parseRoute(window.location)
     : { tab: 'prs', selectedPath: '', scopeProject: '', projectDiffPath: '', projectRunId: '', projectHistory: false, projectResults: false, projectRef: '', todoView: {}, filters: emptyFilters() };
@@ -133,11 +135,8 @@ export function App() {
   // (if present) win for filters so deep links still work.
   const stored = typeof window !== 'undefined' ? loadUIState() : {};
   const hasUrlFilters = typeof window !== 'undefined'
-    && ['state', 'checks', 'repos', 'authors', 'age'].some(name => new URLSearchParams(window.location.search).has(name));
-  // First-run default hides bots (the daemon now fetches them so the @bots
-  // author chip can toggle them back on). URL params and stored filters win.
-  const defaultFilters: Filters = { ...emptyFilters(), authors: { '@bots': 'exclude' } };
-  const initialFilters = hasUrlFilters ? initialRoute.filters : (filtersFromStored(stored.filters) ?? defaultFilters);
+    && prFilterKeys.some(name => new URLSearchParams(window.location.search).has(name));
+  const initialFilters = hasUrlFilters ? initialRoute.filters : (filtersFromStored(stored.filters) ?? defaultPRFilters);
   const initialConfig: SearchConfig = { ...defaultConfig, ...stored.config };
 
   const [selected, setSelected] = useState<PRItem | null>(null);
@@ -160,11 +159,11 @@ export function App() {
   const [activeTab, setActiveTab] = useState<Tab>(() => tabFor(authMode, initialRoute.tab));
   const [menubarTab, setMenubarTab] = useState<MobileTab>('prs');
   const [menubarSessionId, setMenubarSessionId] = useState('');
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(inboxAction === 'search');
   const [statusOpen, setStatusOpen] = useState(false);
   // The shown project page's git scan time, reported by its pane for the health dropdown.
   const [gitScan, setGitScan] = useState<GitScan | null>(null);
-  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(inboxAction === 'repos' || inboxAction === 'tools');
   const { copyState, copyError, beginCopy, resetCopyFeedback } = useCopyFeedback({ copiedMs: 2500, errorMs: 2500 });
   const [addOpen, setAddOpen] = useState(false);
   const [settingsScope, setSettingsScope] = useState<SettingsScope | null>(null);
@@ -380,6 +379,17 @@ export function App() {
     defaultDir: todos.selected?.dir ?? scopedProjects[0]?.dir,
     onOpen: todos.created,
   });
+  const createFromInbox = useEffectEvent(newTodo);
+  useEffect(() => {
+    // Other actions initialize their controls on mount. Don't replay them when
+    // the picker remounts after Settings. A failed project fetch can still retry.
+    if (!inboxAction) return;
+    if (inboxAction === 'new') {
+      if (!projectsLoaded || (projectError && !todoWorkspaces.length)) return;
+      if (todoWorkspaces.length) createFromInbox();
+    }
+    setInboxAction(undefined);
+  }, [inboxAction, projectsLoaded, projectError, todoWorkspaces.length]);
   // Selecting a prompt encodes its id in the path (/prompts/{id}) and keeps the
   // dashboard project scope in the query so the page remains deep-linkable.
   const navigatePrompt = useCallback((id: string, scope: string) => {
@@ -777,6 +787,7 @@ export function App() {
       ) : activeTab !== 'settings' && activeTab !== 'platform' && (
         <div className="order-first mr-auto min-w-0 xl:absolute xl:left-1/2 xl:z-30 xl:-translate-x-1/2">
           <RepoVisibilityPicker
+            initiallyOpen={inboxAction === 'repos'}
             projects={allProjects}
             onSetRepoHidden={(dir, hidden) => setProjectHidden({ dir, hidden })}
             onSetOwnerHidden={(owner, hidden) => setOwnerHidden({ owner, hidden })}

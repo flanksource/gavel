@@ -33,7 +33,10 @@ const queryClient = new QueryClient({
   },
 });
 
-const root = createRoot(document.getElementById("root")!);
+const container = document.getElementById("root")!;
+const inboxAction = container.dataset.action;
+container.removeAttribute("aria-busy");
+const root = createRoot(container);
 
 // Clerk renders menus and dialogs outside the app shell. Use the same root
 // theme variables there and in the embedded organization profile.
@@ -77,7 +80,7 @@ function render(auth: AuthConfig) {
               {hosted ? (
                 <AuthGate>
                   {/* GitHub returns here after the App is installed. */}
-                  {window.location.pathname === "/github/setup" ? <GitHubSetupPage /> : <App />}
+                  {window.location.pathname === "/github/setup" ? <GitHubSetupPage /> : <App inboxAction={inboxAction} />}
                 </AuthGate>
               ) : window.location.pathname === "/settings/providers" ? (
                 <ProviderSetupPage />
