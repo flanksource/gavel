@@ -43,7 +43,7 @@ func TestTenancySchemaBundle(t *testing.T) {
 	assert.Contains(t, seed, "'00000000-0000-0000-0000-000000000001', 'local', 'local', 'local', 'Local'")
 
 	tenancy := readEmbeddedSchemaFile(t, "schema/tables/tenancy.hcl")
-	for _, name := range []string{"org_memberships", "user_ssh_keys", "repos", "github_installations", "org_settings", "org_model_keys", "org_budgets", "sandbox_runs"} {
+	for _, name := range []string{"org_memberships", "user_ssh_keys", "agent_links", "agent_link_sign_ins", "repos", "github_installations", "org_settings", "org_model_keys", "org_budgets", "sandbox_runs"} {
 		assert.Contains(t, tenancy, `table "`+name+`"`)
 	}
 }

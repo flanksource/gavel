@@ -35,6 +35,8 @@ func TestCredentialFetch(t *testing.T) {
 	running, queued := run(org, "running", time.Minute), run(org, "queued", 0)
 	finished, abandoned := run(org, "succeeded", time.Minute), run(org, "running", 76*time.Minute)
 	noKey := run(keyless, "running", time.Minute)
+	personal := run(org, "running", time.Minute)
+	require.NoError(t, db.Exec(`UPDATE sandbox_runs SET spec = '{"kind":"agent","personalKey":true}' WHERE id = ?`, personal).Error)
 
 	logged := logtest.Capture(t)
 	api := &CredentialsAPI{DB: db, Keys: modelkeys.Store{DB: db}, Atespace: "ate-env", RunLifetime: 75 * time.Minute, Token: "provider-token"}
@@ -71,6 +73,7 @@ func TestCredentialFetch(t *testing.T) {
 		"abandoned run":   {"provider-token", "anthropic", actor(abandoned), abandoned, http.StatusForbidden, "run " + abandoned.String() + " started over 1h15m0s ago"},
 		"another actor":   {"provider-token", "anthropic", actor(queued), running, http.StatusForbidden, "isn't run " + running.String() + "'s environment"},
 		"other atespace":  {"provider-token", "anthropic", sandbox.SubstrateActor("other", running), running, http.StatusForbidden, "isn't run " + running.String() + "'s environment"},
+		"personal key":    {"provider-token", "anthropic", actor(personal), personal, http.StatusForbidden, "is held to its user's own model key"},
 		"no org key":      {"provider-token", "anthropic", actor(noKey), noKey, http.StatusNotFound, "has no anthropic key"},
 		"no provider key": {"provider-token", "openai", actor(running), running, http.StatusNotFound, "has no openai key"},
 	} {

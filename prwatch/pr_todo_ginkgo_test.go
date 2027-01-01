@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 
 	"github.com/flanksource/gavel/github"
@@ -54,6 +55,32 @@ var _ = Describe("whole PR verification", func() {
 		}
 		Expect(code).To(Equal(1))
 	}, Entry("blocked policy", "BLOCKED", 0, true), Entry("unknown merge state", "UNKNOWN", 0, false), Entry("lint findings", "CLEAN", 1, true))
+	DescribeTable("uses the full lint verdict even when the last finding is outside the preview", func(severity string, success bool, want int) {
+		artifact := fmt.Sprintf(`{"lint":[{"linter":"uir","success":%t,"violations":[%s{"severity":%q}]}]}`,
+			success, strings.Repeat(`{"severity":"warning"},`, maxDetailItems), severity)
+		summary := ComputeGavelSummary([]byte(artifact), github.GavelArtifact{})
+		Expect(summary.LintViolations).To(Equal(maxDetailItems + 1))
+		Expect(summary.Lint[0].Violations).To(HaveLen(maxDetailItems))
+		result := &PRWatchResult{
+			PR: &model.PRInfo{State: "OPEN", Mergeable: "MERGEABLE", MergeState: "CLEAN",
+				StatusCheckRollup: model.StatusChecks{{Status: "COMPLETED", Conclusion: "SUCCESS"}}},
+			GavelResults: []*GavelResultsSummary{summary},
+		}
+		_, code, _, err := judge(WatchOptions{WholePR: true}, result)
+		Expect(code).To(Equal(want))
+		if want == 0 {
+			Expect(err).NotTo(HaveOccurred())
+		} else {
+			Expect(err).To(HaveOccurred())
+		}
+	},
+		Entry("warnings only", "warning", true, 0),
+		Entry("informational finding", "info", true, 0),
+		Entry("error", "error", true, 1),
+		Entry("missing severity", "", true, 1),
+		Entry("unknown severity", "fatal", true, 1),
+		Entry("failed linter", "warning", false, 1),
+	)
 	It("waits for checks and mergeability at the pushed head", func() {
 		polls := 0
 		result := &PRWatchResult{PR: &model.PRInfo{State: "OPEN", HeadRefOID: "pushed", Mergeable: "UNKNOWN", MergeState: "UNKNOWN"}}

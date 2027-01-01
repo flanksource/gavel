@@ -394,6 +394,10 @@ func fetchRuns(opts WatchOptions, pr *model.PRInfo) (map[int64]*model.WorkflowRu
 	return runs, nil
 }
 
+func (s *GavelResultsSummary) lintBlocksVerification() bool {
+	return (s.LintLinters > 0 || s.LintViolations > 0) && !s.lintPassed
+}
+
 func wholePRBlocked(result *PRWatchResult) bool {
 	pr := result.PR
 	if pr.State != "OPEN" || result.HasMergeConflict() || pr.IsDraft {
@@ -411,7 +415,7 @@ func wholePRBlocked(result *PRWatchResult) bool {
 		return true
 	}
 	for _, summary := range result.GavelResults {
-		if summary != nil && summary.LintViolations > 0 {
+		if summary != nil && summary.lintBlocksVerification() {
 			return true
 		}
 	}

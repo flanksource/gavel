@@ -665,12 +665,20 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/prs", http.StatusFound)
 		return
 	}
+	if s.hosted {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+	}
 	if (r.URL.Path == "/menubar" || r.URL.Path == "/processes") && r.URL.RawQuery == "" {
 		s.renderDashboard(w)
 		return
 	}
 	// GitHub returns a hosted dashboard's user here after they install the App.
 	if s.hosted && r.URL.Path == "/github/setup" {
+		s.renderDashboard(w)
+		return
+	}
+	if s.hosted && (r.URL.Path == agentLinkPagePath || r.URL.Path == agentSignInPagePath) {
 		s.renderDashboard(w)
 		return
 	}

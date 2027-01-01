@@ -102,6 +102,8 @@ var hostedPassThrough = []string{
 	"POST /api/todos/github", "POST /api/v1/todo/{id}/push",
 	"GET /api/todos/commits/diff", "GET /api/todos/commits/files", "POST /api/todos/land", "GET /api/todos/land/plan", "POST /api/todos/pr/remove-files",
 	"GET /api/prs/todos", "GET /api/prs/search", "GET /api/prs/linked",
+	// Answers only requests AgentSessions hands on (see agent_sessions.go).
+	"POST /api/agent-sessions/turns",
 }
 
 // hostedAnswer is a fixed response a hosted dashboard gives instead of the handler.

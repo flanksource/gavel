@@ -8,7 +8,8 @@ import { ChatWindowManagerProvider } from "@flanksource/clicky-ui/ai";
 import { ClerkProvider } from "@clerk/react";
 import { App } from "./App";
 import { type AuthConfig, loadAuthConfig } from "./authConfig";
-import { AuthGate } from "./components/AuthGate";
+import { AuthGate, SignedInGate } from "./components/AuthGate";
+import { LinkAppPage, linkAppPath, SignInCallbackPage, signInCallbackPath } from "./components/AppLinks";
 import { PRDialogProvider } from "./components/PRDialogProvider";
 import { GitHubSetupPage } from "./components/GitHubConnect";
 import { ProviderSetupPage } from "./components/settings/ProviderSetupPage";
@@ -74,7 +75,11 @@ function render(auth: AuthConfig) {
               failure needs more room than a toolbar row. */}
           <ToastProvider>
             <ChatWindowManagerProvider storageId="gavel-chat">
-              {hosted ? (
+              {hosted && window.location.pathname === linkAppPath ? (
+                <SignedInGate><LinkAppPage /></SignedInGate>
+              ) : hosted && window.location.pathname === signInCallbackPath ? (
+                <SignedInGate><SignInCallbackPage /></SignedInGate>
+              ) : hosted ? (
                 <AuthGate>
                   {/* GitHub returns here after the App is installed. */}
                   {window.location.pathname === "/github/setup" ? <GitHubSetupPage /> : <App />}

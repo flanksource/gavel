@@ -116,6 +116,10 @@ func (a *CredentialsAPI) handleFetch(w http.ResponseWriter, r *http.Request) {
 		writeCIError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if orgKey && run.Spec.PersonalKey {
+		refuse(http.StatusForbidden, fmt.Sprintf("run %s is held to its user's own model key", run.ID))
+		return
+	}
 	if orgKey {
 		if err := sandbox.UsedUpTokens(r.Context(), a.Keys, []modelkeys.Summary{key}); errors.Is(err, sandbox.ErrBudgetUsedUp) {
 			refuse(http.StatusForbidden, err.Error())

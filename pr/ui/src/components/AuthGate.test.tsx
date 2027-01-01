@@ -2,7 +2,8 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEffect, type ReactNode } from 'react';
 import { useEventSourceFactory } from '@flanksource/clicky-ui/hooks';
-import { AuthGate } from './AuthGate';
+import { AuthGate, SignedInGate } from './AuthGate';
+import { queryKeys } from '../query';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 
 // Clerk's components are stand-ins: these tests cover which one AuthGate shows
@@ -11,7 +12,7 @@ const clerk = vi.hoisted(() => ({ signedIn: false, organization: null as null | 
 vi.mock('@clerk/react', () => ({
   Show: ({ when, fallback, children }: { when: string; fallback?: ReactNode; children: ReactNode }) =>
     (when === 'signed-in') === clerk.signedIn ? <>{children}</> : <>{fallback}</>,
-  SignIn: (props: { routing?: string }) => <div data-testid="sign-in" data-routing={props.routing} />,
+  SignIn: (props: { routing?: string; forceRedirectUrl?: string }) => <div data-testid="sign-in" data-routing={props.routing} data-after={props.forceRedirectUrl} />,
   OrganizationList: (props: { hidePersonal?: boolean; afterSelectOrganizationUrl?: string }) => (
     <div data-testid="organization-list" data-hide-personal={String(props.hidePersonal)} data-after={props.afterSelectOrganizationUrl} />
   ),
@@ -22,6 +23,7 @@ vi.mock('@clerk/react', () => ({
 describe('AuthGate', () => {
   beforeEach(() => {
     clerk.signedIn = false;
+    clerk.user = { id: 'user-a' };
     clerk.organization = null;
     clerk.role = 'org:member';
   });
@@ -41,6 +43,37 @@ describe('AuthGate', () => {
     expect(list.dataset.hidePersonal).toBe('true');
     expect(list.dataset.after).toBe('/');
     expect(screen.queryByText('dashboard')).toBeNull();
+  });
+
+  it('brings a page that needs no organization back after the sign-in', () => {
+    window.history.replaceState({}, '', '/link-app?client=client_1');
+    const root = new QueryClient();
+    const page = () => <QueryClientProvider client={root}><SignedInGate><div>link</div></SignedInGate></QueryClientProvider>;
+    const view = render(page());
+    expect(screen.getByTestId('sign-in').dataset.after).toBe('/link-app?client=client_1');
+    clerk.signedIn = true;
+    view.rerender(page());
+    expect(screen.getByText('link')).toBeTruthy();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('drops app links and organizations when the signed-in user changes in place', () => {
+    clerk.signedIn = true;
+    const root = new QueryClient();
+    function Links() {
+      const client = useQueryClient();
+      if (clerk.user.id === 'user-a') {
+        client.setQueryData(queryKeys.appLinks(), 'Books');
+        client.setQueryData(queryKeys.memberOrgs(), 'Alpha');
+      }
+      return <div>{client.getQueryData<string>(queryKeys.appLinks())} {client.getQueryData<string>(queryKeys.memberOrgs())}</div>;
+    }
+    const page = () => <QueryClientProvider client={root}><SignedInGate><Links /></SignedInGate></QueryClientProvider>;
+    const view = render(page());
+    expect(screen.getByText('Books Alpha')).toBeTruthy();
+    clerk.user = { id: 'user-b' };
+    view.rerender(page());
+    expect(screen.queryByText(/Books|Alpha/)).toBeNull();
   });
 
   it('shows the dashboard once an organization is active', () => {
