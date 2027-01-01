@@ -2,14 +2,14 @@ package events
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
 
 	"github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/commons-db/connection"
+	"github.com/flanksource/commons-db/models"
 	"github.com/flanksource/commons/logger"
-	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
@@ -46,29 +46,33 @@ func openPGNotify(ctx context.Context, source fixtures.EventSource, host Host) (
 		return nil, err
 	}
 	p := &pgnotify{name: source.ID, channel: config.Channel, reference: config.Connection, connections: connections}
-	_, err = p.url()
+	_, err = p.resolve()
 	return p, err
 }
 
-func (p *pgnotify) url() (string, error) {
+func (p *pgnotify) resolve() (*dbconn.Resolved, error) {
 	resolved, err := p.connections.Resolve(p.reference)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if resolved.Connection.Type != "postgres" {
-		return "", fmt.Errorf("connection %s is %s, not postgres", resolved.Connection.Name, resolved.Connection.Type)
+	if resolved.Connection.Type != models.ConnectionTypePostgres {
+		return nil, fmt.Errorf("connection %s is %s, not postgres", resolved.Connection.Name, resolved.Connection.Type)
 	}
-	return resolved.Connection.URL, nil
+	return resolved, nil
 }
 
 // Subscribe listens on the channel. Postgres keeps no notifications, so those
 // sent while nothing listens are lost, and each gap is logged.
 func (p *pgnotify) Subscribe(ctx context.Context, _ string, emit Emit) error {
-	address, err := p.url()
+	resolved, err := p.resolve()
 	if err != nil {
 		return err
 	}
-	pool, err := sql.Open("pgx", address)
+	var postgres connection.SQLConnection
+	if err := postgres.FromModel(*resolved.Connection); err != nil {
+		return err
+	}
+	pool, err := postgres.Client(resolved.Context)
 	if err != nil {
 		return fmt.Errorf("open the connection: %w", err)
 	}

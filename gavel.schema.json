@@ -6465,6 +6465,10 @@
                       "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
                       "type": "string"
                     },
+                    "gitCredential": {
+                      "description": "A password from Git credential helpers, git-credential://\u003chost\u003e[/\u003cpath\u003e][?username=\u003cusername\u003e].",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -6479,6 +6483,10 @@
                         }
                       },
                       "type": "object"
+                    },
+                    "keychain": {
+                      "description": "An operating system keychain item, keychain://\u003cservice\u003e/\u003caccount\u003e.",
+                      "type": "string"
                     },
                     "oidc": {
                       "additionalProperties": false,
@@ -6744,6 +6752,10 @@
                       "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
                       "type": "string"
                     },
+                    "gitCredential": {
+                      "description": "A password from Git credential helpers, git-credential://\u003chost\u003e[/\u003cpath\u003e][?username=\u003cusername\u003e].",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -6758,6 +6770,10 @@
                         }
                       },
                       "type": "object"
+                    },
+                    "keychain": {
+                      "description": "An operating system keychain item, keychain://\u003cservice\u003e/\u003caccount\u003e.",
+                      "type": "string"
                     },
                     "oidc": {
                       "additionalProperties": false,
@@ -7012,6 +7028,10 @@
                       "description": "The credential of another connection, connection://[\u003cnamespace or plugin type\u003e/]\u003cname\u003e.",
                       "type": "string"
                     },
+                    "gitCredential": {
+                      "description": "A password from Git credential helpers, git-credential://\u003chost\u003e[/\u003cpath\u003e][?username=\u003cusername\u003e].",
+                      "type": "string"
+                    },
                     "helmRef": {
                       "additionalProperties": false,
                       "description": "A JSONPath key of a deployed Helm release's values.",
@@ -7026,6 +7046,10 @@
                         }
                       },
                       "type": "object"
+                    },
+                    "keychain": {
+                      "description": "An operating system keychain item, keychain://\u003cservice\u003e/\u003caccount\u003e.",
+                      "type": "string"
                     },
                     "oidc": {
                       "additionalProperties": false,
