@@ -24,11 +24,11 @@ require (
 	github.com/flanksource/clicky/aichat v1.21.142
 	github.com/flanksource/clicky/valkey v1.21.142
 	github.com/flanksource/commons v1.68.2
-	github.com/flanksource/commons-db v0.1.185
-	github.com/flanksource/commons-db/cmd/query v0.1.185
-	github.com/flanksource/commons-db/plugin v0.1.185
-	github.com/flanksource/commons-db/recordstore v0.1.185
-	github.com/flanksource/commons-db/tracing v0.1.185
+	github.com/flanksource/commons-db v0.1.190
+	github.com/flanksource/commons-db/cmd/query v0.1.190
+	github.com/flanksource/commons-db/plugin v0.1.190
+	github.com/flanksource/commons-db/recordstore v0.1.190
+	github.com/flanksource/commons-db/tracing v0.1.190
 	github.com/flanksource/deps v1.0.75
 	github.com/flanksource/deps/start v1.0.75
 	github.com/flanksource/gavel/sdk v0.1.1
@@ -57,7 +57,7 @@ require (
 	github.com/hmarr/codeowners v1.2.1
 	github.com/invopop/jsonschema v0.14.0
 	github.com/jackc/pgx/v5 v5.10.0
-	github.com/klauspost/compress v1.20.2
+	github.com/klauspost/compress v1.21.0
 	github.com/lib/pq v1.12.3
 	github.com/lrstanley/bubblezone/v2 v2.0.0
 	github.com/mark3labs/mcp-go v0.56.0
@@ -128,7 +128,7 @@ require (
 	github.com/ajstarks/svgo v0.0.0-20211024235047-1546f124cd8b // indirect
 	github.com/alecthomas/participle/v2 v2.1.4 // indirect
 	github.com/alpkeskin/gotoon v0.1.1 // indirect
-	github.com/andybalholm/brotli v1.2.7 // indirect
+	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/antchfx/xmlquery v1.5.2 // indirect
 	github.com/antchfx/xpath v1.3.9 // indirect
 	github.com/anthropics/anthropic-sdk-go v1.26.0 // indirect
@@ -312,13 +312,13 @@ require (
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect
 	github.com/mitchellh/reflectwalk v1.0.2 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
-	github.com/moby/go-archive v0.3.0 // indirect
+	github.com/moby/go-archive v0.3.3 // indirect
 	github.com/moby/moby/api v1.54.1 // indirect
 	github.com/moby/moby/client v0.4.0 // indirect
 	github.com/moby/patternmatcher v0.6.1 // indirect
 	github.com/moby/spdystream v0.5.1 // indirect
 	github.com/moby/sys/sequential v0.7.0 // indirect
-	github.com/moby/sys/user v0.4.1 // indirect
+	github.com/moby/sys/user v0.5.1 // indirect
 	github.com/moby/sys/userns v0.1.0 // indirect
 	github.com/moby/term v0.5.2 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect

@@ -384,8 +384,14 @@
         "connection": {
           "type": "string"
         },
+        "gitCredential": {
+          "type": "string"
+        },
         "helmRef": {
           "$ref": "#/$defs/HelmRefKeySelector"
+        },
+        "keychain": {
+          "type": "string"
         },
         "oidc": {
           "$ref": "#/$defs/OIDCSource"
