@@ -5,8 +5,12 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"maps"
+	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/commons-db/git"
@@ -31,6 +35,13 @@ func (v repoVisibility) hides(host, fullName string) bool {
 	key := strings.ToLower(host + "/" + fullName)
 	owner, _, _ := strings.Cut(strings.ToLower(fullName), "/")
 	return v.repos[key] || v.owners[strings.ToLower(host)+"/"+owner]
+}
+
+// revision identifies what v hides, so a change feed can tell when it changed.
+func (v repoVisibility) revision() string {
+	keys := append(slices.Sorted(maps.Keys(v.repos)), "")
+	keys = append(keys, slices.Sorted(maps.Keys(v.owners))...)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(keys, "\x00"))))
 }
 
 // hidesPR reports whether pr's repository is hidden: its host is its URL's.
@@ -164,6 +175,23 @@ func (s *Server) hostedRepoOwners(ctx context.Context) (map[string]string, error
 		}
 	}
 	return owners, nil
+}
+
+// excludedWorkspaces is excludedValues of a workspace list: ?exclude=hidden-projects also leaves
+// out the repositories of the owners a hosted caller hides.
+func (s *Server) excludedWorkspaces(r *http.Request) (map[string]bool, error) {
+	excluded, err := s.excludedValues(r, filters.KindWorkspace)
+	if err != nil || !slices.Contains(r.URL.Query()["exclude"], filters.HiddenProjects) {
+		return excluded, err
+	}
+	byOwner, err := s.ownerHiddenWorkspaces(r.Context(), tenant.Current(r.Context()))
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range byOwner {
+		excluded[dir] = true
+	}
+	return excluded, nil
 }
 
 // ownerHiddenWorkspaces is the workspaces (repo:<id>) of the repositories whose owner scope's

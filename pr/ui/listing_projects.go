@@ -16,7 +16,7 @@ import (
 // openProjectListing caches the workspace catalog's projects, keyed by name: the one
 // field the catalog keeps unique, where two projects may share a short name. Hidden and
 // RepoIcon are the caller's view: the caller's hidden-projects filter and the homepages
-// of the Server's tracked PRs.
+// of the Server's tracked PRs. So are a hosted repository's Owner and OwnerHidden.
 func openProjectListing(ctx context.Context, store *listcache.Store, l *Listings) (*listcache.Listing[ProjectRow], error) {
 	return listcache.Open(ctx, store, listcache.Spec[ProjectRow]{
 		Name: "projects",
@@ -57,6 +57,8 @@ func (s *Server) projectView(ctx context.Context) (func(ProjectRow) ProjectRow, 
 		return nil, err
 	}
 	var counts map[string]*todoCounts
+	var owners map[string]string
+	var hiddenOwners map[string]bool
 	if s.hosted {
 		if tenant.Current(ctx).UserID == nil {
 			return nil, errors.New("project listing: hosted counts require a user")
@@ -69,12 +71,20 @@ func (s *Server) projectView(ctx context.Context) (func(ProjectRow) ProjectRow, 
 		for _, p := range projects {
 			counts[p.Name] = p.TodoCounts
 		}
+		if owners, err = s.hostedRepoOwners(ctx); err != nil {
+			return nil, err
+		}
+		if hiddenOwners, err = s.hiddenOwners(ctx, tenant.Current(ctx)); err != nil {
+			return nil, err
+		}
 	}
 	s.mu.RLock()
 	homepages := repoHomepages(s.prs)
 	s.mu.RUnlock()
 	return func(row ProjectRow) ProjectRow {
 		row.Hidden = hidden.has(row.Dir)
+		row.Owner = owners[row.Dir]
+		row.OwnerHidden = hiddenOwners[row.Owner]
 		if counts != nil {
 			row.TodoCounts = counts[row.Name]
 		}

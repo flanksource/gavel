@@ -27,7 +27,7 @@ beforeEach(() => {
   logs = { 'run-push': { status: 200, body: 'checking\nexit 3\n' } };
   fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
-    if (url === '/api/sandbox-runs') return respond(200, JSON.stringify(runs));
+    if (url === '/api/sandbox-runs?exclude=hidden-projects') return respond(200, JSON.stringify(runs));
     const log = url.match(/^\/api\/sandbox-runs\/([^/]+)\/log$/);
     if (log) {
       const found = logs[decodeURIComponent(log[1])];

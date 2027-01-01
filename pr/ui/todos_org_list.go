@@ -10,9 +10,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/flanksource/gavel/filters"
 	gavelgit "github.com/flanksource/gavel/git"
-	"github.com/flanksource/gavel/tenant"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/flanksource/gavel/todos/types"
 )
@@ -26,24 +24,10 @@ type orgTodoLister interface {
 // is compared, so a workspace's state on disk cannot fail the list. Each item carries
 // its workspace's dir, and the diff footprint workspaceData has prepared for it.
 func (s *Server) handleOrgTodosList(w http.ResponseWriter, r *http.Request) {
-	excluded, err := s.excludedValues(r, filters.KindWorkspace)
+	excluded, err := s.excludedWorkspaces(r)
 	if err != nil {
 		writeTodoError(w, filterErrorStatus(err), err)
 		return
-	}
-	if slices.Contains(r.URL.Query()["exclude"], filters.HiddenProjects) {
-		// A hosted caller's hidden owners hide their repositories' todos too.
-		byOwner, err := s.ownerHiddenWorkspaces(r.Context(), tenant.Current(r.Context()))
-		if err != nil {
-			writeTodoError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if excluded == nil {
-			excluded = map[string]bool{}
-		}
-		for _, dir := range byOwner {
-			excluded[dir] = true
-		}
 	}
 	todoFilters, err := todoFiltersFromRequest(r)
 	if err != nil {
