@@ -517,8 +517,12 @@ Then run:
 
 ```sh
 GAVEL_SANDBOX_SUBSTRATE_TEST=1 GAVEL_SUBSTRATE_TOKEN_FILE=gavel.token go test ./sandbox ./pr/ui \
-  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate|TestAnIdleStickySandboxIsSuspendedOnSubstrate'
+  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestAPushCheckOutlivesItsServeOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate|TestAnIdleStickySandboxIsSuspendedOnSubstrate'
 ```
+
+`TestAPushCheckOutlivesItsServeOnSubstrate` (`pr/ui`) lets go of a push check mid-job, as a deploying
+serve does, and has another serve take it over in its environment: the check passes, its log is
+the whole job's, once, its results are stored once, and its environment is deleted at its end.
 
 `TestStickySandboxStorageOnSubstrate` (`sandbox`) measures a sticky sandbox's disk with the guest's
 own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, don't.

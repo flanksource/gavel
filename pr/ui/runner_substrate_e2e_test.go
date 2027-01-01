@@ -36,6 +36,13 @@ func substrateDispatcher(t *testing.T, cluster substratetest.Cluster, api *RunsA
 	server := &http.Server{Handler: api.Handler()}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
+	return substrateJobs(t, cluster, api)
+}
+
+// substrateJobs starts and takes over jobs as environments on cluster, which reach api over their
+// runs' channels.
+func substrateJobs(t *testing.T, cluster substratetest.Cluster, api *RunsAPI) *sandbox.Dispatcher {
+	t.Helper()
 	executor, err := sandbox.NewSubstrate(sandbox.SubstrateOptions{Options: substrate.Options{
 		EnvAPI: cluster.EnvAPI, Control: cluster.Control, ControlTokenFile: cluster.TokenFile, Template: cluster.Template,
 	}, RunAPI: api.Handler()})
