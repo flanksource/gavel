@@ -13,9 +13,10 @@ const test = job('test', 'failure', { steps: [
 
 afterEach(() => vi.unstubAllGlobals());
 
-function show(canRerun: boolean, onRerun = vi.fn()) {
-  render(<QueryClientProvider client={new QueryClient()}>
-    <PRFailedChecks pr={{ url: 'https://github.com/acme/widget/pull/7' } as PRItem} failed={failedChecks({ 1: run(1, { jobs: [test] }) })} canRerun={canRerun} onRerun={onRerun} />
+function show(canRerun: boolean, client = new QueryClient()) {
+  const onRerun = vi.fn();
+  render(<QueryClientProvider client={client}>
+    <PRFailedChecks pr={{ repo: 'acme/widget', number: 7, url: 'https://github.com/acme/widget/pull/7' } as PRItem} failed={failedChecks({ 1: run(1, { jobs: [test] }) })} canRerun={canRerun} onRerun={onRerun} />
   </QueryClientProvider>);
   return onRerun;
 }
@@ -35,12 +36,16 @@ describe('PRFailedChecks', () => {
   it('names the step that broke, re-runs the PR\'s failed jobs once and says what is still running', async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ started: [{ id: 1 }], running: [{ id: 2 }] }));
     vi.stubGlobal('fetch', fetchMock);
-    const onRerun = show(true);
+    const client = new QueryClient();
+    const detail = ['prs', 'acme/widget', 7, 'detail'];
+    client.setQueryData(detail, {});
+    const onRerun = show(true, client);
     expect(screen.getByText('Failed at “Run gavel”')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Re-run failed jobs' }));
     expect((await screen.findByRole('status')).textContent).toBe('1 workflow is still running and could not be re-run yet.');
     expect((screen.getByRole('button', { name: 'Re-run started' }) as HTMLButtonElement).disabled).toBe(true);
     expect(onRerun).toHaveBeenCalledOnce();
+    expect(client.getQueryState(detail)?.isInvalidated).toBe(true);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect([url, init?.method, JSON.parse(String(init?.body))]).toEqual(['/api/v1/pr/rerun', 'POST', { id: 'https://github.com/acme/widget/pull/7' }]);
   });
