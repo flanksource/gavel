@@ -7,6 +7,8 @@ order: 20
 
 Link a TODO explicitly to an existing GitHub or hosted Azure DevOps pull request. The dashboard's **Create from PR** action saves the link; the New Todo form accepts a PR URL, and the detail view supports linking, replacing and removing it.
 
+On a local dashboard, **New todo** on a PR suggests a short title from the PR's merge conflict, failing tests, lint violations and failed checks, or from its review comments when there is nothing else. The suggestion replaces only the default title, never one you typed or took from a quick todo. It comes from the `todos-pr-title` library prompt. Hosted dashboards keep the default title.
+
 Linked TODOs display a **PR #number** badge in both list layouts and above the detail tabs. Open **PR status and actions** to fetch the linked PR directly, including repositories outside the dashboard's configured PR list. The panel shows its source and target branches, current revision, checks, unresolved review threads and GitHub Gavel verification artifacts. **Refresh PR status** reloads it on demand.
 
 The panel exposes **Rebase and merge**, **Squash and merge** and **Create a merge commit** for GitHub and Azure DevOps. GitHub also offers approval, auto-merge and updating the source branch by merging the target into it. Each mutation requires confirmation and refreshes the displayed status afterwards; actions are disabled while a TODO turn is running. Rebase and merge completes the PR using the host's rebase strategy. It is separate from updating the source branch. Azure completion uses the [native completion API](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/update?view=azure-devops-rest-7.1) without bypassing branch policies or deleting the source branch.

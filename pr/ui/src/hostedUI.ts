@@ -52,6 +52,12 @@ export function runtimeChoiceVisible(mode: AuthMode): boolean {
   return mode !== 'clerk';
 }
 
+// promptRunsAvailable reports whether the dashboard can run library prompts: a hosted
+// server doesn't serve POST /api/v1/prompt/run.
+export function promptRunsAvailable(mode: AuthMode): boolean {
+  return mode !== 'clerk';
+}
+
 // sandboxRunsVisible reports whether a todo's sandbox runs are shown. Only a hosted org's runs
 // execute in sandboxes.
 export function sandboxRunsVisible(mode: AuthMode): boolean {

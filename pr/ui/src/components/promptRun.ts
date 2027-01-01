@@ -11,7 +11,7 @@ export type PromptRunState =
 
 interface PromptRunStarted { runId: string }
 interface PromptRunFrame { sessionId?: string }
-interface PromptRunSummary { sessionId?: string; success: boolean; error?: string }
+interface PromptRunSummary { sessionId?: string; success: boolean; error?: string; structuredOutput?: Record<string, unknown> }
 
 function parseFrame<T>(event: Event): T {
   return JSON.parse((event as MessageEvent<string>).data) as T;
@@ -22,13 +22,13 @@ function parseFrame<T>(event: Event): T {
  * (`POST /api/v1/prompt/run?args=<prompt>`) and follows it on
  * `/api/captain/prompt/runs/{runId}/stream`: the `run` frame names the session
  * to tail, `done`/`error` end it. `label` names the run in error messages;
- * onSuccess fires once a run succeeds and onSettled after any terminal frame.
+ * onSuccess gets a succeeded run's summary and onSettled fires after any terminal frame.
  */
 export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
   // Only `start` needs it; a consumer that `follow`s runs another endpoint launched has none.
   prompt?: string;
   label: string;
-  onSuccess?: () => void;
+  onSuccess?: (summary: PromptRunSummary) => void;
   onSettled?: () => void;
 }) {
   const [state, setState] = useState<PromptRunState>({ status: 'idle' });
@@ -57,7 +57,7 @@ export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
         setState({ status: 'failed', runId, sessionId: summary.sessionId, error: summary.error || `The ${callbacks.current.label} did not succeed.` });
       } else {
         setState({ status: 'idle' });
-        callbacks.current.onSuccess?.();
+        callbacks.current.onSuccess?.(summary);
       }
       settle();
     };

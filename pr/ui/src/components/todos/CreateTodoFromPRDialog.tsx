@@ -25,6 +25,9 @@ import { inputClass, priorities, statuses, statusLabel } from './format';
 import { createTodoSubmissionResult, useCreateTodoMutation, type CreateTodoResponse } from './todoMutations';
 import { RunAfterCreation, useRunAfterCreation, type RunAfterCreationState } from './RunAfterCreation';
 import { savePRTodoDraft, type PRTodoDraft } from './prTodoDraft';
+import { usePRTodoTitle } from './prTodoTitle';
+import { promptRunsAvailable } from '../../hostedUI';
+import { currentAuthMode } from '../../query';
 import {
   buildPRTodoBody,
   buildPRTodoCandidates,
@@ -218,6 +221,14 @@ export function CreateTodoFromPRDialog({
 
   const [dir, setDir] = useState(recovered?.dir ?? defaultDir);
   const [title, setTitle] = useState(recovered?.title ?? '');
+  // A title the user typed, recovered or took from a preset is never replaced by the suggestion.
+  const [titleChosen, setTitleChosen] = useState(!!recovered);
+  const suggestion = usePRTodoTitle({
+    pr,
+    candidates,
+    enabled: open && !titleChosen && detail !== null && promptRunsAvailable(currentAuthMode()),
+    onTitle: suggested => { if (!titleChosen) setTitle(suggested); },
+  });
   const [priority, setPriority] = useState<TodoPriority>(recovered?.priority ?? 'medium');
   const [status, setStatus] = useState<TodoStatus>(recovered?.status ?? 'pending');
   const [notes, setNotes] = useState(recovered?.notes ?? '');
@@ -250,6 +261,7 @@ export function CreateTodoFromPRDialog({
       touched.current = !!recovered;
       setDir(recovered?.dir ?? defaultDir);
       setTitle(recovered?.title ?? `Address feedback on ${pr.repo}#${pr.number}`);
+      setTitleChosen(!!recovered);
       setPriority(recovered?.priority ?? 'medium');
       setStatus(recovered?.status ?? 'pending');
       setNotes(recovered?.notes ?? '');
@@ -270,6 +282,7 @@ export function CreateTodoFromPRDialog({
     touched.current = true;
     setSelectedKeys(candidates.filter(c => c.group === g.id).map(c => c.key));
     setActiveKey(candidates.find(c => c.group === g.id)?.key ?? null);
+    setTitleChosen(true);
     setTitle(`${g.preset} in ${pr.repo}#${pr.number}`);
   }
 
@@ -373,13 +386,13 @@ export function CreateTodoFromPRDialog({
             onChange={setDir} onNewProject={projectWorkspace.openAddProject}
           />
 
-          <Field label="Title">
+          <Field label="Title" helper={titleChosen ? undefined : suggestion.suggesting ? 'Suggesting a title…' : suggestion.error || undefined}>
             <input
               className={inputClass}
               value={title}
               placeholder="What needs doing?"
               aria-label="Title"
-              onChange={e => setTitle(e.currentTarget.value)}
+              onChange={e => { setTitleChosen(true); setTitle(e.currentTarget.value); }}
               autoFocus
             />
           </Field>
