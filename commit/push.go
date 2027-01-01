@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/gavel/changereport"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/pr/provider"
 )
 
 // PushMode selects the commits --push publishes and seeds the PR from.
@@ -106,6 +107,7 @@ var autoMergeHeadPoll = struct{ Interval, Timeout time.Duration }{500 * time.Mil
 // head and retries the "expected head oid" rejection a lagging read still yields.
 func enableAutoMergeAtHead(ctx context.Context, opts github.Options, pr *model.CreatePRResult, method, head string) error {
 	deadline := time.Now().Add(autoMergeHeadPoll.Timeout)
+	verified := false
 	for {
 		info, err := github.FetchPR(opts, pr.Number)
 		if err != nil {
@@ -115,6 +117,14 @@ func enableAutoMergeAtHead(ctx context.Context, opts github.Options, pr *model.C
 			nodeID := pr.NodeID
 			if nodeID == "" {
 				nodeID = info.NodeID
+			}
+			if !verified {
+				check := provider.AutoMergeCheck{Dir: opts.WorkDir, Number: pr.Number, PR: func() (*model.PRInfo, error) { return info, nil },
+					Issues: func() ([]model.PRComment, error) { return github.ClosingIssues(opts, nodeID) }}
+				if err := provider.VerifyAutoMerge(ctx, check); err != nil {
+					return err
+				}
+				verified, deadline = true, time.Now().Add(autoMergeHeadPoll.Timeout)
 			}
 			err = github.EnableAutoMerge(opts, github.MergeOptions{NodeID: nodeID, Method: method, HeadSHA: head})
 			if err == nil || head == "" || !strings.Contains(err.Error(), "expected head oid") {

@@ -43,6 +43,8 @@ func NewConnectionClient(remote *git.Repository, defaultBranch string) Client {
 type connectionClient struct {
 	remote        *git.Repository
 	defaultBranch string
+	// workDir is the local checkout of remote the client was made in, if any.
+	workDir string
 }
 
 func (c connectionClient) Kind() string { return kinds[c.remote.URL.Provider] }
@@ -142,6 +144,21 @@ func (c connectionClient) MergePR(ctx context.Context, number int, in model.Merg
 		if !ok {
 			return fmt.Errorf("%s pull requests can't be auto-merged through gavel", c.Kind())
 		}
+		check := AutoMergeCheck{Dir: c.workDir, Number: number, PR: func() (*model.PRInfo, error) {
+			_, info, err := c.current(ctx, number)
+			if err != nil {
+				return nil, err
+			}
+			if in.HeadSHA != "" && in.HeadSHA != info.HeadRefOID {
+				return nil, fmt.Errorf("PR head changed from %s to %s; refresh before merging", in.HeadSHA, info.HeadRefOID)
+			}
+			// Merge only the head that is verified.
+			options.HeadSHA = info.HeadRefOID
+			return &info, nil
+		}}
+		if err := VerifyAutoMerge(ctx, check); err != nil {
+			return err
+		}
 		return merger.AutoMergePullRequest(ctx, c.remote.URL, number, options)
 	}
 	merger, ok := c.remote.Provider.(git.PullRequestMerger)
@@ -186,6 +203,28 @@ func (c connectionClient) info(pull git.PullRequest) (model.PRInfo, error) {
 	return info, nil
 }
 
+// current is pull request number with its branches' current tips while it is open.
+func (c connectionClient) current(ctx context.Context, number int) (git.PullRequest, model.PRInfo, error) {
+	provider, repo := c.remote.Provider, c.remote.URL
+	pull, err := provider.GetPullRequest(ctx, repo, number)
+	if err != nil {
+		return pull, model.PRInfo{}, fmt.Errorf("read pull request %d: %w", number, err)
+	}
+	info, err := c.info(pull)
+	if err != nil {
+		return pull, info, err
+	}
+	if reader, ok := provider.(git.PullRequestMergeSnapshotReader); ok && pull.State == git.PullRequestOpen {
+		snapshot, err := reader.PullRequestMergeSnapshot(ctx, repo, number)
+		if err != nil {
+			return pull, info, fmt.Errorf("read pull request %d's branch tips: %w", number, err)
+		}
+		info.HeadRefOID = snapshot.Head
+		info.BaseRefOID = cmp.Or(snapshot.Base, info.BaseRefOID)
+	}
+	return pull, info, nil
+}
+
 // Status is pull request number with its branches' current tips, merge readiness, reviewers and
 // review decision, its threads when asked, and the CI its pipelines ran: a check per job, and when
 // asked the log tails of failed steps.
@@ -194,21 +233,9 @@ func (c connectionClient) Status(ctx context.Context, number int, opts model.Sta
 		return nil, fmt.Errorf("--tail-logs must not be negative")
 	}
 	provider, repo := c.remote.Provider, c.remote.URL
-	pull, err := provider.GetPullRequest(ctx, repo, number)
-	if err != nil {
-		return nil, fmt.Errorf("read pull request %d: %w", number, err)
-	}
-	info, err := c.info(pull)
+	pull, info, err := c.current(ctx, number)
 	if err != nil {
 		return nil, err
-	}
-	if reader, ok := provider.(git.PullRequestMergeSnapshotReader); ok && pull.State == git.PullRequestOpen {
-		snapshot, err := reader.PullRequestMergeSnapshot(ctx, repo, number)
-		if err != nil {
-			return nil, fmt.Errorf("read pull request %d's branch tips: %w", number, err)
-		}
-		info.HeadRefOID = snapshot.Head
-		info.BaseRefOID = cmp.Or(snapshot.Base, info.BaseRefOID)
 	}
 	var review git.PullRequestReview
 	if reader, ok := provider.(git.PullRequestReviewReader); ok {

@@ -5576,6 +5576,36 @@
           },
           "description": "Captain spec overrides for named PR lifecycle steps.",
           "type": "object"
+        },
+        "verification": {
+          "description": "Fixtures a pull request must pass, at its head commit in a clean checkout, before gavel turns on its auto-merge. Setting any also runs the verification of the todos the pull request links, and fixtures its description and the issues it closes declare, which run only when their SHA256 is in GAVEL_TRUSTED_FIXTURES. Unset, auto-merge runs none.",
+          "items": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "inline"
+                ]
+              },
+              {
+                "required": [
+                  "ref"
+                ]
+              }
+            ],
+            "properties": {
+              "inline": {
+                "description": "The fixture itself: Markdown, or a `kind: Fixture` YAML document.",
+                "type": "string"
+              },
+              "ref": {
+                "description": "A fixture file, relative to the project.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "type": "object"

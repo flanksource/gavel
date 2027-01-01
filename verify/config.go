@@ -431,8 +431,19 @@ type GitConfig struct {
 	InitConfig PromptSpec `yaml:"initConfig,omitempty" json:"initConfig,omitempty"`
 }
 
+// VerificationFixture is a fixture given as text or as a file of the project; exactly one is set.
+type VerificationFixture struct {
+	Inline string `yaml:"inline,omitempty" json:"inline,omitempty"`
+	Ref    string `yaml:"ref,omitempty" json:"ref,omitempty"`
+}
+
 // PRConfig configures `gavel pr`.
 type PRConfig struct {
+	// Verification are the fixtures a PR must pass before gavel turns on its
+	// auto-merge. Setting any also runs those of the todos the PR links, and
+	// those its description and the issues it closes declare.
+	Verification []VerificationFixture `yaml:"verification,omitempty" json:"verification,omitempty" merge:"append"`
+
 	Lifecycle LifecycleConfig       `yaml:"lifecycle,omitempty" json:"lifecycle,omitempty"`
 	Steps     map[string]PromptSpec `yaml:"steps,omitempty" json:"steps,omitempty"`
 	Review    PromptSpec            `yaml:"review,omitempty" json:"review,omitempty"`

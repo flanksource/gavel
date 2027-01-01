@@ -342,6 +342,24 @@ gavel git branch rebase topic --repo . --head-sha HEAD   # rebase the branch's P
 
 Every command reads the PR first, so a PR in the wrong state fails before anything is sent: `merge` refuses merged and closed PRs, `close` refuses merged and closed PRs, and `reopen` refuses merged and open PRs.
 
+### Checks before auto-merge
+
+Set `pr.verification` to have Gavel run fixtures before it turns on a pull request's auto-merge, from `pr merge --auto`, `commit -p --auto-merge` or the dashboard:
+
+```yaml
+pr:
+  verification:
+    - ref: checks/release.fixture.yaml
+    - inline: |
+        ```bash
+        make smoke
+        ```
+```
+
+They run in your checkout, which must be at the pull request's head commit with no uncommitted changes. Auto-merge stays off when one fails. A project that sets this also runs the verification of the todos the pull request links, and fixtures declared in its description or in the issues it closes. Those last two are text from the provider, so Gavel refuses to run them until you have read them and added their SHA256, which the error prints, to `GAVEL_TRUSTED_FIXTURES`. Without `pr.verification`, nothing runs.
+
+These are not checked: merging now, without `--auto`; a pull request of another repository than the checkout Gavel runs in, such as `pr merge -R` or another project's on the dashboard; and merges from a hosted dashboard. It is a check Gavel makes, not a branch rule: auto-merge turned on at the provider skips it.
+
 `pr merge` uses the same merge path as the PR dashboard. `--method` is `rebase`, `squash` or `merge`; `--title` and `--body` set the squash or merge commit message. `--head-sha` makes GitHub refuse the merge if the branch moved after you verified it. `--auto` enables auto-merge so the PR lands once required checks and reviews pass; on a PR that already has auto-merge it updates the method. When GitHub cannot rebase the branch (it holds merge commits, or a commit conflicts), the error says to retry with `--method squash` or `--method merge`. On Azure DevOps, `--head-sha` is required and `--auto` is not supported.
 
 `pr close` posts its `--comment` before closing; `pr reopen` posts it after reopening. If a reopen comment fails, the error says the PR was already reopened. `pr approve` refuses a PR that is not open. On Azure DevOps, `close` abandons the PR and `approve` votes approve; `reopen` and `update-branch` are GitHub only and fail with "not supported by Azure DevOps".

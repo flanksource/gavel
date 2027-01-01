@@ -24,6 +24,11 @@ func (c gitHubClient) MergePR(ctx context.Context, number int, input model.Merge
 	}
 	merge := github.MergeOptions{NodeID: pr.NodeID, Method: input.Method, HeadSHA: pr.HeadRefOID, CommitHeadline: input.CommitTitle, CommitBody: input.CommitBody}
 	if input.Auto {
+		check := AutoMergeCheck{Dir: c.checkout(), Number: number, PR: func() (*model.PRInfo, error) { return pr, nil },
+			Issues: func() ([]model.PRComment, error) { return github.ClosingIssues(c.opts, pr.NodeID) }}
+		if err := VerifyAutoMerge(ctx, check); err != nil {
+			return err
+		}
 		return github.EnableAutoMerge(c.opts, merge)
 	}
 	return github.MergePullRequest(c.opts, merge)
