@@ -7,8 +7,8 @@ import { CommentAgentSessions, DEFAULT_RUN_PROMPT, GavelError, type CommentEdits
 import { randomUUID } from '@flanksource/clicky-ui/utils';
 import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
 import { chatModelsQuery, chatRuntimesQuery } from '../oneShotQueries';
-import { promptCatalogQuery, runnablePromptOptions, scopeQueryFor } from '../prompts/promptCatalog';
 import { AGENT_BUSY_STATUS } from './deliveryStatus';
+import { promptCatalogQuery, runnablePromptOptions, scopeQueryFor } from '../prompts/promptCatalog';
 import { commentClient, commentSessionsQuery } from './queries';
 
 type Destination = 'session' | 'run';

@@ -15,8 +15,8 @@ import { useCopyFeedback } from '../../useCopyFeedback';
 import { useNow } from '../../useNow';
 import { ageShort } from '../../utils';
 import { toggleSelectionKeys, type SelectionState } from '../todos/todoSelection';
-import { deliveryStatus } from './deliveryStatus';
 import { SendToTodoDialog } from './SendToTodoDialog';
+import { deliveryStatus } from './deliveryStatus';
 import { canSendToTodo, commentClient, invalidateCommentListings, linkedTodo, type CommentListings } from './queries';
 
 const targetIcons = { file: UiFile, page: UiGlobe, image: UiImage } as const;

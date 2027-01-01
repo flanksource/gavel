@@ -311,10 +311,10 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
   const inUse = keys.find(k => k.provider === kind.provider && k.inUse);
   const provider = kind.providerLabel;
 
-  // Validate only on request. Identify edits without putting the token in a query key.
-  const [revision, setRevision] = useState(0);
+  // Validation is read-only. Scope it to the dialog without putting the token in a query key.
+  const checkKey = ['model-key-check', id];
   const check = useQuery({
-    queryKey: ['model-key-check', id, revision],
+    queryKey: checkKey,
     enabled: false,
     retry: false,
     gcTime: 0,
@@ -350,7 +350,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
       .filter(k => next.trim().startsWith(k.keyPrefix) && telling(k))
       .reduce<ModelKeyKind | undefined>((longest, k) => (longest && longest.keyPrefix.length >= k.keyPrefix.length ? longest : k), undefined);
     if (match && !kind.keyPrefix.startsWith(match.keyPrefix)) setKindName(match.name);
-    setRevision(previous => previous + 1);
+    void queryClient.resetQueries({ queryKey: checkKey, exact: true });
   };
 
   return (
@@ -387,7 +387,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
                 aria-pressed={k.name === kind.name}
                 onClick={() => {
                   setKindName(k.name);
-                  setRevision(previous => previous + 1);
+                  void queryClient.resetQueries({ queryKey: checkKey, exact: true });
                 }}
                 className={`h-auto flex-col items-start justify-start gap-1 whitespace-normal rounded-lg px-3 py-2 text-left font-normal sm:last:odd:col-span-2 ${k.name === kind.name ? 'border-2 border-primary' : ''}`}
               >
