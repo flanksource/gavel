@@ -393,9 +393,6 @@ function RunResults({ run, resultRuns }: { run: SandboxRun; resultRuns: string[]
   );
 }
 
-// detailColumn is the width a project's page reads at. The log and the test results are wider.
-const detailColumn = 'mx-auto w-full max-w-[54rem]';
-
 function RunDetail({ run }: { run: SandboxRun }) {
   const resultRuns = run.resultRuns ?? [];
   const [selectedTab, setTab] = useState<string>();
@@ -405,63 +402,60 @@ function RunDetail({ run }: { run: SandboxRun }) {
 
   return (
     <div className="flex flex-col gap-4 p-4 text-sm md:p-8">
-      <div className={`${detailColumn} flex flex-col gap-4`}>
-        <header className="flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              {runDot(run) && <StatusDot status={runDot(run)!} label={runStatus(run)} />}
-              {!runDot(run) && <span className="text-muted-foreground">{runStatus(run)}</span>}
-              <h2 className="break-words text-xl font-semibold tracking-tight">{kindLabels[run.kind] ?? run.kind} · {run.repo}</h2>
-            </div>
-            {why && <p title={why} className={`mt-0.5 truncate text-xs ${run.status === 'failed' || run.lost ? 'text-red-700' : 'text-muted-foreground'}`}>{why}</p>}
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              <span className="font-mono">{branch(run.ref)}{run.sha ? `@${run.sha.slice(0, 7)}` : ''}</span>
-              {run.user ? ` · by ${run.user}` : ''}
-            </p>
+      <header className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            {runDot(run) && <StatusDot status={runDot(run)!} label={runStatus(run)} />}
+            {!runDot(run) && <span className="text-muted-foreground">{runStatus(run)}</span>}
+            <h2 className="break-words text-xl font-semibold tracking-tight">{kindLabels[run.kind] ?? run.kind} · {run.repo}</h2>
           </div>
-          <CopyButton value={run.id} label="Copy run ID" />
-        </header>
+          {why && <p title={why} className={`mt-0.5 truncate text-xs ${run.status === 'failed' || run.lost ? 'text-red-700' : 'text-muted-foreground'}`}>{why}</p>}
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            <span className="font-mono">{branch(run.ref)}{run.sha ? `@${run.sha.slice(0, 7)}` : ''}</span>
+            {run.user ? ` · by ${run.user}` : ''}
+          </p>
+        </div>
+        <CopyButton value={run.id} label="Copy run ID" />
+      </header>
 
-        <RunEventChain run={run} />
+      <RunEventChain run={run} />
 
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3 xl:grid-cols-4">
-          {[
-            { label: 'Created', value: <Timestamp value={run.createdAt} format="short" /> },
-            { label: 'Started', value: run.startedAt ? <Timestamp value={run.startedAt} format="short" /> : '—' },
-            { label: 'Finished', value: run.finishedAt ? <Timestamp value={run.finishedAt} format="short" /> : '—' },
-            { label: 'Size', value: formatSize(run) },
-            { label: 'Timeout', value: run.timeoutSeconds ? formatSeconds(run.timeoutSeconds) : undefined },
-            { label: 'Template', value: run.template, mono: true },
-            { label: 'Backend', value: run.backend },
-            { label: 'Job', value: run.backendRef, mono: true },
-            { label: 'Test cell', value: run.spec?.cell, mono: true },
-            { label: 'Args', value: args, mono: true },
-            { label: 'Step', value: run.spec?.step },
-            { label: 'Model', value: run.kind === 'agent' && run.spec?.models?.[0] && (run.spec.requested
-              ? `${run.spec.models[0]}, in place of ${run.spec.requested}, which its key doesn't enable`
-              : run.spec.models[0]) },
-            { label: 'Fallbacks dropped', value: run.spec?.droppedFallbacks?.length && `${run.spec.droppedFallbacks.join(', ')}, which no LLM token enables` },
-            { label: 'Todo', value: run.todoTitle },
-            { label: 'PR', value: run.spec?.pr && <a className="text-primary hover:underline" href={run.spec.pr} target="_blank" rel="noreferrer">{run.spec.pr.replace(/^https:\/\/github\.com\//, '')}</a> },
-          ].filter(item => item.value).map(item => (
-            <div key={item.label} className="min-w-0">
-              <dt className="text-muted-foreground">{item.label}</dt>
-              <dd className={`truncate ${item.mono ? 'font-mono' : ''}`} title={typeof item.value === 'string' ? item.value : undefined}>{item.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3 xl:grid-cols-4">
+        {[
+          { label: 'Created', value: <Timestamp value={run.createdAt} format="short" /> },
+          { label: 'Started', value: run.startedAt ? <Timestamp value={run.startedAt} format="short" /> : '—' },
+          { label: 'Finished', value: run.finishedAt ? <Timestamp value={run.finishedAt} format="short" /> : '—' },
+          { label: 'Size', value: formatSize(run) },
+          { label: 'Timeout', value: run.timeoutSeconds ? formatSeconds(run.timeoutSeconds) : undefined },
+          { label: 'Template', value: run.template, mono: true },
+          { label: 'Backend', value: run.backend },
+          { label: 'Job', value: run.backendRef, mono: true },
+          { label: 'Test cell', value: run.spec?.cell, mono: true },
+          { label: 'Args', value: args, mono: true },
+          { label: 'Step', value: run.spec?.step },
+          { label: 'Model', value: run.kind === 'agent' && run.spec?.models?.[0] && (run.spec.requested
+            ? `${run.spec.models[0]}, in place of ${run.spec.requested}, which its key doesn't enable`
+            : run.spec.models[0]) },
+          { label: 'Fallbacks dropped', value: run.spec?.droppedFallbacks?.length && `${run.spec.droppedFallbacks.join(', ')}, which no LLM token enables` },
+          { label: 'Todo', value: run.todoTitle },
+          { label: 'PR', value: run.spec?.pr && <a className="text-primary hover:underline" href={run.spec.pr} target="_blank" rel="noreferrer">{run.spec.pr.replace(/^https:\/\/github\.com\//, '')}</a> },
+        ].filter(item => item.value).map(item => (
+          <div key={item.label} className="min-w-0">
+            <dt className="text-muted-foreground">{item.label}</dt>
+            <dd className={`truncate ${item.mono ? 'font-mono' : ''}`} title={typeof item.value === 'string' ? item.value : undefined}>{item.value}</dd>
+          </div>
+        ))}
+      </dl>
 
       <div className="flex flex-col gap-3">
         <Tabs
-          className={detailColumn}
           tabs={[...(resultRuns.length > 0 ? [{ id: 'results', label: 'Results' }] : []), { id: 'log', label: 'Log' }, { id: 'spec', label: 'Spec' }]}
           value={tab}
           onChange={setTab}
         />
         {tab === 'results' && resultRuns.length > 0
           ? <RunResults run={run} resultRuns={resultRuns} />
-          : tab === 'spec' ? <div className={detailColumn}><JsonView data={run.spec ?? {}} defaultOpenDepth={2} /></div> : <RunLog run={run} />}
+          : tab === 'spec' ? <JsonView data={run.spec ?? {}} defaultOpenDepth={2} /> : <RunLog run={run} />}
       </div>
     </div>
   );
