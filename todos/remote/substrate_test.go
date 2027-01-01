@@ -82,7 +82,8 @@ type environment struct {
 	// deadline is when the run's context ends, as the sandbox was handed it.
 	deadline time.Time
 	// holds, when set, keeps the run going after its transcript until its context ends.
-	holds bool
+	holds  bool
+	detach context.CancelCauseFunc
 	// turns are relayed as the run's events, as an API-mode run's are.
 	turns []captainai.Event
 	// relays is how many messages the run relays before it holds, each told to OnRelaying.
@@ -132,6 +133,9 @@ func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started
 		e.answers[id] = string(answer)
 	}
 	if e.holds {
+		if e.detach != nil {
+			e.detach(promptrun.ErrDetached)
+		}
 		select {
 		case <-ctx.Done():
 			// A caller that detaches leaves the run running, as captain's sandbox does.
@@ -531,7 +535,7 @@ func TestSubstrateRunnerLeavesARunItsCallerDetachesFromRunning(t *testing.T) {
 	env := &environment{t: t, holds: true}
 	hosted := newHostedRun(t, env)
 	ctx, detach := context.WithCancelCause(t.Context())
-	time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+	env.detach = detach
 
 	_, err := hosted.runner.Run(ctx, step())
 	require.ErrorIs(t, err, promptrun.ErrDetached)
@@ -551,7 +555,7 @@ func TestSubstrateRunnerRecordsHowManyOfARunsMessagesItHandledWhenItDetaches(t *
 	env := &environment{t: t, holds: true, relays: 5}
 	hosted := newHostedRun(t, env)
 	ctx, detach := context.WithCancelCause(t.Context())
-	time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+	env.detach = detach
 
 	_, err := hosted.runner.Run(ctx, step())
 	require.ErrorIs(t, err, promptrun.ErrDetached)
@@ -567,7 +571,7 @@ func TestSubstrateRunnerTakesOverARunAnEarlierServeDetachedFrom(t *testing.T) {
 	env := &environment{t: t, holds: true, relays: 5}
 	hosted := newHostedRun(t, env)
 	ctx, detach := context.WithCancelCause(t.Context())
-	time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+	env.detach = detach
 	_, err := hosted.runner.Run(ctx, step())
 	require.ErrorIs(t, err, promptrun.ErrDetached)
 	detached := onlyRun(t, hosted)
@@ -606,7 +610,7 @@ func TestSubstrateRunnerAnswersACallTheServeBeforeAnsweredAsItWas(t *testing.T) 
 		return map[string]any{"comment": comments}, nil
 	}}}
 	ctx, detach := context.WithCancelCause(t.Context())
-	time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+	env.detach = detach
 	_, err := hosted.runner.Run(ctx, run)
 	require.ErrorIs(t, err, promptrun.ErrDetached)
 	assert.Equal(t, map[string]string{"call-1": `{"comment":1}`, "call-2": "error: the todo is locked"}, env.answers)

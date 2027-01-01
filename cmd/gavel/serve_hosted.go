@@ -265,28 +265,43 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		measured:   ui.MeasuredUsage{MissionControl: missionControl, View: opts.MissionControlOrgView},
 		authConfig: authConfig, listings: listings, billingWebhook: billingWebhook,
 	}
+	return host.start(ctx, hostedStartup{
+		auth: auth, backend: backend, app: app, secret: secret, closeListings: closeListings,
+	})
+}
+
+type hostedStartup struct {
+	auth          *ui.Authenticator
+	backend       api.ClerkOrganizations
+	app           *github.App
+	secret        []byte
+	closeListings func()
+}
+
+func (host *hostedDashboards) start(ctx context.Context, startup hostedStartup) (hostedStack, error) {
+	dispatcher := host.dispatcher
 	orgs := ui.NewOrgServers(host.newServer, orgIdleTTL)
 	shellCtx, stopShell := context.WithCancel(ctx)
-	shell := ui.NewServer(gavelctx.New(shellCtx), interval, github.Options{TokenSource: githubNotConnected}, ui.SearchConfig{})
+	shell := ui.NewServer(gavelctx.New(shellCtx), host.interval, github.Options{TokenSource: githubNotConnected}, ui.SearchConfig{})
 	stop := func() {
 		orgs.Close()
 		stopShell()
 		host.orgWork.Wait()
-		closeListings()
+		startup.closeListings()
 	}
-	if opts.prepareHostedAssets != nil {
-		if err := opts.prepareHostedAssets(shell); err != nil {
+	if host.opts.prepareHostedAssets != nil {
+		if err := host.opts.prepareHostedAssets(shell); err != nil {
 			stop()
 			return hostedStack{}, err
 		}
 	}
 	shell.SetHostedMode(true)
 	disablePlugins()
-	shell.SetAuthConfig(authConfig)
+	shell.SetAuthConfig(host.authConfig)
 	if dispatcher != nil {
 		startSandboxWorkers(ctx, dispatcher, orgs.TakeOverJob)
 	}
-	captain, err := captaindb.Use(db)
+	captain, err := captaindb.Use(host.db)
 	if err != nil {
 		stop()
 		return hostedStack{}, fmt.Errorf("open Captain's prompt runs: %w", err)
@@ -295,11 +310,11 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	// the other runs it drove are reclaimed once it stops reporting, and their sandboxes deleted.
 	var takeOver, release func(context.Context) (int, error)
 	if dispatcher != nil {
-		takeOver = func(ctx context.Context) (int, error) { return takeOverDetachedRuns(ctx, db, orgs) }
+		takeOver = func(ctx context.Context) (int, error) { return takeOverDetachedRuns(ctx, host.db, orgs) }
 		release = dispatcher.ReleaseReclaimedRuns
 	}
 	go reclaimOrphanedRunsEvery(ctx, captain, takeOver, release)
-	handler, err := host.handler(ctx, auth, backend, app, secret, orgs, shell)
+	handler, err := host.handler(ctx, startup.auth, startup.backend, startup.app, startup.secret, orgs, shell)
 	if err != nil {
 		stop()
 		return hostedStack{}, err
@@ -307,7 +322,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	if dispatcher != nil && dispatcher.Sticky != nil {
 		go dispatcher.Sticky.Watch(ctx, stickyInterval)
 	}
-	return hostedStack{handler: handler, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
+	return hostedStack{handler: handler, members: startup.auth.Members, stop: stop, dispatcher: dispatcher}, nil
 }
 
 func hostedAuth(opts DashboardOptions, db *gorm.DB) (ui.AuthConfigResponse, api.ClerkOrganizations, *ui.Authenticator) {

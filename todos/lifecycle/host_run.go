@@ -288,16 +288,30 @@ func (h *Host) prepare(ctx context.Context, todo *types.TODO, step lifecycle.Ste
 		provenance:     resolved.Resolved.Provenance, warnings: resolved.Resolved.Warnings,
 		batch: opts.Batch, tools: step.Tools,
 	}
+	return h.configureStep(ctx, prepared, stepConfiguration{todo: todo, step: step, lc: lc, opts: opts})
+}
+
+type stepConfiguration struct {
+	todo *types.TODO
+	step lifecycle.Step
+	lc   lifecycle.Context
+	opts RunOptions
+}
+
+func (h *Host) configureStep(ctx context.Context, prepared *preparedStep, config stepConfiguration) (*preparedStep, error) {
+	todo, step, opts := config.todo, config.step, config.opts
+	class, spec, workDir := prepared.class, prepared.request, prepared.workDir
 	if class != types.ModeVerify && (spec.Provider == nil || spec.Provider.AgentName == "") {
 		return nil, fmt.Errorf("step %s has no resolved Captain provider identity", step.Name)
 	}
 	if spec.Provider != nil {
 		prepared.agent = spec.Provider.AgentName
 	}
-	prepared.pr, err = h.resolvePR(ctx, todo, class, workDir)
+	pr, err := h.resolvePR(ctx, todo, class, workDir)
 	if err != nil {
 		return nil, err
 	}
+	prepared.pr = pr
 	if prepared.pr != nil {
 		prepared.pr.events = step.Events
 	}
@@ -310,7 +324,7 @@ func (h *Host) prepare(ctx context.Context, todo *types.TODO, step lifecycle.Ste
 		}
 	}
 	if class != types.ModeVerify {
-		if err := h.render(ctx, todo, step, lc, prepared); err != nil {
+		if err := h.render(ctx, todo, step, config.lc, prepared); err != nil {
 			return nil, err
 		}
 		cfg, _, err := captainconfig.Load()
