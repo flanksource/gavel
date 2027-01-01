@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { HIDDEN_GITHUB_ORGS_FILTER, HIDDEN_REPO_OWNERS_FILTER, type UserFilter } from './components/oneShotQueries';
 import { HIDDEN_PROJECTS_FILTER, invalidateTodoLists } from './components/todos/todoQueries';
+import { invalidateListing } from './cacheListings';
 import { invalidateProjects } from './projectRows';
 import { mutationJSON, queryKeys } from './query';
 import type { PRItem, SearchConfig, Snapshot } from './types';
@@ -166,6 +167,9 @@ export function useAppMutations(): AppMutations {
         queryClient.invalidateQueries({ queryKey: queryKeys.orgs() }),
         // A hosted member's PR list leaves out the repositories they hide.
         queryClient.invalidateQueries({ queryKey: queryKeys.prSnapshot(), exact: true }),
+        invalidateListing(queryClient, 'prs'),
+        // So does the Runs page.
+        queryClient.invalidateQueries({ queryKey: queryKeys.sandboxRuns() }),
       ]);
     },
     onError: reportError,

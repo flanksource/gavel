@@ -8,7 +8,7 @@ const runTones: Record<string, BadgeTone> = {
 };
 
 export function TodoSandboxRuns({ todoId }: { todoId: string }) {
-  const runs = useSandboxRuns(todoId);
+  const runs = useSandboxRuns({ todo: todoId });
   if (runs.error) return <p role="alert" className="text-sm text-red-600">{runs.error.message}</p>;
   if (!runs.data) return <p className="text-sm text-muted-foreground">Loading sandbox runs…</p>;
   if (runs.data.length === 0) return <p className="text-sm text-muted-foreground">This todo has no sandbox runs yet.</p>;

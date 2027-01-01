@@ -18,6 +18,7 @@ import (
 
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/listcache"
+	"github.com/flanksource/gavel/tenant"
 )
 
 func retryDelay(state collection.RefreshContext, at time.Time) time.Duration {
@@ -69,9 +70,7 @@ func openPRListing(ctx context.Context, store *listcache.Store, l *Listings) (*l
 		Middleware: prSourceMiddleware(),
 		Indexes:    prIndexes(),
 		Prewarm:    collection.Prewarm{All: true, Batch: github.PRActivityBatch},
-		Visibility: func(ctx context.Context) (func(PRRow) bool, string, error) {
-			return listingPRVisibility(ctx, l, func(row PRRow) github.PRListItem { return row.PRListItem }, nil)
-		},
+		Visibility: l.prVisibility,
 		SourceMany: func(ctx context.Context, org uuid.UUID, ids []string) ([]PRRow, error) {
 			s, err := l.server(org)
 			if err != nil {
@@ -92,6 +91,24 @@ func openPRListing(ctx context.Context, store *listcache.Store, l *Listings) (*l
 			return rows, nil
 		},
 	})
+}
+
+// prVisibility leaves out the PRs the caller may not read and those of the repositories they hide.
+func (l *Listings) prVisibility(ctx context.Context) (func(PRRow) bool, string, error) {
+	readable, revision, err := listingPRVisibility(ctx, l, func(row PRRow) github.PRListItem { return row.PRListItem }, nil)
+	if err != nil || readable == nil {
+		return nil, "", err
+	}
+	scope := tenant.Current(ctx)
+	s, err := l.server(scope.OrgID)
+	if err != nil {
+		return nil, "", err
+	}
+	hidden, err := s.repoVisibility(ctx, scope)
+	if err != nil {
+		return nil, "", err
+	}
+	return func(row PRRow) bool { return readable(row) && !hidden.hidesPR(row.PRListItem) }, revision + "/" + hidden.revision(), nil
 }
 
 func loadPRSummary(ctx context.Context, l *Listings, org uuid.UUID, id string) (PRRow, error) {

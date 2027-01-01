@@ -154,6 +154,8 @@ describe('useAppMutations', () => {
       listingKey('todos'),
       queryKeys.orgs(),
       queryKeys.prSnapshot(),
+      listingKey('prs'),
+      queryKeys.sandboxRuns(),
     ]);
   });
 

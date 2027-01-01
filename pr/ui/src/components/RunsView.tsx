@@ -9,6 +9,7 @@ import { dashboardSplit, EmptyPane } from './DashboardLayout';
 import { JsonView, LogViewer, StatusDot, Timestamp } from '@flanksource/clicky-ui/data';
 import { UiPlayCircle } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, queryKeys, responseError } from '../query';
+import { HIDDEN_PROJECTS_FILTER } from './todos/todoQueries';
 import { useNow } from '../useNow';
 import { TestRunResults } from './tests/TestRunResults';
 import type { RunSnapshot } from './tests/types';
@@ -125,16 +126,18 @@ async function fetchRunLog(id: string, signal: AbortSignal): Promise<string> {
   return response.text();
 }
 
-// useSandboxRuns loads the organization's runs, or only todo's when it is given, refreshing while
+// useSandboxRuns loads the organization's runs, or only those the query selects, refreshing while
 // any is queued or running.
-export function useSandboxRuns(todo?: string) {
+export function useSandboxRuns(query: { todo?: string; id?: string; exclude?: string } = {}, enabled = true) {
+  const search = new URLSearchParams(query).toString();
   return useQuery({
-    queryKey: queryKeys.sandboxRuns(todo),
+    queryKey: queryKeys.sandboxRuns(search),
     queryFn: ({ signal }) => fetchJSON<SandboxRun[]>({
-      url: todo ? `/api/sandbox-runs?todo=${encodeURIComponent(todo)}` : '/api/sandbox-runs',
+      url: search ? `/api/sandbox-runs?${search}` : '/api/sandbox-runs',
       signal,
-      context: todo ? `load the sandbox runs of todo ${todo}` : 'load sandbox runs',
+      context: query.todo ? `load the sandbox runs of todo ${query.todo}` : 'load sandbox runs',
     }),
+    enabled,
     refetchInterval: query => (query.state.data ?? []).some(isActive) ? activeRefreshMs : false,
   });
 }
@@ -464,9 +467,12 @@ function RunDetail({ run }: { run: SandboxRun }) {
 }
 
 export function RunsView({ selectedId, onSelect, mobile }: { selectedId: string; onSelect: (id: string) => void; mobile?: boolean }) {
-  const runs = useSandboxRuns();
+  const runs = useSandboxRuns({ exclude: HIDDEN_PROJECTS_FILTER });
   const [filter, setFilter] = useState<RunFilter>('all');
-  const selected = (runs.data ?? []).find(run => run.id === selectedId);
+  const listed = (runs.data ?? []).find(run => run.id === selectedId);
+  // A link, such as a GitHub check's, opens its run even when the list leaves it out.
+  const linked = useSandboxRuns({ id: selectedId }, !!selectedId && !!runs.data && !listed);
+  const selected = listed ?? linked.data?.find(run => run.id === selectedId);
   const changeFilter = (next: RunFilter) => {
     setFilter(next);
     if (selected && !matchesFilter(selected, next)) onSelect('');
@@ -478,7 +484,7 @@ export function RunsView({ selectedId, onSelect, mobile }: { selectedId: string;
   const list = <RunList shown={shown} total={runs.data.length} selectedId={selectedId} onSelect={onSelect} filter={filter} onFilter={changeFilter} />;
   const detail = selected && matchesFilter(selected, filter)
     ? <RunDetail key={selected.id} run={selected} />
-    : <EmptyPane icon={UiPlayCircle}>{selectedId && !selected ? 'This run is not in the list' : 'Select a run'}</EmptyPane>;
+    : <EmptyPane icon={UiPlayCircle}>{selectedId && !selected ? (linked.isFetching ? 'Loading run…' : 'This run was not found') : 'Select a run'}</EmptyPane>;
   if (mobile) return selectedId ? <div className="h-full overflow-y-auto">{detail}</div> : list;
   return (
     <SplitPane

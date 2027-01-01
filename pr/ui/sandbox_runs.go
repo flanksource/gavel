@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/flanksource/commons-db/blob"
@@ -102,8 +104,17 @@ func (s *Server) handleSandboxRuns(w http.ResponseWriter, r *http.Request) {
 	if !s.sandboxRunsAvailable(w, r) {
 		return
 	}
+	// ?exclude=hidden-projects leaves out the runs of the repositories the caller hides.
+	excluded, err := s.excludedWorkspaces(r)
+	if err != nil {
+		writeJSONError(w, filterErrorStatus(err), err)
+		return
+	}
 	// ?todo=<id> lists only that todo's runs, as its detail shows them.
 	query, args := s.sandboxRunsQuery(r, "TRUE")
+	if len(excluded) > 0 {
+		query, args = s.sandboxRunsQuery(r, "(run.repo_id IS NULL OR 'repo:' || run.repo_id::text NOT IN ?)", slices.Sorted(maps.Keys(excluded)))
+	}
 	if todo := r.URL.Query().Get("todo"); todo != "" {
 		id, err := uuid.Parse(todo)
 		if err != nil {
