@@ -110,14 +110,16 @@ describe('RunsView', () => {
     runs = [{ ...agentRun, spec: { models: ['claude-haiku-5-5'], requested: 'claude-sonnet-5-5 at max effort' } }, { ...pushCheck, spec: { models: ['claude-haiku-5-5'] } }];
     renderRuns({ selectedId: 'run-agent' });
 
-    expect(await screen.findByText('claude-haiku-5-5, in place of claude-sonnet-5-5 at max effort, which its key doesn\'t enable')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    expect(screen.getByText('claude-haiku-5-5, in place of claude-sonnet-5-5 at max effort, which its key doesn\'t enable')).toBeTruthy();
   });
 
   it('shows the fallbacks an agent run went without because no key of its organization enables them', async () => {
     runs = [{ ...agentRun, spec: { models: ['claude-opus-5-5'], droppedFallbacks: ['claude-sonnet-5-5', 'gpt-5.5'] } }];
     renderRuns({ selectedId: 'run-agent' });
 
-    expect(await screen.findByText('Fallbacks dropped')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    expect(screen.getByText('Fallbacks dropped')).toBeTruthy();
     expect(screen.getByText('claude-sonnet-5-5, gpt-5.5, which no LLM token enables')).toBeTruthy();
   });
 
@@ -162,7 +164,7 @@ describe('RunsView', () => {
     const details = await screen.findByRole('region', { name: 'assigned details' });
     expect(details.textContent).toContain('worker-a-0');
     expect(details.textContent).toContain('node-1');
-    fireEvent.click(within(chain).getByRole('button', { name: /queued/ }));
+    fireEvent.click(within(chain).getByRole('button', { name: 'Queued' }));
     expect(screen.queryByRole('region', { name: 'queued details' }), 'an event without details shows none').toBeNull();
   });
 

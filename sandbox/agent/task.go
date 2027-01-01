@@ -207,7 +207,7 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 
 // stepModel is the model a step's run, in, calls: its resolved model on the keys the run uses, as
 // onKey and fallbacksOnKeys run it, with the keys its presets name. It sets spec's PresetKeys,
-// Models, Provider, Requested, FallbackProviders and DroppedFallbacks to match.
+// Models, Effort, Provider, Requested, FallbackProviders and DroppedFallbacks to match.
 func (r *Runner) stepModel(ctx context.Context, in promptrun.Input, spec *sandbox.RunSpec) (_ api.Model, err error) {
 	model := in.Resolved.Spec.Model
 	if spec.PresetKeys, err = r.presetKeys(ctx, in.RuntimePresets); err != nil {
@@ -241,6 +241,7 @@ func (r *Runner) stepModel(ctx context.Context, in promptrun.Input, spec *sandbo
 		return model, err
 	}
 	spec.Models, spec.Provider, spec.Requested = stepModels(model), provider, requested
+	spec.Effort = string(model.Effort)
 	spec.FallbackProviders, spec.DroppedFallbacks = fallbackProviders, dropped
 	return model, nil
 }

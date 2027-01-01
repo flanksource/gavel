@@ -3,13 +3,14 @@
 // its log and its spec.
 import { type ComponentPropsWithoutRef, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, CopyButton, SegmentedControl, SplitPane, Tabs } from '@flanksource/clicky-ui/components';
+import { Button, SegmentedControl, SplitPane, Tabs } from '@flanksource/clicky-ui/components';
 import { RowAge } from './PRRow';
 import { dashboardSplit, EmptyPane } from './DashboardLayout';
 import { JsonView, LogViewer, StatusDot, Timestamp } from '@flanksource/clicky-ui/data';
 import { UiPlayCircle } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, queryKeys, responseError } from '../query';
 import { useNow } from '../useNow';
+import { RunDetails, RunHeader } from './RunHeader';
 import { TestRunResults } from './tests/TestRunResults';
 import type { RunSnapshot } from './tests/types';
 
@@ -24,6 +25,8 @@ export interface SandboxRun {
   sha?: string;
   repo?: string;
   repoId?: string;
+  // repoUrl is the repository's page on GitHub, absent for one hosted elsewhere.
+  repoUrl?: string;
   user?: string;
   todoId?: string;
   todoTitle?: string;
@@ -39,7 +42,7 @@ export interface SandboxRun {
   memoryBytes?: number;
   // spec's models name first the one an agent run's step calls; requested is what the step asked
   // for when its key doesn't enable it, and droppedFallbacks the step's fallbacks no key enables.
-  spec?: { args?: string[]; cell?: string; step?: string; pr?: string; models?: string[]; requested?: string; droppedFallbacks?: string[]; [key: string]: unknown };
+  spec?: { args?: string[]; cell?: string; step?: string; pr?: string; models?: string[]; effort?: string; provider?: string; requested?: string; droppedFallbacks?: string[]; [key: string]: unknown };
   // timeoutSeconds is the longest the run may work.
   timeoutSeconds?: number;
   // lost marks a run still recorded as running past its lifetime: its job can no longer report.
@@ -102,11 +105,11 @@ export function formatSeconds(total: number): string {
   return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
 }
 
-function seconds(from: string, to: string | number): number {
+export function seconds(from: string, to: string | number): number {
   return (new Date(to).getTime() - new Date(from).getTime()) / 1000;
 }
 
-function branch(ref?: string): string {
+export function branch(ref?: string): string {
   return ref?.replace(/^refs\/heads\//, '') ?? '';
 }
 
@@ -241,7 +244,7 @@ function RunList({ shown, total, selectedId, onSelect, filter, onFilter }: {
 const lostReason = 'Still recorded as running past its timeout and the time it had to report back: its job is gone and its record was never closed.';
 
 // reason is the one line under a run's status that says why it waits or how it ended.
-function reason(run: SandboxRun): string | undefined {
+export function reason(run: SandboxRun): string | undefined {
   if (run.lost) return lostReason;
   if (run.status === 'failed' || run.status === 'cancelled') {
     if (run.statusMessage) return run.statusMessage;
@@ -251,7 +254,7 @@ function reason(run: SandboxRun): string | undefined {
   return undefined;
 }
 
-function formatSize(run: SandboxRun): string {
+export function formatSize(run: SandboxRun): string {
   const parts = [
     run.cpuMillicores ? `${run.cpuMillicores / 1000} CPU` : '',
     run.memoryBytes ? `${+(run.memoryBytes / 2 ** 30).toFixed(1)} GiB` : '',
@@ -399,64 +402,20 @@ function RunDetail({ run }: { run: SandboxRun }) {
   const resultRuns = run.resultRuns ?? [];
   const [selectedTab, setTab] = useState<string>();
   const tab = selectedTab === 'results' && !resultRuns.length ? 'log' : selectedTab ?? (resultRuns.length ? 'results' : 'log');
-  const why = reason(run);
-  const args = run.spec?.args?.join(' ');
 
   return (
     <div className="flex min-h-full flex-col gap-4 p-4 text-sm md:p-8">
-      <header className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            {runDot(run) && <StatusDot status={runDot(run)!} label={runStatus(run)} />}
-            {!runDot(run) && <span className="text-muted-foreground">{runStatus(run)}</span>}
-            <h2 className="break-words text-xl font-semibold tracking-tight">{kindLabels[run.kind] ?? run.kind} · {run.repo}</h2>
-          </div>
-          {why && <p title={why} className={`mt-0.5 truncate text-xs ${run.status === 'failed' || run.lost ? 'text-red-700' : 'text-muted-foreground'}`}>{why}</p>}
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            <span className="font-mono">{branch(run.ref)}{run.sha ? `@${run.sha.slice(0, 7)}` : ''}</span>
-            {run.user ? ` · by ${run.user}` : ''}
-          </p>
-        </div>
-        <CopyButton value={run.id} label="Copy run ID" />
-      </header>
-
-      <RunEventChain run={run} />
-
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3 xl:grid-cols-4">
-        {[
-          { label: 'Created', value: <Timestamp value={run.createdAt} format="short" /> },
-          { label: 'Started', value: run.startedAt ? <Timestamp value={run.startedAt} format="short" /> : '—' },
-          { label: 'Finished', value: run.finishedAt ? <Timestamp value={run.finishedAt} format="short" /> : '—' },
-          { label: 'Size', value: formatSize(run) },
-          { label: 'Timeout', value: run.timeoutSeconds ? formatSeconds(run.timeoutSeconds) : undefined },
-          { label: 'Template', value: run.template, mono: true },
-          { label: 'Backend', value: run.backend },
-          { label: 'Job', value: run.backendRef, mono: true },
-          { label: 'Test cell', value: run.spec?.cell, mono: true },
-          { label: 'Args', value: args, mono: true },
-          { label: 'Step', value: run.spec?.step },
-          { label: 'Model', value: run.kind === 'agent' && run.spec?.models?.[0] && (run.spec.requested
-            ? `${run.spec.models[0]}, in place of ${run.spec.requested}, which its key doesn't enable`
-            : run.spec.models[0]) },
-          { label: 'Fallbacks dropped', value: run.spec?.droppedFallbacks?.length && `${run.spec.droppedFallbacks.join(', ')}, which no LLM token enables` },
-          { label: 'Todo', value: run.todoTitle },
-          { label: 'PR', value: run.spec?.pr && <a className="text-primary hover:underline" href={run.spec.pr} target="_blank" rel="noreferrer">{run.spec.pr.replace(/^https:\/\/github\.com\//, '')}</a> },
-        ].filter(item => item.value).map(item => (
-          <div key={item.label} className="min-w-0">
-            <dt className="text-muted-foreground">{item.label}</dt>
-            <dd className={`truncate ${item.mono ? 'font-mono' : ''}`} title={typeof item.value === 'string' ? item.value : undefined}>{item.value}</dd>
-          </div>
-        ))}
-      </dl>
+      <RunHeader run={run} />
 
       <div className="flex flex-1 flex-col gap-3">
         <Tabs
-          tabs={[...(resultRuns.length > 0 ? [{ id: 'results', label: 'Results' }] : []), { id: 'log', label: 'Log' }, { id: 'spec', label: 'Spec' }]}
+          tabs={[...(resultRuns.length > 0 ? [{ id: 'results', label: 'Results' }] : []), { id: 'log', label: 'Log' }, { id: 'details', label: 'Details' }, { id: 'spec', label: 'Spec' }]}
           value={tab}
           onChange={setTab}
         />
         {tab === 'results' && resultRuns.length > 0
           ? <RunResults run={run} resultRuns={resultRuns} />
+          : tab === 'details' ? <RunDetails run={run} />
           : tab === 'spec' ? <JsonView data={run.spec ?? {}} defaultOpenDepth={2} /> : <RunLog run={run} />}
       </div>
     </div>
