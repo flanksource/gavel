@@ -17,8 +17,15 @@ export interface StreamLoss {
 function lossReason(event: Event): string {
   if (event instanceof ErrorEvent) return event.message;
   if (!(event instanceof MessageEvent)) return '';
-  const { error } = JSON.parse(event.data) as { error: string };
-  return error;
+  try {
+    const payload: unknown = JSON.parse(event.data);
+    if (payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string' && payload.error.trim()) {
+      return payload.error;
+    }
+    return 'Invalid runner stream error: expected a non-empty error string';
+  } catch {
+    return 'Invalid runner stream error: malformed JSON';
+  }
 }
 
 /** The runners as last streamed, held in the query cache so a revisit starts from them. */

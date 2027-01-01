@@ -1,8 +1,8 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { UiChevronRight, UiRefresh, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
-import { mutationJSON } from '../query';
+import { mutationJSON, queryKeys } from '../query';
 import type { Job, PRItem, Step, WorkflowRun } from '../types';
 import { formatDuration } from './WorkflowView';
 
@@ -33,9 +33,13 @@ interface Rerun {
 // PRFailedChecks leads the overview with the checks that failed and the step
 // each broke at; a row goes to the workflow list, where the step's logs open.
 export function PRFailedChecks({ pr, failed, canRerun, onRerun }: { pr: PRItem; failed: FailedCheck[]; canRerun: boolean; onRerun?: () => void }) {
+  const queryClient = useQueryClient();
   const rerun = useMutation({
     mutationFn: () => mutationJSON<Rerun>({ url: '/api/v1/pr/rerun', method: 'POST', body: { id: pr.url }, headers: { Accept: 'application/json' }, context: 'Re-run failed jobs' }),
-    onSuccess: onRerun,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.prDetail(pr.repo, pr.number) });
+      onRerun?.();
+    },
   });
   if (failed.length === 0) return null;
   const waiting = rerun.data?.running?.length ?? 0;

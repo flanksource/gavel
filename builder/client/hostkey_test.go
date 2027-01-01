@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"time"
 
@@ -15,6 +16,20 @@ import (
 )
 
 var _ = Describe("builder TLS verification", func() {
+	It("rejects an untrusted server during the transport handshake", func(ctx SpecContext) {
+		server := httptest.NewTLSServer(nil)
+		DeferCleanup(server.Close)
+		transport := newTransport(APIOptions{Roots: x509.NewCertPool()}, hostKeys{}, "127.0.0.1")
+		DeferCleanup(transport.CloseIdleConnections)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+		Expect(err).NotTo(HaveOccurred())
+		response, err := transport.RoundTrip(request)
+		if response != nil {
+			DeferCleanup(response.Body.Close)
+		}
+		Expect(err).To(MatchError(ErrHostKey))
+	})
+
 	It("requires a trusted chain and matching name for an ingress without the pinned key", func() {
 		server := httptest.NewTLSServer(nil)
 		DeferCleanup(server.Close)

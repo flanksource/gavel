@@ -238,6 +238,14 @@ describe('RunnersView', () => {
     expect(screen.getByRole('alert').textContent).toContain('Reconnecting');
   });
 
+  it.each(['', '{', 'null', '{}', '{"error":42}', '{"error":"  "}'])('reports an invalid error frame %j and recovers', async data => {
+    renderView();
+    act(() => FakeEventSource.instances[0]!.onError(new MessageEvent('error', { data })));
+    expect(screen.getByRole('alert').textContent).toContain('Invalid runner stream error');
+    await emit(report(builder));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('reports an update it cannot read and keeps the one before', async () => {
     renderView();
     await emit(report(builder));
