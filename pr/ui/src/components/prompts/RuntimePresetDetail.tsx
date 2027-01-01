@@ -92,6 +92,7 @@ export function RuntimePresetDetail({ scopeQuery, preset, presets, nameFree, fam
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl! font-semibold tracking-tight [overflow-wrap:anywhere]">{preset.name || 'Unnamed preset'}</h2>
             {!preset.source.writable && <Badge tone="neutral">{preset.source.kind === 'builtin' ? 'Built-in' : 'Read-only'}</Badge>}
+            {!writable && <Badge tone="neutral">{`${preset.scope} scope`}</Badge>}
           </div>
           {!writable && preset.description && <p className="text-muted-foreground">{preset.description}</p>}
           {canEdit && !preset.source.writable && <p className="text-muted-foreground">It can't be changed. Duplicate it to make your own version.</p>}
