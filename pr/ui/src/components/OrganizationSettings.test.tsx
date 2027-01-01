@@ -38,6 +38,12 @@ describe('OrganizationSettings', () => {
     expect(elements.cardBox).toMatchObject({ width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none', boxShadow: 'none', borderRadius: 0 });
   });
 
+  it('gives every section the same centred column', () => {
+    render(<OrganizationSettings />);
+    const { elements } = JSON.parse(screen.getByTestId('organization-profile').dataset.appearance ?? '{}');
+    expect(elements.page).toEqual({ width: '100%', maxWidth: '50rem', marginInline: 'auto' });
+  });
+
   it("adds gavel's connections, runtime presets, usage, sandbox size and sticky sandboxes sections to Clerk's", () => {
     render(<OrganizationSettings />);
     const pages = screen.getAllByTestId('organization-profile-page');

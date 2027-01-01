@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { fetchJSON, queryKeys } from '../../query';
+import { SettingsHeader } from '../settings/SettingsHeader';
 import { OrgBudgets, useBudgets } from '../OrgBudgets';
 import { UsagePanel, type UsageResponse } from '../UsagePanel';
 import { BudgetDialog } from './BudgetDialog';
@@ -39,13 +40,9 @@ export function UsageBudgets({ api = '/api' }: { api?: string }) {
 
   return (
     <div className="flex flex-col gap-6 text-sm">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold">Usage and budgets</h2>
-          <p className="text-muted-foreground">What this organization's runs and model calls use, and the budgets that cap them.</p>
-        </div>
-        {budgets.data?.canEdit && <Button type="button" onClick={() => setEditing(null)}>Add budget</Button>}
-      </header>
+      <SettingsHeader title="Usage and budgets" action={budgets.data?.canEdit && <Button type="button" onClick={() => setEditing(null)}>Add budget</Button>}>
+        What this organization's runs and model calls use, and the budgets that cap them.
+      </SettingsHeader>
       {budgets.data && usage.data && (
         <ResourceCards budgets={budgets.data.budgets} usage={usage.data.usage} selected={drawn} onPick={pickCard} />
       )}

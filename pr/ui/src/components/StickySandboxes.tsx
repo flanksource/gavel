@@ -126,7 +126,7 @@ function endedRuns(sandbox: StickySandbox): string | undefined {
 // organization's sandboxes.
 export function StickySandboxesPage() {
   return (
-    <div className="mx-auto flex w-full max-w-[50rem] flex-col gap-6 text-sm">
+    <div className="flex flex-col gap-6 text-sm">
       <SettingsHeader title="Sticky sandboxes">
         Reuse Go, golangci-lint, npm and pnpm caches between test and lint runs.
       </SettingsHeader>

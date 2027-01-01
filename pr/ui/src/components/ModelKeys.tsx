@@ -6,6 +6,7 @@ import { Button, Modal, Select } from '@flanksource/clicky-ui/components';
 import { Badge } from '@flanksource/clicky-ui/data';
 import { UiKey, UiLogoAnthropic, UiLogoDeepseek, UiLogoGemini, UiLogoOpenai } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
+import { SettingsHeader } from './settings/SettingsHeader';
 import { presetModelKeysQuery, presetsNaming } from './presetModelKeys';
 import { timeAgo } from '../utils';
 import { formatDate } from './platform/dates';
@@ -131,13 +132,9 @@ export function ModelKeysPage() {
   const [adding, setAdding] = useState(false);
   return (
     <div className="flex flex-col gap-6 text-sm">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold">LLM tokens</h2>
-          <p className="text-muted-foreground">Each step uses the active key for its model’s provider. The provider bills the organization.</p>
-        </div>
-        {modelKeys.data?.canEdit && <Button onClick={() => setAdding(true)}>Add LLM token</Button>}
-      </header>
+      <SettingsHeader title="LLM tokens" action={modelKeys.data?.canEdit && <Button onClick={() => setAdding(true)}>Add LLM token</Button>}>
+        Each step uses the active key for its model’s provider. The provider bills the organization.
+      </SettingsHeader>
       <ModelKeysPanel />
       {modelKeys.data && <HowARunUsesTheKey data={modelKeys.data} />}
       {adding && modelKeys.data?.canEdit && (
@@ -267,7 +264,7 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onModels, onBudget, onL
         </div>
       </div>
       {canEdit && (
-        <div className="flex flex-none flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
           {!key.inUse && (
             <Button variant="outline" aria-label={`Use ${key.name} for runs`} loading={use.isPending} onClick={() => use.mutate()}>
               Use for runs

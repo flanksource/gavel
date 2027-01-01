@@ -21,6 +21,7 @@ interface Props {
 }
 
 const GLOBAL_SCOPE = '__global__';
+const noTools: [] = [];
 const LIBRARY_TABS = [
   { id: 'prompts', label: 'Prompts' },
   { id: 'presets', label: 'Presets' },
@@ -119,15 +120,17 @@ export function PromptsView({ projects, scopeProject, selectedId, onNavigate }: 
           />
         </div>
       ) : (
-        <div className="min-h-0 flex-1">
-          <RuntimePresetsView
-            scopeQuery={scopeQuery}
-            families={families ?? []}
-            tools={runContext.data?.tools ?? []}
-            runtimeError={runContext.error?.message}
-            selectedId={selectedPresetId}
-            onSelect={id => onNavigate(id ? `presets/${id}` : 'presets', scopeProject)}
-          />
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="mx-auto w-full max-w-[50rem]">
+            <RuntimePresetsView
+              scopeQuery={scopeQuery}
+              families={families ?? []}
+              tools={runContext.data?.tools ?? noTools}
+              runtimeError={runContext.error?.message}
+              selectedId={selectedPresetId}
+              onSelect={id => onNavigate(id ? `presets/${id}` : 'presets', scopeProject)}
+            />
+          </div>
         </div>
       )}
     </div>

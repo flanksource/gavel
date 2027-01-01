@@ -21,7 +21,8 @@ export const billingPath = `${settingsPath}/organization-billing`;
 // pageAppearance spreads Clerk's profile over the whole page, as the platform page fills it, rather
 // than leaving it the fixed-size, shadowed card Clerk draws in its dialog. Clerk splits that card
 // 1fr 3fr, which leaves an empty band beside its fixed-width nav once the card is wider, so the
-// nav keeps its own width and the section takes the rest.
+// nav keeps its own width and the section takes the rest. Every section, Clerk's and gavel's, is
+// one centred column of the same width, so sections set no width of their own.
 const pageAppearance = {
   variables: { fontFamily: 'var(--clicky-font-sans)', fontSize: '0.875rem' },
   elements: {
@@ -30,6 +31,7 @@ const pageAppearance = {
     profileSectionTitleText: { fontSize: '0.875rem', fontWeight: 600 },
     rootBox: { width: '100%', height: '100%' },
     cardBox: { width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none', gridTemplateColumns: 'auto 1fr', boxShadow: 'none', borderRadius: 0, border: 'none' },
+    page: { width: '100%', maxWidth: '50rem', marginInline: 'auto' },
   },
 };
 
@@ -51,7 +53,7 @@ export function OrganizationSettings() {
           </div>
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Sandbox size" url="sandbox-size" labelIcon={<UiServer />}>
-          <div className="mx-auto flex w-full max-w-[50rem] flex-col gap-6">
+          <div className="flex flex-col gap-6">
             <OrgSandboxSizePanel />
             <OrgSandboxTemplatePanel />
           </div>

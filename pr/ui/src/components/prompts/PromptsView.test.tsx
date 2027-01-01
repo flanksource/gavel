@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PromptCatalogEntry } from '@flanksource/clicky-ui/ai';
 import { PromptsView } from './PromptsView';
 
-vi.mock('@flanksource/clicky-ui/ai', () => ({
+vi.mock('@flanksource/clicky-ui/ai', async importOriginal => ({
+  ...(await importOriginal<typeof import('@flanksource/clicky-ui/ai')>()),
   familiesFromRuntimeCatalog: () => [],
   PromptCatalogTable: ({ entries, onSelect }: { entries: PromptCatalogEntry[]; onSelect: (entry: PromptCatalogEntry) => void }) => (
     <ul>
@@ -21,25 +22,10 @@ vi.mock('@flanksource/clicky-ui/ai', () => ({
       page:{entry.id} default:{entry.defaultRaw ?? 'none'}
     </div>
   ),
-  RuntimeProfilesWorkspace: ({ presets, store, persistence }: {
-    presets: Array<{ id: string; name: string; description?: string }>;
-    store: { updatePreset: (preset: unknown) => void; deletePreset: (id: string) => void };
-    persistence: { onSave: () => void };
-  }) => (
-    <div data-testid="preset-workspace">
-      {presets.map(preset => (
-        <div key={preset.id}>
-          <span>{preset.name}</span>
-          <button onClick={() => store.updatePreset({ ...preset, description: 'Edited description' })}>Edit {preset.name}</button>
-          <button onClick={() => store.deletePreset(preset.id)}>Delete {preset.name}</button>
-        </div>
-      ))}
-      <button onClick={persistence.onSave}>Save presets</button>
-    </div>
-  ),
 }));
 
-vi.mock('@flanksource/clicky-ui/components', () => ({
+vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@flanksource/clicky-ui/components')>()),
   Combobox: ({ value, options }: { value: string; options: Array<{ value: string; label: string }> }) => (
     <div data-testid="scope">{options.find(option => option.value === value)?.label}</div>
   ),
@@ -79,6 +65,7 @@ function stubApi() {
         presets: [{ id: 'preset-1', key: 'review', name: 'Review preset', scope: 'context', spec: {}, presets: [], source: { kind: 'file', id: 'project', label: 'Project presets', writable: true, records: ['preset'] }, updatedAt: '2026-09-15T10:00:00Z' }],
         profiles: [],
         sources: [{ kind: 'file', id: 'project', label: 'Project presets', writable: true, records: ['preset'] }],
+        canEdit: true,
       }) };
     }
     if (url === '/api/settings/runtime-presets/preset-1?project=acme' && init?.method === 'PUT') {
@@ -156,20 +143,24 @@ describe('PromptsView', () => {
     expect(onNavigate).toHaveBeenCalledWith('presets', 'acme');
   });
 
-  it('lists, edits, saves, and deletes presets in the selected scope', async () => {
+  it('opens, edits, saves, and deletes presets in the selected scope', async () => {
     const calls = stubApi();
-    renderView({ scopeProject: 'acme', selectedId: 'presets' });
+    const { onNavigate } = renderView({ scopeProject: 'acme', selectedId: 'presets' });
 
-    expect(await screen.findByText('Review preset')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review preset' }));
+    expect(onNavigate).toHaveBeenCalledWith('presets/preset-1', 'acme');
     expect(calls.map(call => call.url)).toContain('/api/settings/runtime-presets?project=acme');
+    cleanup();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Review preset' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save presets' }));
+    renderView({ scopeProject: 'acme', selectedId: 'presets/preset-1' });
+    fireEvent.change(await screen.findByLabelText('Description'), { target: { value: 'Edited description' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(calls.some(call => call.url === '/api/settings/runtime-presets/preset-1?project=acme' && call.init?.method === 'PUT')).toBe(true));
     const update = calls.find(call => call.init?.method === 'PUT');
     expect(JSON.parse(String(update?.init?.body))).toEqual({ name: 'Review preset', description: 'Edited description', scope: 'context', spec: {}, presets: [] });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Review preset' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete preset' }));
     await waitFor(() => expect(calls.some(call => call.url === '/api/settings/runtime-presets/preset-1?project=acme' && call.init?.method === 'DELETE')).toBe(true));
   });
 });

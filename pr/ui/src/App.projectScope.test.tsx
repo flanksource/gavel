@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatWindowManagerProvider } from '@flanksource/clicky-ui/ai';
 import type { AgentSession, Project } from './types';
 import { App } from './App';
+import { setAuthMode } from './query';
 import { SettingsPage } from './components/settings/SettingsPage';
 
 const { isMobileMock, refreshMock, saveConfigMock, setProjectHiddenMock, agentSessionsMock, inspectorProps, openCreateTodoMock } = vi.hoisted(() => ({
@@ -120,10 +121,11 @@ vi.mock('./components/StatusIndicator', () => ({ StatusIndicator: () => null }))
 vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
   ...await importOriginal<typeof import('@flanksource/clicky-ui/components')>(),
   // Keep the shell slots under test while leaving layout to the browser checks.
-  AppShell: ({ brand, nav, navSections, actions, mobileActions, toolbar, bodyHeader, bodyActions, bodySidebar, bodyPane, onBodyBack, bodyBackLabel, children }: {
+  AppShell: ({ brand, nav, sidebar, navSections, actions, mobileActions, toolbar, bodyHeader, bodyActions, bodySidebar, bodyPane, onBodyBack, bodyBackLabel, children }: {
     children?: ReactNode;
     brand?: ReactNode;
     nav?: ReactNode;
+    sidebar?: ReactNode;
     navSections?: { items: { key: string; label: string; to: string; active?: boolean }[] }[];
     actions?: ReactNode;
     mobileActions?: ReactNode;
@@ -134,7 +136,7 @@ vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
     bodyPane?: 'sidebar' | 'main';
     onBodyBack?: () => void;
     bodyBackLabel?: string;
-  }) => navSections || nav ? (
+  }) => navSections || nav || sidebar ? (
     <div data-testid="shell" data-body-pane={bodyPane} data-body-back-bar={String(bodyPane === 'main' && !!onBodyBack)}>
       <header data-testid="brand">{brand}</header>
       {bodyPane === 'main' && onBodyBack && <button type="button" onClick={onBodyBack}>{bodyBackLabel}</button>}
@@ -501,3 +503,19 @@ describe('mobile shell', () => {
   });
 });
 
+describe('hosted repository picker', () => {
+  afterEach(() => setAuthMode('none'));
+
+  it('is in the header of the dashboard, but not of the organization settings', () => {
+    setAuthMode('clerk');
+    window.history.replaceState({}, '', '/prs');
+    const { unmount } = renderApp();
+    expect(screen.getByRole('button', { name: /repositories/ })).toBeTruthy();
+    unmount();
+
+    window.history.replaceState({}, '', '/settings/runtime-presets');
+    renderApp();
+    expect(screen.getByTestId('actions')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /repositories/ })).toBeNull();
+  });
+});

@@ -3,6 +3,7 @@
 import { Button } from '@flanksource/clicky-ui/components';
 import { ModelKeysPage } from './ModelKeys';
 import { ConnectionsPanel } from './settings/ConnectionsPanel';
+import { SettingsHeader } from './settings/SettingsHeader';
 
 export function OrgConnections() {
   return (
@@ -17,12 +18,8 @@ export function OrgConnections() {
 // opens clicky-ui's Add Connection dialog.
 function GitConnectionsHeader({ create }: { create: (() => void) | undefined }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4 text-sm">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold">Git connections</h2>
-        <p className="text-muted-foreground">Gavel reaches the organization’s repositories through these git hosts.</p>
-      </div>
-      {create && <Button onClick={create}>Add Git Connection</Button>}
-    </header>
+    <SettingsHeader title="Git connections" action={create && <Button onClick={create}>Add Git Connection</Button>}>
+      Gavel reaches the organization’s repositories through these git hosts.
+    </SettingsHeader>
   );
 }
