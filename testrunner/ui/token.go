@@ -52,7 +52,7 @@ func serveWithToken(token string, next http.Handler, w http.ResponseWriter, r *h
 		Unauthorized(w)
 		return
 	case r.URL.Query().Get("token") != "":
-		http.SetCookie(w, &http.Cookie{Name: TokenCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.SetCookie(w, &http.Cookie{Name: TokenCookie, Value: token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	}
 	next.ServeHTTP(w, r)
 }

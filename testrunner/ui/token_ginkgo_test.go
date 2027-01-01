@@ -59,7 +59,7 @@ var _ = Describe("the test UI token", func() {
 			Expect(cookies).To(HaveLen(1))
 			Expect(*cookies[0]).To(MatchFields(IgnoreExtras, Fields{
 				"Name": Equal(testui.TokenCookie), "Value": Equal(token), "Path": Equal("/"),
-				"HttpOnly": BeTrue(), "SameSite": Equal(http.SameSiteStrictMode),
+				"Secure": BeTrue(), "HttpOnly": BeTrue(), "SameSite": Equal(http.SameSiteStrictMode),
 			}))
 
 			second := get("/api/tests", func(r *http.Request) { r.AddCookie(cookies[0]) })
