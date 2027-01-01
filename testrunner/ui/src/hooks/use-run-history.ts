@@ -16,8 +16,11 @@ export interface RunHistory {
   loadMore: () => void;
 }
 
-/** Loads the run history page by page from `/api/runs` under the page's base path. */
-export function useRunHistory(): RunHistory {
+/**
+ * Loads the run history page by page from `/api/runs` under the page's base
+ * path, from the start again when latest, a run the page heard of, changes.
+ */
+export function useRunHistory(latest?: string): RunHistory {
   const [pages, setPages] = useState<RunsPage[]>([]);
   const [available, setAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -43,7 +46,7 @@ export function useRunHistory(): RunHistory {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, latest]);
 
   const first = pages[0];
   const next = pages.at(-1)?.next;

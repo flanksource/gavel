@@ -193,6 +193,8 @@ build: make build
 cwd: $GIT_ROOT_DIR/testdata # [!code word:$GIT_ROOT_DIR] [!code note:resolved before run]
 ```
 
+In `daemon`, `build` and any command a shell runs, the shell expands `$VAR` from its environment, where Gavel sets it. [Variables](/docs/fixture-kind-exec#variables) has the rules.
+
 `$executablePath` and `$workDir` come from the runner. `{{.port}}` is a free TCP port created for daemon fixtures. `$file` is available when `files:` expands a test across matched files. `cwd` is templated before Gavel resolves the final working directory. Point `exec` at the executable your build target actually produces.
 
 Auto-injected variables are available in shell syntax, template syntax, CEL, and the command environment:

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,12 +357,15 @@ type testUIOptions struct {
 	Writer     io.Writer
 	ListenerFD int
 	Token      string
+	// Port and Wrap are testui.ListenOptions'.
+	Port int
+	Wrap func(*testui.Server) http.Handler
 }
 
 // startTestUI serves the test UI (testui.Listen) and opens it, returning the
 // listener so handoffDetachedUI can pass it to a detached child process.
 func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
-	listen := testui.ListenOptions{Addr: opts.Addr, Title: "Test UI", Writer: opts.Writer, Open: opts.ListenerFD == 0, Token: opts.Token}
+	listen := testui.ListenOptions{Addr: opts.Addr, Port: opts.Port, Wrap: opts.Wrap, Title: "Test UI", Writer: opts.Writer, Open: opts.ListenerFD == 0, Token: opts.Token}
 	if opts.Dev {
 		proxy, err := devProxy(opts.Context, testRunnerDev, "")
 		if err != nil {

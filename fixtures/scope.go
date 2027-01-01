@@ -49,7 +49,12 @@ type StepScope struct {
 	// masks are the values `::add-mask::` hid for the rest of the scope.
 	masks maskSet
 	// needs is the `needs` root: each needed document's result and outputs.
-	needs   map[string]any
+	needs map[string]any
+	// events are the `events` and `batch` roots of the run's events, set before
+	// its steps start; nil when no event started it.
+	events map[string]any
+	// batch is what events was made from, for a remote step's own scope.
+	batch   *EventBatch
 	resumed bool
 	closed  bool
 

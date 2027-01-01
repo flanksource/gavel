@@ -65,12 +65,20 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	if err != nil {
 		return result.Errorf(err, "child environment")
 	}
-	// `$VAR` in exec and args expands to what the child will see: its
-	// environment, then the fixture's own `env:`, under the template variables.
+	// `$VAR` in a program's exec and args expands to what the child will see:
+	// its environment, under the template variables, under the fixture's own `env:`.
 	expandEnv := maps.Clone(childEnv)
 	base := fixture.ExecBase()
+	if opts.Traces.Terminal() != nil {
+		base.Terminal = "pty"
+	}
 	if base.Env, err = opts.ResolvedEnv(base.Env); err != nil {
 		return result.Errorf(err, "read env")
+	}
+	if fixture.Step == nil {
+		if err := renderReferencedEnv(base, templateData); err != nil {
+			return result.Errorf(err, "failed to template env")
+		}
 	}
 	for name, value := range base.Env {
 		expandEnv[name] = fmt.Sprint(value)
@@ -82,7 +90,8 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 			templateData[name] = value
 		}
 	}
-	exec, err := base.Template(templateData, expandEnv)
+	command := fixtures.CommandTemplate{Data: templateData, Env: expandEnv, Rendered: fixture.Step != nil}
+	exec, scripts, err := base.Template(command)
 	if err != nil {
 		return result.Errorf(err, "failed to template exec base")
 	}
@@ -91,6 +100,14 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 
 	result.CWD = workDir
 	setExecEnvironment(&exec, opts, templateData)
+	for name, value := range fixtures.ShellVars(scripts, templateData) {
+		if _, ok := exec.Env[name]; ok {
+			continue
+		}
+		if exec.Env[name], err = command.Render(value); err != nil {
+			return result.Errorf(err, "failed to template variable %s", name)
+		}
+	}
 	for k, v := range hookEnv {
 		exec.Env[k] = v
 	}
@@ -122,6 +139,23 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 		exec.Env["SQL_PROFILE_FILE"] = filepath.Join(profiles.Root, "sqlprofile.jsonl")
 	}
 	return e.execute(ctx, result, execCommand{spec: exec, env: childEnv, profiles: profiles}, opts)
+}
+
+// renderReferencedEnv renders the templates in those of a Markdown command's own
+// `env:` values that the command refers to. A typed step's are rendered already.
+func renderReferencedEnv(base fixtures.ExecFixtureBase, data map[string]any) error {
+	for _, name := range fixtures.VarNames(strings.Join(append([]string{base.Exec}, base.Args...), "\n"), base.Env) {
+		text, ok := base.Env[name].(string)
+		if !ok {
+			continue
+		}
+		rendered, err := fixtures.RenderGoTemplate(text, data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		base.Env[name] = rendered
+	}
+	return nil
 }
 
 func setExecTemplateVars(fixture *fixtures.FixtureTest, opts fixtures.RunOptions) string {

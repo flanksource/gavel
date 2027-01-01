@@ -1,0 +1,175 @@
+---
+title: Run fixtures on events
+description: Start a fixture's runs from webhooks, Postgres notifications or a plugin, one event or one batch at a time.
+order: 10
+parent: fixtures-overview
+---
+
+A fixture that declares `on:` runs when events arrive. `gavel fixtures --ui` listens for them, stores each one, gathers them into batches and starts one run per batch.
+
+```yaml
+kind: Fixture
+on:
+  sources:
+    - id: github
+      kind: webhook
+      path: deploys
+      authentication:
+        github: {token: {valueFrom: {secretKeyRef: {name: github-webhook, key: token}}}}
+      key: headers["X-Github-Delivery"]
+      if: json.action == "completed"
+  batch: {maxEvents: 50, maxWait: 10s, quiet: 1s, groupBy: json.repository.name}
+steps:
+  - id: verify
+    kind: exec
+    env:
+      EVENTS: "{{ .events | toJSON }}"
+    script: ./verify.sh "$EVENTS"
+```
+
+```bash
+gavel fixtures --ui --port 9444 deploys.fixture.yaml
+```
+
+This prints the URL to give the sender, such as `http://localhost:9444/webhooks/deploys`. Gavel listens until you stop it. Without `--port` it picks a free port each time. Files without `on:` that you name in the same command run once at the start, as usual, and events wait for them.
+
+In Markdown, put `on:` in the frontmatter.
+
+## Try it without a sender
+
+`--event` runs the fixture once with the event you give, and does not listen:
+
+```bash
+gavel fixtures deploys.fixture.yaml --event '{"action": "completed", "repository": {"name": "api"}}'
+```
+
+Repeat `--event` for a batch of several. The events do not pass through `if`, `key` or `groupBy`, have no headers, and have `cli` as their `source`. To test those too, use **Send test event** on the [Events tab](#follow-events-in-the-browser).
+
+## Read the events
+
+Templates and CEL in the fixture read two names, which its steps cannot use as an `id`:
+
+| Name | Holds |
+| --- | --- |
+| `events` | A list of events, each with `id`, `source`, `time`, `headers`, `params`, `json` and `content` |
+| `batch` | `id`, `count`, `group` and `attempt` |
+
+`json` is the body when it is JSON, and `content` is its text. `params` holds a webhook's query parameters, or a notification's `channel`.
+
+### Keep event data out of the script
+
+Whoever sends an event chooses what it holds. Written into a script, it can run commands:
+
+```yaml
+steps:
+  # Do not do this: a service named $(rm -rf .) would run.
+  - {kind: exec, script: "deploy {{ (index .events 0).json.service }}"}
+
+  # The shell reads the value from the environment, and never runs it.
+  - kind: exec
+    env: {SERVICE: "{{ (index .events 0).json.service }}"}
+    script: deploy "$SERVICE"
+```
+
+Quote the variable, as above, so that spaces in it do not split it into several arguments.
+
+## Sources
+
+Every source takes these fields, besides those of its kind:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Names the source. Required |
+| `kind` | `webhook`, `pgnotify`, or one a [plugin](#event-plugins) adds. Required |
+| `key` | CEL giving the event's id. An event whose id was already stored is dropped, so a delivery that is sent again does not run again |
+| `if` | CEL. The event is dropped unless it is true |
+
+`key`, `if` and `batch.groupBy` read the event's `id`, `source`, `time`, `headers`, `params`, `json` and `content`. Header names are written as Go writes them, such as `X-Github-Delivery`.
+
+### Webhooks
+
+A webhook receives a `POST` to `/webhooks/<path>`. `path` is the source's `id` unless you set it.
+
+`authentication` takes exactly one method:
+
+| Method | Checks |
+| --- | --- |
+| `basic: {username, password}` | HTTP basic credentials |
+| `github: {token}` | The `X-Hub-Signature-256` that GitHub makes with the webhook's secret |
+| `svix: {secret, verifyTimestamp}` | A Svix signature. With `verifyTimestamp: 5m`, a message signed longer ago than that is refused |
+| `jwt: {jwksUri, issuer, audience}` | An unexpired bearer token signed by one of the keys at that URL, whose `iss` is `issuer` and whose `aud` includes `audience`. All three are required |
+
+Give `username`, `password`, `token` and `secret` as `{value: ...}`, or read them from a secret with `valueFrom`. These are the options of a Mission Control playbook's webhook, except that a playbook's `jwt` has no `issuer` or `audience`: add them when you copy one.
+
+Without `authentication`, Gavel starts only when other machines cannot reach it, as with `--addr localhost`. The UI's own token (`GAVEL_UI_TOKEN`) is not asked of webhook senders. Headers and query parameters that carry credentials or signatures are not stored.
+
+| Answer | When |
+| --- | --- |
+| `202` | The event is stored, was stored before, or was dropped by `if` |
+| `401` | The sender could not be authenticated |
+| `413`, `415` | The body is too large, or not text |
+| `422` | `key`, `if` or `groupBy` failed on the event |
+| `503` | `maxPending` events are waiting. `Retry-After` says when to send it again |
+
+### Postgres notifications
+
+```yaml
+on:
+  sources:
+    - {id: orders, kind: pgnotify, connection: connection://prod-db, channel: order_events}
+```
+
+Each `NOTIFY order_events, '<payload>'` is an event. `connection` is any [Postgres connection](/docs/connections). Postgres does not keep notifications, so those sent while Gavel is stopped or reconnecting are lost. Gavel logs each time it reconnects. When you cannot lose one, write a row as well and have the fixture read the table.
+
+## Batches
+
+By default each event is one run. `batch` gathers them:
+
+| Field | Closes the batch |
+| --- | --- |
+| `maxEvents` | At this many events, up to 10000. Default 1. Above 1 it needs `maxWait` or `quiet`, so that a batch that never fills still runs |
+| `maxWait` | This long after its first event |
+| `quiet` | This long after its last event |
+
+Whichever comes first applies. `groupBy` keeps a batch for each value of a CEL expression, so events of two repositories never share a run.
+
+Runs happen one at a time, and later batches wait. `maxPending`, 10000 by default, limits how many events may wait. Beyond it webhooks answer `503`, and other sources are held back.
+
+## Failures and restarts
+
+Events and batches are stored under `.gavel/records` for 30 days, before a webhook is answered.
+
+- **A run fails.** Its batch is done, and the next one starts. Nothing runs again unless you replay it.
+- **Gavel stops during a run.** The batch runs again when Gavel starts, with the same `batch.id` and events, and `batch.attempt` one higher. After 3 interrupted attempts it is abandoned.
+
+So a batch can run more than once. Where that matters, use `batch.id` to tell whether its work was already done.
+
+One Gavel at a time listens for a file's events. A second one on the same file stops with an error.
+
+## Follow events in the browser
+
+The **Events** tab of `--ui` shows each source, its webhook URL and its last error, with the recent events and batches. Each batch links to the results of its run, which are also under **History**.
+
+- **Pause** keeps receiving events but starts no runs until you resume.
+- **Replay** runs a finished batch's events again.
+- **Send test event** gives a source an event as if it had received it.
+
+A rerun from the **Tests** tab uses the events of the batch on screen.
+
+## Where on: does not run
+
+`gavel test` lists a fixture with `on:` as skipped. `--detach` and `--remote` refuse one. Under `--edit` you can edit it, but not run it.
+
+## Event plugins
+
+An executable named `event-<kind>` adds that kind of source. Gavel looks for it in the directories of `EVENT_PLUGINS_DIR`, then on `$PATH`, and starts it when a fixture uses its kind. It cannot replace a built-in kind.
+
+```yaml
+on:
+  sources:
+    - {id: ticks, kind: ticker, every: 10s}
+```
+
+A plugin only emits events. Gavel stores, filters, batches and runs them the same way for every source. In Go, implement `Source` from `github.com/flanksource/commons-db/plugin/eventsource`, then call `eventsource.Serve`. Emitting returns once Gavel has stored the event, so a queue's message can then be deleted. Give each event a `cursor`, and a restarted plugin is told the last one stored, to continue from there.
+
+[`examples/event-ticker`](https://github.com/flanksource/gavel/tree/main/examples/event-ticker) is a complete plugin. In another language, answer `initialize`, `event/subscribe` and `event/ack` as JSON-RPC on stdin and stdout, and send each event as an `event/received` notification.

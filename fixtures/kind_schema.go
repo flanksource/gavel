@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -26,6 +27,12 @@ func ValidateKindConfig(kind Kind, config json.RawMessage) error {
 	return validateConfigSchema("kind", kind.Name(), kind.Schema(), config)
 }
 
+// ValidateEventConfig checks a source's own keys against the schema of the
+// plugin that adds its kind.
+func ValidateEventConfig(source EventSource, schema json.RawMessage) error {
+	return validateConfigSchema("event source", source.Kind, schema, source.Config)
+}
+
 // validateConfigSchema checks the config of a step kind or hook kind (owner)
 // against the JSON schema it declares.
 func validateConfigSchema(owner, name string, schema, config json.RawMessage) error {
@@ -36,7 +43,7 @@ func validateConfigSchema(owner, name string, schema, config json.RawMessage) er
 	if err != nil {
 		return fmt.Errorf("%s %q: parse schema: %w", owner, name, err)
 	}
-	url := owner + "://" + name + ".json"
+	url := strings.ReplaceAll(owner, " ", "-") + "://" + name + ".json"
 	compiler := jsonschema.NewCompiler()
 	if err := compiler.AddResource(url, doc); err != nil {
 		return fmt.Errorf("%s %q: load schema: %w", owner, name, err)
@@ -250,6 +257,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			"runsOn":   RunsOnSchema(),
 			"include":  IncludeSchema(),
 			"hooks":    HooksSchema(),
+			"on":       TriggersSchema(),
 			"id":       map[string]any{"type": "string", "minLength": 1, "description": "Document id: other documents name it in needs: and read needs.<id>.result and needs.<id>.outputs. Declaring id, needs, if, outputs or group on any document runs the file as a DAG: a scope per document, documents side by side once their needs are done (gavel fixtures <file> only)."},
 			"needs":    map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "description": "Ids of the documents that must finish first. The document is skipped when any did not succeed, unless its if: is status-aware (always(), failure())."},
 			"if":       map[string]any{"type": "string", "format": celFormat, "description": "Gate of the whole document: CEL over env and needs, with success(), failure(), always() and cancelled(); or a ${{ }} expression of the registered expression language. False skips every step."},

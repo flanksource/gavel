@@ -51,6 +51,21 @@ var _ = Describe("discovered fixtures", func() {
 		Expect(parsers.Tests(tests).Sum().Passed).To(Equal(1))
 	})
 
+	It("reports a file that events start as skipped, with the reason, and runs the rest", func() {
+		workDir := GinkgoT().TempDir()
+		writeFile(workDir, "checks.md", fixture)
+		writeFile(workDir, "events.md", "---\non:\n  sources: [{id: hook, kind: webhook}]\n---\n"+fixture)
+
+		result, err := testrunner.Run(testrunner.RunOptions{WorkDir: workDir, Fixtures: true, FixturesOnly: true, FixtureFiles: []string{"*.md"}})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(ConsistOf(
+			And(HaveField("Name", "checks.md"), HaveField("Skipped", false)),
+			And(HaveField("Name", "events.md"), HaveField("Skipped", true), HaveField("Message", ContainSubstring("gavel fixtures --ui"))),
+		))
+		Expect(parsers.Tests(result.([]parsers.Test)).Sum()).To(And(HaveField("Passed", 1), HaveField("Skipped", 1), HaveField("Failed", 0)))
+	})
+
 	It("still rejects an explicitly named file that declares no fixtures", func() {
 		workDir := GinkgoT().TempDir()
 		templatePath := writeFile(workDir, "template.md", template)

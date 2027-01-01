@@ -14,6 +14,7 @@ type fixtureUIOptions struct {
 	UI          bool
 	Edit        bool
 	Addr        string
+	Port        int
 	Detach      bool
 	Dev         bool
 	AutoStop    time.Duration
@@ -36,6 +37,7 @@ func fixtureUIRunOptions(request fixtureUIRunRequest) (testrunner.RunOptions, bo
 		WorkDir:        request.Runner.WorkDir,
 		UI:             request.UI.UI,
 		Addr:           request.UI.Addr,
+		UIPort:         request.UI.Port,
 		Dev:            request.UI.Dev,
 		Fixtures:       true,
 		FixtureFiles:   append([]string(nil), request.Runner.Paths...),
@@ -69,6 +71,12 @@ func (o fixtureUIOptions) validate() error {
 	}
 	if o.Edit && o.Detach {
 		return fmt.Errorf("--edit serves the editor until stopped; it cannot be combined with --detach")
+	}
+	if o.Port != 0 && !o.UI {
+		return fmt.Errorf("--port is the --ui dashboard's; it needs --ui")
+	}
+	if o.Port < 0 || o.Port > 65535 {
+		return fmt.Errorf("--port %d must be from 1 to 65535, or 0 for any free one", o.Port)
 	}
 	return nil
 }

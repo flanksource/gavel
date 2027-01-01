@@ -90,6 +90,9 @@ type RunnerOptions struct {
 	Prompter Prompter `json:"-" yaml:"-"`
 	// Params pre-supply the fixture's `params:` form (RunOptions.Params).
 	Params map[string]any
+	// Events are what started the run, for files that declare `on:`; such a file
+	// does not run without them.
+	Events *EventBatch `json:",omitempty"`
 	// Prefill is each fixture file's form prefill (RunOptions.Prefill), by the
 	// file's absolute path.
 	Prefill map[string]FormPrefill
@@ -153,6 +156,8 @@ type Runner struct {
 	// recordsRun is the run id every file's record streams are named by,
 	// minted once the traces are prepared (mintRecordsRun).
 	recordsRun string
+	// eventRoots are the `events` and `batch` roots of the run's events.
+	eventRoots map[string]any
 }
 
 // NewRunner creates a new fixture runner
@@ -260,6 +265,10 @@ func (r *Runner) Run() (_ *FixtureNode, runErr error) {
 	started := time.Now()
 	if _, err := r.prepareFixtureTree(); err != nil {
 		return nil, err
+	}
+	var eventsErr error
+	if r.eventRoots, eventsErr = r.checkEvents(); eventsErr != nil {
+		return nil, eventsErr
 	}
 	ctx := context.Background()
 	progress := newExecutionTracker(r.tree, r.options.WorkDir, r.executionSteps(), r.options.ProgressSink)

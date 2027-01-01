@@ -68,7 +68,9 @@ type fixtureDocument struct {
 	// Include lists the partials merged under this document (ParseOptions.Includes first).
 	Include []string `json:"include,omitempty"`
 	// Hooks are the document's step hooks, merged by name over its includes'.
-	Hooks []HookSpec        `json:"hooks,omitempty"`
+	Hooks []HookSpec `json:"hooks,omitempty"`
+	// On is the events that start the file's runs (FixtureNode.On).
+	On    *Triggers         `json:"on,omitempty"`
 	Steps []json.RawMessage `json:"steps"`
 }
 
@@ -109,6 +111,15 @@ func ParseFixtureDocuments(path string, data []byte, opts ParseOptions) (*Fixtur
 		}
 		monitors = d.Monitors
 	}
+	for _, d := range docs {
+		if d.On == nil {
+			continue
+		}
+		if file.On != nil {
+			return nil, fmt.Errorf("%s: on: may be declared once per file", path)
+		}
+		file.On = d.On
+	}
 	for i, doc := range docs {
 		doc.Monitors = monitors
 		label := fmt.Sprintf("document %d", i+1)
@@ -148,6 +159,9 @@ func ParseFixtureDocuments(path string, data []byte, opts ParseOptions) (*Fixtur
 		if errors.As(err, &diagnostic) {
 			return nil, err
 		}
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := validateEventRoots(file); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return file, nil

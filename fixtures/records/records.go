@@ -245,10 +245,14 @@ func share(path, name string) (*recordresults.Results, error) {
 		entry.refs++
 		return entry.results, nil
 	}
+	register := func(*recordresults.Registry) error { return nil }
+	if eventStorePattern.MatchString(name) {
+		register = registerEventKinds
+	}
 	results, err := recordresults.Open(recordresults.OpenOptions{
 		Prefix: ConnectionName, ConnectionName: name, Build: "gavel", RecordedKinds: true,
 		Settings: recordstore.Settings{Backend: recordstore.BackendSQLite, Dir: path, TTL: ttl},
-		Register: func(*recordresults.Registry) error { return nil },
+		Register: register,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open record store %s: %w", path, err)

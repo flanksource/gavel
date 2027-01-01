@@ -142,8 +142,10 @@
 //   - GOARCH: Go runtime architecture (e.g. amd64, arm64)
 //   - GOPATH: Go workspace path from environment
 //
-// Shell-style $VAR references to unknown variables pass through unchanged,
-// so commands like "echo $HOME" work as expected in bash execution.
+// In text that a shell runs, $VAR is the shell's to expand: the runner sets the
+// variables it knows in the shell's environment and writes none into the text,
+// so a value never runs as code. It expands $VAR itself in the arguments of a
+// program it runs directly, and leaves unknown variables as written.
 //
 // User-defined env vars with the same name take precedence over auto-injected values.
 //

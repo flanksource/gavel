@@ -100,17 +100,43 @@ func (k Kind) request(ctx context.Context, step *fixtures.StepContext) (fixtures
 		}
 		*dir = absolute
 	}
-	var err error
-	if request.Connections, err = k.connections(ctx, step, request.Config); err != nil {
+	if len(k.info.Connections) == 0 {
+		return request, nil
+	}
+	opened, err := dbconn.StepConnections(ctx, step, dbconn.Options{})
+	if err != nil {
 		return request, err
 	}
-	request.Config, err = k.withoutSecrets(request.Config, request.Connections)
+	request.Connections, request.Config, err = Connections(opened, k.info.Connections, request.Config)
 	return request, err
+}
+
+// Connections resolves the connections that config names under keys, as a
+// plugin gets them, and returns config without the credentials it did not ask for.
+func Connections(opened *dbconn.Connections, keys []fixturestep.ConnectionKey, config json.RawMessage) (map[string]fixturestep.Connection, json.RawMessage, error) {
+	var given map[string]any
+	if err := json.Unmarshal(config, &given); err != nil {
+		return nil, nil, err
+	}
+	connections := map[string]fixturestep.Connection{}
+	for _, key := range keys {
+		// An optional connection param left empty names none.
+		if given[key.Key] == nil || given[key.Key] == "" {
+			continue
+		}
+		connection, err := connectionOf(opened, given[key.Key], key.Credentials)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", key.Key, err)
+		}
+		connections[key.Key] = connection
+	}
+	public, err := withoutSecrets(config, keys, connections)
+	return connections, public, err
 }
 
 // withoutSecrets is config with only the name and type of each connection
 // written inline that the plugin did not ask the credentials of.
-func (k Kind) withoutSecrets(config json.RawMessage, connections map[string]fixturestep.Connection) (json.RawMessage, error) {
+func withoutSecrets(config json.RawMessage, keys []fixturestep.ConnectionKey, connections map[string]fixturestep.Connection) (json.RawMessage, error) {
 	if len(connections) == 0 {
 		return config, nil
 	}
@@ -118,7 +144,7 @@ func (k Kind) withoutSecrets(config json.RawMessage, connections map[string]fixt
 	if err := json.Unmarshal(config, &given); err != nil {
 		return nil, err
 	}
-	for _, key := range k.info.Connections {
+	for _, key := range keys {
 		connection, ok := connections[key.Key]
 		if !ok || key.Credentials || connection.Reference != "" {
 			continue
@@ -130,33 +156,6 @@ func (k Kind) withoutSecrets(config json.RawMessage, connections map[string]fixt
 		given[key.Key] = public
 	}
 	return json.Marshal(given)
-}
-
-func (k Kind) connections(ctx context.Context, step *fixtures.StepContext, config json.RawMessage) (map[string]fixturestep.Connection, error) {
-	if len(k.info.Connections) == 0 {
-		return nil, nil
-	}
-	var given map[string]any
-	if err := json.Unmarshal(config, &given); err != nil {
-		return nil, err
-	}
-	opened, err := dbconn.StepConnections(ctx, step, dbconn.Options{})
-	if err != nil {
-		return nil, err
-	}
-	connections := map[string]fixturestep.Connection{}
-	for _, key := range k.info.Connections {
-		// An optional connection param left empty names none.
-		if given[key.Key] == nil || given[key.Key] == "" {
-			continue
-		}
-		connection, err := connectionOf(opened, given[key.Key], key.Credentials)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", key.Key, err)
-		}
-		connections[key.Key] = connection
-	}
-	return connections, nil
 }
 
 // connectionOf is given as a plugin gets it: with its address and credentials

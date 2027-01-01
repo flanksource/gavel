@@ -14,6 +14,7 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(fixtureHelpCode("  gavel fixtures [flags] <fixture-file-or-glob> [fixture-file-or-glob...]")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --ui checks.fixture.md")).Add(fixtureHelpDim("  # stream the typed execution tree in the test UI")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --ui --edit fixtures")).Add(fixtureHelpDim("  # edit and run the fixtures under a directory in the browser")).NewLine().
+		Add(fixtureHelpCode("  gavel fixtures --ui --addr localhost --port 9444 events.fixture.yaml")).Add(fixtureHelpDim("  # run a fixture that declares on: for the webhooks and other events it receives")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --from-step deploy checks.fixture.yaml")).Add(fixtureHelpDim("  # rerun from a step, reusing the newest run's earlier results")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --remote eks purge.fixture.yaml --param db=prod")).Add(fixtureHelpDim("  # run on a docker/kubernetes runner, detached; its UI forwarded here")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --remote eks --list | --attach[=<run-id>] | --stop <run-id>")).Add(fixtureHelpDim("  # manage detached runs (gavel remote stop|update kills them)")).NewLine().
@@ -302,9 +303,11 @@ func fixturesTemplateHelp(t api.Text) api.Text {
 		Add(fixtureHelpCode("    exec: $executablePath")).NewLine().
 		Add(fixtureHelpCode("    daemon: go run ./server --port {{.port}}")).NewLine().
 		Add(fixtureHelpCode("    args: [--file, \"$file\"]")).NewLine().
-		Add(fixtureHelpCode("    build: go build -o $workDir/myapp")).NewLine().
+		Add(fixtureHelpCode("    build: go build -o $WorkDir/myapp")).NewLine().
 		Add(fixtureHelpCode("    cwd: $GIT_ROOT_DIR/testdata")).NewLine().
-		Add(fixtureHelpOption("port", "Free TCP port available to daemon commands and fixture templates")).NewLine()
+		Add(fixtureHelpOption("port", "Free TCP port available to daemon commands and fixture templates")).NewLine().
+		Append("  In text a shell runs, the shell expands $VAR from its environment, so a value never runs as code: quote it as \"$VAR\".").NewLine().
+		Append("  Gavel expands $VAR in the arguments of a program it runs directly. {{ }} is always written into the text.").NewLine().NewLine()
 
 	// File expansion
 	return t.Add(fixtureHelpHeading("FILE EXPANSION")).

@@ -468,7 +468,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", captaincli.SessionHandler()))
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
 	mux.HandleFunc(AssetsMount+"/", s.ServeAssets)
-	return s.requireToken(s.restrictRun(mux))
+	return s.RequireToken(s.restrictRun(mux))
 }
 
 func (s *Server) handleBenchJSON(w http.ResponseWriter, _ *http.Request) {

@@ -47,7 +47,7 @@ steps:
 
 Exports reach later steps. Re-exporting a name requires `override: true`. The `"*"` key exports an output map; an empty export value suppresses a kind's default export. A step's own environment declarations take precedence over values inherited from exports.
 
-Use `{{.env.NAME}}` to substitute an earlier export in a directly executed argument. A shell script can instead expand `$NAME` from its environment. <a href="/examples/step-exports.fixture.yaml" download>Download the runnable export example</a>.
+Use `$NAME` to read an earlier export, in a script or in an argument. [Variables](/docs/fixture-kind-exec#variables) explains why that is safer in a script than `{{.env.NAME}}`. <a href="/examples/step-exports.fixture.yaml" download>Download the runnable export example</a>.
 
 ## Loop over items
 

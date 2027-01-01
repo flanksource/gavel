@@ -29,7 +29,8 @@ func (s *Server) requiredToken() string {
 	return s.token
 }
 
-func (s *Server) requireToken(next http.Handler) http.Handler {
+// RequireToken serves next to requests that present the token Handler requires.
+func (s *Server) RequireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveWithToken(s.requiredToken(), next, w, r)
 	})

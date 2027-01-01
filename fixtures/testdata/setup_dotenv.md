@@ -11,9 +11,9 @@ env:
 # setup: environment
 
 `setup:` loads dotenv files and explicit `envVars` into every fixture in this
-document. Assertions use `printenv` rather than `echo $VAR`, because fixture args
-are templated before the shell runs — a `$VAR` in an argument would assert the
-template variable rather than the child process's actual environment.
+document. Assertions use `printenv` rather than `echo` with a `$VAR` argument,
+because gavel expands the arguments of a program it runs directly, so that would
+not assert the child process's actual environment.
 
 ## Values reach the child process
 

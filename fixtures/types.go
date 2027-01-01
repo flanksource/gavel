@@ -22,6 +22,7 @@ import (
 	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/testrunner/parsers"
+	"github.com/flanksource/gavel/utils"
 )
 
 // FixtureTest represents a single test case parsed from a markdown table.
@@ -283,40 +284,64 @@ func (e ExecFixtureBase) IsEmpty() bool {
 	return e.Exec == "" && e.Build == "" && e.Daemon == "" && len(e.Args) == 0
 }
 
-// Template renders the exec base against the fixture's template data. `$VAR`
-// in exec and args expands from data first, then env — the environment the
-// command will run with — and an unknown variable is left as written. A `-c`
-// script body expands from data only.
-func (e ExecFixtureBase) Template(data map[string]any, env map[string]string) (ExecFixtureBase, error) {
-	var err error
+// CommandTemplate is what an exec base is rendered against.
+type CommandTemplate struct {
+	// Data are the template variables.
+	Data map[string]any
+	// Env is the environment the command runs with.
+	Env map[string]string
+	// Rendered leaves templates alone: a typed step's were rendered with the
+	// step, and what looks like one now is a value.
+	Rendered bool
+}
 
+// Render renders the templates in text.
+func (t CommandTemplate) Render(text string) (string, error) {
+	if t.Rendered {
+		return text, nil
+	}
+	return RenderGoTemplate(text, t.Data)
+}
+
+// Template renders the exec base. `$VAR` expands (see commandVars) in the
+// command and arguments of a program that is run directly, and an unknown
+// variable is left as written. In text that a shell runs it is the shell's to
+// expand: scripts is that text as written, whose ShellVars the shell needs in
+// its environment.
+func (e ExecFixtureBase) Template(t CommandTemplate) (_ ExecFixtureBase, scripts string, err error) {
+	data := t.Data
 	logger.V(5).Infof("Template data keys: %v", sortedKeys(data))
 
-	vars := make(map[string]any)
-	for k, v := range env {
-		vars[k] = v
-	}
-	for k, v := range data {
-		vars[k] = v
-	}
-
+	vars := e.commandVars(t)
 	orig := e
 	origArgs := make([]string, len(e.Args))
 	copy(origArgs, e.Args)
 
-	e.Exec = ExpandVars(e.Exec, vars)
-	if e.Exec, err = RenderGoTemplate(e.Exec, data); err != nil {
-		return ExecFixtureBase{}, err
+	command, err := t.Render(ExpandVars(e.Exec, vars))
+	if err != nil {
+		return ExecFixtureBase{}, "", err
+	}
+	inShell, script := e.inShell(command), scriptArg(command, e.Args)
+	switch {
+	case inShell:
+		scripts = strings.Join(append([]string{e.Exec}, e.Args...), "\n")
+		if e.Exec, err = t.Render(e.Exec); err != nil {
+			return ExecFixtureBase{}, "", err
+		}
+	case script != noScript:
+		scripts, e.Exec = e.Args[script], command
+	default:
+		e.Exec = command
 	}
 
 	e.Build = ExpandVars(e.Build, data)
-	if e.Build, err = RenderGoTemplate(e.Build, data); err != nil {
-		return ExecFixtureBase{}, err
+	if e.Build, err = t.Render(e.Build); err != nil {
+		return ExecFixtureBase{}, "", err
 	}
 
 	e.Daemon = ExpandVars(e.Daemon, data)
-	if e.Daemon, err = RenderGoTemplate(e.Daemon, data); err != nil {
-		return ExecFixtureBase{}, err
+	if e.Daemon, err = t.Render(e.Daemon); err != nil {
+		return ExecFixtureBase{}, "", err
 	}
 
 	e.CWD = ExpandVars(e.CWD, data)
@@ -328,18 +353,21 @@ func (e ExecFixtureBase) Template(data map[string]any, env map[string]string) (E
 
 	for i := range e.Args {
 		if e.LiteralArgs[i] {
+			if inShell {
+				e.Args[i] = utils.ShellQuote(e.Args[i])
+			}
 			continue
 		}
-		// A `-c` script body is left to the shell: it may assign the variables
-		// it reads, which an expansion from the environment would pre-empt.
-		if i == 1 && e.Args[0] == "-c" {
+		switch {
+		case inShell || i == script:
+		case i == 1 && e.Args[0] == "-c":
+			// It may be code, which sets the variables it reads.
 			e.Args[i] = ExpandVars(e.Args[i], data)
-		} else {
+		default:
 			e.Args[i] = ExpandVars(e.Args[i], vars)
 		}
-		e.Args[i], err = RenderGoTemplate(e.Args[i], data)
-		if err != nil {
-			return ExecFixtureBase{}, err
+		if e.Args[i], err = t.Render(e.Args[i]); err != nil {
+			return ExecFixtureBase{}, "", err
 		}
 	}
 
@@ -368,7 +396,7 @@ func (e ExecFixtureBase) Template(data map[string]any, env map[string]string) (E
 		}
 	}
 
-	return e, nil
+	return e, scripts, nil
 }
 
 func sortedKeys(m map[string]any) []string {
@@ -530,6 +558,10 @@ type FrontMatter struct {
 	// its includes', until parsing lowers each row's own selected hooks here.
 	Hooks []HookSpec `yaml:"hooks,omitempty" json:"hooks,omitempty"`
 
+	// On is the events that start the file's runs, which the file's node holds
+	// too (FixtureNode.On). File-level only.
+	On *Triggers `yaml:"on,omitempty" json:"on,omitempty"`
+
 	// Document is the YAML document the step belongs to as a node of its
 	// file's DAG (id, needs, if, outputs, group); nil when it declares none.
 	Document *DocumentSpec `yaml:"-" json:"document,omitempty"`
@@ -577,6 +609,7 @@ func (f *FrontMatter) CleanMetadata() {
 	delete(f.Metadata, "runsOn")
 	delete(f.Metadata, "include")
 	delete(f.Metadata, "hooks")
+	delete(f.Metadata, "on")
 }
 
 // ShouldSkip returns a non-empty reason string if the fixture should be skipped
@@ -1199,6 +1232,7 @@ type FixtureNode struct {
 	Results  *FixtureResult `json:"results,omitempty"` // Only populated after execution
 	Stats    *Stats         `json:"stats,omitempty"`   // Aggregated statistics for sections/files
 	Origin   *FixtureOrigin `json:"origin,omitempty"`  // Source markdown location for this node
+	On       *Triggers      `json:"on,omitempty"`      // Events that start the file's runs; only on a file node
 }
 
 func (f FixtureNode) Pretty() api.Text {

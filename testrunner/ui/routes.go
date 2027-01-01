@@ -29,13 +29,14 @@ const (
 	viewTabBench     = "bench"
 	viewTabProcesses = "processes"
 	viewTabHistory   = "history"
+	viewTabEvents    = "events"
 	viewTabEdit      = "edit"
 )
 
 // exportableTab reports whether a tab has an export rendering; the files,
-// processes, history and fixture editor tabs are page-only.
+// processes, history, events and fixture editor tabs are page-only.
 func exportableTab(tab string) bool {
-	return tab != viewTabFiles && tab != viewTabProcesses && tab != viewTabHistory && tab != viewTabEdit
+	return !slices.Contains([]string{viewTabFiles, viewTabProcesses, viewTabHistory, viewTabEvents, viewTabEdit}, tab)
 }
 
 type routeRequest struct {
@@ -289,7 +290,7 @@ func parseRouteRequest(r *http.Request) (routeRequest, bool) {
 	}
 
 	switch tabSeg {
-	case viewTabTests, viewTabLint, viewTabFiles, viewTabBench, viewTabProcesses, viewTabHistory, viewTabEdit:
+	case viewTabTests, viewTabLint, viewTabFiles, viewTabBench, viewTabProcesses, viewTabHistory, viewTabEvents, viewTabEdit:
 		req.Tab = tabSeg
 	default:
 		return routeRequest{}, false

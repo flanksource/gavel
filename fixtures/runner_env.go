@@ -82,8 +82,6 @@ func (r *Runner) executeBuildCommand(ctx flanksourceContext.Context, buildCmd st
 	templateData["GOARCH"] = runtime.GOARCH
 	templateData["GOPATH"] = os.Getenv("GOPATH")
 
-	// Template the build command (expand $VAR first, then gomplate)
-	buildCmd = ExpandVars(buildCmd, templateData)
 	templatedCmd, err := renderBuildTemplate(buildCmd, templateData)
 	if err != nil {
 		ctx.Errorf("Failed to template build command: %v", err)
@@ -97,6 +95,7 @@ func (r *Runner) executeBuildCommand(ctx flanksourceContext.Context, buildCmd st
 	if setup != nil {
 		cmd.Process.WithEnv(setup.Env)
 	}
+	cmd.Process.WithEnv(ShellVars(buildCmd, templateData))
 	buildOut, err := cmd.CombinedOutput()
 	if err != nil {
 		if len(bytes.TrimSpace(buildOut)) == 0 {
@@ -135,7 +134,6 @@ func (r *Runner) startDaemon(ctx flanksourceContext.Context, daemonCmd string, s
 		"GOARCH":  runtime.GOARCH,
 	}
 
-	daemonCmd = ExpandVars(daemonCmd, templateData)
 	templated, err := renderBuildTemplate(daemonCmd, templateData)
 	if err != nil {
 		return fmt.Errorf("failed to template daemon command: %w", err)
@@ -150,6 +148,7 @@ func (r *Runner) startDaemon(ctx flanksourceContext.Context, daemonCmd string, s
 	if setup != nil {
 		process.WithEnv(setup.Env)
 	}
+	process.WithEnv(ShellVars(daemonCmd, templateData))
 	cmd, err := process.PrepareCommand()
 	if err != nil {
 		return err

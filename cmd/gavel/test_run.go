@@ -32,6 +32,8 @@ type testCommandRun struct {
 	detach      bool
 	succeeded   bool
 	performance *fixtures.BenchmarkPerformance
+	// events are the fixtures that events start; nil without any.
+	events *eventRuns
 }
 
 type testCommandResult struct {
@@ -137,6 +139,12 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	}
 
 	tee := recorderTee{Recorder: recorder, Reporter: reporter, Stream: stream, Started: run.started}
+	if len(opts.FixtureEvents) > 0 {
+		if err := run.openEvents(); err != nil {
+			return nil, err
+		}
+		defer func() { runErr = errors.Join(runErr, run.events.close()) }()
+	}
 	if opts.UI {
 		if err := run.startUI(cancelRun, gitInfo); err != nil {
 			return nil, err
@@ -146,6 +154,9 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	run.attachUpdates(tee)
 	if len(opts.FixtureEditRoots) > 0 {
 		return run.serveFixtureEditor()
+	}
+	if run.events != nil {
+		return run.serveEvents(func() (any, error) { return run.execute(cfg, tee) })
 	}
 	return run.execute(cfg, tee)
 }
@@ -239,7 +250,7 @@ func (r *testCommandRun) attachUpdates(tee recorderTee) {
 		tee.Options, tee.Downstream = r.opts, uiUpdates
 		r.opts.Updates = attachRecorderTee(tee)
 		// A UI rerun uses its own stream and leaves the initial run's summary and performance alone.
-		setTestUIRerun(r.opts, r.trace)
+		setTestUIRerun(r.opts, r.trace, r.events)
 	}
 	if fixtureBenchmarkMode(r.opts) != "" {
 		upstream := r.opts.FixtureBenchmarkResult

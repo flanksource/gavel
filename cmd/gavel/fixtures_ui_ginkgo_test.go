@@ -40,7 +40,7 @@ var _ = Describe("fixtures UI command", func() {
 			Runner:  &fixtures.RunnerOptions{Context: pullrequest.WithMutations(context.Background()), Paths: []string{file}, WorkDir: dir},
 			Command: &fixtures.RerunBase{Cwd: dir},
 		})
-		setTestUIRerun(opts, nil)
+		setTestUIRerun(opts, nil, nil)
 		for name, reason := range map[string]string{
 			"other.fixture.yaml": "outside the original fixture selection",
 			"*.fixture.yaml":     "outside the original fixture selection",
@@ -89,7 +89,7 @@ var _ = Describe("fixtures UI command", func() {
 		Entry("without authorization", false, "requires host authorization"))
 
 	It("registers the live and detached UI controls in fixture help", func() {
-		for _, name := range []string{"ui", "edit", "addr", "detach", "auto-stop", "idle-timeout"} {
+		for _, name := range []string{"ui", "edit", "addr", "port", "event", "detach", "auto-stop", "idle-timeout"} {
 			Expect(fixturesCmd.Flags().Lookup(name)).NotTo(BeNil(), "missing fixtures --%s", name)
 		}
 		Expect(fixturesHelp(fixturesCmd).ANSI()).To(And(ContainSubstring("gavel fixtures --ui checks.fixture.md"), ContainSubstring("gavel fixtures --ui --edit fixtures")))
@@ -175,7 +175,7 @@ var _ = Describe("fixtures UI command", func() {
 				Command: &fixtures.RerunBase{Cwd: dir},
 			})
 			opts.Context = context.Background()
-			setTestUIRerun(opts, nil)
+			setTestUIRerun(opts, nil, nil)
 		})
 
 		rerun := func(body string) *httptest.ResponseRecorder {

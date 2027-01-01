@@ -283,6 +283,8 @@ exec: bash
 args: ["-c", "curl {{.flags}} {{.baseUrl}}{{.path}}"]
 ```
 
+`{{.path}}` is written into the text, so in a script its value is parsed as code. `"$path"` is safe: the shell reads it from its environment, where gavel sets every variable the script refers to. `'$path'` in single quotes stays literal. In the arguments of a program run directly, gavel expands `$path` itself.
+
 Sources (highest to lowest priority):
 - **File expansion** (when `files:` is set): `.file`, `.filename`, `.dir`, `.absfile`, `.absdir`, `.basename`, `.ext`
 - **Custom table columns**: any unrecognized column header (e.g., `.path`, `.flags`)

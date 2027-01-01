@@ -16,6 +16,8 @@ type ScopeSeed struct {
 	// Origins are the steps that exported Env's variables, by name; a
 	// variable without one was seeded (front matter, setup).
 	Origins map[string]string `json:"origins,omitempty"`
+	// Events are what started the run (the `events` and `batch` roots).
+	Events *EventBatch `json:"events,omitempty"`
 }
 
 // captureScopeSeed is scope as a seed: every step's outputs, and every
@@ -37,6 +39,7 @@ func captureScopeSeed(scope *StepScope, base []string) ScopeSeed {
 	for id, outputs := range scope.outputs {
 		seed.Outputs[id] = outputs
 	}
+	seed.Events = scope.batch
 	return seed
 }
 
@@ -50,6 +53,13 @@ func seededScope(seed ScopeSeed, base []string) (*StepScope, error) {
 		}
 	}
 	scope := NewStepScope(pairs)
+	if seed.Events != nil {
+		roots, err := seed.Events.roots()
+		if err != nil {
+			return nil, fmt.Errorf("scope seed: %w", err)
+		}
+		scope.batch, scope.events = seed.Events, roots
+	}
 	for _, name := range slices.Sorted(maps.Keys(seed.Origins)) {
 		value, ok := seed.Env[name]
 		if !ok {
