@@ -89,7 +89,7 @@ func (e ExecFixtureBase) commandVars(t CommandTemplate) map[string]any {
 		}
 		return strings.ReplaceAll(value, "{{", `{{"{{"}}`)
 	}
-	vars := make(map[string]any, len(t.Data)+len(t.Env))
+	vars := make(map[string]any, max(len(t.Data), len(t.Env)))
 	for name, value := range t.Env {
 		vars[name] = final(value)
 	}
