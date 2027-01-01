@@ -7,7 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AppLink, LinkAppPage, LinkedAppsPanel, SignInCallbackPage } from './AppLinks';
 import { queryTestWrapper } from './todos/queryTestWrapper';
 
-vi.mock('@clerk/react', () => ({ useAuth: () => ({ getToken: async () => 'fresh-session' }) }));
+const clerk = vi.hoisted(() => ({ organization: null as null | { id: string } }));
+vi.mock('@clerk/react', () => ({
+  useAuth: () => ({ getToken: async () => 'fresh-session' }),
+  useOrganization: () => ({ isLoaded: true, organization: clerk.organization }),
+  OrganizationList: ({ afterSelectOrganizationUrl }: { afterSelectOrganizationUrl: string }) => (
+    <a href={afterSelectOrganizationUrl}>Choose an active organization</a>
+  ),
+}));
 
 const pending: AppLink = {
   clientId: 'client_1', name: 'Gavel Official', mcpUrl: 'https://books.example.com/mcp', mcpHost: 'books.example.com',
@@ -25,6 +32,7 @@ let changes: Array<{ url: string; method: string; body: unknown }>;
 let refusal: Response | null;
 
 beforeEach(() => {
+  clerk.organization = { id: 'org-1' };
   links = [pending];
   changes = [];
   refusal = null;
@@ -35,7 +43,10 @@ beforeEach(() => {
       changes.push({ url, method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined });
       if (refusal) return refusal;
       if (url.startsWith('/api/agent-links/sign-in?')) return json(signIn);
-      if (url.startsWith('/api/agent-links/approve') && links[0]?.mcpAuth === 'oauth') links = [oauth];
+      if (url.startsWith('/api/agent-links/approve')) {
+        links = [links[0]?.mcpAuth === 'oauth' ? oauth : approved, ...links.slice(1)];
+        return json(links[0]);
+      }
       return init.method === 'DELETE' ? new Response(null, { status: 204 }) : json(approved);
     }
     if (url === '/api/auth/orgs') return json([{ id: 'org-1', name: 'Acme', slug: 'acme' }, { id: 'org-2', name: 'Beta', slug: 'beta' }]);
@@ -81,12 +92,37 @@ describe('LinkAppPage', () => {
     await pick();
     fireEvent.click(approve);
 
-    expect(await screen.findByText('You can close this window and return to the app.')).toBeTruthy();
+    expect(await screen.findByText(/Linked apps require a personal Anthropic key/)).toBeTruthy();
+    expect(screen.queryByText(/return to the app/)).toBeNull();
     expect(changes).toEqual([{
       url: '/api/agent-links/approve?client=client_1', method: 'POST',
       body: { name: 'Gavel Official', mcpUrl: 'https://books.example.com/mcp', mcpAuth: 'token', organization: 'org-1', workspace: 'repo:1' },
     }]);
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it('keeps a token approval popup open for key setup until the user finishes', async () => {
+    Object.defineProperty(window, 'opener', { value: {}, configurable: true });
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {});
+    open();
+    await pick();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText(/Linked apps require a personal Anthropic key/)).toBeTruthy();
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('returns to the approved app after choosing an active organization before loading keys', async () => {
+    clerk.organization = null;
+    links = [approved];
+    const page = open();
+    const picker = await screen.findByRole('link', { name: 'Choose an active organization' });
+    expect(picker.getAttribute('href')).toBe('/link-app?client=client_1');
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/personal-model-keys')).toBe(false);
+    clerk.organization = { id: 'org-1' };
+    page.rerender(<LinkAppPage search="?client=client_1" />);
+    expect(await screen.findByText(/Linked apps require a personal Anthropic key/)).toBeTruthy();
   });
 
   it('closes a pop-up after the user declines', async () => {

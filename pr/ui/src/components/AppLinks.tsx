@@ -3,7 +3,7 @@
 // leads with what the app can't make up: its client ID and the host its tools are at. An app whose
 // tools ask for a sign-in also has the user sign in to them here, on a page that says where.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useAuth } from '@clerk/react';
+import { OrganizationList, useAuth, useOrganization } from '@clerk/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { fetchJSON, HttpError, mutationJSON, queryKeys } from '../query';
@@ -125,8 +125,10 @@ function AppFacts({ link }: { link: AppLink }) {
   );
 }
 
-function ReviewLink({ link, onDone }: { link: AppLink; onDone: (outcome: 'approved' | 'removed') => void }) {
-  const { approve, remove, pending, error } = useLinkChanges(link, onDone);
+function ReviewLink({ link, onDecline }: { link: AppLink; onDecline: () => void }) {
+  const { approve, remove, pending, error } = useLinkChanges(link, outcome => {
+    if (outcome === 'removed') onDecline();
+  });
   return (
     <>
       <h1 className="text-lg font-semibold">An app wants to run agents as you</h1>
@@ -281,6 +283,25 @@ export function SignInCallbackPage() {
   );
 }
 
+function LinkedAppKeys({ link, onDone }: { link: AppLink; onDone: () => void }) {
+  const { isLoaded, organization } = useOrganization();
+  if (!isLoaded) return <p>Loading your organization…</p>;
+  if (!organization) {
+    return (
+      <>
+        <p>Choose an active organization to set up your personal model key. This won’t change the linked repository.</p>
+        <OrganizationList hidePersonal afterSelectOrganizationUrl={linkPage(link.clientId)} />
+      </>
+    );
+  }
+  return (
+    <>
+      <PersonalModelKeysPanel linkedApp />
+      {link.mcpAuth === 'token' && <Button type="button" onClick={onDone}>Done</Button>}
+    </>
+  );
+}
+
 // LinkAppPage is where an app sends its user, usually in a pop-up, to approve it. It never goes back
 // to an address the app gave: it closes itself, or asks the user to return.
 export function LinkAppPage({ search = window.location.search }: { search?: string }) {
@@ -292,8 +313,6 @@ export function LinkAppPage({ search = window.location.search }: { search?: stri
     queryFn: ({ signal }) => fetchJSON<AppLink>({ url: linkURL('app', client), signal, context: 'load the app' }),
   });
   const done = (next: 'approved' | 'removed') => {
-    // An app whose tools need a sign-in goes on to that, on this page.
-    if (next === 'approved' && link.data?.mcpAuth === 'oauth') return;
     setOutcome(next);
     closePopup();
   };
@@ -314,7 +333,7 @@ export function LinkAppPage({ search = window.location.search }: { search?: stri
     content = <p className="text-muted-foreground">Loading the app…</p>;
   } else if (link.data.status === 'pending') {
     // A request the app changed is a new one, to be read and picked for from the start.
-    content = <ReviewLink key={`${link.data.name}\n${link.data.mcpUrl}\n${link.data.mcpAuth}`} link={link.data} onDone={done} />;
+    content = <ReviewLink key={`${link.data.name}\n${link.data.mcpUrl}\n${link.data.mcpAuth}`} link={link.data} onDecline={() => done('removed')} />;
   } else {
     content = (
       <>
@@ -322,7 +341,7 @@ export function LinkAppPage({ search = window.location.search }: { search?: stri
         <LinkedApp link={link.data} />
         {(link.data.mcpSignIn === 'required' || link.data.mcpSignIn === 'signed_in') && <SignInStep key={link.data.mcpSignIn} link={link.data} />}
         <h2 className="font-semibold">Your model keys</h2>
-        <PersonalModelKeysPanel linkedApp />
+        <LinkedAppKeys link={link.data} onDone={() => done('approved')} />
       </>
     );
   }
