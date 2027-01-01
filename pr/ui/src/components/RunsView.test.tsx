@@ -91,6 +91,15 @@ describe('RunsView', () => {
     expect(log.textContent).toContain('checking\nexit 3');
   });
 
+  it('does not offer to show more of a log it shows in full', async () => {
+    const body = Array.from({ length: 15 }, (_, i) => `line ${i + 1}`).join('\n');
+    logs['run-push'] = { status: 200, body };
+    renderRuns({ selectedId: 'run-push' });
+
+    expect((await screen.findByRole('log')).textContent).toBe(body);
+    expect(screen.queryByText(/Show more/)).toBeNull();
+  });
+
   it('says why a selected run has no log', async () => {
     renderRuns({ selectedId: 'run-agent' });
 

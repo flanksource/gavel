@@ -283,6 +283,8 @@ function RunLog({ run }: { run: SandboxRun }) {
     link.click();
     URL.revokeObjectURL(url);
   };
+  // With maxHeight the viewer renders every line and scrolls, yet it still offers "Show more" past
+  // collapsedLines, so no count may trigger it.
   return (
     <div className="flex min-h-0 flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
@@ -296,7 +298,7 @@ function RunLog({ run }: { run: SandboxRun }) {
         <Button variant="outline" size="sm" onClick={download}>Download</Button>
       </div>
       <div role="log">
-        {shown ? <LogViewer logs={shown} maxHeight="60vh" variant="terminal" /> : <p className="text-xs text-muted-foreground">No error lines in this log.</p>}
+        {shown ? <LogViewer logs={shown} collapsedLines={Infinity} maxHeight="60vh" variant="terminal" /> : <p className="text-xs text-muted-foreground">No error lines in this log.</p>}
       </div>
     </div>
   );
