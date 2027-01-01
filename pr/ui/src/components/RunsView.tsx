@@ -286,7 +286,7 @@ function RunLog({ run }: { run: SandboxRun }) {
   // With maxHeight the viewer renders every line and scrolls, yet it still offers "Show more" past
   // collapsedLines, so no count may trigger it.
   return (
-    <div className="flex min-h-0 flex-col gap-2">
+    <div className="flex flex-1 flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <SegmentedControl
           aria-label="Log lines"
@@ -297,8 +297,8 @@ function RunLog({ run }: { run: SandboxRun }) {
         />
         <Button variant="outline" size="sm" onClick={download}>Download</Button>
       </div>
-      <div role="log">
-        {shown ? <LogViewer logs={shown} collapsedLines={Infinity} maxHeight="60vh" variant="terminal" /> : <p className="text-xs text-muted-foreground">No error lines in this log.</p>}
+      <div role="log" className="relative min-h-[60vh] flex-1 md:min-h-80">
+        {shown ? <LogViewer logs={shown} collapsedLines={Infinity} maxHeight="none" variant="terminal" className="absolute inset-0 flex flex-col [&>pre]:mt-0 [&>pre]:min-h-0 [&>pre]:flex-1" /> : <p className="text-xs text-muted-foreground">No error lines in this log.</p>}
       </div>
     </div>
   );
@@ -403,7 +403,7 @@ function RunDetail({ run }: { run: SandboxRun }) {
   const args = run.spec?.args?.join(' ');
 
   return (
-    <div className="flex flex-col gap-4 p-4 text-sm md:p-8">
+    <div className="flex min-h-full flex-col gap-4 p-4 text-sm md:p-8">
       <header className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -449,7 +449,7 @@ function RunDetail({ run }: { run: SandboxRun }) {
         ))}
       </dl>
 
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-1 flex-col gap-3">
         <Tabs
           tabs={[...(resultRuns.length > 0 ? [{ id: 'results', label: 'Results' }] : []), { id: 'log', label: 'Log' }, { id: 'spec', label: 'Spec' }]}
           value={tab}
@@ -488,7 +488,7 @@ export function RunsView({ selectedId, onSelect, mobile }: { selectedId: string;
       minRight={40}
       leftClass="border-r border-border"
       left={list}
-      right={detail}
+      right={<div className="h-full overflow-y-auto">{detail}</div>}
     />
   );
 }
