@@ -62,8 +62,10 @@ export function gavelTodoActions(options: GavelTodoOptions): GavelTodoActions {
     const pageUrl = location.href;
     const title = todoTitle(context.element, context.componentName, context.tagName);
     const body = todoBodyForElement({ grab, pageUrl, element: context.element, componentName: context.componentName, filePath: context.filePath, lineNumber: context.lineNumber, html: grabHtml(context.element) });
-    return async (attachment?: { blob: Blob; name: string }) => {
-      openModal({ relay: todoRelay, target: buildTodoUrl({ server, title, body: await body, sourceUrl: pageUrl }), ...(attachment ? { attachment } : {}) });
+    return async (attachment?: { blob: Blob; name: string }, screenshotError?: string) => {
+      const target = new URL(buildTodoUrl({ server, title, body: await body, sourceUrl: pageUrl }));
+      if (screenshotError) target.searchParams.set("screenshotError", screenshotError);
+      openModal({ relay: todoRelay, target: target.href, ...(attachment ? { attachment } : {}) });
     };
   }
 
@@ -82,7 +84,7 @@ export function gavelTodoActions(options: GavelTodoOptions): GavelTodoActions {
       .then((result) => {
         if (result.status === "captured") return open({ blob: pngBlob(result.dataUrl), name: SCREENSHOT_NAME });
         console.warn("[gavel] screenshot unavailable, opening the todo without an image:", result.reason);
-        return open();
+        return open(undefined, result.reason);
       })
       .catch(reportFailure("Screenshot to gavel todo"));
   }

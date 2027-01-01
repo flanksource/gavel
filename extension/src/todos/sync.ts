@@ -7,6 +7,7 @@ import type { RunContext, RunResult, RunStep, TodoRun } from "./runtime";
 export class TodoSync {
   private readonly store: TodoStore;
   private readonly api: TodoApi;
+  private requested = false;
   private running: Promise<void> | undefined;
 
   constructor(options: { store: TodoStore; fetcher?: typeof fetch }) {
@@ -14,12 +15,24 @@ export class TodoSync {
     this.api = new TodoApi(options.fetcher);
   }
 
-  async capture(server: string, input: Capture): Promise<QueuedTodo> {
+  async capture(server: string, input: Capture, replaceId?: string): Promise<QueuedTodo> {
     validateCapture(input);
     const todo: QueuedTodo = { ...input, dir: input.dir.trim(), id: crypto.randomUUID(), server: serverOrigin(server), createdAt: Date.now(), state: "pending" };
     await this.store.remember(cacheKey(todo.server, "recent", input.sourceUrl ? new URL(input.sourceUrl).host : ""), todo.dir);
-    await this.store.put(todo);
+    if (replaceId) await this.replaceRejected(todo.server, replaceId, todo);
+    else await this.store.put(todo);
     return todo;
+  }
+
+  discard(server: string, id: string): Promise<void> {
+    return this.replaceRejected(serverOrigin(server), id);
+  }
+
+  private replaceRejected(server: string, id: string, next?: QueuedTodo): Promise<void> {
+    return this.store.updateQueued(server, id, row => {
+      if (row.state !== "error" || row.remoteRef) throw new Error("Only rejected captures can be edited or discarded");
+      return next;
+    });
   }
 
   async snapshot(server: string, dir: string, sourceUrl: string, status = "draft"): Promise<Snapshot> {
@@ -64,9 +77,18 @@ export class TodoSync {
   }
 
   sync(): Promise<void> {
-    if (this.running) return this.running;
-    this.running = this.flush().finally(() => { this.running = undefined; });
+    this.requested = true;
+    this.running ??= this.drain();
     return this.running;
+  }
+
+  private async drain(): Promise<void> {
+    try {
+      while (this.requested) {
+        this.requested = false;
+        await this.flush();
+      }
+    } finally { this.running = undefined; }
   }
 
   private async flush(): Promise<void> {
@@ -101,10 +123,10 @@ export class TodoSync {
 
   async retry(server: string, id: string): Promise<void> {
     if (this.running) await this.running;
-    const todo = (await this.store.queue(server)).find(entry => entry.id === id);
-    if (!todo) throw new Error(`Unknown queued todo ${id}`);
-    if (todo.state === "synced" || todo.state === "sending") throw new Error(`Cannot retry a ${todo.state} todo`);
-    await this.store.put({ ...todo, state: "pending", error: undefined });
+    await this.store.updateQueued(serverOrigin(server), id, todo => {
+      if (!["error", "uncertain", "run_error"].includes(todo.state)) throw new Error(`Cannot retry a ${todo.state} todo`);
+      return { ...todo, state: "pending", error: undefined };
+    });
     await this.sync();
   }
 }

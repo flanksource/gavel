@@ -26,7 +26,7 @@ func addTodoNewOpenAPI(document map[string]any) error {
 	requestSchema := schemas[request].(map[string]any)
 	properties := requestSchema["properties"].(map[string]any)
 	formProperties := map[string]any{}
-	parameters := []any{}
+	parameters := []any{map[string]any{"name": "Idempotency-Key", "in": "header", "required": false, "schema": map[string]any{"type": "string"}, "description": "Reuse on retry to recover a saved TODO and its original run result within this workspace and user."}}
 	for _, field := range []string{"dir", "title", "body", "priority", "status", "parent", "labels", "autoSave", "step", "spec", "presets"} {
 		formProperties[field] = properties[field]
 		if field == "spec" || field == "presets" {
@@ -50,6 +50,8 @@ func addTodoNewOpenAPI(document map[string]any) error {
 		"responses": map[string]any{
 			"201": map[string]any{"description": "TODO saved, including when step admission fails. Retry the step on the returned TODO instead of creating it again.", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/" + response}}}},
 			"400": map[string]any{"description": "Invalid creation input, or a step that does not apply to the new TODO; nothing is saved"},
+			"409": map[string]any{"description": "Creation key reused with different input, or a conflicting TODO"},
+			"503": map[string]any{"description": "Storage unavailable, or an earlier attempt with this creation key is unconfirmed"},
 			"500": map[string]any{"description": "Storage or response failure"},
 		},
 	}}

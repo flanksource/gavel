@@ -18,7 +18,7 @@ The background worker owns the `gavel-todo-capture` IndexedDB database. Its `cac
 
 If Gavel creates the todo but cannot start its run, the saved capture keeps the remote reference and shows the run error. **Retry run** starts only the requested step on that existing todo; it never creates the todo again. An interrupted run retry is held for review to avoid starting a duplicate run.
 
-An unavailable server leaves the capture pending. An HTTP validation or authentication rejection remains visible with its original data and a retry action. Gavel's todo endpoints do not accept an idempotency key: if a mutation loses its response, returns a server error, or is interrupted by a worker restart, its state becomes `uncertain`. Automatic delivery pauses for that record. Check Gavel, then use **Checked Gavel — retry** only if the capture was not delivered.
+An unavailable server leaves the capture pending. A rejected capture retains its original data for retry, editing or discard. The standalone form lists failed page comments and links to other servers with pending captures. New TODOs send the capture ID as an idempotency key. Gavel replays the saved TODO and its run result on an identical retry for the same workspace and user. If a mutation loses its response, returns a server error, or is interrupted by a worker restart, its state becomes `uncertain`. Automatic delivery pauses for that record. Check Gavel, then use **Checked Gavel — retry** only if the capture was not delivered.
 
 Run the persistence, server isolation, recovery, attachment, and validation tests:
 
