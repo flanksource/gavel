@@ -1,25 +1,10 @@
 // Tests the organization's runtime presets page: its preset library, which an admin edits and a
-// member reads as a list, and under the selected preset the LLM token it names for each provider.
+// member reads, and for the open preset the LLM token it names for each provider.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
 import { OrgRuntimePresets } from './OrgRuntimePresets';
 import type { ModelKey } from './ModelKeys';
-
-vi.mock('@flanksource/clicky-ui/ai', async importOriginal => {
-  const { Button } = await import('@flanksource/clicky-ui/components');
-  return {
-    ...(await importOriginal<typeof import('@flanksource/clicky-ui/ai')>()),
-    RuntimeProfilesWorkspace: ({ presets, onSelectPreset }: {
-      presets: Array<{ id: string; name: string }>;
-      onSelectPreset: (id: string | undefined) => void;
-    }) => (
-      <div data-testid="preset-workspace">
-        {presets.map(preset => <Button key={preset.id} onClick={() => onSelectPreset(preset.id)}>Select {preset.name}</Button>)}
-      </div>
-    ),
-  };
-});
 
 const kinds = [
   { name: 'anthropic-api-key', provider: 'anthropic', providerLabel: 'Anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' },
@@ -31,6 +16,8 @@ function key(id: string, name: string, provider: string, inUse: boolean): ModelK
 }
 
 const source = { kind: 'db', id: 'db', label: 'Database', writable: true, records: ['preset'] };
+
+const builtin = { id: 'plan', key: 'plan', name: 'Plan', description: 'Reads but does not act', scope: 'surface', spec: {}, presets: [], source: { kind: 'builtin', id: 'builtin', label: 'Built-in', writable: false, records: ['preset'] }, updatedAt: '2026-12-18T10:00:00Z' };
 
 type Request = { method: string; url: string; body?: unknown };
 
@@ -48,8 +35,8 @@ function stubServer(canEdit: boolean, named: Record<string, Record<string, strin
     }
     if (method === 'GET' && path === '/api/settings/runtime-presets') {
       return new Response(JSON.stringify({
-        presets: [{ id: 'p1', key: 'reviewer', name: 'Reviewer', description: 'Reviews changes', scope: 'user', spec: { model: 'agent:sonnet' }, presets: [], source, updatedAt: '2026-12-18T10:00:00Z' }],
-        profiles: [], sources: [source], canEdit,
+        presets: [builtin, { id: 'p1', key: 'reviewer', name: 'Reviewer', description: 'Reviews changes', scope: 'user', spec: { model: 'agent:sonnet' }, presets: [], source, updatedAt: '2026-12-18T10:00:00Z' }],
+        profiles: [], sources: [source, builtin.source], canEdit,
       }));
     }
     if (method === 'GET' && path === '/api/model-keys') {
@@ -63,6 +50,11 @@ function stubServer(canEdit: boolean, named: Record<string, Record<string, strin
       named.p1 = body as Record<string, string>;
       return new Response(JSON.stringify(body));
     }
+    if (method === 'POST' && path === '/api/settings/runtime-presets/resolve') {
+      return new Response(JSON.stringify({ resolved: { spec: {}, constraints: {}, trace: [] }, tools: [], permissions: {}, permissionSupport: {}, effectivePolicy: [] }));
+    }
+    if (method === 'POST' && path === '/api/settings/runtime-presets') return new Response(JSON.stringify({ ...builtin, ...(body as object), id: 'p2', source }));
+    if (method === 'DELETE' && path === '/api/settings/runtime-presets/p1') return new Response(null, { status: 204 });
     throw new Error(`unexpected ${method} ${url}`);
   }));
   return requests;
@@ -70,13 +62,19 @@ function stubServer(canEdit: boolean, named: Record<string, Record<string, strin
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.history.replaceState({}, '', '/');
 });
 
-it('an admin names the token the selected preset uses for each provider', async () => {
+async function open(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name }));
+  expect(await screen.findByRole('heading', { name })).toBeTruthy();
+}
+
+it('an admin names the token the open preset uses for each provider', async () => {
   const requests = stubServer(true, { p1: { anthropic: 'k2' } });
   render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
-  expect(await screen.findByTestId('preset-workspace')).toBeTruthy();
-  fireEvent.click(await screen.findByRole('button', { name: 'Select Reviewer' }));
+  await open('Reviewer');
+  fireEvent.click(screen.getByText('LLM tokens'));
   const tokens = within(await screen.findByRole('region', { name: 'LLM tokens of Reviewer' }));
 
   const anthropic = await tokens.findByLabelText('Anthropic') as HTMLSelectElement;
@@ -93,25 +91,96 @@ it('an admin names the token the selected preset uses for each provider', async 
   await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/preset-model-keys/p1', body: { openai: 'k3' } }));
 });
 
-it('a member reads the organization\'s presets as a list, without the editor', async () => {
+it('lists the custom presets apart from the built-in ones, and opens one at its own address', async () => {
+  stubServer(true, {});
+  render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
+  expect(within(await screen.findByRole('list', { name: 'Custom presets' })).getAllByRole('button').map(row => row.getAttribute('aria-label'))).toEqual(['Reviewer']);
+  expect(within(screen.getByRole('list', { name: 'Built-in presets' })).getAllByRole('button').map(row => row.getAttribute('aria-label'))).toEqual(['Plan']);
+
+  await open('Reviewer');
+  expect(window.location.search).toBe('?preset=p1');
+  window.history.replaceState({}, '', '/settings/runtime-presets');
+  fireEvent.popState(window);
+  expect(await screen.findByRole('list', { name: 'Custom presets' })).toBeTruthy();
+});
+
+it('a built-in preset can be duplicated but not changed or deleted', async () => {
+  const requests = stubServer(true, {});
+  render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
+  await open('Plan');
+  expect(screen.queryByLabelText('Name')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+  await waitFor(() => expect(requests).toContainEqual({
+    method: 'POST', url: '/api/settings/runtime-presets?',
+    body: { target: 'db', name: 'Plan copy', description: 'Reads but does not act', scope: 'surface', spec: {}, presets: [] },
+  }));
+  await waitFor(() => expect(window.location.search).toBe('?preset=p2'));
+});
+
+it('asks before deleting a preset', async () => {
+  const requests = stubServer(true, {});
+  render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
+  await open('Reviewer');
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  expect(requests.some(request => request.method === 'DELETE')).toBe(false);
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete preset' }));
+  await waitFor(() => expect(requests.some(request => request.method === 'DELETE')).toBe(true));
+  await waitFor(() => expect(window.location.search).toBe(''));
+});
+
+it('keeps a preset opened while another is being deleted', async () => {
+  const requests = stubServer(true, {});
+  const answer = fetch;
+  let finish = () => {};
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'DELETE') await held;
+    return answer(input, init);
+  });
+  render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
+  await open('Reviewer');
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete preset' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Runtime presets' }));
+  await open('Plan');
+  const loads = () => requests.filter(request => request.url === '/api/settings/runtime-presets?').length;
+  const before = loads();
+  finish();
+  await waitFor(() => expect(loads()).toBeGreaterThan(before));
+  expect(screen.getByRole('heading', { name: 'Plan' })).toBeTruthy();
+  expect(window.location.search).toBe('?preset=plan');
+});
+
+it('does not save a preset under a name another preset has', async () => {
+  stubServer(true, {});
+  render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
+  await open('Reviewer');
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'plan' } });
+  expect(screen.getByText('Give it a name no other preset has.')).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Reviewer');
+});
+
+it('a member reads a preset without the controls that change it', async () => {
   stubServer(false, {});
   render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
-  const list = within(await screen.findByRole('list', { name: 'Runtime presets' }));
-  expect(list.getByRole('button', { name: 'Reviewer' }).getAttribute('aria-pressed')).toBe('false');
-  expect(list.getByText('Reviews changes')).toBeTruthy();
-  expect(list.getByText('agent:sonnet · user scope')).toBeTruthy();
-  expect(screen.getByText('Only an organization admin changes these presets. Pick them for a run from the Presets menu beside its Run button.')).toBeTruthy();
-  expect(screen.queryByTestId('preset-workspace')).toBeNull();
-
-  fireEvent.click(list.getByRole('button', { name: 'Reviewer' }));
-  expect(list.getByRole('button', { name: 'Reviewer' }).getAttribute('aria-pressed')).toBe('true');
-  expect(await screen.findByRole('region', { name: 'LLM tokens of Reviewer' })).toBeTruthy();
+  expect(await screen.findByText(/Only an organization admin changes these presets/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'New preset' })).toBeNull();
+  await open('Reviewer');
+  expect(screen.getByText('Reviews changes')).toBeTruthy();
+  for (const name of ['Duplicate', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull();
+  expect(screen.queryByLabelText('Name')).toBeNull();
 });
 
 it('a member sees the tokens a preset names but can\'t change them', async () => {
   stubServer(false, { p1: { anthropic: 'k2' } });
   render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
-  fireEvent.click(await screen.findByRole('button', { name: 'Reviewer' }));
+  await open('Reviewer');
+  fireEvent.click(screen.getByText('LLM tokens'));
   const tokens = within(await screen.findByRole('region', { name: 'LLM tokens of Reviewer' }));
   const anthropic = await tokens.findByLabelText('Anthropic') as HTMLSelectElement;
   await waitFor(() => expect(anthropic.value).toBe('k2'));

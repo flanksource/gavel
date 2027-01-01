@@ -773,7 +773,7 @@ export function App() {
       {hostControls && <ProcessManager projects={scopedProjects} onProcChanged={onProcChanged} />}
       {githubScopeVisible(authMode) ? (
         <OrgChooser config={{ ...config, project: scopeProject }} projects={allProjects} onChange={updateScopeConfig} onSetProjectHidden={hideProject} onSetOrgHidden={hideOrg} />
-      ) : (
+      ) : activeTab !== 'settings' && (
         <div className="order-first mr-auto min-w-0 xl:absolute xl:left-1/2 xl:z-30 xl:-translate-x-1/2">
           <RepoVisibilityPicker
             projects={allProjects}

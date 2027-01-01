@@ -2,6 +2,7 @@
 // compute minutes, storage and sticky sandboxes, against what it uses; nothing without billing.
 import { figure, errorText } from '../usage/format';
 import { formatDate } from '../platform/dates';
+import { SettingsHeader } from '../settings/SettingsHeader';
 import { standing } from '../usage/ResourceCards';
 import { pastDueNotice, planOf, useBilling, type PlanBudget } from './billing';
 
@@ -38,10 +39,9 @@ export function PlanBudgets() {
   if (!billing.data || !plan) return null;
   return (
     <section aria-label="Plan" className="flex flex-col gap-3 text-sm">
-      <header className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold">{plan.name} plan</h2>
-        <p className="text-muted-foreground">What this organization's plan includes. An organization admin changes the plan and pays for it under Billing.</p>
-      </header>
+      <SettingsHeader title={`${plan.name} plan`}>
+        What this organization's plan includes. An organization admin changes the plan and pays for it under Billing.
+      </SettingsHeader>
       {plan.pastDue && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">{pastDueNotice(plan)}</p>}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2">
         {billing.data.budgets.map(budget => <PlanCard key={budget.resource} budget={budget} />)}
