@@ -2,6 +2,10 @@
 // one run's results. A run still streaming is re-read every few seconds, so a member can watch it.
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { StatusDot } from '@flanksource/clicky-ui/data';
+import { UiPlayCircle } from '@flanksource/clicky-ui/icons';
+import { RowAge } from './PRRow';
+import { formatSeconds, runRowClass } from './RunsView';
 import { fetchJSON } from '../query';
 import type { Project } from '../types';
 import { LogViewer } from './LogViewer';
@@ -39,7 +43,12 @@ function runState(run: CIRun, now: number): 'done' | 'running' | 'lost' {
   return now - new Date(run.updated).getTime() > staleAfterMs ? 'lost' : 'running';
 }
 
-const stateLabels = { done: '', running: 'running', lost: 'no upload for 2m+' } as const;
+const stateLabels = { running: 'running', lost: 'no upload for 2m+' } as const;
+
+function stateDot(run: CIRun, state: ReturnType<typeof runState>) {
+  if (run.failed > 0) return 'error';
+  return ({ done: 'success', running: 'info', lost: 'warning' } as const)[state];
+}
 
 export function CIRunsList({ project, onSelect }: { project: Project; onSelect: (runId: string) => void }) {
   const runs = useQuery({
@@ -49,24 +58,32 @@ export function CIRunsList({ project, onSelect }: { project: Project; onSelect: 
   });
   const now = Date.now();
   return (
-    <section className="flex flex-col gap-1">
-      <h3 className="text-xs font-semibold uppercase text-muted-foreground">CI runs</h3>
+    <section className="flex flex-col gap-3">
+      <h3 className="flex items-center gap-2 font-medium"><UiPlayCircle aria-hidden className="size-4 text-muted-foreground" />CI runs</h3>
       {runs.error && <p className="text-muted-foreground">{runs.error.message}</p>}
       {runs.data && runs.data.length === 0 && (
         <p className="text-muted-foreground">No CI runs yet. Set the gavel action's gavel-server input to this dashboard's URL.</p>
       )}
-      <ul aria-label="CI runs" className="flex flex-col">
+      <ul aria-label="CI runs" className="divide-y divide-border border-t border-border empty:hidden">
         {(runs.data ?? []).map(run => {
           const state = runState(run, now);
+          const at = run.started ?? run.updated;
+          // A finished run says how long it took; one still going, or lost, says so.
+          const outcome = state !== 'done' ? stateLabels[state]
+            : run.started && run.ended ? formatSeconds((Date.parse(run.ended) - Date.parse(run.started)) / 1000) : '';
           return (
             <li key={run.runId}>
-              <button type="button" onClick={() => onSelect(run.runId)} className="w-full rounded px-2 py-1 text-left text-xs hover:bg-muted">
-                <span className={run.failed > 0 ? 'text-red-600' : ''}>{run.passed} passed, {run.failed} failed</span>
-                {run.skipped > 0 && <span>, {run.skipped} skipped</span>}
-                {state !== 'done' && <span className={state === 'lost' ? 'ml-2 text-amber-600' : 'ml-2 text-blue-600'}>{stateLabels[state]}</span>}
-                <span className="ml-2 text-muted-foreground">
-                  {run.sha && <span className="font-mono">{run.sha.slice(0, 7)} · </span>}
-                  {new Date(run.started ?? run.updated).toLocaleString()}
+              <button type="button" onClick={() => onSelect(run.runId)} className={runRowClass}>
+                <StatusDot status={stateDot(run, state)} size="sm" />
+                <span className="truncate">
+                  <span className="font-medium">{run.passed} passed, {run.failed} failed</span>
+                  {run.skipped > 0 && <span className="text-muted-foreground">, {run.skipped} skipped</span>}
+                </span>
+                <span className="text-xs text-muted-foreground"><RowAge iso={at} title={new Date(at).toLocaleString()} /></span>
+                <span className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
+                  {run.sha && <span className="font-mono">{run.sha.slice(0, 7)}</span>}
+                  {run.sha && outcome && ' · '}
+                  <span className={state === 'lost' ? 'text-amber-600' : ''}>{outcome}</span>
                 </span>
               </button>
             </li>

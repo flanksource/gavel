@@ -14,6 +14,7 @@ import type { Project } from '../../types';
 import { useCopyFeedback } from '../../useCopyFeedback';
 import { ageShort } from '../../utils';
 import { toggleSelectionKeys, type SelectionState } from '../todos/todoSelection';
+import { EmptyPane } from '../DashboardLayout';
 import { SendToTodoDialog } from './SendToTodoDialog';
 import { canSendToTodo, commentClient, invalidateCommentListings, linkedTodo, type CommentListings } from './queries';
 
@@ -204,11 +205,9 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
         {groups.length === 0 && (!projectsLoaded || pending ? (
           <p role="status" className="p-3 text-sm text-muted-foreground">Loading comments…</p>
         ) : (!error || listings.length > 0) && (
-          <div className="no-threads flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
-            <UiChatDots className="size-6 text-muted-foreground" />
-            <p className="text-sm font-medium">{filtered ? 'No threads match these filters' : 'No comment threads yet'}</p>
-            {filtered && <Button size="sm" variant="outline" onClick={() => onFiltersChange(EMPTY_INBOX_FILTERS)}>Clear filters</Button>}
-          </div>
+          <EmptyPane icon={UiChatDots} action={filtered && <Button size="sm" variant="outline" onClick={() => onFiltersChange(EMPTY_INBOX_FILTERS)}>Clear filters</Button>}>
+            {filtered ? 'No threads match these filters' : 'No comment threads yet'}
+          </EmptyPane>
         ))}
       </div>
     </section>

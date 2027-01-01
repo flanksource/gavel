@@ -31,18 +31,18 @@ it('shows the LLM tokens above the git connections', async () => {
   expect(await screen.findByRole('button', { name: 'Add LLM token' })).toBeTruthy();
 });
 
-it('lists the git connections by type, under a header whose Add Git Connection opens the create dialog', () => {
+it('lists the git connections by type, under a header whose Add git connection opens the create dialog', () => {
   render(<OrgConnections />, { wrapper: queryTestWrapper() });
 
   expect(screen.getByRole('region', { name: 'Connections list' }).dataset.layout).toBe('list');
-  fireEvent.click(screen.getByRole('button', { name: 'Add Git Connection' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add git connection' }));
   expect(panel.create).toHaveBeenCalledOnce();
 });
 
-it('offers no Add Git Connection when the caller can\'t change the connections', () => {
+it('offers no Add git connection when the caller can\'t change the connections', () => {
   panel.create = undefined;
   render(<OrgConnections />, { wrapper: queryTestWrapper() });
 
   expect(screen.getByRole('heading', { level: 2, name: 'Git connections' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Add Git Connection' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add git connection' })).toBeNull();
 });

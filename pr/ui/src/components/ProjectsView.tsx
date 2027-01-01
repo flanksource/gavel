@@ -3,6 +3,7 @@ import { useProcStatus } from '../procStatusQuery';
 import type { ProjectGitSummaryView } from '../projectGitQueries';
 import type { Project } from '../types';
 import type { ProjectCatalog } from '../useProjectCatalog';
+import { EmptyPane } from './DashboardLayout';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ProjectsBar } from './ProjectsBar';
 import { ProjectRefPane } from './ProjectRefPane';
@@ -63,16 +64,13 @@ export function ProjectDetailPane({ catalog, selectedName, selectedRunId, diffPa
   const selected = catalog.selected;
   if (!selected) {
     return (
-      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-        <div className="text-center">
-          <UiFolderGit className="mb-2 text-4xl" />
-          <p>{!selectedName
-            ? 'Select a project to view its working tree'
-            : catalog.loading
-              ? `Loading ${selectedName}…`
-              : `Project ${selectedName} was not found: it is not a configured project and has no test or lint runs`}</p>
-        </div>
-      </div>
+      <EmptyPane icon={UiFolderGit}>
+        {!selectedName
+          ? 'Select a project to view its working tree'
+          : catalog.loading
+            ? `Loading ${selectedName}…`
+            : `Project ${selectedName} was not found: it is not a configured project and has no test or lint runs`}
+      </EmptyPane>
     );
   }
   if (selectedRunId) {

@@ -773,7 +773,7 @@ export function App() {
       {hostControls && <ProcessManager projects={scopedProjects} onProcChanged={onProcChanged} />}
       {githubScopeVisible(authMode) ? (
         <OrgChooser config={{ ...config, project: scopeProject }} projects={allProjects} onChange={updateScopeConfig} onSetProjectHidden={hideProject} onSetOrgHidden={hideOrg} />
-      ) : activeTab !== 'settings' && (
+      ) : activeTab !== 'settings' && activeTab !== 'platform' && (
         <div className="order-first mr-auto min-w-0 xl:absolute xl:left-1/2 xl:z-30 xl:-translate-x-1/2">
           <RepoVisibilityPicker
             projects={allProjects}
@@ -928,7 +928,7 @@ export function App() {
           settingsPage ? undefined : activeTab === 'prs' ? (
             !hostControls && prListChrome ? (
               <div className="flex h-full flex-col">
-                <div className="flex shrink-0"><FilterBar {...prFilters} leading={<h1 className="whitespace-nowrap">{filtered.length} pull request{filtered.length === 1 ? '' : 's'}</h1>} /></div>
+                <div className="flex shrink-0"><FilterBar {...prFilters} leading={<h1 className="whitespace-nowrap">Pull requests</h1>} /></div>
                 <div className="min-h-0 flex-1">{prList}</div>
               </div>
             ) : prList

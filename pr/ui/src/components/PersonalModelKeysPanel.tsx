@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
+import { InlineConfirm } from './InlineConfirm';
 import type { ModelKeyKind } from './ModelKeys';
 
 interface PersonalKey {
@@ -81,11 +82,15 @@ function ProviderKey({ provider, kinds, connected }: { provider: string; kinds: 
       return refresh();
     },
   });
+  const [confirming, setConfirming] = useState(false);
   const disconnect = useMutation({
     mutationFn: (id: string) => mutationJSON<void>({
       url: `/api/personal-model-keys/${encodeURIComponent(id)}`, method: 'DELETE', context: `disconnect your ${name} key`,
     }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setConfirming(false);
+      return refresh();
+    },
   });
   const error = connect.error ?? disconnect.error;
   // A pasted key picks its own kind.
@@ -108,15 +113,27 @@ function ProviderKey({ provider, kinds, connected }: { provider: string; kinds: 
               {connected.lastUsedAt ? `, last ${new Date(connected.lastUsedAt).toLocaleString()}` : ''}
             </div>
           </div>
-          <Button
-            variant="outline"
-            type="button"
-            aria-label={`Disconnect ${connectedKind?.label ?? name}`}
-            disabled={disconnect.isPending}
-            onClick={() => disconnect.mutate(connected.id)}
-          >
-            Disconnect
-          </Button>
+          {confirming ? (
+            <InlineConfirm
+              question="Disconnect this key?"
+              confirmLabel="Disconnect"
+              pending={disconnect.isPending}
+              onConfirm={() => disconnect.mutate(connected.id)}
+              onCancel={() => setConfirming(false)}
+            />
+          ) : (
+            <Button
+              variant="outline"
+              type="button"
+              aria-label={`Disconnect ${connectedKind?.label ?? name}`}
+              onClick={() => {
+                disconnect.reset();
+                setConfirming(true);
+              }}
+            >
+              Disconnect
+            </Button>
+          )}
         </div>
       ) : (
         <p className="rounded border border-border px-3 py-2 text-muted-foreground">Not connected. Your runs use the organization's {name} key.</p>

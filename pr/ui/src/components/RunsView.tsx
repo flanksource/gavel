@@ -4,6 +4,7 @@
 import { type ComponentPropsWithoutRef, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, CopyButton, SegmentedControl, SplitPane, Tabs } from '@flanksource/clicky-ui/components';
+import { RowAge } from './PRRow';
 import { dashboardSplit, EmptyPane } from './DashboardLayout';
 import { JsonView, LogViewer, StatusDot, Timestamp } from '@flanksource/clicky-ui/data';
 import { UiPlayCircle } from '@flanksource/clicky-ui/icons';
@@ -146,13 +147,16 @@ function matchesFilter(run: SandboxRun, filter: RunFilter): boolean {
   return true;
 }
 
-// Elapsed is a run's time so far: fixed once it ends, ticking while it runs.
-function Elapsed({ run }: { run: SandboxRun }) {
+// Elapsed is a run's time so far, or how long it has been queued: fixed once it ends, ticking until then.
+function Elapsed({ run, separated }: { run: SandboxRun; separated: boolean }) {
   const now = useNow();
-  if (run.lost) return <>lost</>;
-  if (!run.startedAt) return <>{run.status === 'queued' ? `queued ${formatSeconds(seconds(run.createdAt, now))}` : ''}</>;
-  return <>{formatSeconds(seconds(run.startedAt, run.finishedAt ?? now))}</>;
+  const from = run.startedAt ?? (run.status === 'queued' ? run.createdAt : undefined);
+  if (run.lost || !from) return null;
+  return <>{separated && ' · '}<span className="tabular-nums">{formatSeconds(seconds(from, run.finishedAt ?? now))}</span></>;
 }
+
+// runRowClass lays out a run's row: its dot, what ran and its age, then a line of details.
+export const runRowClass = 'grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-selected:bg-primary/10 [&>:first-child]:row-span-2 [&>:first-child]:justify-self-center';
 
 export function RunRow({ run, inProject, ...button }: ComponentPropsWithoutRef<'button'> & { run: SandboxRun; inProject?: boolean }) {
   const dot = runDot(run);
@@ -161,7 +165,7 @@ export function RunRow({ run, inProject, ...button }: ComponentPropsWithoutRef<'
     <button
       type="button"
       {...button}
-      className="grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-selected:bg-primary/10 [&>:first-child]:row-span-2 [&>:first-child]:justify-self-center"
+      className={runRowClass}
     >
       {dot ? <StatusDot status={dot} size="sm" /> : <span className="size-2 rounded-full bg-muted-foreground/40" />}
       <span className="truncate">
@@ -169,15 +173,15 @@ export function RunRow({ run, inProject, ...button }: ComponentPropsWithoutRef<'
         {run.spec?.cell && <span className="font-mono"> {run.spec.cell}</span>}
         <span className="text-muted-foreground">{inProject ? ` · ${branch(run.ref)} · ${runStatus(run)}` : ` ${run.repo ?? ''}`}</span>
       </span>
-      <span className={`text-xs tabular-nums ${run.lost ? 'text-amber-600' : 'text-muted-foreground'}`}><Elapsed run={run} /></span>
-      <span className="col-start-2 col-end-4 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-        {inProject ? run.user && <span className="truncate">{run.user} ·</span> : (
-          <span className="truncate">
+      <span className="text-xs text-muted-foreground"><RowAge iso={at} title={new Date(at).toLocaleString()} /></span>
+      <span className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
+        {inProject ? run.user : (
+          <>
             <span className="font-mono">{branch(run.ref)}{run.sha ? `@${run.sha.slice(0, 7)}` : ''}</span>
-            {' · '}{runStatus(run)}{' · '}
-          </span>
+            {' · '}<span className={run.lost ? 'text-amber-600' : ''}>{runStatus(run)}</span>
+          </>
         )}
-        <span className="shrink-0" title={new Date(at).toLocaleString()}><Timestamp value={at} format="relative" /></span>
+        <Elapsed run={run} separated={!inProject || !!run.user} />
       </span>
     </button>
   );
@@ -214,7 +218,7 @@ function RunList({ shown, total, selectedId, onSelect, filter, onFilter }: {
         />
       </div>
       <div role="listbox" aria-label="Runs" className="min-h-0 flex-1 overflow-y-auto">
-        {shown.length === 0 && <EmptyPane icon={UiPlayCircle}>No runs match.</EmptyPane>}
+        {shown.length === 0 && <EmptyPane icon={UiPlayCircle}>{total === 0 ? 'No sandbox runs yet. Pushes and hosted agent runs show up here.' : 'No runs match.'}</EmptyPane>}
         {shown.map((run, i) => (
           <RunRow
             key={run.id}
@@ -468,9 +472,6 @@ export function RunsView({ selectedId, onSelect, mobile }: { selectedId: string;
 
   if (runs.error) return <p role="alert" className="p-4 text-sm text-red-600">{runs.error.message}</p>;
   if (!runs.data) return <p className="p-4 text-sm text-muted-foreground">Loading runs…</p>;
-  if (runs.data.length === 0) {
-    return <EmptyPane icon={UiPlayCircle}>No sandbox runs yet. Pushes and hosted agent runs show up here.</EmptyPane>;
-  }
   const shown = runs.data.filter(run => matchesFilter(run, filter));
   const list = <RunList shown={shown} total={runs.data.length} selectedId={selectedId} onSelect={onSelect} filter={filter} onFilter={changeFilter} />;
   const detail = selected && matchesFilter(selected, filter)
@@ -485,7 +486,7 @@ export function RunsView({ selectedId, onSelect, mobile }: { selectedId: string;
       minRight={40}
       leftClass="border-r border-border"
       left={list}
-      right={shown.length === 0 ? null : detail}
+      right={detail}
     />
   );
 }

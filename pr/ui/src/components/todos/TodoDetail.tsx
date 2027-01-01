@@ -126,7 +126,7 @@ export function TodoDetail(props: TodoDetailProps) {
             <div className="flex items-center gap-2"><Spinner /> Loading todo</div>
           ) : loadError ? (
             <div role="alert" className="max-w-lg text-center text-destructive">
-              <UiError className="mb-2 text-4xl" />
+              <UiError className="mx-auto mb-2 text-3xl" />
               <p>{loadError}</p>
             </div>
           ) : (

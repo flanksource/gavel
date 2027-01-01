@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { UiTrash } from '@flanksource/clicky-ui/icons';
+import { InlineConfirm } from './InlineConfirm';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 
 export interface SSHKey {
@@ -33,9 +34,14 @@ export function SSHKeysPanel() {
       return refresh();
     },
   });
+  // deleting is the id of the key the user is asked to confirm deleting.
+  const [deleting, setDeleting] = useState<string>();
   const remove = useMutation({
     mutationFn: (id: string) => mutationJSON<void>({ url: `/api/ssh-keys/${encodeURIComponent(id)}`, method: 'DELETE', context: 'delete SSH key' }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setDeleting(undefined);
+      return refresh();
+    },
   });
   const error = keys.error ?? add.error ?? remove.error;
 
@@ -54,16 +60,29 @@ export function SSHKeysPanel() {
                 {key.lastUsedAt ? `Last used ${new Date(key.lastUsedAt).toLocaleString()}` : 'Never used'}
               </div>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              type="button"
-              aria-label={`Delete SSH key ${key.name}`}
-              disabled={remove.isPending}
-              onClick={() => remove.mutate(key.id)}
-            >
-              <UiTrash />
-            </Button>
+            {deleting === key.id ? (
+              <InlineConfirm
+                question="Delete this key?"
+                confirmLabel="Delete"
+                pending={remove.isPending}
+                onConfirm={() => remove.mutate(key.id)}
+                onCancel={() => setDeleting(undefined)}
+              />
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon"
+                type="button"
+                aria-label={`Delete SSH key ${key.name}`}
+                disabled={remove.isPending}
+                onClick={() => {
+                  remove.reset();
+                  setDeleting(key.id);
+                }}
+              >
+                <UiTrash />
+              </Button>
+            )}
           </li>
         ))}
         {keys.data?.length === 0 && <li className="px-3 py-2 text-muted-foreground">No SSH keys yet.</li>}

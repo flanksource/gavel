@@ -18,7 +18,7 @@ export function OrgConnections() {
 // opens clicky-ui's Add Connection dialog.
 function GitConnectionsHeader({ create }: { create: (() => void) | undefined }) {
   return (
-    <SettingsHeader title="Git connections" action={create && <Button onClick={create}>Add Git Connection</Button>}>
+    <SettingsHeader title="Git connections" action={create && <Button onClick={create}>Add git connection</Button>}>
       Gavel reaches the organization’s repositories through these git hosts.
     </SettingsHeader>
   );

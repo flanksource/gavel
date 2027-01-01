@@ -36,8 +36,7 @@ export function CommentsDetailPane({ query, projects, selectedId, local, project
 }) {
   const item = query.items.find(candidate => candidate.thread.id === selectedId);
   if (item) return <SelectedComment key={item.thread.id} item={item} local={local} project={projects.find(p => p.name === item.project)} />;
-  // The inbox already shows the loading, error or empty state.
-  if (!selectedId) return query.items.length ? <EmptyPane icon={UiChatDots}>Select a comment to view its thread</EmptyPane> : null;
+  if (!selectedId) return <EmptyPane icon={UiChatDots}>Select a comment to view its thread</EmptyPane>;
   const error = [projectError, ...query.errors].filter(Boolean).join(' · ');
 
   return (

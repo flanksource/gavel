@@ -153,9 +153,9 @@ function GavelBadges({ g }: { g: GavelResultsSummary }) {
 
 // RowAge is its own leaf so the shared one-second clock re-renders the age
 // token, not the whole row.
-function RowAge({ iso }: { iso: string }) {
+export function RowAge({ iso, title = iso }: { iso: string; title?: string }) {
   useNow();
-  return <span className="whitespace-nowrap tabular-nums" title={iso}>{ageShort(iso)}</span>;
+  return <span className="whitespace-nowrap tabular-nums" title={title}>{ageShort(iso)}</span>;
 }
 
 export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, inbox, linkedTodos, linkedTodosError, onClick }: Props) {

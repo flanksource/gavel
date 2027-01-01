@@ -84,11 +84,15 @@ it('explains that a storage budget refuses only new sticky sandboxes', async () 
   expect(screen.getByText(/A storage budget, the disk the sticky sandboxes hold, refuses only new sticky sandboxes/)).toBeTruthy();
 });
 
-it('lets an admin remove a budget', async () => {
+it('lets an admin remove a budget, once they confirm', async () => {
   const requests = stubServer([monthlyCPU], true);
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
 
   fireEvent.click(await screen.findByRole('button', { name: 'Remove the CPU this month budget' }));
+  expect(screen.getByRole('dialog', { name: 'Remove the CPU this month budget?' })).toBeTruthy();
+  expect(requests.filter(request => request.method === 'DELETE')).toEqual([]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove budget' }));
   await waitFor(() => expect(requests).toContainEqual({ method: 'DELETE', url: '/api/budgets/cpu/cumulative', body: undefined }));
   expect(await screen.findByText('No budgets: this organization\'s runs and model calls are not capped.')).toBeTruthy();
 });
@@ -101,6 +105,7 @@ it('names the models a budget counts, and removes that budget alone', async () =
   expect((await budgetRow('Tokens for openai/gpt-5 this month')).budget).toBe('Tokens for openai/gpt-5 this monthModels matching openai/gpt-5');
   expect((await budgetRow('Tokens for openai/gpt-5 this month')).used).toBe('250 of 1,000 tokens');
   fireEvent.click(screen.getByRole('button', { name: 'Remove the Tokens for openai/gpt-5 this month budget' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove budget' }));
   await waitFor(() => expect(requests).toContainEqual({ method: 'DELETE', url: '/api/budgets/tokens/cumulative?model=openai%2Fgpt-5', body: undefined }));
 });
 

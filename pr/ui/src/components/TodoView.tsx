@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type ComponentProps, type ReactNode } f
 import { Button, ListMenu } from '@flanksource/clicky-ui/components';
 import { UiAdd, UiCheck } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
+import { EmptyPane } from './DashboardLayout';
 import { useContainerWidth } from '../useContainerWidth';
 import type { WorkspaceTodos } from './todos/useWorkspaceTodos';
 import { WorkspaceTodoGroup } from './todos/WorkspaceTodoGroup';
@@ -104,10 +105,7 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError, inbox =
     content = projectError ? (
       <div role="alert" className="p-6 text-center text-sm text-destructive">{projectError}</div>
     ) : (
-      <div className="p-6 text-center text-sm text-muted-foreground">
-        <EmptyIcon className="mb-2 text-3xl" />
-        <p>{pending ? 'Loading' : 'No workspaces configured'}</p>
-      </div>
+      <EmptyPane icon={EmptyIcon}>{pending ? 'Loading' : 'No workspaces configured'}</EmptyPane>
     );
   } else if (groupBy === 'workspace') {
     // An excluded workspace drops out whole rather than rendering an empty
@@ -116,10 +114,7 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError, inbox =
     const included = workspaces.filter(ws => isWorkspaceShown(filters, ws.dir));
     const shown = inbox ? included.filter(ws => byDir[ws.dir]?.items.length) : included;
     content = shown.length === 0 ? (
-      <div className="p-6 text-center text-sm text-muted-foreground">
-        <EmptyIcon className="mb-2 text-3xl" />
-        <p>{pending ? 'Loading' : included.length ? 'No todos yet' : 'No workspaces match the filter'}</p>
-      </div>
+      <EmptyPane icon={EmptyIcon}>{pending ? 'Loading' : included.length ? 'No todos yet' : 'No workspaces match the filter'}</EmptyPane>
     ) : (
       <ListMenu virtualize={{ estimateRowHeight: density === 'compact' ? 32 : 64 }}>
         {shown.map(ws => (
@@ -144,10 +139,7 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError, inbox =
     );
   } else {
     content = buckets.length === 0 ? (
-      <div className="p-6 text-center text-sm text-muted-foreground">
-        <EmptyIcon className="mb-2 text-3xl" />
-        <p>{loadingList ? 'Loading' : 'No todos'}</p>
-      </div>
+      <EmptyPane icon={EmptyIcon}>{loadingList ? 'Loading' : 'No todos'}</EmptyPane>
     ) : (
       <ListMenu virtualize={{ estimateRowHeight: density === 'compact' ? 32 : 64 }}>
         {buckets.map(bucket => (
