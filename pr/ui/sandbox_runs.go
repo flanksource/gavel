@@ -32,7 +32,7 @@ type sandboxRun struct {
 	SHA           string     `json:"sha,omitempty"`
 	Repo          string     `json:"repo,omitempty"`
 	RepoID        *uuid.UUID `json:"repoId,omitempty"`
-	// RepoURL is the repository's page on GitHub; empty for a repository hosted elsewhere.
+	// RepoURL is the repository's page on GitHub or GitHub Enterprise; empty for a repository hosted elsewhere.
 	RepoURL    string     `json:"repoUrl,omitempty"`
 	User       string     `json:"user,omitempty"`
 	TodoID     *uuid.UUID `json:"todoId,omitempty"`
@@ -76,7 +76,10 @@ var errNoSandboxRuns = errors.New("sandbox runs exist only on a hosted dashboard
 func (s *Server) sandboxRunsQuery(r *http.Request, where string, args ...any) (string, []any) {
 	visible, visibleArgs := native.VisibleIssue(r.Context(), "todo")
 	query := `SELECT run.id, run.kind, run.status, run.status_message, run.exit_code, run.ref, run.sha, repo.name AS repo, run.repo_id,
-			CASE WHEN repo.github_repo_id IS NOT NULL THEN 'https://github.com/' || repo.name ELSE '' END AS repo_url,
+			CASE WHEN repo.github_repo_id IS NULL THEN ''
+				WHEN repo.remote_url IS NULL THEN 'https://github.com/' || repo.name
+				WHEN repo.remote_url ~ '^https://[^@]+$' THEN regexp_replace(repo.remote_url, '(\.git/*|/+)$', '')
+				ELSE '' END AS repo_url,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS "user", run.todo_id, todo.title AS todo_title, run.backend,
 			run.log_key <> '' AS has_log, run.created_at, run.started_at, run.finished_at,
 			run.backend_ref, run.template, run.cpu_millicores, run.memory_bytes, run.spec::text AS spec,

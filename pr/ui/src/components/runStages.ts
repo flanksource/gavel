@@ -48,7 +48,9 @@ export function runStages(run: SandboxRun, now: number): RunStage[] {
   const runningAt = gavel(['running']);
   const endedAt = ended ? gavel([run.status]) : -1;
 
-  const total = events.length ? seconds(events[0].at, endedAt >= 0 ? events[endedAt].at : events.at(-1)!.at) : 0;
+  // finishedAt comes first: a run gavel lost track of is failed long after it is said to have ended.
+  const until = run.finishedAt ?? events[endedAt]?.at;
+  const total = events.length ? seconds(events[0].at, active ? now : until ?? events.at(-1)!.at) : 0;
   const stageEvent = (event: RunEvent, i: number): StageEvent => {
     const live = active && i === events.length - 1;
     const until = live ? now : events[i + 1]?.at;
@@ -58,8 +60,10 @@ export function runStages(run: SandboxRun, now: number): RunStage[] {
   const all = events.map(stageEvent);
   const between = (from: number, to: number) => all.slice(from, to).filter((_, i) => from + i !== queuedAt && from + i !== endedAt);
 
-  // A run of before runs had events is known only by how it ended.
-  const ran = runningAt >= 0 || run.status === 'running' || run.status === 'succeeded' || (run.status === 'failed' && run.exitCode !== undefined);
+  // A run of before runs had events is known only by how it ended, not by whether its job ran.
+  const started = runningAt >= 0 || run.status === 'running' || run.status === 'succeeded' || (run.status === 'failed' && run.exitCode !== undefined);
+  const unrecorded = ended && !started && queuedAt < 0;
+  const ran = started || unrecorded;
   const jobName = run.kind === 'agent' ? 'Agent' : kindLabels[run.kind] ?? run.kind;
   const end = endedAt >= 0 ? endedAt : events.length;
   const queued: RunStage = {
@@ -81,12 +85,11 @@ export function runStages(run: SandboxRun, now: number): RunStage[] {
   const readyAt = runningAt >= 0 ? events[runningAt].at : undefined;
   const provisioned = events[gavel(['provisioning'])] ?? events[queuedAt];
   const sandbox: RunStage = {
-    id: 'sandbox', title: 'Sandbox ready', state: 'done',
-    detail: readyAt && provisioned ? `took ${formatSeconds(seconds(provisioned.at, readyAt))}` : undefined,
+    id: 'sandbox', title: unrecorded ? 'Sandbox' : 'Sandbox ready', state: unrecorded ? 'pending' : 'done',
+    detail: unrecorded ? 'not recorded' : readyAt && provisioned ? `took ${formatSeconds(seconds(provisioned.at, readyAt))}` : undefined,
     before: runningAt >= 0 ? between(0, runningAt) : [], after: [],
   };
   const from = readyAt ?? run.startedAt;
-  const until = events[endedAt]?.at ?? run.finishedAt;
   const ranFor = from && until ? formatSeconds(seconds(from, until)) : undefined;
   const exit = run.status === 'failed' && run.exitCode !== undefined ? `exit code ${run.exitCode}` : '';
   const limit = run.timeoutSeconds ? `stops at ${formatSeconds(run.timeoutSeconds)}` : undefined;
