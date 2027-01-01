@@ -1,6 +1,5 @@
 // A hosted repository's CI runs, as its GitHub Actions jobs upload them to /api/ci/results, and
 // one run's results. A run still streaming is re-read every few seconds, so a member can watch it.
-import { Fragment } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { StatusDot } from '@flanksource/clicky-ui/data';
@@ -44,7 +43,7 @@ function runState(run: CIRun, now: number): 'done' | 'running' | 'lost' {
   return now - new Date(run.updated).getTime() > staleAfterMs ? 'lost' : 'running';
 }
 
-const stateLabels = { done: '', running: 'running', lost: 'no upload for 2m+' } as const;
+const stateLabels = { running: 'running', lost: 'no upload for 2m+' } as const;
 
 function stateDot(run: CIRun, state: ReturnType<typeof runState>) {
   if (run.failed > 0) return 'error';
@@ -69,11 +68,9 @@ export function CIRunsList({ project, onSelect }: { project: Project; onSelect: 
         {(runs.data ?? []).map(run => {
           const state = runState(run, now);
           const at = run.started ?? run.updated;
-          const details = [
-            run.sha && <span className="font-mono">{run.sha.slice(0, 7)}</span>,
-            state !== 'done' && <span className={state === 'lost' ? 'text-amber-600' : ''}>{stateLabels[state]}</span>,
-            run.started && run.ended && formatSeconds((Date.parse(run.ended) - Date.parse(run.started)) / 1000),
-          ].filter(Boolean);
+          // A finished run says how long it took; one still going, or lost, says so.
+          const outcome = state !== 'done' ? stateLabels[state]
+            : run.started && run.ended ? formatSeconds((Date.parse(run.ended) - Date.parse(run.started)) / 1000) : '';
           return (
             <li key={run.runId}>
               <button type="button" onClick={() => onSelect(run.runId)} className={runRowClass}>
@@ -84,7 +81,9 @@ export function CIRunsList({ project, onSelect }: { project: Project; onSelect: 
                 </span>
                 <span className="text-xs text-muted-foreground"><RowAge iso={at} title={new Date(at).toLocaleString()} /></span>
                 <span className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
-                  {details.map((detail, i) => <Fragment key={i}>{i > 0 && ' · '}{detail}</Fragment>)}
+                  {run.sha && <span className="font-mono">{run.sha.slice(0, 7)}</span>}
+                  {run.sha && outcome && ' · '}
+                  <span className={state === 'lost' ? 'text-amber-600' : ''}>{outcome}</span>
                 </span>
               </button>
             </li>
