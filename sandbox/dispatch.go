@@ -51,6 +51,8 @@ type RunSpec struct {
 	// Models are the models an agent run's step asks for, as its spec names one and as captain
 	// resolves it: a used-up budget for any of them refuses the run before it starts.
 	Models []string `json:"models,omitempty"`
+	// Effort is the effort an agent run's model runs at; empty is the model's own default.
+	Effort string `json:"effort,omitempty"`
 	// Provider is the provider of an agent run's model, such as anthropic or openai: the run is
 	// refused when its organization has no key of it.
 	Provider string `json:"provider,omitempty"`

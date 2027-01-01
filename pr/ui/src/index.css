@@ -169,3 +169,68 @@ body:where(:has(.inbox)) {
   --series-7: #9085e9;
   --series-8: #e66767;
 }
+
+/* A run's stages and events (RunTimeline). Narrow: the stages in a column, each opening its
+   events under it. Medium: the stages on a line, with opened events on the next. Wide: every event
+   on the line, before the stage it led to. */
+.run-timeline {
+  container-type: inline-size;
+  @apply mt-5;
+  ol { @apply flex flex-col; }
+  li { @apply relative flex min-w-0 gap-2.5 pb-3 text-left; }
+  li::after { content: ''; @apply absolute bottom-0 left-2.5 top-0 w-0.5 bg-emerald-500; }
+  li:last-child::after, [data-stage=job].run-stage::after { @apply hidden; }
+  li:has(+ [data-state=pending])::after, [data-live]::after, [data-state=pending]::after, [data-state=failed]::after, [data-state=warning]::after { @apply bg-border; }
+  [data-stage=queued] { order: 1; }
+  [data-stage=sandbox] { order: 2; }
+  [data-stage=sandbox].run-event { order: 3; }
+  [data-stage=job] { order: 4; }
+  [data-stage=job].run-event { order: 5; }
+
+  .run-stage > div { @apply flex min-w-0 flex-col items-start; }
+  .run-stage-dot { @apply relative z-1 grid size-[22px] shrink-0 place-items-center rounded-full bg-emerald-600 text-white ring-4 ring-background; }
+  [data-state=failed] .run-stage-dot { @apply bg-red-600; }
+  [data-state=warning] .run-stage-dot { @apply bg-amber-600; }
+  [data-state=active] .run-stage-dot { @apply bg-blue-600; }
+  [data-state=pending] .run-stage-dot { @apply border-2 border-border bg-background; }
+  .run-stage-title { @apply text-left text-sm font-semibold; }
+  [data-state=failed] .run-stage-title { @apply text-red-700; }
+  [data-state=pending] .run-stage-title { @apply text-muted-foreground; }
+  .run-stage-toggle { @apply ml-1.5 inline-flex items-center gap-0.5 text-primary hover:underline; }
+
+  .run-event { @apply hidden pb-1.5; }
+  .run-event[data-open] { @apply flex; }
+  .run-event-dot { @apply relative z-1 mx-1.5 my-1 size-2.5 shrink-0 rounded-full border-2 border-emerald-500 bg-background ring-3 ring-background; }
+  .run-event > button { @apply flex min-w-0 flex-1 items-baseline justify-between gap-2 text-left; }
+  .run-event-kind { @apply font-medium; }
+  .run-event-time { @apply inline-flex items-baseline gap-1 whitespace-nowrap text-muted-foreground; }
+  .run-event small { @apply text-[11px]; }
+  [data-quick] .run-event-kind { @apply font-normal text-muted-foreground; }
+  [data-slow] .run-event-time > span { @apply font-semibold text-amber-700; }
+  [data-live] .run-event-dot { @apply border-blue-600 bg-blue-600; }
+  [data-live] .run-event-time > span { @apply font-semibold text-blue-700; }
+  button { @apply rounded-sm focus-visible:outline-2 focus-visible:outline-primary; }
+  button:hover .run-event-kind, button.run-stage-title:hover, [aria-pressed=true] .run-event-kind, .run-stage-title[aria-pressed=true] { @apply underline underline-offset-4; }
+
+  @container (min-width: 40rem) {
+    ol { @apply flex-row flex-wrap gap-y-2; }
+    li { @apply flex-col gap-1.5 pb-0; }
+    li::after { @apply bottom-auto left-0 right-0 top-2.5 h-0.5 w-auto; }
+    .run-stage { @apply shrink-0 grow-0 basis-1/3; }
+    [data-stage=sandbox].run-event { order: 5; }
+    .run-event { @apply pb-0 pr-6; }
+    .run-event::after { @apply hidden; }
+    .run-event-dot { @apply mx-0 my-1.5; }
+    .run-event > button { @apply flex-none flex-col gap-0; }
+  }
+  @container (min-width: 64rem) {
+    ol { @apply flex-nowrap overflow-x-auto p-1; margin: -0.25rem; }
+    ol > li { order: 0 !important; @apply w-max min-w-max flex-1; }
+    ol > .run-stage { @apply grow-[1.35] basis-0; }
+    ol > li:last-child { @apply grow-0 basis-auto; }
+    .run-event { @apply flex pr-3; }
+    .run-stage { @apply pr-3; }
+    .run-event::after, [data-stage=job].run-stage:not(:last-child)::after { display: block; }
+    .run-stage-toggle { @apply hidden; }
+  }
+}

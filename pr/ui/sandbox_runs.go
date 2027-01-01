@@ -32,14 +32,16 @@ type sandboxRun struct {
 	SHA           string     `json:"sha,omitempty"`
 	Repo          string     `json:"repo,omitempty"`
 	RepoID        *uuid.UUID `json:"repoId,omitempty"`
-	User          string     `json:"user,omitempty"`
-	TodoID        *uuid.UUID `json:"todoId,omitempty"`
-	TodoTitle     string     `json:"todoTitle,omitempty"`
-	Backend       string     `json:"backend"`
-	HasLog        bool       `json:"hasLog"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	StartedAt     *time.Time `json:"startedAt,omitempty"`
-	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
+	// RepoURL is the repository's page on GitHub; empty for a repository hosted elsewhere.
+	RepoURL    string     `json:"repoUrl,omitempty"`
+	User       string     `json:"user,omitempty"`
+	TodoID     *uuid.UUID `json:"todoId,omitempty"`
+	TodoTitle  string     `json:"todoTitle,omitempty"`
+	Backend    string     `json:"backend"`
+	HasLog     bool       `json:"hasLog"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 	// BackendRef names the run's job in its backend.
 	BackendRef    string `json:"backendRef,omitempty"`
 	Template      string `json:"template,omitempty"`
@@ -74,6 +76,7 @@ var errNoSandboxRuns = errors.New("sandbox runs exist only on a hosted dashboard
 func (s *Server) sandboxRunsQuery(r *http.Request, where string, args ...any) (string, []any) {
 	visible, visibleArgs := native.VisibleIssue(r.Context(), "todo")
 	query := `SELECT run.id, run.kind, run.status, run.status_message, run.exit_code, run.ref, run.sha, repo.name AS repo, run.repo_id,
+			CASE WHEN repo.github_repo_id IS NOT NULL THEN 'https://github.com/' || repo.name ELSE '' END AS repo_url,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS "user", run.todo_id, todo.title AS todo_title, run.backend,
 			run.log_key <> '' AS has_log, run.created_at, run.started_at, run.finished_at,
 			run.backend_ref, run.template, run.cpu_millicores, run.memory_bytes, run.spec::text AS spec,
