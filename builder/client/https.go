@@ -69,6 +69,15 @@ func DialAPI(ctx context.Context, options APIOptions) (Client, error) {
 
 func newTransport(options APIOptions, host hostKeys, hostname string) *http.Transport {
 	silence := options.SSH.maxSilence()
+	sshHost, _, err := net.SplitHostPort(host.address)
+	direct := err == nil && len(host.keys) > 0 && strings.EqualFold(sshHost, hostname) && options.Roots == nil
+	config := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: options.Roots, InsecureSkipVerify: direct}
+	if direct {
+		// The builder generates a certificate without DNS names from its SSH host key.
+		config.VerifyConnection = func(state tls.ConnectionState) error {
+			return host.verifyTLS(state, hostname)
+		}
+	}
 	return &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: dialTimeout, KeepAlive: dialTimeout}).DialContext,
@@ -78,14 +87,7 @@ func newTransport(options APIOptions, host hostKeys, hostname string) *http.Tran
 		IdleConnTimeout:     90 * time.Second,
 		// A proxy that compresses a stream also holds it back.
 		DisableCompression: true,
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS13,
-			// Direct builders use their pinned SSH key instead of a DNS identity.
-			InsecureSkipVerify: true,
-			VerifyConnection: func(state tls.ConnectionState) error {
-				return host.verifyTLS(state, hostname, options.Roots)
-			},
-		},
+		TLSClientConfig:    config,
 	}
 }
 
@@ -106,6 +108,7 @@ func (a *api) exchange(r *http.Request) (*http.Response, error) {
 
 // lost classifies what ended an exchange.
 func lost(ctx context.Context, err error) error {
+	var certificateError *tls.CertificateVerificationError
 	switch cause := context.Cause(ctx); {
 	case errors.Is(cause, ErrUnreachable):
 		return cause
@@ -113,6 +116,8 @@ func lost(ctx context.Context, err error) error {
 		return ctx.Err()
 	case errors.Is(err, ErrHostKey):
 		return err
+	case errors.As(err, &certificateError):
+		return fmt.Errorf("%w: %w", ErrHostKey, err)
 	}
 	return fmt.Errorf("%w: %w", ErrUnreachable, err)
 }
