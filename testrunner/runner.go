@@ -1368,22 +1368,7 @@ func (o *TestOrchestrator) runPackageTest(
 ) (packageResult, error) {
 	testRun, err := o.buildCommand(runner, pkgPath, opts)
 	if err != nil {
-		// Fold the build-command error into the compact task label so
-		// the single CI line carries the reason. Avoid t.Errorf which
-		// renders as indented child lines under the task.
-		buildFail := parsers.Test{
-			Failed:  true,
-			Name:    fmt.Sprintf("%s Build", framework),
-			Message: err.Error(),
-		}
-		t.SetName(formatPackageLabel(framework, pkgPath, parsers.TestSummary{Failed: 1, Total: 1}, &buildFail))
-		t.SetDescription("")
-		t.Failed()
-		return packageResult{
-			packagePath: pkgPath,
-			framework:   framework,
-			err:         fmt.Errorf("failed to build command: %w", err),
-		}, nil
+		return failedPackageBuild(t, framework, pkgPath, err), nil
 	}
 
 	testRun.Process.SucceedOnNonZero = true
@@ -1460,77 +1445,99 @@ func (o *TestOrchestrator) runPackageTest(
 		testResults = append(testResults, parsers.TestResults{Framework: framework, Tests: parsers.Tests{{Name: fmt.Sprintf("%s Runtime", framework), Failed: true, TimedOut: timedOut, Message: result.Error.Error()}}})
 	}
 
-	// If parsing failed or returned no tests, create a fallback execution test
+	pkg := packageResult{packagePath: pkgPath, framework: framework, testResults: testResults, timedOut: timedOut}
 	if parseErr != nil || len(testResults.All()) == 0 {
-		var message string
-		if parseErr != nil {
-			message = fmt.Sprintf("%s: %s", errors.Join(result.Error, parseErr), result.Output())
-		} else if result.Error != nil {
-			message = result.Error.Error()
-		} else {
-			message = strings.TrimSpace(result.Output())
-		}
+		pkg.reportExecutionFailure(t, testRun, result, parseErr, stamp)
+	} else {
+		o.finishPackage(t, pkg, result, stamp)
+	}
+	return pkg, nil
+}
 
-		fallback := parsers.Test{
-			Failed:   true,
-			TimedOut: timedOut,
-			Name:     fmt.Sprintf("%s Execution", framework),
-			Message:  message,
-			Stderr:   result.Stderr,
-			Stdout:   result.Stdout,
-		}
-		if timedOut {
-			fallback.Name = fmt.Sprintf("%s Timeout", framework)
-			fallback.Message = ""
-		}
-		testResults = parsers.TestSuiteResults{{
-			Command:   process.Cmd,
-			Framework: testRun.Framework,
-			Stderr:    result.Stderr,
-			Stdout:    result.Stdout,
-			ExitCode:  result.ExitCode,
-			Tests:     parsers.Tests{fallback},
-		}}
-		stampAttempts(testResults, stamp)
+func failedPackageBuild(t *task.Task, framework Framework, pkgPath string, err error) packageResult {
+	// Fold the build-command error into the compact task label so
+	// the single CI line carries the reason. Avoid t.Errorf which
+	// renders as indented child lines under the task.
+	buildFail := parsers.Test{
+		Failed:  true,
+		Name:    fmt.Sprintf("%s Build", framework),
+		Message: err.Error(),
+	}
+	t.SetName(formatPackageLabel(framework, pkgPath, parsers.TestSummary{Failed: 1, Total: 1}, &buildFail))
+	t.SetDescription("")
+	t.Failed()
+	return packageResult{
+		packagePath: pkgPath,
+		framework:   framework,
+		err:         fmt.Errorf("failed to build command: %w", err),
+	}
+}
 
-		// Fold the parse/execution failure reason into the compact task
-		// label so the single line in the CI step log is self-explanatory.
-		// Don't use t.Errorf here — it buffers indented child lines that
-		// clobber the one-line-per-task budget the user asked for.
-		failSum := parsers.TestSummary{Failed: 1, Total: 1, Duration: runDuration}
-		t.SetName(formatPackageLabel(framework, pkgPath, failSum, &fallback))
-		t.SetDescription("")
-		t.Failed()
-
-		return packageResult{
-			packagePath: pkgPath,
-			framework:   framework,
-			testResults: testResults,
-			timedOut:    timedOut,
-		}, nil
+func (pkg *packageResult) reportExecutionFailure(t *task.Task, testRun *runners.TestRun, result *exec.ExecResult, parseErr error, stamp attemptStamp) {
+	var message string
+	if parseErr != nil {
+		message = fmt.Sprintf("%s: %s", errors.Join(result.Error, parseErr), result.Output())
+	} else if result.Error != nil {
+		message = result.Error.Error()
+	} else {
+		message = strings.TrimSpace(result.Output())
 	}
 
+	fallback := parsers.Test{
+		Failed:   true,
+		TimedOut: pkg.timedOut,
+		Name:     fmt.Sprintf("%s Execution", pkg.framework),
+		Message:  message,
+		Stderr:   result.Stderr,
+		Stdout:   result.Stdout,
+	}
+	if pkg.timedOut {
+		fallback.Name = fmt.Sprintf("%s Timeout", pkg.framework)
+		fallback.Message = ""
+	}
+	pkg.testResults = parsers.TestSuiteResults{{
+		Command:   testRun.Process.Cmd,
+		Framework: testRun.Framework,
+		Stderr:    result.Stderr,
+		Stdout:    result.Stdout,
+		ExitCode:  result.ExitCode,
+		Tests:     parsers.Tests{fallback},
+	}}
+	stampAttempts(pkg.testResults, stamp)
+
+	// Fold the parse/execution failure reason into the compact task
+	// label so the single line in the CI step log is self-explanatory.
+	// Don't use t.Errorf here — it buffers indented child lines that
+	// clobber the one-line-per-task budget the user asked for.
+	failSum := parsers.TestSummary{Failed: 1, Total: 1, Duration: stamp.Ended.Sub(stamp.Started)}
+	t.SetName(formatPackageLabel(pkg.framework, pkg.packagePath, failSum, &fallback))
+	t.SetDescription("")
+	t.Failed()
+}
+
+func (o *TestOrchestrator) finishPackage(t *task.Task, pkg packageResult, result *exec.ExecResult, stamp attemptStamp) {
+	runDuration := stamp.Ended.Sub(stamp.Started)
 	// If the package was killed by our timeout supervisor but the parser
 	// still yielded tests (happens when JSON events were flushed before the
 	// SIGKILL), propagate TimedOut onto any test the parser saw start but
 	// never observed finishing. Tests that already reported pass/fail/skip
 	// before the kill keep their actual outcome.
-	if timedOut {
-		markTimedOutTests(testResults, runDuration, result.Stdout, result.Stderr, framework)
+	if pkg.timedOut {
+		markTimedOutTests(pkg.testResults, runDuration, result.Stdout, result.Stderr, pkg.framework)
 	}
 
-	stampAttempts(testResults, stamp)
+	stampAttempts(pkg.testResults, stamp)
 
 	// Update task status based on results. Build a compact, no-ANSI label
 	// that fits in the one-line-per-task CI budget. On failure the label
 	// carries the first failing leaf's stderr/stdout/message snippet so
 	// the line is self-explanatory in the GitHub step log.
-	sum := testResults.All().Sum()
+	sum := pkg.testResults.All().Sum()
 	var firstFail *parsers.Test
 	if sum.Failed > 0 {
-		firstFail = firstFailingLeaf(testResults)
+		firstFail = firstFailingLeaf(pkg.testResults)
 	}
-	t.SetName(formatPackageLabel(framework, pkgPath, sum, firstFail))
+	t.SetName(formatPackageLabel(pkg.framework, pkg.packagePath, sum, firstFail))
 	t.SetDescription("")
 
 	if sum.Failed > 0 {
@@ -1543,16 +1550,9 @@ func (o *TestOrchestrator) runPackageTest(
 		// invocation with --cache can skip it. No-op when --cache is off
 		// (selector is nil).
 		if o.selector != nil {
-			o.selector.recordSuccess(framework, pkgPath, testResults, runDuration)
+			o.selector.recordSuccess(pkg.framework, pkg.packagePath, pkg.testResults, runDuration)
 		}
 	}
-
-	return packageResult{
-		packagePath: pkgPath,
-		framework:   framework,
-		testResults: testResults,
-		timedOut:    timedOut,
-	}, nil
 }
 
 // clearOrphanedPipeError keeps a test package that exited 0 from failing only

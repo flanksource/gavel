@@ -129,133 +129,42 @@ func TestPackageConcurrency(t *testing.T) {
 }
 
 func TestGroupPathsByGitRoot(t *testing.T) {
-	// Create two fake git repos in temp dirs
-	repoA := t.TempDir()
-	repoB := t.TempDir()
-	os.MkdirAll(filepath.Join(repoA, ".git"), 0755)
-	os.MkdirAll(filepath.Join(repoB, ".git"), 0755)
-	os.MkdirAll(filepath.Join(repoA, "pkg"), 0755)
-	os.MkdirAll(filepath.Join(repoB, "cmd"), 0755)
+	parent := t.TempDir()
+	repoA, repoB := filepath.Join(parent, "repoA"), filepath.Join(parent, "repoB")
+	for _, dir := range []string{"repoA/.git", "repoA/pkg", "repoB/.git", "repoB/cmd"} {
+		if err := os.MkdirAll(filepath.Join(parent, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	t.Run("single repo stays unchanged", func(t *testing.T) {
-		groups, err := groupPathsByGitRoot(repoA, []string{"./pkg"})
-		if err != nil {
-			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
-		}
-		if len(groups) != 1 {
-			t.Fatalf("expected 1 group, got %d", len(groups))
-		}
-		if groups[0].workDir != repoA {
-			t.Errorf("expected workDir=%s, got %s", repoA, groups[0].workDir)
-		}
-		if len(groups[0].paths) != 1 || groups[0].paths[0] != "./pkg" {
-			t.Errorf("expected paths=[./pkg], got %v", groups[0].paths)
-		}
-	})
+	groupA := testGroup{workDir: repoA, paths: []string{"./pkg"}}
+	groupB := testGroup{workDir: repoB, paths: []string{"./cmd"}}
+	for _, tc := range []struct {
+		name  string
+		paths []string
+		want  []testGroup
+	}{
+		{"single repo stays unchanged", []string{"./pkg"}, []testGroup{groupA}},
+		{"cross-repo subdir paths are split", []string{"./pkg", filepath.Join(repoB, "cmd")}, []testGroup{groupA, groupB}},
+		{"cross-repo root path produces empty paths", []string{repoB}, []testGroup{{workDir: repoB}}},
+		{"relative cross-repo path", []string{"./pkg", "../repoB/cmd"}, []testGroup{groupA, groupB}},
+		{"empty paths returns single group with workdir", nil, []testGroup{{workDir: repoA}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			groups, err := groupPathsByGitRoot(repoA, tc.paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(groups, tc.want) {
+				t.Fatalf("got %#v, want %#v", groups, tc.want)
+			}
+		})
+	}
+	testNestedModuleGroups(t)
+}
 
-	t.Run("cross-repo subdir paths are split", func(t *testing.T) {
-		// Simulate: cwd=repoA, paths=["./pkg", "<repoB>/cmd"]
-		groups, err := groupPathsByGitRoot(repoA, []string{"./pkg", filepath.Join(repoB, "cmd")})
-		if err != nil {
-			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
-		}
-		if len(groups) != 2 {
-			t.Fatalf("expected 2 groups, got %d: %+v", len(groups), groups)
-		}
-
-		byRoot := make(map[string]testGroup)
-		for _, g := range groups {
-			byRoot[g.workDir] = g
-		}
-
-		groupA, ok := byRoot[repoA]
-		if !ok {
-			t.Fatalf("expected group for repoA=%s", repoA)
-		}
-		if len(groupA.paths) != 1 || groupA.paths[0] != "./pkg" {
-			t.Errorf("repoA paths: expected [./pkg], got %v", groupA.paths)
-		}
-
-		groupB, ok := byRoot[repoB]
-		if !ok {
-			t.Fatalf("expected group for repoB=%s", repoB)
-		}
-		if len(groupB.paths) != 1 || groupB.paths[0] != "./cmd" {
-			t.Errorf("repoB paths: expected [./cmd], got %v", groupB.paths)
-		}
-	})
-
-	t.Run("cross-repo root path produces empty paths", func(t *testing.T) {
-		// When the path IS the git root (e.g. "../otherrepo"), the runner
-		// should get empty paths so it discovers from the root.
-		groups, err := groupPathsByGitRoot(repoA, []string{repoB})
-		if err != nil {
-			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
-		}
-		if len(groups) != 1 {
-			t.Fatalf("expected 1 group, got %d: %+v", len(groups), groups)
-		}
-		if groups[0].workDir != repoB {
-			t.Errorf("expected workDir=%s, got %s", repoB, groups[0].workDir)
-		}
-		if len(groups[0].paths) != 0 {
-			t.Errorf("expected empty paths (discover from root), got %v", groups[0].paths)
-		}
-	})
-
-	t.Run("relative cross-repo path", func(t *testing.T) {
-		// Simulate: cwd=repoA, paths=["../otherrepo/cmd"] where otherrepo is repoB
-		// We need to actually use a relative path, so put both repos under a shared parent
-		parent := t.TempDir()
-		rA := filepath.Join(parent, "repoA")
-		rB := filepath.Join(parent, "repoB")
-		os.MkdirAll(filepath.Join(rA, ".git"), 0755)
-		os.MkdirAll(filepath.Join(rB, ".git"), 0755)
-		os.MkdirAll(filepath.Join(rA, "src"), 0755)
-		os.MkdirAll(filepath.Join(rB, "lib"), 0755)
-
-		groups, err := groupPathsByGitRoot(rA, []string{"./src", "../repoB/lib"})
-		if err != nil {
-			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
-		}
-		if len(groups) != 2 {
-			t.Fatalf("expected 2 groups, got %d: %+v", len(groups), groups)
-		}
-
-		byRoot := make(map[string]testGroup)
-		for _, g := range groups {
-			byRoot[g.workDir] = g
-		}
-
-		if g, ok := byRoot[rA]; !ok {
-			t.Error("missing group for rA")
-		} else if len(g.paths) != 1 || g.paths[0] != "./src" {
-			t.Errorf("rA paths: expected [./src], got %v", g.paths)
-		}
-
-		if g, ok := byRoot[rB]; !ok {
-			t.Error("missing group for rB")
-		} else if len(g.paths) != 1 || g.paths[0] != "./lib" {
-			t.Errorf("rB paths: expected [./lib], got %v", g.paths)
-		}
-	})
-
-	t.Run("empty paths returns single group with workdir", func(t *testing.T) {
-		groups, err := groupPathsByGitRoot(repoA, nil)
-		if err != nil {
-			t.Fatalf("groupPathsByGitRoot returned error: %v", err)
-		}
-		if len(groups) != 1 {
-			t.Fatalf("expected 1 group, got %d", len(groups))
-		}
-		if groups[0].workDir != repoA {
-			t.Errorf("expected workDir=%s, got %s", repoA, groups[0].workDir)
-		}
-		if len(groups[0].paths) != 0 {
-			t.Errorf("expected empty paths, got %v", groups[0].paths)
-		}
-	})
-
+func testNestedModuleGroups(t *testing.T) {
+	t.Helper()
 	t.Run("nested go module path gets its own workdir", func(t *testing.T) {
 		repo := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
