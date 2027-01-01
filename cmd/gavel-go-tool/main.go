@@ -71,6 +71,10 @@ func loadLimits() (slots.ToolLimits, error) {
 	}
 	path := filepath.Join(home, ".gavel.yaml")
 	data, err := os.ReadFile(path)
+	// GOFLAGS also reaches builds run under another HOME, which has no limits to share.
+	if errors.Is(err, os.ErrNotExist) {
+		return slots.ToolLimits{}, nil
+	}
 	if err != nil {
 		return slots.ToolLimits{}, err
 	}
