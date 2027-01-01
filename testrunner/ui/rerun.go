@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/flanksource/gavel/linters"
 )
@@ -54,6 +55,13 @@ func (s *Server) SetRerunFunc(fn RerunFunc) {
 // LintRerunFunc reruns the named linters over files (both as a UI rerun
 // request carries them) and returns their results.
 type LintRerunFunc func(ctx context.Context, linters []string, files []string) ([]*linters.LinterResult, error)
+
+// LockRuns waits until no rerun is in progress and holds off new ones until
+// unlock is called, for a run the UI did not ask for.
+func (s *Server) LockRuns() (unlock func()) {
+	s.rerunMu.Lock()
+	return sync.OnceFunc(s.rerunMu.Unlock)
+}
 
 type embeddedLintRerun struct {
 	claimed []string

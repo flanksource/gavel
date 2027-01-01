@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -100,9 +101,11 @@ func IsRootID(id string) bool {
 }
 
 // stepIDRoots binds every completed step's outputs under its id, for ids that
-// can be a root (IsRootID); the rest stay reachable through steps.<id>.
+// can be a root (IsRootID); the rest stay reachable through steps.<id>. The
+// events that started the run are roots beside them.
 func stepIDRoots(scope *StepScope) map[string]any {
 	roots := map[string]any{}
+	maps.Copy(roots, scope.events)
 	if monitors := scope.monitorSnapshot(); len(monitors) > 0 {
 		roots["monitors"] = monitors
 	}

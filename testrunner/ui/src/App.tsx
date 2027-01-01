@@ -43,10 +43,12 @@ import {
   UiLoader,
   UiRefresh,
   UiServerProcess,
+  UiZap,
 } from '@flanksource/clicky-ui/icons';
 import { gavelRegistry } from './adapters';
 import { BenchView } from './components/BenchView';
 import { FixtureBenchView } from './components/FixtureBenchView';
+import { EventsTab } from './components/EventsTab';
 import { LintTasks } from './components/LintTasks';
 import { RunActions } from './components/RunActions';
 import { RunPrompts } from './components/RunPrompts';
@@ -57,6 +59,8 @@ import { ShardFilter, type ResultsShards } from './components/ShardFilter';
 import { apiBase, apiUrl } from './config';
 import { fetchProcessMetricsFromSamples } from './processMetrics';
 import { useProcessTrace } from './hooks/use-process-trace';
+import { latestEventRun } from './events';
+import { useEvents } from './hooks/use-events';
 import { useRunHistory } from './hooks/use-run-history';
 import { useFixtureEdit } from './hooks/use-fixture-edit';
 import { discardMessage, editableFixture, fixtureResults, hasFixtureResults, resultFile, type FixtureEditFile } from './fixture-edit';
@@ -229,7 +233,8 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const performance = snapshot?.performance;
   const runError = snapshot?.error;
   const lintRun = !!snapshotStatus.lint_run;
-  const history = useRunHistory();
+  const events = useEvents();
+  const history = useRunHistory(latestEventRun(events.files));
   const fixtureEdit = useFixtureEdit(scope);
 
   // react-doctor-disable-next-line react-doctor/prefer-use-sync-external-store -- route is app state mirrored to the URL; it keeps per-tab filters the URL omits, so it is not derivable from location
@@ -312,6 +317,14 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       commitRoute({ ...route, tab: 'edit', selectedPath: '' }, 'replace');
     }
   }, [fixtureEdit.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fixtures that events start have no results until one arrives.
+  const listening = events.files.length > 0;
+  useEffect(() => {
+    if (listening && done && route.tab === 'tests' && !route.selectedPath && tests.length === 0) {
+      commitRoute({ ...route, tab: 'events', selectedPath: '' }, 'replace');
+    }
+  }, [listening, done]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // While linters are still running but the test phase has settled, drop the
   // "Running tests across packages" virtual task group so the only pending row
@@ -665,6 +678,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       countColor: benchRegressions > 0 ? 'bg-red-500' : 'bg-muted-foreground',
     }] : []),
     ...(showProcessesTab ? [{ id: 'processes', label: 'Processes', icon: UiServerProcess, count: processCount, countColor: 'bg-blue-500' }] : []),
+    ...(listening ? [{ id: 'events', label: 'Events', icon: UiZap, count: events.files.reduce((sum, file) => sum + file.pending, 0), countColor: 'bg-blue-500' }] : []),
     ...(history.available ? [{ id: 'history', label: 'History', icon: UiHistory }] : []),
   ];
   const showTabsRow = tabs.length > 1 || history.available;
@@ -849,6 +863,13 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
                 ? <FixtureBenchView performance={performance} tests={tests} error={runError} sampleIndex={route.sampleIndex} onSampleChange={onSampleChange} />
                 : <BenchView bench={run.bench} />}
             </div>
+          </div>
+        )}
+
+        {route.tab === 'events' && (
+          <div className="flex h-full flex-col">
+            <PageHeader icon={UiZap} title="Events" status={events.error ?? status} actions={runActions} />
+            <div className="min-h-0 flex-1 overflow-auto"><EventsTab files={events.files} /></div>
           </div>
         )}
 

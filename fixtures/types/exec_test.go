@@ -200,10 +200,6 @@ func TestExecFixtureRerootsOntoThePreparedSetup(t *testing.T) {
 		Name:      "re-rooted",
 		SourceDir: sourceDir,
 		ExecFixtureBase: fixtures.ExecFixtureBase{
-			// printenv rather than `echo $GIT_ROOT_DIR`: args are templated
-			// before the shell sees them, so a `$VAR` form would assert the
-			// template variable a second time instead of the child's
-			// environment.
 			Exec: "sh",
 			Args: []string{"-c", "printenv GIT_ROOT_DIR; printenv SETUP_DIR"},
 		},

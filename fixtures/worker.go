@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -122,15 +123,21 @@ type workerEvent struct {
 	Traces *remoteTraceHarvest `json:"traces,omitempty"`
 }
 
-const workerErrorNoFixtures = "no_fixtures"
+const (
+	workerErrorNoFixtures  = "no_fixtures"
+	workerErrorNeedsEvents = "needs_events"
+)
 
 func (e *workerEvent) setError(err error) {
 	if err == nil {
 		return
 	}
 	e.Error = err.Error()
-	if errors.Is(err, ErrNoFixtures) {
+	switch {
+	case errors.Is(err, ErrNoFixtures):
 		e.ErrorCode = workerErrorNoFixtures
+	case errors.Is(err, ErrNeedsEvents):
+		e.ErrorCode = workerErrorNeedsEvents
 	}
 }
 
@@ -138,6 +145,8 @@ func (e *workerEvent) err() error {
 	switch {
 	case e.ErrorCode == workerErrorNoFixtures:
 		return ErrNoFixtures
+	case e.ErrorCode == workerErrorNeedsEvents:
+		return fmt.Errorf("%s%w", strings.TrimSuffix(e.Error, ErrNeedsEvents.Error()), ErrNeedsEvents)
 	case e.Error != "":
 		return errors.New(e.Error)
 	}

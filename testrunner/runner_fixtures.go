@@ -123,6 +123,11 @@ func (t *TestOrchestrator) runDiscoveredFixtures(globs []string) ([]parsers.Test
 			logger.Debugf("fixture discovery: %s declares no fixtures, skipping", file)
 			continue
 		}
+		if errors.Is(err, fixtures.ErrNeedsEvents) {
+			tests = append(tests, parsers.Test{Name: filepath.Base(file), Framework: parsers.Fixture, File: file, Skipped: true,
+				Message: "started by events (on:), so gavel test does not run it: use gavel fixtures --ui or --event"})
+			continue
+		}
 		tests = append(tests, fixtureTests...)
 		if err != nil {
 			return tests, err

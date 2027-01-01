@@ -30,8 +30,8 @@ func ParseMarkdownFixtures(fixtureFilePath string) ([]FixtureNode, error) {
 	}
 	if frontMatter != nil {
 		frontMatter.CleanMetadata()
-		if len(frontMatter.Include) > 0 || len(frontMatter.Hooks) > 0 {
-			return nil, fmt.Errorf("%s: front-matter include:/hooks: need the tree parser (ParseMarkdownFixturesWithTree)", fixtureFilePath)
+		if len(frontMatter.Include) > 0 || len(frontMatter.Hooks) > 0 || frontMatter.On != nil {
+			return nil, fmt.Errorf("%s: front-matter include:/hooks:/on: need the tree parser (ParseMarkdownFixturesWithTree)", fixtureFilePath)
 		}
 	}
 
@@ -347,6 +347,10 @@ func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *
 		if err := lowerMarkdownHooks(fileTree, frontMatter.Hooks); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
+		fileTree.On = frontMatter.On
+	}
+	if err := validateEventRoots(fileTree); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 
 	return fileTree, nil

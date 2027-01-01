@@ -18,7 +18,8 @@ import (
 )
 
 // ListenOptions is where Listen serves a new Server and how it announces it:
-// Addr names an interface only (the port is always picked, default 0.0.0.0);
+// Addr names an interface only (default 0.0.0.0) and Port its port, picked when
+// 0; Wrap, when set, makes the handler served in place of the Server's own;
 // Title starts the banner line Writer gets (default os.Stdout); Open opens the
 // page in a browser; DevProxy serves the page from a Vite dev server.
 // Listener, when set, is served instead of binding Addr (an inherited socket,
@@ -26,6 +27,8 @@ import (
 // appended to the announced URLs as ?token=.
 type ListenOptions struct {
 	Addr     string
+	Port     int
+	Wrap     func(*Server) http.Handler
 	Title    string
 	Writer   io.Writer
 	Open     bool
@@ -37,7 +40,7 @@ type ListenOptions struct {
 	Runner   string
 }
 
-// Listen binds an ephemeral TCP listener (or adopts opts.Listener) and serves
+// Listen binds a TCP listener (or adopts opts.Listener) and serves
 // a new Server on it. It returns the listener so a caller can hand it off to
 // a detached child process instead of tearing the connection down and
 // rebinding, and the local URL it announced.
@@ -64,7 +67,11 @@ func Listen(opts ListenOptions) (*Server, net.Listener, string, error) {
 	url, networkURL := URLs(addr, listener.Addr().(*net.TCPAddr).Port)
 	url, networkURL = WithToken(url, opts.Token), WithToken(networkURL, opts.Token)
 
-	go http.Serve(listener, srv.Handler()) //nolint:errcheck
+	handler := srv.Handler()
+	if opts.Wrap != nil {
+		handler = opts.Wrap(srv)
+	}
+	go http.Serve(listener, handler) //nolint:errcheck
 
 	time.Sleep(100 * time.Millisecond)
 	writer := opts.Writer
@@ -84,7 +91,7 @@ func Listen(opts ListenOptions) (*Server, net.Listener, string, error) {
 }
 
 // listenerFor is the listener Listen serves and the interface its URLs name:
-// opts.Listener as bound, else a new ephemeral one on opts.Addr.
+// opts.Listener as bound, else a new one on opts.Addr and opts.Port.
 func listenerFor(opts ListenOptions) (net.Listener, string, error) {
 	if opts.Listener != nil {
 		tcp, ok := opts.Listener.Addr().(*net.TCPAddr)
@@ -100,9 +107,9 @@ func listenerFor(opts ListenOptions) (net.Listener, string, error) {
 	if addr == "" {
 		addr = "0.0.0.0"
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort(addr, "0"))
+	listener, err := net.Listen("tcp", net.JoinHostPort(addr, strconv.Itoa(opts.Port)))
 	if err != nil {
-		return nil, "", fmt.Errorf("start %s on --addr %q (an interface, without a port): %w", opts.Title, addr, err)
+		return nil, "", fmt.Errorf("start %s on --addr %q (an interface, without a port), port %d: %w", opts.Title, addr, opts.Port, err)
 	}
 	return listener, addr, nil
 }

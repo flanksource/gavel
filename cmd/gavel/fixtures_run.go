@@ -37,6 +37,9 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	if err := fixturesUI.validate(); err != nil {
 		return err
 	}
+	if len(fixturesEvents) > 0 && (fixturesUI.UI || fixturesRemote.active()) {
+		return fmt.Errorf("--event runs a fixture once, here in the terminal; it cannot be combined with --ui or --remote")
+	}
 	if fixturesRemote.active() {
 		return runFixturesRemote(cmd, args)
 	}
@@ -106,6 +109,10 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	if err != nil {
 		return err
 	}
+	events, err := fixtureRunEvents(fixturesEvents, time.Now())
+	if err != nil {
+		return err
+	}
 	dirs, err := workspace.From(cmd.Context())
 	if err != nil {
 		return err
@@ -126,6 +133,7 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	}
 	runnerOpts := fixtures.RunnerOptions{
 		Params:         resumed.withParams(params),
+		Events:         events,
 		TraceArchive:   archive,
 		ProcessRuntime: runtime,
 		Args:           runtimeArgs,
@@ -173,6 +181,11 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	runOpts, detach := fixtureUIRunOptions(fixtureUIRunRequest{Runner: &runnerOpts, UI: fixturesUI, Resume: resumed.Resume, Command: command})
 	runOpts.Dirs = dirs
 	if fixturesUI.UI {
+		if !fixturesUI.Edit {
+			if err := splitEventFixtures(&runOpts, detach); err != nil {
+				return err
+			}
+		}
 		_, err = runTests(runOpts, detach)
 		return err
 	}

@@ -100,7 +100,7 @@ func TestAsMapTemplatesCustomColumns(t *testing.T) {
 		},
 	}
 
-	exec, err := fixture.ExecBase().Template(fixture.AsMap(), nil)
+	exec, _, err := fixture.ExecBase().Template(CommandTemplate{Data: fixture.AsMap()})
 	assert.NoError(t, err)
 	assert.Equal(t, "curl", exec.Exec)
 	assert.Equal(t, []string{"https://example.com/api", "--header", "X-Token: abc123"}, exec.Args)

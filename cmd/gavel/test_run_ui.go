@@ -18,9 +18,10 @@ import (
 func (r *testCommandRun) startUI(cancelRun context.CancelFunc, gitInfo *testui.SnapshotGit) error {
 	opts := &r.opts
 	var err error
-	if uiServer, uiListener, err = startTestUI(testUIOptions{Context: r.stop, Addr: opts.Addr, Dev: opts.Dev, ListenerFD: opts.UIListenerFD, Token: uiToken(opts.UIToken)}); err != nil {
+	if uiServer, uiListener, err = startTestUI(testUIOptions{Context: r.stop, Addr: opts.Addr, Port: opts.UIPort, Wrap: r.events.wrap(opts.Dirs.StateRoot), Dev: opts.Dev, ListenerFD: opts.UIListenerFD, Token: uiToken(opts.UIToken)}); err != nil {
 		return err
 	}
+	r.events.announce(opts.Addr)
 	uiServer.SetVersion(version)
 	uiServer.SetRunArgs(snapshotArgs(*opts))
 	if opts.FixtureCommand == nil {
@@ -116,7 +117,20 @@ func testsOfCell(tests []parsers.Test, cell string) []parsers.Test {
 	return nil
 }
 
-func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
+// beginUIRun clears the UI for a run that is not its first, which the returned
+// context, ended by its stop button, belongs to.
+func beginUIRun(parent context.Context, opts testrunner.RunOptions, kind string) (context.Context, context.CancelFunc) {
+	clicky.ClearGlobalTasks()
+	ctx, cancel := newStopContext(parent, opts.Timeout)
+	uiServer.SetStopFunc(standaloneUIStop(cancel))
+	uiServer.BeginRun(kind)
+	if mode := fixtureBenchmarkMode(opts); mode != "" {
+		uiServer.SetFixtureBenchmarkMode(mode)
+	}
+	return ctx, cancel
+}
+
+func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace, events *eventRuns) {
 	uiServer.SetRerunFunc(func(req testui.RerunRequest, output *testui.RerunOutputBuffer) error {
 		// Refused before anything runs, so the last run stays on screen.
 		before := uiServer.Snapshot()
@@ -139,14 +153,8 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 			return err
 		}
 		rerunStarted := time.Now().UTC()
-		clicky.ClearGlobalTasks()
-		rerunCtx, cancelRerun := newStopContext(opts.Context, opts.Timeout)
+		rerunCtx, cancelRerun := beginUIRun(opts.Context, opts, "rerun")
 		defer cancelRerun()
-		uiServer.SetStopFunc(standaloneUIStop(cancelRerun))
-		uiServer.BeginRun("rerun")
-		if mode := fixtureBenchmarkMode(opts); mode != "" {
-			uiServer.SetFixtureBenchmarkMode(mode)
-		}
 		if req.Lint {
 			if before.Metadata != nil {
 				uiServer.SetSavedRun(before.Metadata.SavedRun, before.Metadata.SavedRunPath)
@@ -171,6 +179,7 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 		if editing && fixture.Resume == nil {
 			rerunOpts = fixture.scope(rerunOpts, req.Fixture)
 		}
+		rerunOpts = events.again(rerunOpts)
 		rerunOpts.FixtureRunID = uiServer.PromptOwner()
 		rerunOpts.Context = rerunCtx
 		rerunOpts.OutputTee = output.StdoutWriter()

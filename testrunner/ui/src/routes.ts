@@ -11,9 +11,9 @@ import {
 import type { FileReviewView, ProblemFilters } from '@flanksource/clicky-ui/file-findings';
 import { basePath } from './config';
 
-export type TabKey = 'tests' | 'lint' | 'files' | 'bench' | 'processes' | 'history' | 'edit';
+export type TabKey = 'tests' | 'lint' | 'files' | 'bench' | 'processes' | 'history' | 'events' | 'edit';
 
-const TAB_KEYS: readonly TabKey[] = ['tests', 'lint', 'files', 'bench', 'processes', 'history', 'edit'];
+const TAB_KEYS: readonly TabKey[] = ['tests', 'lint', 'files', 'bench', 'processes', 'history', 'events', 'edit'];
 
 export interface RouteState {
   tab: TabKey;

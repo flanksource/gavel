@@ -127,6 +127,7 @@ func (r *testCommandRun) finishTests(tests []parsers.Test, result testCommandRes
 
 func (r *testCommandRun) holdUI(snapshot testui.Snapshot) {
 	if !r.detach {
+		r.events.initialDone()
 		<-r.stop.Done()
 		return
 	}

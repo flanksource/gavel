@@ -65,7 +65,7 @@ func fixturesSchemaHelpDocument(cmd *cobra.Command) map[string]any {
 				`YAML(stdout).status == "ready"`,
 				`has_alt_screen(stdout)`,
 			}),
-			helpSection("Template variables", "`exec`, `daemon`, `build`, `args`, and `cwd` support shell-style variables and Go template syntax.", []string{
+			helpSection("Template variables", "`exec`, `daemon`, `build`, `args`, and `cwd` support shell-style variables and Go template syntax. In text a shell runs, the shell expands `$VAR` from its environment.", []string{
 				"daemon: go run ./server --port {{.port}}",
 				"cwd: $GIT_ROOT_DIR/testdata",
 			}),

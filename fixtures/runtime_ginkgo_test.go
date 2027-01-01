@@ -2,6 +2,7 @@ package fixtures_test
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/processruntime"
 	. "github.com/onsi/ginkgo/v2"
@@ -59,6 +60,25 @@ var _ = Describe("Fixture runtime isolation", func() {
 		Expect(progress).NotTo(BeEmpty())
 		Expect(os.Getenv("GAVEL_RUNTIME_TEST")).To(BeEmpty())
 	})
+	DescribeTable("gives a capped worker what started the run", func(events *fixtures.EventBatch, want error) {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "events.fixture.yaml")
+		Expect(os.WriteFile(path, []byte("kind: Fixture\non: {sources: [{id: hook, kind: webhook}]}\nsteps:\n  - {id: a, exec: \"echo {{ .batch.id }}\", cel: \"stdout.contains('b1') && events[0].json.n == 7\"}\n"), 0o600)).To(Succeed())
+		executable, err := os.Executable()
+		Expect(err).NotTo(HaveOccurred())
+		timeout := "20s"
+		runner, err := fixtures.NewRunner(fixtures.RunnerOptions{Paths: []string{path}, WorkDir: dir, ExecutablePath: executable, Events: events, ProcessRuntime: processruntime.Options{Timeout: &timeout}})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = runner.Run()
+		if want == nil {
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
+		Expect(err).To(MatchError(want))
+	},
+		Entry("its events", &fixtures.EventBatch{ID: "b1", Attempt: 1, Events: []fixtures.TriggerEvent{{ID: "1", Source: "hook", JSON: json.RawMessage(`{"n":7}`)}}}, nil),
+		Entry("or that it needs some", nil, fixtures.ErrNeedsEvents),
+	)
 	It("terminates capped whole-file fixtures and returns a failure", func() {
 		dir := GinkgoT().TempDir()
 		path := filepath.Join(dir, "runtime.md")

@@ -1,0 +1,23 @@
+# gavel fixtures --ui --addr 127.0.0.1 --port 9444 examples/events.fixture.yaml
+# Then send it events:
+#   hx POST http://127.0.0.1:9444/webhooks/deploys service=api version=1.2.3
+# Or run it once with an event, without listening:
+#   gavel fixtures examples/events.fixture.yaml --event '{"service":"api","version":"1.2.3"}'
+kind: Fixture
+on:
+  sources:
+    - id: deploys
+      kind: webhook
+      path: deploys
+      # Without authentication gavel only listens on a loopback --addr.
+      key: json.service + "@" + json.version
+      if: json.version != "dev"
+  batch: {maxEvents: 20, maxWait: 5s, quiet: 1s, groupBy: json.service}
+steps:
+  - id: deploys
+    kind: exec
+    # Senders choose what events hold: pass it by env, never in the script.
+    env:
+      EVENTS: "{{ .events | toJSON }}"
+    script: printf '%s' "$EVENTS"
+    cel: json.size() == batch.count

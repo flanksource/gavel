@@ -256,6 +256,9 @@ func (d detachedRuns) start(ctx context.Context, s detachedStart) (fixturerun.Re
 	if err != nil {
 		return fixturerun.Record{}, err
 	}
+	if tree.On != nil {
+		return fixturerun.Record{}, fmt.Errorf("%s is started by events (on:), which gavel fixtures --ui listens for on this machine: it cannot be combined with --remote", s.Fixture)
+	}
 	needs, err := fixtures.FixtureConnectionNeeds(tree, s.Params)
 	if err != nil {
 		return fixturerun.Record{}, err
