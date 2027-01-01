@@ -225,8 +225,8 @@ export function CreateTodoFromPRDialog({
   const [titleChosen, setTitleChosen] = useState(!!recovered);
   const suggestion = usePRTodoTitle({
     pr,
-    candidates,
-    enabled: open && !titleChosen && detail !== null && promptRunsAvailable(currentAuthMode()),
+    candidates: detail?.gavelResults && !detail.error && !detail.runsError ? candidates : [],
+    enabled: open && !titleChosen && promptRunsAvailable(currentAuthMode()),
     onTitle: suggested => { if (!titleChosen) setTitle(suggested); },
   });
   const [priority, setPriority] = useState<TodoPriority>(recovered?.priority ?? 'medium');

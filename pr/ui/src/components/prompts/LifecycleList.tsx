@@ -52,12 +52,12 @@ export function LifecycleList({ scopeQuery, onOpen }: { scopeQuery: string; onOp
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <p className="mb-3 text-sm text-muted-foreground">Each lifecycle runs its steps in order. Open one to reorder, override or disable steps.</p>
       {catalogError && <p role="alert" className="mb-3 text-sm text-destructive">Could not load step models: {catalogError}</p>}
-      <div role="list" aria-label="Lifecycles" className="overflow-hidden rounded-md border border-border">
+      <ul aria-label="Lifecycles" className="overflow-hidden rounded-md border border-border">
         {LIFECYCLE_KINDS.map((kind, index) => {
           const query = views[index];
           const title = LIFECYCLE_TITLES[kind];
           return (
-            <div role="listitem" key={kind} className="border-b border-border last:border-b-0">
+            <li key={kind} className="border-b border-border last:border-b-0">
               <ListMenuItem className="px-3 py-2" onClick={() => onOpen(kind)} aria-label={title}>
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{title}</span>
@@ -77,10 +77,10 @@ export function LifecycleList({ scopeQuery, onOpen }: { scopeQuery: string; onOp
                   {query.data && <span className="ml-auto shrink-0 truncate" title={query.data.path}>{query.data.path}</span>}
                 </div>
               </ListMenuItem>
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </div>
   );
 }

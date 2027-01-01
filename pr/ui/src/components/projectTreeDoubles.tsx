@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { cloneElement, type ReactElement, type ReactNode } from 'react';
 
 interface MenuItem {
   label: ReactNode;
@@ -13,10 +13,10 @@ interface MenuItem {
    specs that replace '@flanksource/clicky-ui/components': the real menu mounts
    floating-ui, which jsdom cannot lay out. Every item renders as a menuitem
    button, so a spec can read and press it without opening the menu. */
-export function DropdownMenuDouble({ trigger, items = [], onOpenChange }: { trigger: ReactNode; items?: MenuItem[]; onOpenChange?: (open: boolean) => void }) {
+export function DropdownMenuDouble({ trigger, items = [], onOpenChange }: { trigger: ReactElement<{ onClickCapture?: () => void }>; items?: MenuItem[]; onOpenChange?: (open: boolean) => void }) {
   return (
     <div>
-      <span onClickCapture={() => onOpenChange?.(true)}>{trigger}</span>
+      {cloneElement(trigger, { onClickCapture: () => onOpenChange?.(true) })}
       <div role="menu">
         {items.map(item => (
           <button key={`${item.group}:${String(item.label)}`} type="button" role="menuitem" data-group={item.group} title={item.title} disabled={item.disabled} onClick={item.onSelect}>

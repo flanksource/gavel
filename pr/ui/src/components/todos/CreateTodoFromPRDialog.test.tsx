@@ -272,8 +272,28 @@ describe('CreateTodoFromPRDialog title suggestion', () => {
     expect(title()).toBe('Persist saved records');
   });
 
+  it('waits for failures before choosing signals from a PR with comments and no check summary', () => {
+    const item = { ...pr, checkStatus: undefined };
+    const { rerender } = render(dialog({ pr: item, detail: { comments: detail.comments } }));
+    expect(titleRun.start).not.toHaveBeenCalled();
+    rerender(dialog({ pr: item, detail: { comments: detail.comments, gavelResults: detail.gavelResults } }));
+    expect(titleRun.start).toHaveBeenCalledExactlyOnceWith({
+      prTitle: item.title,
+      signals: [
+        'Test `storage › saves records` passes\nexpected record to persist',
+        'Resolve golangci-lint (errcheck) violation at pkg/store/save.go:23\nreturn value is not checked',
+      ],
+    });
+  });
+
+  it('keeps the default title when detail loading fails', () => {
+    render(dialog({ detail: { ...detail, error: 'Connection lost' } }));
+    expect(titleRun.start).not.toHaveBeenCalled();
+    expect(title()).toBe('Address feedback on acme/widget#17');
+  });
+
   it('asks from the review comments when the PR has nothing else', () => {
-    render(dialog({ pr: { ...pr, checkStatus: undefined }, detail: { comments: detail.comments } }));
+    render(dialog({ pr: { ...pr, checkStatus: undefined }, detail: { comments: detail.comments, gavelResults: [] } }));
     const [{ signals }] = titleRun.start.mock.calls[0] as [{ signals: string[] }];
     expect(signals).toHaveLength(1);
     expect(signals[0]).toContain('Please keep the public API stable.');
