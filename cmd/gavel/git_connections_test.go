@@ -58,6 +58,7 @@ func TestATokenLookupNeverOpensTheDatabase(t *testing.T) {
 	connectionFiles(t)
 	// A database with no connection catalog, as an older gavel's embedded one is.
 	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_no_catalog"}).DSN())
+	t.Setenv(database.EnvDisable, "")
 	client, err := github.GitClient(context.Background(), github.Options{Repo: "acme/api"})
 	require.NoError(t, err)
 	assert.Equal(t, "gh_file", client.Auth.Token, "a command reads the connection files alone")
@@ -68,6 +69,7 @@ func TestALocalDashboardsCatalogSuppliesRepositoryTokens(t *testing.T) {
 	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("c", 32))))
 	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_local_catalog"}).DSN())
+	t.Setenv(database.EnvDisable, "")
 	opened, err := database.Open(t.Context(), database.WithMigrations())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })

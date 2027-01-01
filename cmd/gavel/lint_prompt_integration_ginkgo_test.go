@@ -56,7 +56,7 @@ var _ = Describe("Lint prompt CLI integration", Ordered, func() {
 		cmd := exec.Command(bin, "-test.run=^TestLintPromptCLIChild$", "--", "lint", "prompt", "--json", "--no-progress", "--exclude", "prompt:excluded", "--", "proposal-review.prompt", "--model", "api:sonnet", "--api-key", aimock.DummyKey, "--api-url", server.APIURL(), "--no-cache", "--bare")
 		cmd.Dir = GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(cmd.Dir, "proposal-review.prompt"), []byte("Review the change"), 0o600)).To(Succeed())
-		cmd.Env = append(os.Environ(), "GAVEL_LINT_PROMPT_CHILD=1", "GAVEL_DB_DSN="+dsn, "CAPTAIN_SESSION_DB_URL="+dsn, "CAPTAIN_DB_CONTEXT=", "CAPTAIN_DB_CONTEXTS=", "GAVEL_ISSUE_ID=")
+		cmd.Env = append(os.Environ(), "GAVEL_LINT_PROMPT_CHILD=1", "GAVEL_DB=", "GAVEL_DB_DSN="+dsn, "CAPTAIN_SESSION_DB_URL="+dsn, "CAPTAIN_DB_CONTEXT=", "CAPTAIN_DB_CONTEXTS=", "GAVEL_ISSUE_ID=")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err = cmd.Run()
@@ -134,7 +134,7 @@ var _ = Describe("Lint prompt CLI integration", Ordered, func() {
 			Expect(os.MkdirAll(filepath.Dir(filepath.Join(run.Root, path)), 0o755)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(run.Root, path), []byte(content), 0o600)).To(Succeed())
 		}
-		cmd.Env = append(append(os.Environ(), server.Env()...), "HOME="+run.Root, "GAVEL_LINT_PROMPT_CHILD=1", "GAVEL_DB_DSN="+dsn, "CAPTAIN_SESSION_DB_URL="+dsn, "CAPTAIN_DB_CONTEXT=", "CAPTAIN_DB_CONTEXTS=", "GAVEL_ISSUE_ID=")
+		cmd.Env = append(append(os.Environ(), server.Env()...), "HOME="+run.Root, "GAVEL_LINT_PROMPT_CHILD=1", "GAVEL_DB=", "GAVEL_DB_DSN="+dsn, "CAPTAIN_SESSION_DB_URL="+dsn, "CAPTAIN_DB_CONTEXT=", "CAPTAIN_DB_CONTEXTS=", "GAVEL_ISSUE_ID=")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		Expect(cmd.Run()).To(Succeed(), stdout.String()+stderr.String())

@@ -2,6 +2,7 @@ package services_test
 
 import (
 	"context"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,13 +27,16 @@ var _ = Describe("borrowed database service", func() {
 		outcome, err := execute(step)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entryOutputs(outcome, "database")).To(HaveKeyWithValue("source", "existing"))
-		Expect(envValue(step, "FIXTURE_DSN")).To(Equal(db.DSN()))
+		endpoint, err := url.Parse(db.DSN())
+		Expect(err).NotTo(HaveOccurred())
+		if endpoint.Port() == "" {
+			endpoint.Host = net.JoinHostPort(endpoint.Hostname(), "5432")
+		}
+		Expect(envValue(step, "FIXTURE_DSN")).To(Equal(endpoint.String()))
 		Expect(outcome.Cleanup(context.Background())).To(Succeed())
 		client := databaseConnection(db.DSN())
 		DeferCleanup(client.Close)
 		Expect(client.Ping()).To(Succeed())
-		endpoint, err := url.Parse(db.DSN())
-		Expect(err).NotTo(HaveOccurred())
 		endpoint.User = url.UserPassword("fixture_invalid_user", "fixture_invalid_password")
 		invalidCredentials := endpoint.String()
 		endpoint.Host = "127.0.0.1:0"

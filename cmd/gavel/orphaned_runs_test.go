@@ -74,6 +74,7 @@ func TestReclaimingTheRunsWithoutADriverReleasesTheirSandboxesAfterward(t *testi
 	logged := logtest.Capture(t)
 	// The database alone, so no other sweep than the one under test reclaims the run.
 	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_orphaned_runs"}).DSN())
+	t.Setenv(database.EnvDisable, "")
 	opened, err := database.Open(t.Context(), database.WithMigrations())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })

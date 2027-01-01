@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/workspace"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -23,6 +24,14 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// Tests must not reach the developer's own database, which the environment or
+	// a saved db.json may name. One with a database of its own sets EnvDisable
+	// empty, for itself or for this binary run again as its child.
+	if value, set := os.LookupEnv(database.EnvDisable); !set || value != "" {
+		if err := os.Setenv(database.EnvDisable, "off"); err != nil {
+			panic(err)
+		}
+	}
 	if err := mountEntityTree(); err != nil {
 		panic(err)
 	}
@@ -38,6 +47,14 @@ func TestGavelCLI(t *testing.T) {
 // so without an isolated HOME they assert against the developer's own config.
 var _ = BeforeEach(func() {
 	GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+})
+
+var _ = Describe("the suite's database", func() {
+	It("is off, whatever the environment names", func() {
+		db, err := database.Open(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(db.Disabled()).To(BeTrue())
+	})
 })
 
 var _ = Describe("task concurrency", func() {

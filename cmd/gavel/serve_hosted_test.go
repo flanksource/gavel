@@ -70,6 +70,7 @@ func newHostedFixture(t *testing.T, configure ...func(*DashboardOptions)) hosted
 	t.Cleanup(func() { tenant.SetHosted(false) })
 	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_serve_hosted"}).DSN()
 	t.Setenv(database.EnvDSN, dsn)
+	t.Setenv(database.EnvDisable, "")
 	t.Setenv(ghcache.EnvDisable, "")
 	opened, err := database.Open(t.Context(), database.WithMigrations())
 	require.NoError(t, err)

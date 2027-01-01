@@ -3,6 +3,7 @@ package testrunner
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,7 +34,9 @@ var _ = Describe("Go cache reports to gavel-proxy", func() {
 		GinkgoT().Setenv(goCacheReportEnv, proxy.URL+"/session/go-build/")
 		workDir := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(workDir, "go.mod"), []byte("module example.com/proxied\n\ngo 1.24\n"), 0o600)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(workDir, "app_test.go"), []byte("package app\n\nimport \"testing\"\n\nfunc TestApp(t *testing.T) {}\n"), 0o600)).To(Succeed())
+		// Under -trimpath only its content tells this binary from an earlier run's, which the Go cache may hold.
+		code := fmt.Sprintf("package app\n\nimport \"testing\"\n\nfunc TestApp(t *testing.T) { t.Log(%q) }\n", workDir)
+		Expect(os.WriteFile(filepath.Join(workDir, "app_test.go"), []byte(code), 0o600)).To(Succeed())
 		GinkgoT().Setenv("GOWORK", "off")
 		var tee bytes.Buffer
 		for range 2 {

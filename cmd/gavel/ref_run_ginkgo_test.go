@@ -72,7 +72,7 @@ func (r refRepo) gavel(env []string, args ...string) *exec.Cmd {
 	Expect(err).NotTo(HaveOccurred())
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = r.clone
-	cmd.Env = append(append(os.Environ(), asGavelEnv+"=1", "GAVEL_DB_DISABLE=on"), env...)
+	cmd.Env = append(append(os.Environ(), asGavelEnv+"=1"), env...)
 	return cmd
 }
 
