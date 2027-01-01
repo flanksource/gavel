@@ -6,6 +6,7 @@ import { UiChevronDown, UiEye, UiEyeClosed, UiFolder, UiOrganization } from '@fl
 import type { Project } from '../types';
 
 interface Props {
+  initiallyOpen?: boolean;
   /** The organization's repositories as projects, each with its owner and whether it is hidden. */
   projects: Project[];
   onSetRepoHidden: (dir: string, hidden: boolean) => void;
@@ -15,8 +16,8 @@ interface Props {
 /** The group of pushed repositories, which have no owner to hide. */
 const PUSHED = 'Pushed repositories';
 
-export function RepoVisibilityPicker({ projects, onSetRepoHidden, onSetOwnerHidden }: Props) {
-  const [open, setOpen] = useState(false);
+export function RepoVisibilityPicker({ projects, onSetRepoHidden, onSetOwnerHidden, initiallyOpen = false }: Props) {
+  const [open, setOpen] = useState(initiallyOpen);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   useEscapeLayer(open, () => {

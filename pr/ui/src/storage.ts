@@ -31,7 +31,7 @@ export function loadUIState(): Stored {
   }
 }
 
-export function saveUIState(config: SearchConfig, filters: Filters): void {
+export function saveUIState(config: Stored['config'], filters: Filters): void {
   const stored: Stored = {
     config,
     filters: {

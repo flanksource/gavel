@@ -1,6 +1,7 @@
 import { isSessionInspectorTab, type SessionInspectorTab } from '@flanksource/clicky-ui/ai';
 import type { PRItem } from './types';
-import { emptyFilters, type Filters, type FilterMode } from './components/FilterBar';
+import { emptyFilters, type Filters } from './components/FilterBar';
+import { buildFacet, parseFacet, parsePRFilters, setPRFilters, splitCSV } from './prFilters';
 import { isProjectRefParam } from './projectRef';
 import { isTodoDetailTab, type TodoDetailTabKey } from './components/todos/TodoDetailTabs';
 import { EMPTY_INBOX_FILTERS, type InboxFilters } from '@flanksource/clicky-ui/comments/gavel';
@@ -69,28 +70,6 @@ function setTodoViewParams(params: URLSearchParams, view: TodoDetailView) {
   if (view.sessionIds?.length) params.set('sessions', view.sessionIds.join(','));
 }
 
-function splitCSV(value: string | null): string[] {
-  if (!value) return [];
-  return value.split(',').map(v => v.trim()).filter(Boolean);
-}
-
-// Tri-state facets are encoded in the URL as a CSV where excluded keys carry a
-// leading "-" (e.g. repos=foo,-bar means include foo, exclude bar).
-export function parseFacet(value: string | null): Record<string, FilterMode> {
-  const out: Record<string, FilterMode> = {};
-  for (const raw of splitCSV(value)) {
-    if (raw.startsWith('-')) out[raw.slice(1)] = 'exclude';
-    else out[raw] = 'include';
-  }
-  return out;
-}
-
-export function buildFacet(modes: Record<string, FilterMode>): string {
-  return Object.entries(modes)
-    .map(([k, m]) => (m === 'exclude' ? `-${k}` : k))
-    .join(',');
-}
-
 export function parseRoute(location: Location): RouteState {
   const trimmed = location.pathname.replace(/^\/+|\/+$/g, '');
   const segments = trimmed ? trimmed.split('/').map(decodeURIComponent) : [];
@@ -126,13 +105,7 @@ export function parseRoute(location: Location): RouteState {
     ...(tab === 'tasks' && (params.has('from') || params.has('to'))
       ? { taskTimeRange: { from: params.get('from') ?? '', to: params.get('to') ?? '' } }
       : {}),
-    filters: {
-      state: parseFacet(params.get('state')),
-      checks: parseFacet(params.get('checks')),
-      repos: parseFacet(params.get('repos')),
-      authors: parseFacet(params.get('authors')),
-      age: parseFacet(params.get('age')),
-    },
+    filters: parsePRFilters(params),
   };
 }
 
@@ -150,12 +123,7 @@ export function buildRoute(state: RouteState): string {
   const params = new URLSearchParams();
   if (state.scopeProject) params.set('project', state.scopeProject);
   if (state.tab === 'prs') {
-    const { state: st, checks, repos, authors, age } = state.filters;
-    if (Object.keys(st).length) params.set('state', buildFacet(st));
-    if (Object.keys(checks).length) params.set('checks', buildFacet(checks));
-    if (Object.keys(repos).length) params.set('repos', buildFacet(repos));
-    if (Object.keys(authors).length) params.set('authors', buildFacet(authors));
-    if (Object.keys(age).length) params.set('age', buildFacet(age));
+    setPRFilters(params, state.filters);
   } else if (state.tab === 'projects') {
     if (!state.projectRunId && state.projectDiffPath) params.set('diff', state.projectDiffPath);
     if (!state.projectRunId && state.projectHistory) params.set('history', 'true');

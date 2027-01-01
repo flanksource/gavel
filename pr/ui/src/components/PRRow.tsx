@@ -18,7 +18,7 @@ import {
 } from '@flanksource/clicky-ui/icons';
 import type { PRItem, PRLinkedTodo, PRSyncStatus, GavelResultsSummary } from '../types';
 import { StatusIcon as TodoStatusIcon, statusLabel } from './todos/format';
-import { reviewColor, checkSummaryText, timedOutNote, ageShort, authorProfileURL } from '../utils';
+import { reviewColor, checkSummaryText, timedOutNote, ageShort, authorProfileURL, prStatus } from '../utils';
 import { useNow } from '../useNow';
 import { SyncIndicator } from './SyncIndicator';
 import { Avatar } from './Avatar';
@@ -56,30 +56,10 @@ export function LinkedTodoStatus({ todos = [], error }: { todos?: PRLinkedTodo[]
   );
 }
 
-function prStatusIcon(pr: PRItem, gavel?: GavelResultsSummary): { icon: ComponentType<IconProps>; color: string; title: string } {
-  // Gavel failures override draft/open status so a draft PR with a failing
-  // test suite still shows up as a red PR row.
-  if (gavel) {
-    if (gavel.testsFailed > 0) {
-      return { icon: UiCircleXFilled, color: 'text-red-600', title: `${gavel.testsFailed} gavel test${gavel.testsFailed !== 1 ? 's' : ''} failed${timedOutNote(gavel)}` };
-    }
-    if (gavel.lintViolations > 0) {
-      return { icon: UiWarningTriangle, color: 'text-yellow-600', title: `${gavel.lintViolations} lint violation${gavel.lintViolations !== 1 ? 's' : ''}` };
-    }
-    if ((gavel.benchRegressions ?? 0) > 0) {
-      return { icon: UiGitGraph, color: 'text-red-600', title: `${gavel.benchRegressions} bench regression${gavel.benchRegressions !== 1 ? 's' : ''}` };
-    }
-  }
-  if (pr.state === 'MERGED') return { icon: UiGitMerge, color: 'text-purple-600', title: 'Merged' };
-  if (pr.state === 'CLOSED') return { icon: UiGitPr, color: 'text-red-600', title: 'Closed' };
-  if (pr.isDraft) return { icon: UiGitPr, color: 'text-muted-foreground', title: 'Draft' };
-  if (pr.checkStatus) {
-    if (pr.checkStatus.failed > 0) return { icon: UiCircleXFilled, color: 'text-red-600', title: `${pr.checkStatus.failed} checks failed` };
-    if (pr.checkStatus.running > 0) return { icon: UiCircleFilled, color: 'text-yellow-600', title: `${pr.checkStatus.running} checks running` };
-    if (pr.checkStatus.passed > 0) return { icon: UiCheckFilled, color: 'text-green-600', title: 'All checks passed' };
-  }
-  return { icon: UiGitPr, color: 'text-green-600', title: 'Open' };
-}
+const statusIcons = {
+  failed: UiCircleXFilled, warning: UiWarningTriangle, regression: UiGitGraph,
+  merged: UiGitMerge, pr: UiGitPr, running: UiCircleFilled, passed: UiCheckFilled,
+};
 
 function borderColor(pr: PRItem, gavel?: GavelResultsSummary): string {
   if (pr.isDraft || pr.state === 'MERGED' || pr.state === 'CLOSED') return 'border-transparent';
@@ -160,8 +140,8 @@ export function RowAge({ iso, title = iso }: { iso: string; title?: string }) {
 
 export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, inbox, linkedTodos, linkedTodosError, onClick }: Props) {
   const hasConflict = !pr.isDraft && pr.mergeable === 'CONFLICTING';
-  const status = prStatusIcon(pr, gavelResults);
-  const StatusIcon = status.icon;
+  const status = prStatus(pr, gavelResults);
+  const StatusIcon = statusIcons[status.icon];
   const showAuthor = !!pr.author && pr.author.toLowerCase() !== viewer?.toLowerCase();
 
   if (inbox) return (

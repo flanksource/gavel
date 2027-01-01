@@ -33,6 +33,7 @@ import (
 	"github.com/flanksource/gavel/tenant"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/google/uuid"
+	"github.com/klauspost/compress/gzhttp"
 	"gorm.io/gorm"
 )
 
@@ -593,6 +594,9 @@ func handleFavicon(w http.ResponseWriter, r *http.Request) {
 // under /_assets/. Hashed chunks are immutable; the stable entry gets a short
 // cache so a new build is picked up promptly.
 func (s *Server) assetsHandler() http.Handler {
+	assets := gzhttp.GzipHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.FileServerFS(s.site.files).ServeHTTP(w, r)
+	}))
 	return http.StripPrefix("/_assets", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.site == nil {
 			http.NotFound(w, r)
@@ -603,7 +607,7 @@ func (s *Server) assetsHandler() http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "public, max-age=300")
 		}
-		http.FileServerFS(s.site.files).ServeHTTP(w, r)
+		assets.ServeHTTP(w, r)
 	}))
 }
 
@@ -666,12 +670,12 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if (r.URL.Path == "/menubar" || r.URL.Path == "/processes") && r.URL.RawQuery == "" {
-		s.renderDashboard(w)
+		s.renderDashboard(w, r)
 		return
 	}
 	// GitHub returns a hosted dashboard's user here after they install the App.
 	if s.hosted && r.URL.Path == "/github/setup" {
-		s.renderDashboard(w)
+		s.renderDashboard(w, r)
 		return
 	}
 	req, ok := parseRouteRequest(r)
@@ -683,16 +687,17 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		s.handleExport(w, r, req)
 		return
 	}
-	s.renderDashboard(w)
+	s.renderDashboard(w, r)
 }
 
-func (s *Server) renderDashboard(w http.ResponseWriter) {
+func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request) {
 	if s.site == nil {
 		http.Error(w, "PR dashboard assets are unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	inbox := s.hosted && s.site.inbox && strings.TrimSuffix(r.URL.Path, "/") == "/prs"
 	w.Header().Set("Content-Type", "text/html")
-	fmt.Fprint(w, pageHTML(pageData{BundleCSS: s.site.css, Build: Build, Frontend: s.site.frontend, UIBuild: s.site.id}))
+	fmt.Fprint(w, pageHTML(pageData{Inbox: inbox, BundleCSS: s.site.css, Build: Build, Frontend: s.site.frontend, UIBuild: s.site.id}))
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, req routeRequest) {
@@ -708,11 +713,16 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, req routeR
 	writeExportResponse(w, r, report, req.Format)
 }
 
-// withViewer makes the requesting member the snapshot's viewer in an organization's
+// snapshotForRequest makes the requesting member the snapshot's viewer in an organization's
 // dashboard: its PRs are fetched with an App token, which has no user of its own.
-func withViewer(snap snapshot, r *http.Request) snapshot {
+func snapshotForRequest(snap snapshot, r *http.Request) snapshot {
 	if scope := tenant.Current(r.Context()); !scope.IsLocal() {
 		snap.Viewer = scope.GitHubLogin
+	}
+	// Keep unread and check metadata, but don't resend every PR to clients
+	// that already read the visible, enriched rows from the cache listing.
+	if r.URL.Query().Get("rows") == "false" {
+		snap.PRs = github.PRSearchResults{}
 	}
 	return snap
 }
@@ -873,7 +883,7 @@ func (s *Server) handleJSON(w http.ResponseWriter, r *http.Request) {
 	data = visibility.visible(data)
 	data = s.withUnread(data)
 	data = s.withSyncStatus(data)
-	data = withViewer(data, r)
+	data = snapshotForRequest(data, r)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(data) //nolint:errcheck
@@ -909,7 +919,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 			s.mu.RLock()
 			data := s.snapshotLocked()
 			s.mu.RUnlock()
-			return withViewer(s.withSyncStatus(s.withUnread(visibility.visible(data))), r), nil
+			return snapshotForRequest(s.withSyncStatus(s.withUnread(visibility.visible(data))), r), nil
 		},
 	})
 	if err != nil {

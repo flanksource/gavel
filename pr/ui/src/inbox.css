@@ -1,0 +1,86 @@
+/* The initial list must not pull in the dashboard's editor and component CSS. */
+body:has(.pr-inbox) { margin: 0; }
+.pr-inbox {
+  --bg: #fff;
+  --rail: #fafafa;
+  --line: #e5e7eb;
+  --muted: #666;
+  --hover: #f2f3f5;
+  --primary: #3578e5;
+  color: #101a34;
+  background: var(--bg);
+  display: grid;
+  grid-template-columns: 56px minmax(320px, 32fr) 68fr;
+  grid-template-rows: 56px minmax(0, 1fr);
+  height: 100dvh;
+  font: 14px/20px system-ui, sans-serif;
+  &.dark {
+    color-scheme: dark;
+    --bg: #0c111b;
+    --rail: #101723;
+    --hover: #1b2534;
+    --line: #293242;
+    --muted: #a4adba;
+    --primary: #6da0ff;
+    color: #eff3fa;
+  }
+  * { box-sizing: border-box; }
+  svg { display: block; width: 20px; height: 20px; flex: none; }
+  a { color: inherit; text-decoration: none; }
+  a:hover, button:hover { background: var(--hover); }
+  :focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  nav, section { display: flex; flex-direction: column; background: var(--rail); border-right: 1px solid var(--line); }
+  nav { grid-row: 1/-1; align-items: center; gap: 8px; color: var(--muted); padding-bottom: 12px; }
+  nav img { width: 32px; margin: 12px 0 20px; }
+  nav a { padding: 10px; border-radius: 10px; }
+  nav a:last-child { margin-top: auto; }
+  nav [aria-current] { background: #3578e51a; color: var(--primary); }
+  header, section > div, summary, .inbox-row, button { display: flex; gap: 8px; align-items: center; }
+  header { grid-column: 2/-1; justify-content: end; border-bottom: 1px solid var(--line); padding: 0 16px; }
+  button, input, select, form { font: inherit; background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  form { margin: 0; inset: 106px auto auto max(120px, calc(32vw - 170px)); padding: 14px; box-shadow: 0 8px 24px #0002; }
+  form label { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+  select { width: 110px; }
+  form button { color: var(--primary); }
+  button { cursor: pointer; font-weight: 500; }
+  button[aria-label] { border: none; color: var(--muted); padding: 8px; }
+  button:not([aria-label]) svg { width: 16px; }
+  [data-action=tools] { overflow: hidden; white-space: nowrap; }
+  section > div { padding: 10px 12px; justify-content: space-between; }
+  h1 { font-size: 18px; letter-spacing: -.4px; margin: 0; font-weight: 600; }
+  input { margin: 0 12px 12px; min-width: 0; }
+  article { overflow-y: auto; text-align: center; }
+  details { text-align: left; }
+  summary { background: var(--hover); color: var(--muted); cursor: pointer; padding: 7px 12px; position: sticky; top: 0; z-index: 1; }
+  summary::before { content: ''; border: solid currentColor; border-width: 0 1px 1px 0; width: 6px; height: 6px; transform: rotate(-45deg); margin: 0 4px; }
+  details[open] summary::before { transform: rotate(45deg); }
+  summary a, .inbox-row > span:nth-child(2) { min-width: 0; flex: 1; }
+  summary a, .inbox-row span span, .inbox-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  summary a { font-weight: 600; }
+  summary a:hover { text-decoration: underline; }
+  summary small { display: flex; gap: 2px; align-items: center; }
+  summary svg { width: 14px; }
+  .inbox-row { position: relative; padding: 8px 12px; }
+  .inbox-row:not(:last-child)::after { content: ''; position: absolute; bottom: 0; left: 40px; right: 12px; border-bottom: 1px solid var(--line); }
+  small, time { font-size: 12px; line-height: 16px; color: var(--muted); }
+  .inbox-row small { margin-top: 4px; }
+  i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
+  .text-green-600 { color: #00a63e; }
+  .text-red-600 { color: #e7000b; }
+  .text-purple-600 { color: #9333ea; }
+  .text-yellow-600 { color: #ca8a04; }
+  .text-muted-foreground { color: var(--muted); }
+  main { display: flex; align-items: center; justify-content: center; flex-direction: column; color: var(--muted); gap: 10px; }
+  main svg { width: 30px; height: 30px; }
+  @media (max-width: 767px) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 56px minmax(0, 1fr) 56px;
+    nav { grid-row: 3; flex-direction: row; justify-content: space-evenly; padding: 0; border-top: 1px solid var(--line); gap: 0; }
+    nav img, main { display: none; }
+    nav a:last-child { margin: 0; }
+    header { grid-column: 1; padding: 0 8px; gap: 4px; }
+    form { left: auto; right: 12px; }
+    header button { font-size: 12px; padding: 6px; }
+    [data-action=tools] { text-overflow: ellipsis; display: block; }
+  }
+}

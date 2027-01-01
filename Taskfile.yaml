@@ -112,6 +112,7 @@ tasks:
       - pr/ui/pnpm-lock.yaml
       - pr/ui/vite.config.ts
     generates:
+      - pr/ui/dist/inbox.js
       - pr/ui/dist/prui.js
       - pr/ui/dist/prui.css
       - pr/ui/dist/chunks/*.js
@@ -251,6 +252,7 @@ tasks:
       - editor/ui/vite.config.ts
     generates:
       - .bin/web-assets/inputs.json
+      - .bin/web-assets/dist/pr/inbox.js
       - .bin/web-assets/dist/pr/prui.js
       - .bin/web-assets/dist/pr/prui.css
       - .bin/web-assets/dist/testrunner/testui.js
@@ -261,7 +263,7 @@ tasks:
       # from the existing tree, so a partial tree is rebuilt from scratch.
       - cmd: |
           out=.bin/web-assets
-          for file in inputs.json dist/pr/prui.js dist/pr/prui.css dist/testrunner/testui.js dist/editor/index.html dist/editor/page-runtime/sw.js; do
+          for file in inputs.json dist/pr/inbox.js dist/pr/prui.js dist/pr/prui.css dist/testrunner/testui.js dist/editor/index.html dist/editor/page-runtime/sw.js; do
             if [ ! -f "$out/$file" ]; then
               if [ -e "$out" ]; then
                 echo "Rebuilding incomplete web asset bundle $out (missing $file)"

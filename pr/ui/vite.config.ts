@@ -55,9 +55,9 @@ export default defineConfig(({ command }) => {
       // are code-split into hashed `chunks/*.js` the Go server serves from
       // /_assets/. (IIFE + inlineDynamicImports would force a single bundle.)
       lib: {
-        entry: 'src/index.tsx',
+        entry: { prui: 'src/index.tsx', inbox: 'src/inbox.ts' },
         formats: ['es'],
-        fileName: () => 'prui.js',
+        fileName: (_, name) => `${name}.js`,
       },
       outDir: 'dist',
       minify: true,
