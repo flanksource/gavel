@@ -125,7 +125,9 @@ created from the runner image. The environment is deleted once the job exits or 
   its own, never the one it continues on, which is deleted and never published. A step on a linked
   PR reads, pushes to and resolves threads on it by asking serve over that same channel, which
   serve answers with its run API as the run, for its PR's endpoints only; the environment holds
-  no run token and can't reach serve, as a job's can't.
+  no run token and can't reach serve, as a job's can't. Only `gavel runner run-task`'s PR hooks
+  push and resolve threads, once a turn is verified: the socket serves what the run starts, the
+  agent and its `gavel pr status` included, PR reads only, and refuses the rest with 403.
 - **Presets.** A hosted repository's steps resolve captain runtime presets and profiles from its
   organization's (captain's database, in the organization's namespace), the repository's own under
   `.captain/presets` and `.captain/profiles`, and captain's built-ins; never from serve's own

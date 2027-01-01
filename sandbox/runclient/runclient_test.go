@@ -138,3 +138,33 @@ func TestDoSendsTheRunTokenAndReportsRefusals(t *testing.T) {
 	_, err = (&Client{Server: server.URL, Token: "wrong", Run: "run-1", HTTP: server.Client()}).Do(context.Background(), http.MethodGet, "spec", nil)
 	require.EqualError(t, err, "HTTP 401: bad token")
 }
+
+// What a hosted agent run starts reads its PR through the socket, but only the run's own program
+// changes it: the PR hooks push and resolve threads over the host call once a turn is verified,
+// so an agent misled by what it reads can't push unverified work or resolve threads it never
+// addressed.
+func TestTheSocketOnlyReadsTheRunsPR(t *testing.T) {
+	var forwarded []string
+	answer := AnswerHostCall(runAPI(t), "run-1", "run-token", PRReach)
+	socket := shortSocket(t)
+	stop, err := ServeOverHostCall(socket, func(_ string, data json.RawMessage) (json.RawMessage, error) {
+		var request hostRequest
+		require.NoError(t, json.Unmarshal(data, &request))
+		forwarded = append(forwarded, request.Method+" "+request.Path)
+		return answer(context.Background(), data)
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, stop()) })
+	client, err := FromEnv(func(key string) string { return map[string]string{"GAVEL_RUN_API_SOCKET": socket}[key] })
+	require.NoError(t, err)
+
+	resp, err := client.Do(context.Background(), http.MethodGet, "pr/status?number=7", nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	_, err = client.Do(context.Background(), http.MethodPost, "pr/push?base=def", strings.NewReader("the bundle"))
+	require.EqualError(t, err, `HTTP 403: what a run starts only reads its PR; POST "pr/push?base=def" is for the run's PR hooks`)
+	_, err = client.Do(context.Background(), http.MethodPost, "pr/threads/T1/resolve", nil)
+	require.EqualError(t, err, `HTTP 403: what a run starts only reads its PR; POST "pr/threads/T1/resolve" is for the run's PR hooks`)
+	assert.Equal(t, []string{"GET pr/status?number=7"}, forwarded, "a refused request never reaches the caller")
+}
