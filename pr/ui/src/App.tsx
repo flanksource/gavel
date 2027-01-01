@@ -124,7 +124,8 @@ function mergePRItemFromDetail(pr: PRItem, info: PRInfo): PRItem {
   };
 }
 
-export function App({ inboxAction }: { inboxAction?: string }) {
+export function App({ inboxAction: initialAction }: { inboxAction?: string }) {
+  const [inboxAction, setInboxAction] = useState(initialAction);
   const initialRoute: RouteState = typeof window !== 'undefined'
     ? parseRoute(window.location)
     : { tab: 'prs', selectedPath: '', scopeProject: '', projectDiffPath: '', projectRunId: '', projectHistory: false, projectResults: false, projectRef: '', todoView: {}, filters: emptyFilters() };
@@ -377,13 +378,17 @@ export function App({ inboxAction }: { inboxAction?: string }) {
     defaultDir: todos.selected?.dir ?? scopedProjects[0]?.dir,
     onOpen: todos.created,
   });
-  const pendingNewTodo = useRef(inboxAction === 'new');
   const createFromInbox = useEffectEvent(newTodo);
   useEffect(() => {
-    if (!pendingNewTodo.current || !projectsLoaded) return;
-    pendingNewTodo.current = false;
-    if (todoWorkspaces.length) createFromInbox();
-  }, [projectsLoaded, todoWorkspaces.length]);
+    // Other actions initialize their controls on mount. Don't replay them when
+    // the picker remounts after Settings. A failed project fetch can still retry.
+    if (!inboxAction) return;
+    if (inboxAction === 'new') {
+      if (!projectsLoaded || (projectError && !todoWorkspaces.length)) return;
+      if (todoWorkspaces.length) createFromInbox();
+    }
+    setInboxAction(undefined);
+  }, [inboxAction, projectsLoaded, projectError, todoWorkspaces.length]);
   // Selecting a prompt encodes its id in the path (/prompts/{id}) and keeps the
   // dashboard project scope in the query so the page remains deep-linkable.
   const navigatePrompt = useCallback((id: string, scope: string) => {

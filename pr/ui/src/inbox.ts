@@ -18,6 +18,7 @@ import merged from '@iconify-icons/ph/git-merge';
 import regression from '@iconify-icons/ph/chart-line-down';
 import styles from './inbox.css?inline';
 import { openEventStream } from './eventHub';
+import { inboxSession } from './inboxSession';
 import { filterPRs, groupByOrg, ageShort, computeCounts, prKey, prStatus, prsAwaitingFirstFetch } from './utils';
 import { defaultPRFilters, parsePRFilters, prFilterKeys, setPRFilters } from './prFilters';
 import { loadUIState, filtersFromStored, saveUIState } from './storage';
@@ -96,17 +97,15 @@ function row(pr: PRItem, search: string, snapshot?: Snapshot) {
 
 async function read(url: string) {
   const response = await fetch(url, { signal, cache: 'no-store', headers: { Prefer: 'count=exact' } });
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  if (!response.ok) throw response;
   return response;
 }
 
-async function inbox() {
-  // Clerk owns session renewal, organization selection and callback routes.
+function inbox() {
+  // Clerk owns organization selection and callback routes.
   // Project scopes need the dashboard's complete project catalog.
   if (location.hash || stored.config?.project || [...params.keys()].some(key => !prFilterKeys.some(k => k === key))) return dashboard();
-  const theme = localStorage.getItem('clicky-ui-theme');
-  const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-  root.innerHTML = `<style>${styles}</style><div class="pr-inbox ${dark ? 'dark' : ''}">
+  root.innerHTML = `<style>${styles}</style><div class="pr-inbox">
     <nav aria-label="Gavel navigation">
       <img src="/favicon.svg" alt="Gavel">
       <a href="/prs" title="PRs" aria-label="PRs" aria-current="page">${icon(prIcon)}</a>
@@ -131,6 +130,7 @@ async function inbox() {
         <button type="button" data-action="filters">All dashboard filters</button>
       </form>
       <input type="search" aria-label="Find a pull request" placeholder="Find by title, repository, author or number">
+      <small role="status" hidden>Connection lost. Retrying…</small>
       <article role="status">Loading pull requests…</article>
     </section>
     <main>${icon(prIcon)} Select a PR to view details</main>
@@ -150,13 +150,13 @@ async function inbox() {
       select.value = keys.length === 1 && filters[name][keys[0]] === 'include' ? keys[0] : 'custom';
       if (select.selectedIndex < 0) select.add(new Option('Custom', 'custom', true, true));
     }
-    select.onchange = () => {
+    select.addEventListener('change', () => {
       select.querySelector('[value=custom]')?.remove();
       filters[name] = select.value ? { [select.value]: 'include' } : {};
       saveUIState(loadUIState().config, filters);
       history.replaceState({}, '', `/prs${filterQuery()}`);
       render();
-    };
+    }, { signal });
   }
   let rows: PRItem[] | undefined;
   let snapshot: Snapshot | undefined;
@@ -169,6 +169,7 @@ async function inbox() {
     const search = filterQuery();
     const collapsed = new Set(Array.from(list.querySelectorAll('details:not([open])'), d => d.getAttribute('data-repo')));
     const focus = document.activeElement;
+    const focusedRepo = focus?.matches('summary') ? focus.closest('details')?.dataset.repo : undefined;
     const groups = groupByOrg(prs).flatMap(org => org.repos.map(group => {
       const section = document.createElement('details');
       section.dataset.repo = group.repo;
@@ -190,10 +191,11 @@ async function inbox() {
     root.querySelector('h1')!.textContent = `${prs.length} pull request${prs.length === 1 ? '' : 's'}`;
     list.replaceChildren(...groups);
     if (!groups.length) list.textContent = !rows.length && (!snapshot || prsAwaitingFirstFetch(snapshot)) ? 'Loading pull requests…' : 'No pull requests found';
+    if (focusedRepo) groups.find(group => group.dataset.repo === focusedRepo)?.querySelector('summary')?.focus({ preventScroll: true });
     if (focus instanceof HTMLAnchorElement) list.querySelectorAll('a').forEach(a => { if (a.href === focus.href) a.focus({ preventScroll: true }); });
   }
 
-  input.oninput = render;
+  input.addEventListener('input', render, { signal });
   // Keep normal links for new tabs, but reuse this document and its shared
   // modules on a plain click instead of fetching the dashboard HTML again.
   list.addEventListener('click', event => {
@@ -212,61 +214,109 @@ async function inbox() {
     }
   }, { signal });
 
-  const loadMe = () => read('/api/me').then(r => r.json() as Promise<MeResponse>);
+  const notice = root.querySelector<HTMLElement>('section > small')!;
   const listing = '/api/cache-data/prs?limit=1000&offset=0&order=updatedAt.desc';
-  const [page, me, billing] = await Promise.all([
-    read(listing), loadMe(),
-    fetch('/api/billing', { signal }).then(r => r.ok ? r.json() as Promise<BillingResponse> : null),
-  ]);
-  if (signal.aborted) return;
-  if (!me.user || !me.org || billing?.budgets[0]?.plan.pastDue) return dashboard();
-  root.querySelector<HTMLAnchorElement>('[href="/platform"]')!.hidden = !me.user.platformAdmin;
-  root.querySelector('[data-action="tools"]')!.textContent = `${me.org.name} · Dashboard`;
-  async function update(response: Response) {
-    rows = await response.json() as PRItem[];
-    // The full dashboard handles pagination. Never present a truncated list.
-    if (Number(response.headers.get('Content-Range')?.split('/')[1]) > rows.length) return dashboard();
-    render();
-  }
-  await update(page);
-  if (signal.aborted) return;
-
-  const status = openEventStream('/api/prs/stream?rows=false');
-  status.onmessage = event => {
-    snapshot = JSON.parse(event.data) as Snapshot;
-    const closed = filters.state.closed === 'include' || filters.state.merged === 'include';
-    if (snapshot.error || !!snapshot.showClosed !== closed || !!snapshot.includeBots !== (filters.authors['@bots'] !== 'exclude')) return dashboard();
-    render();
-  };
-  status.onerror = () => dashboard();
-  const cursor = page.headers.get('X-Change-Cursor');
-  const changes = openEventStream('/api/cache-data/prs/changes' + (cursor ? `?after=${encodeURIComponent(cursor)}` : ''));
+  let me: MeResponse | undefined;
+  let session: Promise<number | null> | undefined;
+  let disconnect: (() => void) | undefined;
   let timer: number;
+  let renewal: number;
   let revision = 0;
+  let backoff = 1000;
   function refresh() {
-    const current = ++revision;
-    clearTimeout(timer);
-    timer = window.setTimeout(async () => {
-      try {
-        const [page, account] = await Promise.all([read(listing), loadMe()]);
-        if (account.user?.id !== me.user?.id || account.org.id !== me.org.id || account.org.role !== me.org.role) return dashboard();
-        if (revision === current) await update(page);
-      } catch { dashboard(); }
-    }, 100);
+    schedule(100);
   }
-  for (const event of ['added', 'removed', 'updated', 'dropped']) changes.addEventListener(event, refresh);
-  changes.addEventListener('reset', () => dashboard());
-  changes.onerror = () => dashboard();
+  function schedule(delay: number) {
+    ++revision;
+    clearTimeout(timer);
+    clearTimeout(renewal);
+    timer = window.setTimeout(load, delay);
+  }
+  function retry() {
+    if (signal.aborted) return;
+    disconnect?.();
+    disconnect = undefined;
+    notice.hidden = false;
+    schedule(backoff);
+    backoff = Math.min(backoff * 2, 30_000);
+  }
+  function subscribe(cursor: string | null) {
+    const status = openEventStream('/api/prs/stream?rows=false');
+    const changes = openEventStream('/api/cache-data/prs/changes' + (cursor ? `?after=${encodeURIComponent(cursor)}` : ''));
+    disconnect = () => { status.close(); changes.close(); };
+    let receivedStatus = false;
+    function connected() {
+      if (!receivedStatus || changes.readyState !== EventSource.OPEN) return;
+      backoff = 1000;
+      notice.hidden = true;
+    }
+    changes.onopen = connected;
+    status.onmessage = event => {
+      // The hub forwards same-origin SSE frames as synthetic events (empty origin).
+      if (event.origin && event.origin !== location.origin) return;
+      const next = JSON.parse(event.data) as Snapshot;
+      if (next.error) return retry();
+      const closed = filters.state.closed === 'include' || filters.state.merged === 'include';
+      if (!!next.showClosed !== closed || !!next.includeBots !== (filters.authors['@bots'] !== 'exclude')) return dashboard();
+      snapshot = next;
+      receivedStatus = true;
+      connected();
+      render();
+    };
+    for (const event of ['added', 'removed', 'updated', 'dropped']) changes.addEventListener(event, refresh);
+    changes.addEventListener('reset', retry);
+    changes.onerror = status.onerror = retry;
+  }
+  async function load(renewOnly = false) {
+    const current = revision;
+    try {
+      session ??= inboxSession(signal).finally(() => { session = undefined; });
+      const renewAt = await session;
+      if (signal.aborted || current !== revision) return;
+      if (!renewAt) return dashboard();
+      // Renew and check membership without downloading every row each minute.
+      // A hidden tab refreshes on return instead of keeping the session alive.
+      renewal = window.setTimeout(() => { if (!document.hidden) void load(true); }, renewAt - Date.now());
+      const [page, account, billing] = await Promise.all([
+        renewOnly ? null : read(listing).then(async r => ({ headers: r.headers, rows: await r.json() as PRItem[] })),
+        read('/api/me').then(r => r.json() as Promise<MeResponse>),
+        me ? null : fetch('/api/billing', { signal }).then(r => {
+          if (r.status === 404) return null;
+          if (!r.ok) throw r;
+          return r.json() as Promise<BillingResponse>;
+        }),
+      ]);
+      // A newer read can finish while the old response body is still arriving.
+      if (signal.aborted || current !== revision) return;
+      if (!account.user || !account.org || billing?.budgets[0]?.plan.pastDue) return dashboard();
+      if (me && (account.user.id !== me.user?.id || account.org.id !== me.org.id || account.org.role !== me.org.role)) return dashboard();
+      if (!page) return;
+      // The full dashboard handles pagination. Never present a truncated list.
+      if (Number(page.headers.get('Content-Range')?.split('/')[1]) > page.rows.length) return dashboard();
+      me = account;
+      root.querySelector<HTMLAnchorElement>('[href="/platform"]')!.hidden = !account.user.platformAdmin;
+      root.querySelector('[data-action="tools"]')!.textContent = `${account.org.name} · Dashboard`;
+      rows = page.rows;
+      render();
+      if (!disconnect) subscribe(page.headers.get('X-Change-Cursor'));
+    } catch (error) {
+      if (signal.aborted || current !== revision) return;
+      if (error instanceof Response && error.status < 500 && ![408, 429].includes(error.status)) return dashboard();
+      retry();
+    }
+  }
+  window.addEventListener('online', refresh, { signal });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }, { signal });
   const clock = window.setInterval(() => {
     for (const age of list.querySelectorAll('time')) age.textContent = ageShort(age.dateTime);
   }, 30_000);
   signal.addEventListener('abort', () => {
     clearTimeout(timer);
+    clearTimeout(renewal);
     clearInterval(clock);
-    status.close();
-    changes.close();
+    disconnect?.();
   });
+  void load();
 }
 
-inbox().catch(() => dashboard());
+inbox();

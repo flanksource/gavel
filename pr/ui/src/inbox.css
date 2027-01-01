@@ -14,7 +14,7 @@ body:has(.pr-inbox) { margin: 0; }
   grid-template-rows: 56px minmax(0, 1fr);
   height: 100dvh;
   font: 14px/20px system-ui, sans-serif;
-  &.dark {
+  [data-theme=dark] & {
     color-scheme: dark;
     --bg: #0c111b;
     --rail: #101723;
@@ -49,6 +49,7 @@ body:has(.pr-inbox) { margin: 0; }
   section > div { padding: 10px 12px; justify-content: space-between; }
   h1 { font-size: 18px; letter-spacing: -.4px; margin: 0; font-weight: 600; }
   input { margin: 0 12px 12px; min-width: 0; }
+  section > small { margin: 0 12px 10px; color: var(--muted); }
   article { overflow-y: auto; text-align: center; }
   details { text-align: left; }
   summary { background: var(--hover); color: var(--muted); cursor: pointer; padding: 7px 12px; position: sticky; top: 0; z-index: 1; }

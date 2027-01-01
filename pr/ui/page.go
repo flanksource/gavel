@@ -26,7 +26,17 @@ const pageTemplateSource = `<!DOCTYPE html>
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="gavel">
     <meta name="gavel-ui-build" content="{{.UIBuild}}">
-    {{if .Inbox}}<template id="dashboard-styles">{{end}}
+    {{if .Inbox}}
+    <script>
+        // Apply Clicky's theme before first paint, without mounting ThemeProvider.
+        (function () {
+            var theme;
+            try { theme = localStorage.getItem('clicky-ui-theme'); } catch (_) {}
+            var dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+            document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        })();
+    </script>
+    <template id="dashboard-styles">{{end}}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet">
