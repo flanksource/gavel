@@ -100,7 +100,7 @@ func (h hostKeys) algorithms() []string {
 
 // verifyTLS accepts a certificate for the builder's own host key, and otherwise only one that is valid for host, as
 // an Ingress has. The login then proves which builder is behind it.
-func (h hostKeys) verifyTLS(state tls.ConnectionState, host string, roots *x509.CertPool) error {
+func (h hostKeys) verifyTLS(state tls.ConnectionState, host string) error {
 	if len(state.PeerCertificates) == 0 {
 		return h.differs(host, "sent no TLS certificate")
 	}
@@ -117,7 +117,7 @@ func (h hostKeys) verifyTLS(state tls.ConnectionState, host string, roots *x509.
 	if state.ServerName != "" {
 		host = state.ServerName
 	}
-	options := x509.VerifyOptions{DNSName: host, Roots: roots, Intermediates: x509.NewCertPool()}
+	options := x509.VerifyOptions{DNSName: host, Intermediates: x509.NewCertPool()}
 	for _, certificate := range state.PeerCertificates[1:] {
 		options.Intermediates.AddCert(certificate)
 	}
