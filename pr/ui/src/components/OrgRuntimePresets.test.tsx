@@ -172,6 +172,7 @@ it('a member reads a preset without the controls that change it', async () => {
   expect(screen.queryByRole('button', { name: 'New preset' })).toBeNull();
   await open('Reviewer');
   expect(screen.getByText('Reviews changes')).toBeTruthy();
+  expect(screen.getByText('user scope')).toBeTruthy();
   for (const name of ['Duplicate', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull();
   expect(screen.queryByLabelText('Name')).toBeNull();
 });
