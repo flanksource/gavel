@@ -70,6 +70,8 @@ var hostedPassThrough = []string{
 	"POST /api/todos/from-comments",
 	"GET /api/todos/changes", "GET /api/projects", "/api/todos", "POST /api/todos/labels/batch", "POST /api/todos/new", "GET /api/todos/new/steps", "/api/todos/item", "/api/todos/labels", "/api/todos/links",
 	"/api/todos/pr-links", "POST /api/todos/criteria", "/api/todos/attachments", "GET /api/todos/attachments/{id}",
+	// Counts per kind in the request's organization (see artifacts.go).
+	"GET /api/artifacts/stats",
 	// Runs execute in sandbox jobs (see agent_runs.go).
 	"/api/todos/run", "POST /api/todos/plan/approve", "POST /api/todos/plan/revise", "POST /api/todos/plan/reject",
 	"POST /api/todos/answer", "POST /api/todos/session/stop",

@@ -63,6 +63,7 @@ export const queryKeys = {
   testRuns: () => ['tests', 'runs'] as const,
   activity: () => ['activity', 'snapshot'] as const,
   activityCache: () => ['activity', 'cache'] as const,
+  artifactStats: () => ['activity', 'artifacts'] as const,
   gitMetrics: () => ['activity', 'git'] as const,
 };
 

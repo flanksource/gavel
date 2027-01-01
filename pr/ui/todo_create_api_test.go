@@ -195,7 +195,7 @@ func TestTodoNewEndpointAppliesLabels(t *testing.T) {
 			body, contentType := multipartBody(t)
 			req := httptest.NewRequest(http.MethodPost, "/api/todos/new?dir="+url.QueryEscape(workDir), body)
 			req.Header.Set("Content-Type", contentType)
-			return req
+			return withAttachmentStore(t, req)
 		}},
 		{"repeated query values", func(_ *testing.T, workDir string) *http.Request {
 			return httptest.NewRequest(http.MethodPost,
@@ -204,7 +204,6 @@ func TestTodoNewEndpointAppliesLabels(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			attachmentsDir = t.TempDir()
 			workDir := t.TempDir()
 			s := &Server{ghOpts: github.Options{WorkDir: workDir}}
 
@@ -227,7 +226,6 @@ func TestTodoNewEndpointAppliesLabels(t *testing.T) {
 }
 
 func TestTodoNewEndpointMultipartFiles(t *testing.T) {
-	attachmentsDir = t.TempDir()
 	workDir := t.TempDir()
 	s := &Server{ghOpts: github.Options{WorkDir: workDir}}
 
@@ -258,7 +256,7 @@ func TestTodoNewEndpointMultipartFiles(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/todos/new?dir="+url.QueryEscape(workDir), &body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	s.Handler().ServeHTTP(rec, req)
+	s.Handler().ServeHTTP(rec, withAttachmentStore(t, req))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("new multipart status = %d, want %d; body = %q", rec.Code, http.StatusCreated, rec.Body.String())
 	}

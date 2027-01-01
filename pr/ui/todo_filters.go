@@ -32,14 +32,14 @@ func (s *Server) parseTodoNewPayload(r *http.Request) (todoNewPayload, []todoAtt
 
 	switch {
 	case strings.HasPrefix(contentType, "multipart/form-data"):
-		if err := r.ParseMultipartForm(32 << 20); err != nil {
+		if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
 			return payload, nil, fmt.Errorf("invalid multipart form: %w", err)
 		}
 		if r.MultipartForm != nil {
 			if err := applyTodoNewValues(&payload, r.MultipartForm.Value, true); err != nil {
 				return payload, nil, err
 			}
-			stored, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm)
+			stored, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm, attachmentUpload{})
 			if err != nil {
 				return payload, nil, err
 			}
@@ -77,14 +77,14 @@ func (s *Server) parseTodoUpdatePayload(r *http.Request) (todoUpdatePayload, []t
 
 	switch {
 	case strings.HasPrefix(contentType, "multipart/form-data"):
-		if err := r.ParseMultipartForm(32 << 20); err != nil {
+		if err := r.ParseMultipartForm(maxAttachmentBytes); err != nil {
 			return payload, nil, fmt.Errorf("invalid multipart form: %w", err)
 		}
 		if r.MultipartForm != nil {
 			if err := applyTodoUpdateValues(&payload, r.MultipartForm.Value); err != nil {
 				return payload, nil, err
 			}
-			stored, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm)
+			stored, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm, attachmentUpload{})
 			if err != nil {
 				return payload, nil, err
 			}

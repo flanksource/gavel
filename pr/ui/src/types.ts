@@ -462,6 +462,16 @@ export interface CacheStatus {
   error?: string;
 }
 
+// ArtifactKindStats matches commons-db artifact.KindStats: one kind of the organization's
+// stored artifacts. bytes counts only artifacts that still hold content.
+export interface ArtifactKindStats {
+  kind: string;
+  count: number;
+  bytes: number;
+  tombstoned: number;
+  expiring: number;
+}
+
 // LatencyStat matches gitstate.LatencyStat: one labelled series of a
 // gavel_git_* histogram.
 export interface LatencyStat {

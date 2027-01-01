@@ -1,6 +1,10 @@
 package todos
 
-import "strings"
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
 
 // AttachmentURLPrefix is the dashboard path stored attachments are served from.
 // A todo body embeds `<prefix><id>` as a markdown link or image target, which
@@ -17,6 +21,28 @@ const attachmentLinkMarker = "](" + AttachmentURLPrefix
 // origin is required.
 func HasAttachmentURLs(body string) bool {
 	return strings.Contains(body, attachmentLinkMarker)
+}
+
+// attachmentLink matches a relative or absolute attachment URL starting a token, capturing the
+// stored id: a UUID with the extension of the uploaded file, if it had one.
+var attachmentLink = regexp.MustCompile(`(?:^|[\s(<\["'])(?:https?://[^/\s()<>"']+)?` + regexp.QuoteMeta(AttachmentURLPrefix) +
+	`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.[A-Za-z0-9]+)?)(?:$|[\s)>"'?#.,;\]])`)
+
+// AttachmentIDs returns the ids of the attachments body links, relative or absolute, each
+// once and in the order they first appear.
+func AttachmentIDs(body string) []string {
+	var ids []string
+	for {
+		match := attachmentLink.FindStringSubmatchIndex(body)
+		if match == nil {
+			return ids
+		}
+		if id := body[match[2]:match[3]]; !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+		// Resume at the separator after the id, which may also start the next link.
+		body = body[match[3]:]
+	}
 }
 
 // AbsolutizeAttachmentURLs rewrites the relative attachment links stored in a

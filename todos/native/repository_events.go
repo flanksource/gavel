@@ -226,6 +226,9 @@ func recordMutation(tx *gorm.DB, issue *lockedIssue, input EventInput) (*Event, 
 	if err != nil {
 		return nil, err
 	}
+	if err := claimEventAttachments(tx, issue, input.Body); err != nil {
+		return nil, err
+	}
 	issue.Version = nextVersion
 	return event, nil
 }

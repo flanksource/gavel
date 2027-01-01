@@ -162,6 +162,8 @@ With a configured database, run `gavel serve` to apply the artifact schema. A lo
 
 A validated download must finish provider writeback before Clicky publishes the local file. Confirmed corruption triggers one new download. Other provider errors reach the caller. `GAVEL_GITHUB_CACHE_RETENTION` accepts a Go duration and defaults to 30 days. Clicky prunes local files separately from the server's retention pass for the `github-actions-zip` and `github-actions-job-log` artifact kinds. Running jobs stream fresh logs. Completed jobs reuse the immutable log and apply each requested tail when reading it.
 
+Todo attachments use the same store under the `todo-attachment` kind, through the store `gavel serve` attaches to each request's context. A todo form's upload expires after a day unless a saved todo body or comment links it, which claims it in the same transaction. Uploads through `/api/todos/attachments` never expire. Storing attachments needs a configured database.
+
 Run the disposable PostgreSQL and local HTTP server test from the Gavel checkout.
 
 ```sh
