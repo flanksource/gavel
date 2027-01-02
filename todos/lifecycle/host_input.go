@@ -18,6 +18,7 @@ import (
 	"github.com/flanksource/gavel/todos/tools"
 	"github.com/flanksource/gavel/todos/types"
 	"github.com/flanksource/gavel/utils"
+	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
 
 	_ "github.com/flanksource/gavel/fixtures/verifier"
@@ -39,6 +40,10 @@ type stepInput struct {
 	setup    *capsetup.Plugin
 	// tools is the state the step's todo tools share; nil without tools.
 	tools *tools.Run
+	// duo is the person also asked by phone for the run's durable approvals; nil for none.
+	duo *verify.DuoConfig
+	// runCtx ends with the run; set at dispatch.
+	runCtx context.Context
 }
 
 // runInput constructs the same real hooks and callbacks for preview and dispatch.
@@ -91,6 +96,7 @@ func (h *Host) runInput(exec *todos.ExecutorContext, todo *types.TODO, prepared 
 			state.eventMu.Lock()
 			defer state.eventMu.Unlock()
 			h.handleEvent(exec, ev, state.execution, todo, &state.sawResult, state.meta)
+			state.askByPhone(exec, ev, prepared.workDir)
 		},
 		Timeout: prepared.timeout,
 		// Changes are relative to the repository, even when a TODO runs in a subdirectory.
@@ -112,6 +118,9 @@ func (h *Host) runInput(exec *todos.ExecutorContext, todo *types.TODO, prepared 
 		state.input.Config.OnApproval = opts.OnApproval
 	case opts.Approvals || tools.NeedsApprovals(defs):
 		state.input.Approvals = &promptrun.ApprovalOptions{RequestedBy: "gavel-dashboard"}
+		if state.duo, err = h.loadDuo(); err != nil {
+			return nil, err
+		}
 	}
 	return state, nil
 }

@@ -56,6 +56,7 @@ func gavelConfigSchema() map[string]any {
 			"test":           testSchema(),
 			"pr":             prSchema(),
 			"storage":        storageSchema(),
+			"approvals":      approvalsSchema(),
 		},
 	)
 	schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
